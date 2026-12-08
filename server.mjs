@@ -2202,7 +2202,13 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         actor
       }));
     value.audit = [...mergeAuditEntries, ...newEntries, ...previousAudit].slice(0, 1000);
-    const saved = await saveAppStateDirectUnlocked(value, expectedRevision, { currentEnvelope: current });
+    let saved;
+    try {
+      saved = await saveAppStateDirectUnlocked(value, expectedRevision, { currentEnvelope: current });
+    } catch (error) {
+      if (error instanceof CorruptedStateError) error.statusCode = 400;
+      throw error;
+    }
 
     // Despacho de eventos de notificação pós-commit
     try {
@@ -2944,6 +2950,29 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
 }
 
 const publicAppStateCache = { key: '', stamp: '', payload: null };
+const workspaceStateRecheckPromises = new Map();
+
+async function recheckNewInstallStateOnDisk() {
+  const key = workspaceDataDirectory();
+  if (workspaceStateRecheckPromises.has(key)) {
+    return workspaceStateRecheckPromises.get(key);
+  }
+  const promise = (async () => {
+    // Serializa leituras concorrentes de GET /api/state por workspace sem envolver
+    // initServerState() em enqueueAppStateMutation (o que causaria deadlock quando
+    // initServerState chama saveAppStateDirect durante migração de schema); mutações
+    // concorrentes de escrita seguem serializadas em enqueueAppStateMutation.
+    if (stateHealth().status !== 'NEW_INSTALL') return { status: stateHealth().status };
+    if (!existsSync(appStateFile())) return { status: 'NEW_INSTALL' };
+    return initServerState();
+  })().finally(() => {
+    if (workspaceStateRecheckPromises.get(key) === promise) {
+      workspaceStateRecheckPromises.delete(key);
+    }
+  });
+  workspaceStateRecheckPromises.set(key, promise);
+  return promise;
+}
 
 async function readPublicAppStateEnvelope() {
   if (stateHealth().status === 'RECOVERY_REQUIRED') {
@@ -2965,19 +2994,26 @@ async function readPublicAppStateEnvelope() {
     };
   }
   if (stateHealth().status === 'NEW_INSTALL') {
-    return {
-      stateStatus: 'NEW_INSTALL',
-      state: null,
-      revision: null,
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      dataVersion: CURRENT_DATA_VERSION,
-      appVersion: APP_VERSION,
-      buildId: BUILD_ID,
-      gitSha: GIT_SHA,
-      commitSha: GIT_SHA,
-      builtAt: BUILT_AT,
-      environment: process.env.NODE_ENV || 'production'
-    };
+    if (existsSync(appStateFile())) {
+      const rechecked = await recheckNewInstallStateOnDisk();
+      if (rechecked.status !== 'READY') {
+        return readPublicAppStateEnvelope();
+      }
+    } else {
+      return {
+        stateStatus: 'NEW_INSTALL',
+        state: null,
+        revision: null,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
+        dataVersion: CURRENT_DATA_VERSION,
+        appVersion: APP_VERSION,
+        buildId: BUILD_ID,
+        gitSha: GIT_SHA,
+        commitSha: GIT_SHA,
+        builtAt: BUILT_AT,
+        environment: process.env.NODE_ENV || 'production'
+      };
+    }
   }
 
   const stateFile = appStateFile();
@@ -3745,13 +3781,13 @@ const parsedJsonBodies = new WeakMap();
 async function readJson(req, limit = 1_000_000) {
   const cached = parsedJsonBodies.get(req);
   if (cached) {
-    if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413 });
+    if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
     return cached.body;
   }
   const chunks = []; let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413 });
+    if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
     chunks.push(chunk);
   }
   let body;
@@ -3769,7 +3805,7 @@ async function readRawBody(req, limit = 1_000_000) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413 });
+    if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -9301,13 +9337,15 @@ Diretrizes essenciais:
         console.warn('[NotificationEngine] Não foi possível preparar SYNC_FAILED:', notificationError.message);
       }
     }
-    const headers = {
-      ...(error.reauthRequired === true && error.code === 'REAUTH_REQUIRED' && error.statusCode === 403 && !String(req.url || '').split('?')[0].endsWith('/factory-reset') ? { 'X-Atrium-Reauth': 'required' } : {}),
-      ...(error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : {})
-    };
     const isSyntax = error instanceof SyntaxError;
     const isUri = error instanceof URIError;
     const statusCode = isUri ? 400 : (error.statusCode || 500);
+    const closeSocket = statusCode === 413 || error.closeConnection === true;
+    const headers = {
+      ...(error.reauthRequired === true && error.code === 'REAUTH_REQUIRED' && error.statusCode === 403 && !String(req.url || '').split('?')[0].endsWith('/factory-reset') ? { 'X-Atrium-Reauth': 'required' } : {}),
+      ...(error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : {}),
+      ...(closeSocket ? { Connection: 'close' } : {})
+    };
     const message = isSyntax
       ? 'JSON inválido.'
       : isUri

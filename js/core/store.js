@@ -172,6 +172,24 @@ export const normalizeExternalCalendarSources = sources => {
   return normalized;
 };
 
+function parseServerStateEnvelope(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const status = payload.stateStatus;
+  if (status === 'READY') {
+    if (!payload.state || typeof payload.state !== 'object' || Array.isArray(payload.state)) return null;
+    if (typeof payload.revision !== 'string' || !payload.revision.trim()) return null;
+    return { stateStatus: 'READY', state: payload.state, revision: payload.revision };
+  }
+  if (status === 'NEW_INSTALL') {
+    if (payload.state != null || payload.revision) return null;
+    return { stateStatus: 'NEW_INSTALL', state: null, revision: null };
+  }
+  if (status === 'RECOVERY_REQUIRED' || status === 'FUTURE_SCHEMA_ERROR') {
+    return { stateStatus: status, state: null, revision: null };
+  }
+  return null;
+}
+
 export const Store = {
   state: null,
   revision: null,
@@ -203,22 +221,27 @@ export const Store = {
     try {
       const response = await fetchState();
       if (response.ok) {
-        serverReachable = true;
         serverPayload = await response.json();
-        if (guarded && (!canApply() || this.persistenceFingerprint() !== expectedFingerprint || this.revision !== expectedRevision)) return false;
-        if (guarded && (!serverPayload.state || typeof serverPayload.state !== 'object' || Array.isArray(serverPayload.state) || serverPayload.stateStatus !== 'READY' || typeof serverPayload.revision !== 'string' || !serverPayload.revision)) return false;
-        if (guarded) this.ensureShape.call({ state: serverPayload.state });
-        persisted = serverPayload.state;
-        this.revision = serverPayload.revision || null;
-        this.stateStatus = serverPayload.stateStatus || 'READY';
-        this.serverMeta = {
-          appVersion: serverPayload.appVersion,
-          gitSha: serverPayload.gitSha || serverPayload.commitSha || null,
-          buildId: serverPayload.buildId,
-          builtAt: serverPayload.builtAt || null,
-          schemaVersion: serverPayload.schemaVersion,
-          dataVersion: serverPayload.dataVersion
-        };
+        const validated = parseServerStateEnvelope(serverPayload);
+        if (!validated) {
+          serverReachable = false;
+        } else {
+          if (guarded && (!canApply() || this.persistenceFingerprint() !== expectedFingerprint || this.revision !== expectedRevision)) return false;
+          if (guarded && validated.stateStatus !== 'READY') return false;
+          if (guarded) this.ensureShape.call({ state: validated.state });
+          serverReachable = true;
+          persisted = validated.state;
+          this.revision = validated.revision;
+          this.stateStatus = validated.stateStatus;
+          this.serverMeta = {
+            appVersion: serverPayload.appVersion,
+            gitSha: serverPayload.gitSha || serverPayload.commitSha || null,
+            buildId: serverPayload.buildId,
+            builtAt: serverPayload.builtAt || null,
+            schemaVersion: serverPayload.schemaVersion,
+            dataVersion: serverPayload.dataVersion
+          };
+        }
       }
     } catch (e) {
       console.error('Falha ao carregar estado do servidor:', e);
@@ -236,6 +259,21 @@ export const Store = {
     }
 
     if (guarded && !persisted) return false;
+
+    if (!serverReachable) {
+      this.stateStatus = 'LOAD_FAILED';
+      this.revision = null;
+      this.persistedFingerprint = null;
+      this.canonicalRefreshPending = false;
+      this.canonicalRefreshSourceRevision = null;
+      this.state = deepClone(sampleState);
+      for (const key of ['intimations', 'tasks', 'processes', 'agenda', 'audit', 'contacts', 'leads', 'officeExpenses', 'financialEntries', 'officeRecurringExpenses', 'calculations']) {
+        this.state[key] = [];
+      }
+      this.state.settings.demoMode = false;
+      this.ensureShape({ seedConfigurationDefaults: false });
+      return false;
+    }
 
     if (this.stateStatus === 'RECOVERY_REQUIRED' || this.stateStatus === 'FUTURE_SCHEMA_ERROR') {
       this.recoveryDetails = serverPayload?.recoveryDetails || null;
@@ -303,7 +341,7 @@ export const Store = {
     this.persistedFingerprint = persisted ? this.persistenceFingerprint() : null;
     this.canonicalRefreshPending = false;
     this.canonicalRefreshSourceRevision = null;
-    if (!guarded && serverReachable && !persisted) this.save();
+    if (!guarded && serverReachable && !persisted && this.stateStatus === 'NEW_INSTALL') this.save();
     return serverReachable;
   },
   ensureShape({ seedConfigurationDefaults = false } = {}) {
