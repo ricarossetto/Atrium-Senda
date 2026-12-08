@@ -1,8 +1,8 @@
-import { Store } from '../core/store.js?v=6.151.1';
-import { iconSvg } from '../views/ui-v2/icons.js?v=6.128.0';
-import { describeLinkSafety, safeImageSource } from '../core/link-safety.js?v=6.83.0';
-import { MAX_SUSPENSIONS, describeSuspension, normalizeSuspension, normalizeSuspensions } from '../core/suspension-calendar.js?v=6.77.0';
-import { installPanelSizeToggle, resetPanelSize } from '../components/panel-size.js?v=6.77.0';
+import { Store } from '../core/store.js?v=3.5.0';
+import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
+import { describeLinkSafety, safeImageSource } from '../core/link-safety.js?v=3.5.0';
+import { MAX_SUSPENSIONS, describeSuspension, normalizeSuspension, normalizeSuspensions } from '../core/suspension-calendar.js?v=3.5.0';
+import { installPanelSizeToggle, resetPanelSize } from '../components/panel-size.js?v=3.5.0';
 
 export function createOfficeIdentityFeature({
   store = Store,
@@ -21,6 +21,11 @@ export function createOfficeIdentityFeature({
   let tempOfficeLogo = null;
   let initialFormSnapshot = '';
   const byId = id => documentRef?.getElementById(id);
+  // Mesmo critério do servidor: sem ser administrador, o flush descarta estes campos.
+  const canEditOffice = () => {
+    const user = globalThis.AtriumAuth?.currentUser;
+    return !user || ['master_admin', 'admin'].includes(user.role) || Boolean(user.permissions?.includes('office.manage'));
+  };
   /**
    * Termo que representa a identidade do advogado titular. `upsert('terms')` insere no início
    * da lista, então o índice 0 pode ser um termo de processo monitorado; usá-lo como identidade
@@ -120,13 +125,17 @@ export function createOfficeIdentityFeature({
           avatarEl.style.backgroundImage = 'none';
         } else {
           avatarEl.removeAttribute?.('style');
-          avatarEl.innerHTML = '<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-office"></use></svg>';
+          avatarEl.innerHTML = '<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-office"></use></svg>';
         }
       }
     },
 
     open() {
       if (documentRef?.documentElement?.dataset?.officeRole === 'secretary') return false;
+      if (!canEditOffice()) {
+        showToast?.('Só quem administra o escritório pode alterar esses dados.', 'info');
+        return false;
+      }
       const settings = store.state.settings || {};
       const primaryTerm = primaryTermOf() || {};
       byId('officeInputName').value = settings.officeName || 'Meu Escritório';

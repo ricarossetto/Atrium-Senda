@@ -172,7 +172,13 @@ async function run() {
   console.log('✓ 4. Projeção legada mapeia fases, erros, contagens e reset sem expor outro workspace.');
 
   const serverSource = serverSourceText;
-  assert.match(serverSource, /state:\s*(?:withoutMergedIntimationAliases\()?redactEprocSecrets(?:InPlace)?\(envelope\.state\)/, '/api/state deve redigir chaves na borda.');
+  const stateRoutesSource = await readFile(path.join(ROOT, 'lib', 'http', 'state-routes.mjs'), 'utf8');
+  assert.match(
+    serverSource,
+    /(?:state:\s*|const publicState\s*=\s*)(?:withoutMergedIntimationAliases\()?redactEprocSecrets(?:InPlace)?\(envelope\.state\)/,
+    'readPublicAppStateEnvelope deve redigir chaves na borda.'
+  );
+  assert.match(stateRoutesSource, /await readPublicAppStateEnvelope\(\)/, '/api/state deve ler estado já redigido por readPublicAppStateEnvelope.');
   assert.match(serverSource, /process:\s*updated\s*\?\s*redactEprocSecrets\(updated\)\s*:\s*null/, 'enrich-single deve redigir o processo devolvido.');
   assert.doesNotMatch(serverSource, /accessKey:\s*downloadResult\.accessKey/, 'download-autos não pode devolver a chave.');
   const sidecarSource = await readFile(path.join(ROOT, 'lib', 'http', 'tjrs-sidecar-routes.mjs'), 'utf8');

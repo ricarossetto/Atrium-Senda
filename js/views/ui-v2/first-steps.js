@@ -1,4 +1,4 @@
-import { HOW_TO } from '../../core/setup-how-to.js?v=6.108.0';
+import { HOW_TO } from '../../core/setup-how-to.js?v=3.5.0';
 /**
  * ATRIUM — bloco "Comece por aqui" do painel.
  *
@@ -248,7 +248,7 @@ export function renderFirstSteps({ documentRef, state, status = {}, firstSync = 
   const pendingSteps = steps.filter(step => !step.done);
   const doneSteps = steps.filter(step => step.done);
   const renderStepItem = (step, number) => `<li class="v2-first-step${step.done ? ' is-done' : ''}${step.busy ? ' is-busy' : ''}" data-first-step="${escapeHtml(step.id)}"${step.busy ? ' aria-busy="true"' : ''}>
-        <span class="v2-first-step-mark" aria-hidden="true">${step.done ? '<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-check"></use></svg>' : number}</span>
+        <span class="v2-first-step-mark" aria-hidden="true">${step.done ? '<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-check"></use></svg>' : number}</span>
         <div class="v2-first-step-copy">
           <strong>${escapeHtml(step.title)}</strong>${step.done ? '<span class="sr-only v2-first-step-status"> (concluído)</span>' : ''}
           <small>${escapeHtml(step.detail)}</small>

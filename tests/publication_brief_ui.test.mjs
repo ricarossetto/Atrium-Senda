@@ -65,7 +65,7 @@ assert.match(detail, /RECURSO DESPROVIDO/);
 assert.match(detail, /Criar tarefa da sugestão/);
 assert.match(detail, /id="btnCreateBriefTask"/);
 assert.match(detail, /data-detail-action="create-brief-task"/);
-assert.match(detail, /Nenhum prazo é calculado a partir do texto/);
+assert.match(detail, /a confirmação do prazo é humana/);
 assert.doesNotMatch(detail, /data-detail-action="undo-brief-task"/);
 assert.match(detail, /publication-brief-priority is-urgent/);
 

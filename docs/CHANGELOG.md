@@ -16,7 +16,8 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Alterado
 
-- **Versão 3.5.0 e cache do frontend**: versão alinhada para `3.5.0` no HTML, bootstrap, portal e manifesto de versões de ativos.
+- **Identidade do escritório e suspensões**: apenas quem administra o escritório pode alterar a identidade do escritório e as suspensões.
+- **Versão 3.5.0 e cache do frontend**: versão alinhada para `3.5.0` no HTML, bootstrap, portal, PKGBUILD e manifesto de versões de ativos.
 
 ## 3.4.0 — 2026-11-27
 

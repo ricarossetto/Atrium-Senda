@@ -89,7 +89,7 @@ for (const [element, type] of [[sidebar, 'click'], [elements.officeSetupClose, '
 feature.render();
 assert.equal(elements.sidebarOfficeName.textContent, 'Meu Escritório');
 assert.equal(elements.sidebarOfficeLabel.textContent, 'Escritório');
-assert.match(avatar.style.backgroundImage, /team\.svg/);
+assert.match(avatar.innerHTML, /atrium-icon-office/);
 store.state.settings.officeName = 'Banca <Teste>';
 store.state.settings.officeSlogan = 'Slogan Sintético';
 feature.render();

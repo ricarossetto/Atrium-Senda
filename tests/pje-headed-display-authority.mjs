@@ -25,9 +25,13 @@ const files = { '/tmp/xvfb-run.Antigo/Xauthority': 1000, '/tmp/xvfb-run.Novo/Xau
 let result = resolveHeadedDisplayEnv({ env: {}, fs: fakeFs({ procs: { 689088: ['Xvfb', ':99', '-screen', '0', '1440x900x24', '-auth', '/tmp/xvfb-run.Novo/Xauthority'] }, files }) });
 assert.deepEqual(result, { display: ':99', xauthority: '/tmp/xvfb-run.Novo/Xauthority' });
 
-// Xvfb de outro display não serve; cai para o arquivo mais recente.
-result = resolveHeadedDisplayEnv({ env: {}, fs: fakeFs({ procs: { 10: ['/usr/bin/Xvfb', ':42', '-auth', '/tmp/xvfb-run.Antigo/Xauthority'] }, files }) });
-assert.equal(result.xauthority, '/tmp/xvfb-run.Novo/Xauthority');
+// Xvfb ativo em display dinamico (xvfb-run -a, ex.: :103) e descoberto automaticamente.
+result = resolveHeadedDisplayEnv({ env: {}, fs: fakeFs({ procs: { 777103: ['/usr/bin/Xvfb', ':103', '-screen', '0', '1024x768x24', '-auth', '/tmp/xvfb-run.Novo/Xauthority'] }, files }) });
+assert.deepEqual(result, { display: ':103', xauthority: '/tmp/xvfb-run.Novo/Xauthority' });
+
+// Quando um display explicito e pedido, Xvfb de outro display nao serve; cai para o arquivo mais recente.
+result = resolveHeadedDisplayEnv({ env: { PJE_DISPLAY: ':99' }, fs: fakeFs({ procs: { 10: ['/usr/bin/Xvfb', ':42', '-auth', '/tmp/xvfb-run.Antigo/Xauthority'] }, files }) });
+assert.deepEqual(result, { display: ':99', xauthority: '/tmp/xvfb-run.Novo/Xauthority' });
 
 // Variável de ambiente explícita continua valendo.
 result = resolveHeadedDisplayEnv({ env: { XVFB_AUTHORITY: '/srv/xauth', PJE_DISPLAY: ':7' }, fs: fakeFs({ files }) });

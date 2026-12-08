@@ -1,4 +1,4 @@
-import { renderPerformanceChart } from './performance-chart.js?v=6.83.0';
+import { renderPerformanceChart } from './performance-chart.js?v=3.5.0';
 
 function setText(documentRef, id, value) {
   const element = documentRef?.getElementById?.(id);
@@ -281,23 +281,23 @@ export function renderSecretaryDesk({
       </div>
       <div class="v2-secretary-actions" role="group" aria-label="Ações rápidas da secretaria">
         <button type="button" class="button gold" data-secretary-action="appointment">
-          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-agenda"></use></svg>
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-agenda"></use></svg>
           <span>Novo compromisso</span>
         </button>
         <button type="button" class="button ghost" data-secretary-action="process">
-          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-processes"></use></svg>
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-processes"></use></svg>
           <span>Novo processo</span>
         </button>
         <button type="button" class="button ghost" data-secretary-action="lead">
-          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-leads"></use></svg>
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-leads"></use></svg>
           <span>Novo atendimento</span>
         </button>
         <button type="button" class="button ghost" data-secretary-action="contact">
-          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-contacts"></use></svg>
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-contacts"></use></svg>
           <span>Novo contato</span>
         </button>
         <button type="button" class="button ghost" data-secretary-action="task">
-          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-tasks"></use></svg>
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-tasks"></use></svg>
           <span>Nova tarefa</span>
         </button>
       </div>
