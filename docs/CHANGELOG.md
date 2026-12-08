@@ -6,12 +6,12 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Adicionado
 
-- **Sincronização parcial com o ATRIUM Pro v6.168.0**: incorporados módulos compartilhados de estado, acesso do escritório (ACL em `POST /api/state`, reautenticação, proteção de `office.principal` e catálogo de papéis com `Secretária`), notificações, integrações judiciais (eproc, PJe e Domicílio), cálculos, processos e publicações.
+- **Sincronização parcial com o ATRIUM Pro v6.168.0**: incorporados módulos compartilhados de estado, acesso do escritório (ACL em `POST /api/state`, reautenticação e proteção de `office.principal`), notificações, integrações judiciais (eproc, PJe e Domicílio), cálculos, processos e publicações.
 
 ### Corrigido
 
 - **Estado mais seguro na abertura**: o Store valida o envelope de `GET /api/state` antes de alterar a tela, evitando sobrescrita de estado em falha de rede ou resposta incompleta.
-- **Transporte HTTP e escritório**: fechamento de conexão em `413`, retorno `400` para estado corrompido, correção do `PATCH /api/office` (erro 500) e liberação das preferências de usuário não-admin.
+- **Transporte HTTP**: fechamento de conexão em `413` e retorno `400` para estado corrompido.
 - **OAB privada, interface e tarefas**: correspondência estrita por número de inscrição da OAB, histórico de acessos em português natural, ajustes em telas compartilhadas e persistência da preferência Lista/Kanban em Tarefas.
 
 ### Alterado
