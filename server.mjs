@@ -4788,7 +4788,7 @@ function assertSendaBasicAllows(req, session) {
   const pathname = String(req.url || '').split('?')[0];
   if (isOutsideSendaBasicScope(pathname)) {
     throw Object.assign(
-      new Error('Este recurso (Financeiro, Documentos com OCR e Atrium IA) não faz parte do ATRIUM Senda (Edição Básica Local). Teste gratuitamente por 14 dias o ATRIUM Pro e Pro IA na nuvem em https://atrium.adv.br/discover/'),
+      new Error('Este recurso (Financeiro, Documentos com OCR e Atrium IA) não faz parte do ATRIUM Senda (Edição Básica Local). Teste gratuitamente por 14 dias o ATRIUM Pro na nuvem em https://atrium.adv.br/discover/'),
       { statusCode: 402 }
     );
   }

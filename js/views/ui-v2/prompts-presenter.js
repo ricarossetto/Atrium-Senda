@@ -100,4 +100,4 @@ export function renderPromptsV2Presentation({
 
   return Object.freeze({ chipsHtml, libraryHtml });
 }
-import { iconSvg } from './icons.js?v=3.4.0';
+import { iconSvg } from './icons.js?v=3.5.0';

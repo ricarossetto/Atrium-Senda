@@ -1,5 +1,5 @@
-import { iconSvg } from '../views/ui-v2/primitives.js?v=3.4.0';
-import { activeIntimations } from '../core/publication-scope.js?v=3.4.0';
+import { iconSvg } from '../views/ui-v2/primitives.js?v=3.5.0';
+import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 
 const GROUPS = Object.freeze({
   process: { label: 'Processos', icon: 'processes', classic: 'PROC', target: 'process' },

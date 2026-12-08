@@ -1,6 +1,6 @@
 # ATRIUM Senda — primeiros 10 minutos (Edição Básica Local)
 
-O **ATRIUM Senda** roda localmente no seu computador com o **escopo Básico** (Processos, Publicações, Tarefas, Agenda e Contatos). Para ter **Financeiro com Asaas, Cálculos, Documentos com OCR, Equipe Ilimitada e o robô Atrium IA** sem instalar nada no PC, comece direto pelo **[ATRIUM Pro na nuvem (14 dias grátis)](https://atrium.adv.br/discover/)**.
+O **ATRIUM Senda** roda localmente no seu computador com o **escopo Básico** (Processos, Publicações, Tarefas, Agenda e Contatos). Para ter **Financeiro, Cálculos, Documentos com OCR, Equipe Ilimitada e o robô Atrium IA** sem instalar nada no PC, comece direto pelo **[ATRIUM Pro na nuvem (14 dias grátis)](https://atrium.adv.br/discover/)**.
 
 ## 1. Instalar e abrir o ATRIUM Senda
 

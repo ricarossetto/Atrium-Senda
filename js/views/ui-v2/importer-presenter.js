@@ -1,4 +1,4 @@
-import { iconSvg } from './icons.js?v=3.4.0';
+import { iconSvg } from './icons.js?v=3.5.0';
 
 const COUNT_DEFINITIONS = Object.freeze([
   Object.freeze({ key: 'processes', label: 'Processos', singular: 'Processo', icon: 'processes' }),

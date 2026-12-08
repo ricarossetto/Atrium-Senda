@@ -1,5 +1,5 @@
-import { fetchState, importLegacyState, persistState } from './api.js?v=3.4.0';
-import { rebaseClientState } from './state-rebase.js?v=3.4.0';
+import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0';
+import { rebaseClientState } from './state-rebase.js?v=3.5.0';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
 

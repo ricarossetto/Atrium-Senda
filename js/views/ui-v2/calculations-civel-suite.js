@@ -1,4 +1,4 @@
-import { plural } from '../../core/plural.js?v=3.4.0';
+import { plural } from '../../core/plural.js?v=3.5.0';
 export const CIVEL_TOOLS = Object.freeze([
   { id: 'judicial', label: 'Planilha Judicial (Lei 14.905/24)' },
   { id: 'correcao', label: 'Correção e Deflação Reversa' },

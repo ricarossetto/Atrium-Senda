@@ -1,4 +1,4 @@
-import { plural } from '../../core/plural.js?v=3.4.0';
+import { plural } from '../../core/plural.js?v=3.5.0';
 
 export const CATEGORY_LABELS = Object.freeze({
   parcela: 'Honorários',

@@ -1,4 +1,4 @@
-import { activeIntimations } from './publication-scope.js?v=3.4.0';
+import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const EVENT_ORDER = Object.freeze({
   publication: 1,

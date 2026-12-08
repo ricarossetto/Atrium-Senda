@@ -1,4 +1,4 @@
-import { memberKeys, normalizeMemberKey } from './task-assignees.js?v=3.4.0';
+import { memberKeys, normalizeMemberKey } from './task-assignees.js?v=3.5.0';
 
 function text(value) {
   return String(value || '').trim();
