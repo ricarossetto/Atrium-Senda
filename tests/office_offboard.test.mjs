@@ -64,10 +64,13 @@ const readState = async headers => (await fetch(`${server.baseUrl}/api/state`, {
 const readTeams = async headers => (await (await fetch(`${server.baseUrl}/api/office/teams`, { headers: auth(headers.cookie, headers.csrf) })).json()).teams || [];
 const readMembers = async headers => (await (await fetch(`${server.baseUrl}/api/office`, { headers: auth(headers.cookie, headers.csrf) })).json()).members || [];
 const offboard = async (actor, memberId, body) => {
+  const stepUp = actor?.password && actor?.manualSecret
+    ? { password: actor.password, code: generateTotp(actor.manualSecret) }
+    : {};
   const response = await fetch(`${server.baseUrl}/api/office/members/${encodeURIComponent(memberId)}/offboard`, {
     method: 'POST',
     headers: jsonHeaders(actor.cookie, actor.csrf),
-    body: JSON.stringify(body || {})
+    body: JSON.stringify({ ...stepUp, ...(body || {}) })
   });
   return { status: response.status, body: await response.json().catch(() => ({})) };
 };

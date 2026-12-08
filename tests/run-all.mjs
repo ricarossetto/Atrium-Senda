@@ -208,6 +208,8 @@ const checkFiles = [
   'collector/adapters/pje.mjs',
   'tests/helpers.mjs',
   'tests/security.mjs',
+  'tests/security_audit_360_r2.test.mjs',
+  'tests/office_principal_override_and_audit.test.mjs',
   'tests/password_recovery.mjs',
   'tests/ui_v2_password_recovery.mjs',
   'tests/multi_workspace.mjs',
@@ -584,6 +586,7 @@ const checkFiles = [
 
 const testSuites = [
   { name: 'Segurança e Criptografia (Auth, TOTP, CSRF, AES-256-GCM)', file: 'tests/security.mjs' },
+  { name: 'Segurança: Rodada 2 (withReauth no desligamento e filtro de metadata.localPath)', file: 'tests/security_audit_360_r2.test.mjs' },
   { name: 'Recuperação de Senha: Token, Enumeração, Replay e Isolamento', file: 'tests/password_recovery.mjs' },
   { name: 'UI de Recuperação de Senha: Solicitação, Link e Alteração Autenticada', file: 'tests/ui_v2_password_recovery.mjs' },
   { name: 'Isolamento de Workspaces Multi-Tenant', file: 'tests/multi_workspace.mjs' },
@@ -898,6 +901,7 @@ const testSuites = [
   { name: 'Escritório: CRUD de Equipes e RBAC HTTP', file: 'tests/office_teams_http.test.mjs' },
   { name: 'Escritório: Escalonamento de Privilégio em Convite e Nomeação', file: 'tests/office_roles_http.test.mjs' },
   { name: 'Escritório: Offboarding com Transferência de Carteira e Auditoria', file: 'tests/office_offboard.test.mjs' },
+  { name: 'Escritório: Proteção de office.principal e Auditoria de Overrides', file: 'tests/office_principal_override_and_audit.test.mjs' },
   { name: 'Escritório: Segregação do Financeiro por Responsável do Processo', file: 'tests/finance_access_scope.test.mjs' },
   { name: 'Escritório: Isolamento de Papéis Personalizados por Workspace', file: 'tests/office_roles_isolation.test.mjs' },
   { name: 'UI V2 Escritório: Isolamento de Segundo Membro', file: 'tests/ui_v2_second_member_isolation.mjs' },

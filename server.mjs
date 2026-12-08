@@ -36,7 +36,7 @@ import {
   assertDocumentStorageProvider
 } from './lib/documents/document-storage-provider.mjs';
 import { DocumentIntelligenceService } from './lib/documents/document-intelligence.mjs';
-import { normalizeDocumentMetadata } from './lib/documents/document-metadata.mjs';
+import { normalizeDocumentMetadata, sanitizeDocumentForClient, sanitizeDocumentsForClient } from './lib/documents/document-metadata.mjs';
 import { SearchIndex, parseDefaultPromptsSource } from './lib/search-index.mjs';
 import { RegistryService } from './lib/registry/registry-service.mjs';
 import { createRegistryHttpHandler } from './lib/http/registry-routes.mjs';
@@ -2113,15 +2113,24 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // pode forjar nem apagar registros produzidos pela sincronização.
     value.communications = Array.isArray(current.state?.communications) ? structuredClone(current.state.communications) : [];
     if (!value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) value.settings = {};
+    // Configuração de administrador não muda pelo flush de quem não administra o escritório.
+    // O servidor é a autoridade: sem permissão de gestão do escritório, o flush do navegador
+    // só pode alterar duas chaves de preferência local da interface; todo o restante das
+    // configurações é restaurado do estado oficial. No Senda Basic, IA e documentos são
+    // bloqueados no nível das rotas pelo paywall (assertSendaBasicAllows), sem módulo de
+    // cobrança por workspace como no Pro; por isso não há ramo de aiIncluded/billing aqui.
+    const canEditAdminSettings = !session || isPrivilegedRole(session.role) || security.hasOfficePermission(session, 'office.manage');
+    if (!canEditAdminSettings) {
+      const officialSettings = current.state?.settings && typeof current.state.settings === 'object' && !Array.isArray(current.state.settings)
+        ? structuredClone(current.state.settings)
+        : {};
+      for (const key of ['activityInboxAcknowledged', 'dismissedBanner']) {
+        if (value.settings[key] !== undefined) officialSettings[key] = value.settings[key];
+      }
+      value.settings = officialSettings;
+    }
     value.settings.documentNamingTemplate = String(current.state?.settings?.documentNamingTemplate || '');
     value.settings.deadlineMode = value.settings.deadlineMode === 'manual' ? 'manual' : 'auto';
-    // Configuração de administrador não muda pelo flush de quem não administra o escritório.
-    if (session && !isPrivilegedRole(session.role) && !security.hasOfficePermission(session, 'office.manage')) {
-      for (const name of ['aiClassifier', 'aiAutoOrganize', 'workspaceProfile', 'onboardingWizardCompleted']) {
-        if (current.state?.settings?.[name] === undefined) delete value.settings[name];
-        else value.settings[name] = structuredClone(current.state.settings[name]);
-      }
-    }
 
     // Aliases de fusão são server-authoritative: o flush do navegador não remove o
     // alias, não ressuscita o perdedor como registro vivo e não pode órfão o keeper
@@ -2150,9 +2159,30 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
             task.followerUserIds = resolved.followerUserIds;
           }
         }
+        const canAssignProcesses = !session
+          || isPrivilegedRole(session.role)
+          || security.hasOfficePermission(session, 'office.manage')
+          || security.hasOfficePermission(session, 'processes.assign');
+        const previousProcessesById = new Map(
+          (Array.isArray(current.state?.processes) ? current.state.processes : [])
+            .map(item => [String(item?.id || ''), item])
+        );
         if (Array.isArray(value.processes)) {
           for (const proc of value.processes) {
             if (!proc || typeof proc !== 'object') continue;
+            if (!canAssignProcesses) {
+              const previous = previousProcessesById.get(String(proc.id || ''));
+              if (previous) {
+                proc.responsibleUserIds = Array.isArray(previous.responsibleUserIds)
+                  ? structuredClone(previous.responsibleUserIds)
+                  : [];
+              } else {
+                proc.responsibleUserIds = Array.isArray(proc.responsibleUserIds)
+                  ? proc.responsibleUserIds.filter(id => String(id || '').trim())
+                  : [];
+              }
+              continue;
+            }
             const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
             const textBlank = typeof proc.responsible === 'string' && !String(proc.responsible).trim();
             proc.responsibleUserIds = resolved.length
@@ -3044,9 +3074,13 @@ async function readPublicAppStateEnvelope() {
     };
   }
 
+  const publicState = withoutMergedIntimationAliases(redactEprocSecretsInPlace(envelope.state));
+  if (Array.isArray(publicState?.documents)) {
+    publicState.documents = sanitizeDocumentsForClient(publicState.documents);
+  }
   const payload = {
     stateStatus: 'READY',
-    state: withoutMergedIntimationAliases(redactEprocSecretsInPlace(envelope.state)),
+    state: publicState,
     revision: envelope.revision,
     schemaVersion: CURRENT_SCHEMA_VERSION,
     dataVersion: CURRENT_DATA_VERSION,
@@ -4767,6 +4801,25 @@ function constantTimeTextEqual(left, right) {
   const b = Buffer.from(String(right));
   return a.length === b.length && timingSafeEqual(a, b);
 }
+function hasDotPathSegment(rawUrl) {
+  const rawPath = String(rawUrl || '').split(/[?#]/)[0];
+  let value = rawPath;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const segments = value.replace(/\\/g, '/').split('/');
+    if (segments.some(seg => seg === '.' || seg === '..')) return true;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(value);
+    } catch {
+      return /(?:^|\/|\\|%2f|%5c)(?:\.|%2e)+(?:$|\/|\\|%2f|%5c)/i.test(value);
+    }
+    if (decoded === value) break;
+    value = decoded;
+  }
+  return /(?:^|\/|\\|%2f|%5c)(?:\.|%2e|%252e)+(?:$|\/|\\|%2f|%5c)/i.test(value);
+}
+
+
 function isOutsideSendaBasicScope(pathname) {
   const path = String(pathname || '');
   if (path.startsWith('/api/calc/')) return false;
@@ -4785,7 +4838,15 @@ function assertSendaBasicAllows(req, session) {
   if (isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1') return;
   session.financeBlockedByPlan = true;
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
-  const pathname = String(req.url || '').split('?')[0];
+  const rawPath = String(req.url || '').split('?')[0];
+  // Normaliza `.`/`..` no caminho como o roteador (new URL) para que travessia
+  // (ex.: /api/calc/../documents/x) não escape da isenção do calc nem do bloqueio Basic.
+  let pathname = rawPath;
+  try {
+    pathname = new URL(rawPath, 'http://localhost').pathname || rawPath;
+  } catch {
+    pathname = rawPath;
+  }
   if (isOutsideSendaBasicScope(pathname)) {
     throw Object.assign(
       new Error('Este recurso (Financeiro, Documentos com OCR e Atrium IA) não faz parte do ATRIUM Senda (Edição Básica Local). Teste gratuitamente por 14 dias o ATRIUM Pro na nuvem em https://atrium.adv.br/discover/'),
@@ -5070,7 +5131,9 @@ function documentResponseState(state, saved, session) {
   const teams = security.listTeams(session.workspaceId);
   const index = buildProcessIndex(state?.processes);
   const contactIndex = buildContactIndex(state?.contacts);
-  const documents = (state.documents || []).filter(item => documentVisibleToSession(session, state, item, { teams, index, contactIndex }));
+  const documents = sanitizeDocumentsForClient(
+    (state.documents || []).filter(item => documentVisibleToSession(session, state, item, { teams, index, contactIndex }))
+  );
   return { documents, revision: saved.revision };
 }
 function documentContentReferenceExists(state, checksum) {
@@ -6100,6 +6163,11 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204);
       return res.end();
     }
+    const rawRequestPath = String(req.url || '').split(/[?#]/)[0];
+    if ((url.pathname.startsWith('/api/') || /^\/api(?:\/|%2f|%5c)/i.test(rawRequestPath)) && hasDotPathSegment(req.url)) {
+      return json(res, 400, { message: 'Caminho da requisição inválido.' });
+    }
+
     if (isHealthRoute(req, url)) {
       return await healthHttpHandler(req, res, url);
     }
@@ -6931,7 +6999,7 @@ const server = http.createServer(async (req, res) => {
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
       });
-      return json(res, 200, { ok: true, document: result.document, ...documentResponseState(result.state, result.saved, session) });
+      return json(res, 200, { ok: true, document: sanitizeDocumentForClient(result.document), ...documentResponseState(result.state, result.saved, session) });
     }
 
     if (req.method === 'GET' && /^\/api\/documents\/[^/]+\/content$/.test(url.pathname)) {
@@ -7131,7 +7199,7 @@ const server = http.createServer(async (req, res) => {
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           return { document, state, saved };
         });
-        return json(res, 201, { ok: true, document: result.document, ...documentResponseState(result.state, result.saved, session) });
+        return json(res, 201, { ok: true, document: sanitizeDocumentForClient(result.document), ...documentResponseState(result.state, result.saved, session) });
       } catch (error) {
         if (stored.created) {
           const latest = await readAppStateEnvelope().catch(() => null);
@@ -7181,7 +7249,7 @@ const server = http.createServer(async (req, res) => {
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
       });
-      return json(res, 200, { ok: true, document: result.document, ...documentResponseState(result.state, result.saved, session) });
+      return json(res, 200, { ok: true, document: sanitizeDocumentForClient(result.document), ...documentResponseState(result.state, result.saved, session) });
     }
 
     if (req.method === 'DELETE' && /^\/api\/documents\/[^/]+$/.test(url.pathname)) {

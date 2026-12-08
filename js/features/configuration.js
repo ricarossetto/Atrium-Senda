@@ -674,17 +674,26 @@ export function createConfigurationFeature({
         const memberId = button.dataset.officeMemberOffboard;
         const transferToUserId = documentRef.querySelector(`[data-office-member-transfer="${CSS.escape(memberId)}"]`)?.value || '';
         if (!windowRef.confirm('Desligar este membro? Processos e tarefas atribuídas serão transferidos para o substituto escolhido.')) return;
-        const response = await secureFetch(`/api/office/members/${encodeURIComponent(memberId)}/offboard`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ transferToUserId, expectedRevision: store.revision })
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showToast(payload.message || 'Não foi possível desligar o membro.', 'error'); return; }
-        store.adoptServerRevision(payload.revision);
-        await store.load?.();
-        await feature.loadOfficeData(true);
-        feature.render();
+        try {
+          const response = await withReauth(stepUp => secureFetch(`/api/office/members/${encodeURIComponent(memberId)}/offboard`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ transferToUserId, expectedRevision: store.revision, ...stepUp })
+          }));
+          if (response?.reauthCancelled) {
+            showToast('Desligamento cancelado. Nada mudou.', 'warning');
+            return;
+          }
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) { showToast(payload.message || 'Não foi possível desligar o membro.', 'error'); return; }
+          store.adoptServerRevision(payload.revision);
+          await store.load?.();
+          await feature.loadOfficeData(true);
+          feature.render();
+          showToast('Membro desligado com segurança.', 'success');
+        } catch (error) {
+          showToast(error?.message || 'Não foi possível desligar o membro.', 'error');
+        }
       }));
       documentRef.querySelectorAll('[data-office-member-save]').forEach(button => button.addEventListener('click', async () => {
         const memberId = button.dataset.officeMemberSave;
