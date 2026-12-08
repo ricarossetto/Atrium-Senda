@@ -21,16 +21,16 @@ const semJustaCausa = buildTrabalhistaCalculation({
 assert.equal(semJustaCausa.parametros.anosCompletos, 2);
 assert.equal(semJustaCausa.parametros.avisoDiasBase, 36);
 assert.equal(semJustaCausa.parametros.projecaoAte, '2026-05-21');
-assert.deepEqual(semJustaCausa.parametros.avos, { decimo: 5, ferias: 3 });
+assert.deepEqual(semJustaCausa.parametros.avos, { decimo: 5, ferias: 2 });
 assert.equal(semJustaCausa.resumo.saldo, '1500.00');
 assert.equal(semJustaCausa.resumo.decimo, '1250.00');
-assert.equal(semJustaCausa.resumo.feriasProporcionais, '1000.00');
+assert.equal(semJustaCausa.resumo.feriasProporcionais, '666.67');
 assert.equal(semJustaCausa.resumo.feriasVencidas, '4000.00');
 assert.equal(semJustaCausa.resumo.aviso, '3600.00');
 assert.equal(semJustaCausa.resumo.multaFgts, '4000.00');
-assert.equal(semJustaCausa.resumo.proventos, '15350.00');
+assert.equal(semJustaCausa.resumo.proventos, '15016.67');
 assert.equal(semJustaCausa.resumo.descontos, '0.00');
-assert.equal(semJustaCausa.resumo.liquido, '15350.00');
+assert.equal(semJustaCausa.resumo.liquido, '15016.67');
 assert.equal(semJustaCausa.verbas.length, 6);
 assert.ok(semJustaCausa.memoria.every(entry => entry.tipo !== 'verba' || entry.fundamento));
 assert.doesNotThrow(() => JSON.stringify(semJustaCausa));
@@ -105,7 +105,7 @@ const comDescontos = buildTrabalhistaCalculation({
   descontos: [{ descricao: 'INSS informado', valor: '120.00' }, { descricao: 'IRRF informado', valor: '80.00' }]
 });
 assert.equal(comDescontos.resumo.descontos, '200.00');
-assert.equal(comDescontos.resumo.liquido, '12650.00');
+assert.equal(comDescontos.resumo.liquido, '12316.67');
 
 assert.equal(describeTrabalhistaInput({ salario: '1', admissao: '2026-01-01', desligamento: '2026-01-31', tipoDesligamento: 'pedido_demissao' }).aviso, 'descontado');
 assert.equal(describeTrabalhistaInput({ salario: '1', admissao: '2026-01-01', desligamento: '2026-01-31', tipoDesligamento: 'sem_justa_causa', saldoFgts: '0' }).multaPercentual, '40');
@@ -147,7 +147,7 @@ assert.equal(comTributacao.tributacao.irrf.saldo, '0.00', 'Saldo de 1.500 fica i
 assert.equal(comTributacao.tributacao.inss.decimo, '93.75', 'INSS do 13º de 1.250 em separado.');
 assert.equal(comTributacao.tributacao.irrf.decimo, '0.00');
 assert.equal(comTributacao.resumo.descontos, '206.25');
-assert.equal(comTributacao.resumo.liquido, '15143.75');
+assert.equal(comTributacao.resumo.liquido, '14810.42');
 assert.ok(comTributacao.avisos.some(aviso => /Tributação automática/.test(aviso)));
 assert.ok(comTributacao.verbas.some(verba => verba.descricao.includes('INSS sobre o saldo')));
 assert.ok(comTributacao.verbas.some(verba => verba.descricao.includes('IRRF exclusivo sobre o 13º')));
@@ -186,5 +186,57 @@ assert.throws(() => buildTrabalhistaCalculation({
   tributacao: { ano: 2026, dependentes: 21 }
 }), TrabalhistaError);
 assert.equal(describeTrabalhistaInput({ salario: '1', admissao: '2026-01-01', desligamento: '2026-01-31', tipoDesligamento: 'sem_justa_causa', saldoFgts: '0' }).tributacao, null);
+
+// Regressão CLT art. 146 parágrafo único: férias proporcionais contam por mês do período aquisitivo (>14 dias), não por mês-calendário.
+const ferias17Dias = buildTrabalhistaCalculation({
+  salario: '3000.00',
+  admissao: '2026-01-20',
+  desligamento: '2026-02-05',
+  tipoDesligamento: 'pedido_demissao',
+  aviso: 'nao_aplicavel',
+  diasTrabalhados: 5
+});
+assert.equal(ferias17Dias.parametros.avos.ferias, 1, '17 dias (20/01 a 05/02) superam 14 dias e garantem 1/12.');
+assert.equal(ferias17Dias.resumo.feriasProporcionais, '333.33');
+
+const ferias14Dias = buildTrabalhistaCalculation({
+  salario: '3000.00',
+  admissao: '2026-01-20',
+  desligamento: '2026-02-02',
+  tipoDesligamento: 'pedido_demissao',
+  aviso: 'nao_aplicavel',
+  diasTrabalhados: 2
+});
+assert.equal(ferias14Dias.parametros.avos.ferias, 0, '14 dias (20/01 a 02/02) não superam 14 dias.');
+
+const ferias1Mes19Dias = buildTrabalhistaCalculation({
+  salario: '3000.00',
+  admissao: '2026-01-20',
+  desligamento: '2026-03-10',
+  tipoDesligamento: 'pedido_demissao',
+  aviso: 'nao_aplicavel',
+  diasTrabalhados: 10
+});
+assert.equal(ferias1Mes19Dias.parametros.avos.ferias, 2, '1 mês aquisitivo + 19 dias garantem 2/12.');
+
+const ferias1Mes11Dias = buildTrabalhistaCalculation({
+  salario: '3000.00',
+  admissao: '2026-01-10',
+  desligamento: '2026-02-20',
+  tipoDesligamento: 'pedido_demissao',
+  aviso: 'nao_aplicavel',
+  diasTrabalhados: 20
+});
+assert.equal(ferias1Mes11Dias.parametros.avos.ferias, 1, '1 mês aquisitivo + 11 dias ficam em 1/12.');
+
+const ferias12Meses = buildTrabalhistaCalculation({
+  salario: '3000.00',
+  admissao: '2025-01-10',
+  desligamento: '2026-01-09',
+  tipoDesligamento: 'pedido_demissao',
+  aviso: 'nao_aplicavel',
+  diasTrabalhados: 9
+});
+assert.equal(ferias12Meses.parametros.avos.ferias, 12, '12 meses completos antes do aniversário fecham 12/12.');
 
 console.log('Motor trabalhista aprovado: aviso com projeção, 13º e férias por avos, justa causa, acordo 484-A, INSS/IRRF 2026 e memória PASS.');
