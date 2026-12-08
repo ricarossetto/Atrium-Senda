@@ -802,6 +802,7 @@ const testSuites = [
   { name: 'Prazos: API da Conferência (Auth, CSRF e Ausência de Escrita)', file: 'tests/deadline_conference_http.mjs' },
   { name: 'UI V2: Conferência de Contagem na Publicação (Informativa)', file: 'tests/deadline_conference_ui.mjs' },
   { name: 'Feature Modular de Tarefas e Kanban', file: 'tests/tasks_feature.mjs' },
+  { name: 'Tarefas: Preferência Lista/Kanban persistida', file: 'tests/task_view_preference.test.mjs' },
   { name: 'Feature Modular de Processos', file: 'tests/processes_feature.mjs' },
   { name: 'Feature Modular de Contatos', file: 'tests/contacts_feature.mjs' },
   { name: 'Feature Modular de Leads e CRM', file: 'tests/leads_feature.mjs' },
