@@ -17,6 +17,6 @@
 
 ## Limites conhecidos desta versão
 
-- A sincronização com o Pro não foi concluída. Faltam, entre outros, o ACL do `POST /api/state`, a reautenticação, o bloqueio de `office.principal`, as duas datas em Tarefas, a busca local e o editor de imagens. A matriz completa foi entregue ao gerente com o relatório desta rodada.
+- A sincronização com o Pro não foi concluída. Faltam, entre outros, as duas datas em Tarefas, a busca local e o editor de imagens. A matriz completa foi entregue ao gerente com o relatório desta rodada.
 - O instalador Windows (Tauri/NSIS/MSI) não pôde ser gerado nesta máquina por falta do linker MSVC (`link.exe`). O aplicativo empacotado com o Node oficial foi iniciado e respondeu em `/api/health`.
 - O ATRIUM Senda continua sendo a edição Básica e Local: Financeiro, Documentos com OCR, Atrium IA e módulos exclusivos do Pro seguem bloqueados pelo paywall.

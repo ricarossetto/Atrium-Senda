@@ -2,6 +2,22 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
+## 3.5.0 — 2026-12-08
+
+### Adicionado
+
+- **Sincronização parcial com o ATRIUM Pro v6.168.0**: incorporados módulos compartilhados de estado, acesso do escritório (ACL em `POST /api/state`, reautenticação, proteção de `office.principal` e catálogo de papéis com `Secretária`), notificações, integrações judiciais (eproc, PJe e Domicílio), cálculos, processos e publicações.
+
+### Corrigido
+
+- **Estado mais seguro na abertura**: o Store valida o envelope de `GET /api/state` antes de alterar a tela, evitando sobrescrita de estado em falha de rede ou resposta incompleta.
+- **Transporte HTTP e escritório**: fechamento de conexão em `413`, retorno `400` para estado corrompido, correção do `PATCH /api/office` (erro 500) e liberação das preferências de usuário não-admin.
+- **OAB privada, interface e tarefas**: correspondência estrita por número de inscrição da OAB, histórico de acessos em português natural, ajustes em telas compartilhadas e persistência da preferência Lista/Kanban em Tarefas.
+
+### Alterado
+
+- **Versão 3.5.0 e cache do frontend**: versão alinhada para `3.5.0` no HTML, bootstrap, portal e manifesto de versões de ativos.
+
 ## 3.4.0 — 2026-11-27
 
 ### Adicionado

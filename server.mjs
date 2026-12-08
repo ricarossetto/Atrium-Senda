@@ -2114,20 +2114,12 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     value.communications = Array.isArray(current.state?.communications) ? structuredClone(current.state.communications) : [];
     if (!value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) value.settings = {};
     // Configuração de administrador não muda pelo flush de quem não administra o escritório.
-    // O servidor é a autoridade: sem permissão de gestão do escritório, o flush do navegador
-    // só pode alterar duas chaves de preferência local da interface; todo o restante das
-    // configurações é restaurado do estado oficial. No Senda Basic, IA e documentos são
-    // bloqueados no nível das rotas pelo paywall (assertSendaBasicAllows), sem módulo de
-    // cobrança por workspace como no Pro; por isso não há ramo de aiIncluded/billing aqui.
     const canEditAdminSettings = !session || isPrivilegedRole(session.role) || security.hasOfficePermission(session, 'office.manage');
     if (!canEditAdminSettings) {
-      const officialSettings = current.state?.settings && typeof current.state.settings === 'object' && !Array.isArray(current.state.settings)
-        ? structuredClone(current.state.settings)
-        : {};
-      for (const key of ['activityInboxAcknowledged', 'dismissedBanner']) {
-        if (value.settings[key] !== undefined) officialSettings[key] = value.settings[key];
+      for (const name of ['aiClassifier', 'aiAutoOrganize', 'workspaceProfile', 'onboardingWizardCompleted', 'officeName', 'officeSlogan', 'officeLogo', 'officeCnpj', 'datajudApiKey']) {
+        if (current.state?.settings?.[name] === undefined) delete value.settings[name];
+        else value.settings[name] = structuredClone(current.state.settings[name]);
       }
-      value.settings = officialSettings;
     }
     value.settings.documentNamingTemplate = String(current.state?.settings?.documentNamingTemplate || '');
     value.settings.deadlineMode = value.settings.deadlineMode === 'manual' ? 'manual' : 'auto';
