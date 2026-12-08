@@ -32,7 +32,9 @@ assert.match(featureSource, /^import \{ Store, isoDate \} from '\.\.\/core\/stor
 assert.match(portalSource, /renderAudit\(filter = 'all', query = ''\) \{ return getAuditFeature\(\)\.render\(filter, query\); \}/);
 assert.doesNotMatch(featureSource, /\b(?:fetch|secureFetch)\s*\(|localStorage|sessionStorage|setInterval|setTimeout/);
 assert.doesNotMatch(featureSource, /store\.audit\s*\(|\.splice\s*\(|\.sort\s*\(|\.reverse\s*\(/);
-assert.doesNotMatch(presenterSource, /^\s*import\s/m);
+const auditPresenterImports = presenterSource.match(/^\s*import\s.*$/gm) || [];
+assert.equal(auditPresenterImports.length, 1, 'Audit presenter só importa o formatador compartilhado de auditoria de acessos.');
+assert.match(auditPresenterImports[0], /core\/office-audit-format\.js/);
 assert.doesNotMatch(presenterSource, /\bStore\b|store\.state|secureFetch|\bfetch\s*\(|\.save\s*\(|\.flush\s*\(|\baudit\s*\(|localStorage|sessionStorage|setInterval|setTimeout/);
 assert.doesNotMatch(presenterSource, /\.sort\s*\(|\.reverse\s*\(|innerHTML|insertAdjacentHTML/);
 assert.match(storeSource, /audit\(action, detail, actor = 'Advogado'\)[\s\S]{0,1000}\.unshift\(entry\)[\s\S]{0,400}\.slice\(0,\s*250\)[\s\S]{0,400}this\.save\(\)/);

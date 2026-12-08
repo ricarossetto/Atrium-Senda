@@ -1,4 +1,4 @@
-import { iconSvg } from './primitives.js?v=3.4.0';
+import { iconSvg } from './primitives.js?v=6.128.0';
 
 export const SYSTEM_STATUS_STATES = Object.freeze({
   ready: Object.freeze({ tone: 'neutral', label: 'Pronto', icon: 'ready', detail: 'Dados carregados; salvamento automático ativo.' }),
@@ -175,7 +175,7 @@ export function createSystemStatusBar({
           setState('ready');
         }
       }, 2200);
-    } else if (['error', 'partial'].includes(currentState)) {
+    } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
       dismissTimer = windowRef?.setTimeout?.(() => {
         if (isMobileViewport()) {
           setBarHidden(true);
@@ -196,7 +196,7 @@ export function createSystemStatusBar({
     bar?.addEventListener?.('click', () => {
       if (activateHandler) {
         activateHandler();
-      } else if (['error', 'partial'].includes(currentState)) {
+      } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
         setBarHidden(true);
         currentState = 'ready';
         statusOwner = null;
@@ -207,7 +207,7 @@ export function createSystemStatusBar({
       if (activateHandler) {
         event.preventDefault();
         activateHandler();
-      } else if (['error', 'partial'].includes(currentState)) {
+      } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
         event.preventDefault();
         setBarHidden(true);
         currentState = 'ready';
@@ -217,7 +217,9 @@ export function createSystemStatusBar({
     windowRef?.addEventListener?.('offline', () => setState('offline'));
     windowRef?.addEventListener?.('online', () => setState('ready', 'Conexão restabelecida; aguardando a próxima confirmação de sincronização.'));
     if (windowRef?.navigator?.onLine === false) setState('offline');
-    else if (['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) {
+    else if (stateStatus === 'LOAD_FAILED') {
+      setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load' });
+    } else if (['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) {
       setState('error', 'O sistema está em modo de recuperação; a gravação permanece bloqueada.');
     } else setState('ready');
     return true;

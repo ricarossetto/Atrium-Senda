@@ -3,6 +3,7 @@ const ROLE_LABELS = Object.freeze({
   testemunha: 'Testemunha',
   perito: 'Perito judicial',
   adverso: 'Adverso',
+  parte_contraria: 'Parte contrária',
   correspondente: 'Correspondente',
   preposto: 'Preposto',
   outro: 'Outro'
@@ -34,6 +35,8 @@ export function renderContactsV2Workspace({
   allRecords,
   selectedId,
   selectedContext,
+  selectedDuplicateMatch = null,
+  selectedRecentMerge = null,
   roleFilter,
   query,
   sort,
@@ -73,7 +76,7 @@ export function renderContactsV2Workspace({
         </div>
       </section>
       ${selected ? '<div class="contact-inspector-backdrop" data-contact-backdrop></div>' : ''}
-      ${renderContactInspector({ item: selected, context: selectedContext, escapeHtml, formatDate })}
+      ${renderContactInspector({ item: selected, context: selectedContext, duplicateMatch: selectedDuplicateMatch, recentMerge: selectedRecentMerge, escapeHtml, formatDate })}
     </div>
     ${renderContactsPagination({ pagination: page, escapeHtml })}
   </div>`;
@@ -140,7 +143,7 @@ function renderContactRecord({ item, selectedId, escapeHtml, formatDate }) {
   </button>`;
 }
 
-function renderContactInspector({ item, context, escapeHtml, formatDate }) {
+function renderContactInspector({ item, context, duplicateMatch = null, recentMerge = null, escapeHtml, formatDate }) {
   if (!item) {
     return `<aside class="contacts-inspector is-empty" id="contactInspector" aria-labelledby="contactInspectorHeading">
       <div class="contact-inspector-empty">
@@ -163,10 +166,11 @@ function renderContactInspector({ item, context, escapeHtml, formatDate }) {
       <p>${escapeHtml(item.profession || 'Profissão não informada')}<span aria-hidden="true"> · </span>${escapeHtml(location)}</p>
     </header>
     <div class="contact-inspector-body">
+      ${duplicateMatch ? `<div class="contact-inspector-dup-hint" role="note"><span>Pode ser a mesma pessoa que <strong>“${escapeHtml(duplicateMatch.otherName)}”</strong></span><button type="button" class="v2-button is-secondary" data-contact-compare-key="${escapeHtml(duplicateMatch.key)}">Comparar</button></div>` : ''}
+      ${recentMerge ? `<div class="contact-inspector-merge-hint" role="note"><span>Juntada com outra ficha${recentMerge.at ? ` em ${escapeHtml(formatDate(recentMerge.at))}` : ''}</span><button type="button" class="v2-button is-secondary" data-contact-undo-token="${escapeHtml(recentMerge.undoToken)}" data-contact-undo-merge-id="${escapeHtml(recentMerge.mergeId || '')}">Desfazer</button></div>` : ''}
       ${renderLegalContextSummary({ item, context, escapeHtml, formatDate })}
       ${inspectorSection('Contato', [
-        definition('Celular', item.mobile, escapeHtml),
-        definition('Telefone', item.phone, escapeHtml),
+        definition('Telefone', [item.phone, item.mobile].filter((v, i, arr) => v && arr.indexOf(v) === i).join(' · '), escapeHtml),
         definition('E-mail', item.email, escapeHtml)
       ])}
       ${inspectorSection('Identificação', [
@@ -199,6 +203,7 @@ function renderContactInspector({ item, context, escapeHtml, formatDate }) {
       ${renderClientTimeline({ context, escapeHtml, formatDate })}
     </div>
     <footer class="contact-inspector-actions">
+      ${item.scope === 'private' ? `<button type="button" class="ps-transfer-trigger" data-contact-transfer>${iconSvg('office')}<span>Levar para o escritório</span></button>` : ''}
       <button type="button" class="v2-button is-secondary" data-contact-assistant>Usar no Assistente</button>
       <button type="button" class="v2-button is-secondary" data-contact-documents>${iconSvg('documents')}Gerar documento</button>
       <button type="button" class="v2-button is-secondary" data-contact-archive>${iconSvg('documents')}Ver acervo</button>
@@ -502,4 +507,4 @@ function roleCounts(records) {
     return counts;
   }, {});
 }
-import { iconSvg } from './icons.js?v=3.4.0';
+import { iconSvg } from './icons.js?v=6.128.0';

@@ -1,4 +1,4 @@
-import { renderPerformanceChart } from './performance-chart.js?v=3.4.0';
+import { renderPerformanceChart } from './performance-chart.js?v=6.83.0';
 
 function setText(documentRef, id, value) {
   const element = documentRef?.getElementById?.(id);
@@ -164,4 +164,205 @@ export function renderDashboardV2Summary({
   renderPerformancePanel({ documentRef, performance, escapeHtml });
   renderActionableInsights({ documentRef, insights, formatDate, formatCurrency, escapeHtml });
   return Object.freeze({ late, untreated, deadlines, nextAgendaId: nextAgenda?.id || null, attentionState });
+}
+
+function deskLeadStatusLabel(status) {
+  return ({
+    novo: 'Novo',
+    em_analise: 'Em análise',
+    proposta: 'Proposta enviada',
+    fechado: 'Fechado',
+    declinado: 'Declinado',
+    arquivado: 'Arquivado'
+  })[String(status || '').toLowerCase()] || 'Em triagem';
+}
+
+function deskListHtml(items, emptyMessage, renderRow, escapeHtml) {
+  if (!items.length) {
+    return `<p class="v2-secretary-empty">${escapeHtml(emptyMessage)}</p>`;
+  }
+  return `<ul class="v2-secretary-list">${items.map(renderRow).join('')}</ul>`;
+}
+
+export function renderSecretaryDesk({
+  documentRef = globalThis.document,
+  state = {},
+  formatDate = value => String(value || ''),
+  escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]))
+} = {}) {
+  const container = documentRef?.getElementById?.('v2SecretaryDesk');
+  if (!container) return null;
+
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayLabel = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }).format(now);
+  const doneTaskStates = new Set(['concluida', 'concluido', 'done', 'completed']);
+
+  const upcomingAgenda = (state.agenda || [])
+    .filter(item => item && item.active !== false && item.sourceStatus !== 'not_present' && (!item.date || item.date >= today))
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.time || '').localeCompare(String(b.time || '')));
+  const todayAgendaCount = upcomingAgenda.filter(item => item.date === today).length;
+
+  const openLeads = (state.leads || [])
+    .filter(lead => lead && !['fechado', 'declinado', 'arquivado'].includes(String(lead.status || '').toLowerCase()))
+    .sort((a, b) => String(b.updatedAt || b.createdAt || b.date || '').localeCompare(String(a.updatedAt || a.createdAt || a.date || '')));
+
+  const openTasks = (state.tasks || [])
+    .filter(task => task && task.active !== false && !task.absorbedInto && !doneTaskStates.has(String(task.status || '').toLowerCase()))
+    .sort((a, b) => String(a.deadline || '9999-12-31').localeCompare(String(b.deadline || '9999-12-31')));
+
+  const activeContacts = (state.contacts || []).filter(contact => contact && !contact.deletedAt);
+  const activeProcesses = (state.processes || []).filter(process => process && !process.deletedAt && !process.captureSuppressed);
+  const recentDocs = (state.documents || [])
+    .filter(doc => doc && !doc.deletedAt)
+    .sort((a, b) => String(b.updatedAt || b.createdAt || b.documentDate || '').localeCompare(String(a.updatedAt || a.createdAt || a.documentDate || '')));
+
+  const agendaRows = deskListHtml(
+    upcomingAgenda.slice(0, 5),
+    'Nenhum compromisso agendado para hoje ou próximos dias.',
+    item => `
+      <li class="v2-secretary-row">
+        <div class="v2-secretary-row-copy">
+          <strong>${escapeHtml(item.title || 'Compromisso')}</strong>
+          <small>${escapeHtml([item.date ? formatDate(item.date) : 'Sem data', item.time || 'Horário livre', item.client || item.location].filter(Boolean).join(' · '))}</small>
+        </div>
+        ${item.date === today ? '<span class="v2-secretary-pill is-gold">Hoje</span>' : ''}
+      </li>`,
+    escapeHtml
+  );
+
+  const leadRows = deskListHtml(
+    openLeads.slice(0, 5),
+    'Nenhum atendimento aberto no CRM.',
+    lead => `
+      <li class="v2-secretary-row">
+        <div class="v2-secretary-row-copy">
+          <strong>${escapeHtml(lead.client || 'Interessado')}</strong>
+          <small>${escapeHtml([lead.serviceType || 'Triagem inicial', lead.origin || '', lead.responsible || ''].filter(Boolean).join(' · '))}</small>
+        </div>
+        <span class="v2-secretary-pill">${escapeHtml(deskLeadStatusLabel(lead.status))}</span>
+      </li>`,
+    escapeHtml
+  );
+
+  const taskRows = deskListHtml(
+    openTasks.slice(0, 5),
+    'Nenhuma tarefa operacional pendente.',
+    task => `
+      <li class="v2-secretary-row">
+        <div class="v2-secretary-row-copy">
+          <strong>${escapeHtml(task.title || 'Tarefa')}</strong>
+          <small>${escapeHtml([task.client || '', task.deadline ? `Prazo: ${formatDate(task.deadline)}` : 'Sem prazo definido'].filter(Boolean).join(' · '))}</small>
+        </div>
+        ${task.deadline && task.deadline < today ? '<span class="v2-secretary-pill is-warn">Atrasada</span>' : ''}
+      </li>`,
+    escapeHtml
+  );
+
+  const docRows = deskListHtml(
+    recentDocs.slice(0, 5),
+    'Nenhum documento cadastrado ainda.',
+    doc => `
+      <li class="v2-secretary-row">
+        <div class="v2-secretary-row-copy">
+          <strong>${escapeHtml(doc.name || doc.originalName || 'Documento')}</strong>
+          <small>${escapeHtml([doc.documentType || 'Documento', doc.documentDate ? formatDate(doc.documentDate) : ''].filter(Boolean).join(' · '))}</small>
+        </div>
+      </li>`,
+    escapeHtml
+  );
+
+  container.innerHTML = `
+    <header class="v2-secretary-head">
+      <div>
+        <p class="v2-kicker">Recepção e Secretaria</p>
+        <h2>Painel da Secretaria</h2>
+        <p class="v2-secretary-sub">Hoje, ${escapeHtml(todayLabel)} · Agenda, processos, atendimentos, tarefas e documentos do dia a dia.</p>
+      </div>
+      <div class="v2-secretary-actions" role="group" aria-label="Ações rápidas da secretaria">
+        <button type="button" class="button gold" data-secretary-action="appointment">
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-agenda"></use></svg>
+          <span>Novo compromisso</span>
+        </button>
+        <button type="button" class="button ghost" data-secretary-action="process">
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-processes"></use></svg>
+          <span>Novo processo</span>
+        </button>
+        <button type="button" class="button ghost" data-secretary-action="lead">
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-leads"></use></svg>
+          <span>Novo atendimento</span>
+        </button>
+        <button type="button" class="button ghost" data-secretary-action="contact">
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-contacts"></use></svg>
+          <span>Novo contato</span>
+        </button>
+        <button type="button" class="button ghost" data-secretary-action="task">
+          <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-tasks"></use></svg>
+          <span>Nova tarefa</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="v2-secretary-kpis" role="group" aria-label="Resumo da secretaria">
+      <button type="button" class="v2-secretary-kpi" data-view-link="agenda">
+        <span>Compromissos hoje</span>
+        <strong id="secretaryKpiAgendaToday">${todayAgendaCount}</strong>
+        <small>${upcomingAgenda.length} próximos na agenda</small>
+      </button>
+      <button type="button" class="v2-secretary-kpi" data-view-link="leads">
+        <span>Atendimentos abertos</span>
+        <strong id="secretaryKpiLeadsOpen">${openLeads.length}</strong>
+        <small>Triagem e retorno CRM</small>
+      </button>
+      <button type="button" class="v2-secretary-kpi" data-view-link="kanban">
+        <span>Tarefas pendentes</span>
+        <strong id="secretaryKpiTasksOpen">${openTasks.length}</strong>
+        <small>Rotina operacional</small>
+      </button>
+      <button type="button" class="v2-secretary-kpi" data-view-link="processes">
+        <span>Processos do escritório</span>
+        <strong id="secretaryKpiProcesses">${activeProcesses.length}</strong>
+        <small>${activeContacts.length} contatos · ${recentDocs.length} documentos</small>
+      </button>
+    </div>
+
+    <div class="v2-secretary-grid">
+      <article class="v2-secretary-panel">
+        <header>
+          <div><h3>Agenda do dia e próximos compromissos</h3><small>${upcomingAgenda.length} programados</small></div>
+          <button type="button" class="text-button" data-view-link="agenda">Abrir Agenda</button>
+        </header>
+        ${agendaRows}
+      </article>
+      <article class="v2-secretary-panel">
+        <header>
+          <div><h3>Atendimentos / CRM</h3><small>${openLeads.length} em andamento</small></div>
+          <button type="button" class="text-button" data-view-link="leads">Abrir Atendimentos</button>
+        </header>
+        ${leadRows}
+      </article>
+      <article class="v2-secretary-panel">
+        <header>
+          <div><h3>Tarefas operacionais</h3><small>${openTasks.length} em aberto</small></div>
+          <button type="button" class="text-button" data-view-link="kanban">Abrir Tarefas</button>
+        </header>
+        ${taskRows}
+      </article>
+      <article class="v2-secretary-panel">
+        <header>
+          <div><h3>Documentos recentes</h3><small>${recentDocs.length} disponíveis</small></div>
+          <button type="button" class="text-button" data-view-link="documents">Abrir Documentos</button>
+        </header>
+        ${docRows}
+      </article>
+    </div>`;
+
+  return Object.freeze({
+    todayAgendaCount,
+    upcomingAgendaCount: upcomingAgenda.length,
+    openLeadsCount: openLeads.length,
+    openTasksCount: openTasks.length,
+    contactsCount: activeContacts.length,
+    documentsCount: recentDocs.length
+  });
 }

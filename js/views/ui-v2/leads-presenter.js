@@ -90,7 +90,7 @@ function renderKanban({ filteredLeads, statusFilter, escapeHtml, formatDate, for
   }).join('');
   return `<section class="lead-kanban" aria-labelledby="leadKanbanTitle" aria-describedby="leadKanbanInstructions">
     <header class="lead-kanban-header">
-      <div><p>Fluxo de entrada</p><h3 id="leadKanbanTitle">Kanban de atendimentos</h3></div>
+      <div><p>Triagem de atendimentos</p><h3 id="leadKanbanTitle">Kanban de atendimentos</h3></div>
       <span>${filteredLeads.length} ${filteredLeads.length === 1 ? 'atendimento neste filtro' : 'atendimentos neste filtro'}</span>
     </header>
     <p class="sr-only" id="leadKanbanInstructions">Arraste um cartão entre as colunas ou use o seletor "Mover para" de cada cartão.</p>
@@ -103,6 +103,7 @@ function renderEmptyState(statusFilter) {
     <span aria-hidden="true">◇</span>
     <strong>${statusFilter === 'all' ? 'Nenhum atendimento registrado.' : 'Nenhum atendimento neste estágio.'}</strong>
     <p>${statusFilter === 'all' ? 'Cadastre o primeiro atendimento para iniciar a triagem jurídica.' : 'Altere o estágio selecionado ou revise a busca.'}</p>
+    ${statusFilter === 'all' ? '<button type="button" class="button gold" data-lead-empty-create>Novo atendimento</button>' : ''}
   </div>`;
 }
 

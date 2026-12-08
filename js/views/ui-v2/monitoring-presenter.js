@@ -1,5 +1,5 @@
-import { sourceMethodLabel } from '../../core/source-method-label.js?v=3.4.0';
-import { iconSvg } from './icons.js?v=3.4.0';
+import { sourceMethodLabel } from '../../core/source-method-label.js?v=6.77.0';
+import { iconSvg } from './icons.js?v=6.128.0';
 
 const SOURCE_STATUS = Object.freeze({
   ok: Object.freeze({ label: 'Ativo', className: 'connected' }),
@@ -29,13 +29,16 @@ export function renderMonitoringV2Presentation({
 } = {}) {
   const sourceHtml = sources.length
     ? sources.map(source => {
-        const status = SOURCE_STATUS[source.status] || SOURCE_STATUS.off;
+        const displayStatusKey = source.id === 'inpi-rpi' && source.status === 'ok' && !source.lastCheck
+          ? 'planned'
+          : source.status;
+        const status = SOURCE_STATUS[displayStatusKey] || SOURCE_STATUS.off;
         const lastCheck = source.lastCheck ? formatDateTime(source.lastCheck) : 'Ainda não verificada';
         const sourceName = source.name || source.short || 'Fonte sem identificação';
         const routeLabel = sourceRouteLabel(source);
         const accessibleName = `${routeLabel} ${sourceName}. Status ${status.label}. Método ${sourceMethodLabel(source.method) || 'não informado'}. Última verificação ${lastCheck}.`;
         return `
-          <div class="monitor-v2-source-row status-${escapeHtml(source.status || 'off')}" data-source-id="${escapeHtml(source.id)}" tabindex="0" role="button" aria-label="${escapeHtml(accessibleName)}">
+          <div class="monitor-v2-source-row status-${escapeHtml(displayStatusKey || 'off')}" data-source-id="${escapeHtml(source.id)}" tabindex="0" role="button" aria-label="${escapeHtml(accessibleName)}">
             <div class="monitor-v2-source-identity">
               <span class="source-mark" aria-hidden="true">${escapeHtml(source.short)}</span>
               <div>

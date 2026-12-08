@@ -8,9 +8,9 @@ export function dateInputValue(value) {
   return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
 }
 
-import { installPanelSizeToggle, resetPanelSize, syncPanelSizeControl } from './panel-size.js?v=3.4.0';
-import { attachFieldSuggest, enhanceSelect } from './field-suggest.js?v=3.4.0';
-import { fieldContextRule } from '../core/field-context.js?v=3.4.0';
+import { installPanelSizeToggle, resetPanelSize, syncPanelSizeControl } from './panel-size.js?v=6.77.0';
+import { attachFieldSuggest, enhanceSelect } from './field-suggest.js?v=6.83.0';
+import { fieldContextRule } from '../core/field-context.js?v=6.83.0';
 
 const SELF_MANAGED_TYPES = new Set(['combobox', 'model-combobox', 'textarea', 'select', 'password', 'date', 'time', 'number', 'email', 'tel', 'url', 'checkbox', 'file', 'hidden']);
 // Menu curto se escolhe de olho; a partir daqui, digitar é mais rápido que rolar.
@@ -112,7 +112,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     else syncPanelSizeControl(modalPanel());
   }
 
-  function open(mode, title, eyebrow, fields, defaults = {}, topHtml = '') {
+  function open(mode, title, eyebrow, fields, defaults = {}, topHtml = '', trailHtml = '') {
     lastFocusedElement = document.activeElement;
     previousBodyOverflow = document.body.style.overflow;
     onModeChange?.({ mode, defaults });
@@ -151,7 +151,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
       if (field.type === 'select') return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><select id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" ${field.required ? 'required' : ''}>${field.options.map(option => `<option value="${escapeHtml(option.value)}" ${String(value) === String(option.value) ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></div>`;
       const suggestions = '';
       const list = '';
-      return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><input id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" type="${inputType}" value="${escapeHtml(value)}" ${field.step ? `step="${escapeHtml(field.step)}"` : ''} ${field.required ? 'required' : ''} ${field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : ''} ${list}>${suggestions}${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
+      return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><input id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" type="${inputType}" value="${escapeHtml(value)}" ${field.step ? `step="${escapeHtml(field.step)}"` : ''} ${field.inputmode ? `inputmode="${escapeHtml(field.inputmode)}"` : ''} ${field.autocomplete ? `autocomplete="${escapeHtml(field.autocomplete)}"` : ''} ${field.required ? 'required' : ''} ${field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : ''} ${list}>${suggestions}${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
     };
     const isV2 = document.documentElement.dataset.ui === 'v2';
     const fieldsHtml = mode === 'process' && isV2
@@ -169,16 +169,20 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
         : ['term', 'source', 'datajud'].includes(mode) && isV2
           ? renderMonitoringSections(mode, fields, renderField)
       : `<div class="form-grid">${fields.map(renderField).join('')}</div>`;
-    document.getElementById('modalFields').innerHTML = `${topHtml}${fieldsHtml}`;
+    document.getElementById('modalFields').innerHTML = `${topHtml}${fieldsHtml}${trailHtml}`;
     installModalComboboxes(document.getElementById('modalFields'));
     onFieldContextOpen?.();
     installFieldContext(document.getElementById('modalFields'), fields, getFieldOptions);
-    document.querySelector('#modalForm footer .button.gold').textContent = /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
+    const footerSubmit = document.querySelector('#modalForm footer .button.gold');
+    if (footerSubmit) {
+      footerSubmit.hidden = false;
+      footerSubmit.textContent = /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
+    }
     document.getElementById('modalBackdrop').dataset.modalMode = mode;
     document.getElementById('modalBackdrop').classList.remove('hidden');
     syncSizeControl(mode);
     initialFormSnapshot = formSnapshot();
-    if (['task', 'agenda', 'contact', 'lead', 'prompt', 'term', 'source', 'datajud', 'configuration', 'feedback', 'publicationWorkAction', 'processMovement', 'reauth', 'process', 'intimation', 'link'].includes(mode) && isV2) document.getElementById('appShell')?.setAttribute('inert', '');
+    if (['task', 'agenda', 'contact', 'lead', 'prompt', 'term', 'source', 'datajud', 'configuration', 'feedback', 'publicationWorkAction', 'processMovement', 'reauth', 'passkeyLabel', 'passkeyRemoveConfirm', 'process', 'intimation', 'link'].includes(mode) && isV2) document.getElementById('appShell')?.setAttribute('inert', '');
     document.body.style.overflow = 'hidden';
     setTimeout(() => {
       const modalFields = document.getElementById('modalFields');
@@ -251,6 +255,8 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     document.getElementById('appShell')?.removeAttribute('inert');
     onModeChange?.(null);
     document.getElementById('modalForm').reset();
+    const footerSubmit = document.querySelector('#modalForm footer .button.gold');
+    if (footerSubmit) footerSubmit.hidden = false;
     initialFormSnapshot = '';
     if (wasOpen) {
       document.body.style.overflow = previousBodyOverflow;
@@ -274,6 +280,16 @@ export function installModalComboboxes(root) {
     if (!input || !identity || !listbox) return;
     const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const setOpen = open => {
+      if (open) {
+        const container = field.closest('#modalFields, .modal-body, dialog') || document.documentElement;
+        const cRect = container.getBoundingClientRect();
+        const fRect = input.getBoundingClientRect();
+        const spaceBelow = cRect.bottom - fRect.bottom;
+        const spaceAbove = fRect.top - cRect.top;
+        listbox.classList.toggle('is-dropup', spaceBelow < 220 && spaceAbove > spaceBelow);
+      } else {
+        listbox.classList.remove('is-dropup');
+      }
       listbox.classList.toggle('hidden', !open);
       input.setAttribute('aria-expanded', String(open));
     };
@@ -377,6 +393,16 @@ function installModelCombobox(field) {
     }
   }
   function setOpen(open) {
+    if (open) {
+      const container = field.closest('#modalFields, .modal-body, dialog') || document.documentElement;
+      const cRect = container.getBoundingClientRect();
+      const fRect = input.getBoundingClientRect();
+      const spaceBelow = cRect.bottom - fRect.bottom;
+      const spaceAbove = fRect.top - cRect.top;
+      listbox.classList.toggle('is-dropup', spaceBelow < 220 && spaceAbove > spaceBelow);
+    } else {
+      listbox.classList.remove('is-dropup');
+    }
     listbox.classList.toggle('hidden', !open);
     input.setAttribute('aria-expanded', String(open));
     if (!open) setActive(-1);
@@ -463,7 +489,7 @@ const PROCESS_FIELD_SECTIONS = Object.freeze({
   registeredAt: 'Movimentação', lastMovementAt: 'Movimentação', lastMovement: 'Movimentação',
   feeType: 'Honorários', feePercentage: 'Honorários', feeAmount: 'Honorários', feeMonthly: 'Honorários', caseValue: 'Honorários', feeStatus: 'Honorários', feeNotes: 'Honorários',
   requisitionType: 'Requisições', requisitionAmount: 'Requisições', requisitionBank: 'Requisições', requisitionStatus: 'Requisições',
-  secrecy: 'Privacidade e acompanhamento', monitoring: 'Privacidade e acompanhamento', notes: 'Privacidade e acompanhamento'
+  secrecy: 'Privacidade e acompanhamento', scope: 'Privacidade e acompanhamento', monitoring: 'Privacidade e acompanhamento', notes: 'Privacidade e acompanhamento'
 });
 
 function renderProcessSections(fields, renderField, editing = false) {
@@ -490,7 +516,7 @@ const TASK_FIELD_SECTIONS = Object.freeze({
   title: 'Identificação', taskDefinition: 'Identificação', description: 'Identificação',
   process: 'Vínculos', client: 'Vínculos', actionType: 'Vínculos', protocol: 'Vínculos',
   fatalDeadline: 'Prazos e agenda', deadline: 'Prazos e agenda', date: 'Prazos e agenda', time: 'Prazos e agenda',
-  responsible: 'Responsabilidade', responsibles: 'Responsabilidade', status: 'Responsabilidade', priority: 'Responsabilidade', points: 'Responsabilidade',
+  responsible: 'Responsabilidade', responsibles: 'Responsabilidade', scope: 'Responsabilidade', status: 'Responsabilidade', priority: 'Responsabilidade', points: 'Responsabilidade',
   addMinutes: 'Tempo apontado', timeDescription: 'Tempo apontado'
 });
 
@@ -512,8 +538,10 @@ const AGENDA_FIELD_SECTIONS = Object.freeze({
   title: 'Identificação',
   date: 'Quando', time: 'Quando',
   client: 'Vínculos', process: 'Vínculos',
+  responsible: 'Responsabilidade', responsibles: 'Responsabilidade',
   location: 'Local e origem',
   source: 'Local e origem',
+  scope: 'Local e origem',
   description: 'Observações'
 });
 

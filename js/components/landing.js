@@ -158,6 +158,7 @@
       }
       try {
         localStorage.setItem('atrium_theme', next);
+        localStorage.setItem('atrium-theme', next);
       } catch {}
       this.updateShowcaseImage();
       window.dispatchEvent(new CustomEvent('atrium:theme-changed', { detail: { theme: next } }));

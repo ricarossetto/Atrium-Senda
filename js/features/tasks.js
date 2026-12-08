@@ -83,6 +83,13 @@ export function createTasksFeature({
   let tasksPresenter;
   let kanbanColumnsDraft = [];
   let taskViewMode = 'list';
+  const readTaskViewPreference = () => {
+    try {
+      const stored = windowRef?.localStorage?.getItem('atrium:tasks:view');
+      if (stored === 'list' || stored === 'kanban') return stored;
+    } catch { /* armazenamento indisponível: mantém o padrão Lista */ }
+    return 'list';
+  };
   const boundBoards = new WeakSet();
   let taskListQuery = '';
   let taskListFilter = 'active';
@@ -164,7 +171,14 @@ export function createTasksFeature({
     }
     return matchMemberByName(directory, task?.responsible) || null;
   };
-  const isV2 = () => documentRef?.documentElement?.dataset?.ui === 'v2' && windowRef?.localStorage?.getItem?.('atrium:ui:mode') !== 'classic';
+  const isV2 = () => {
+    if (documentRef?.documentElement?.dataset?.ui !== 'v2') return false;
+    try {
+      return windowRef?.localStorage?.getItem?.('atrium:ui:mode') !== 'classic';
+    } catch {
+      return true;
+    }
+  };
   const safeEscape = value => {
     const text = String(value ?? '');
     return typeof escapeHtml === 'function'
@@ -1243,7 +1257,7 @@ export function createTasksFeature({
     init() {
       if (initialized) return false;
       initialized = true;
-      taskViewMode = 'list';
+      taskViewMode = readTaskViewPreference();
       void this.refreshTaskTriageSuggestions();
       byId('newTaskButton')?.addEventListener('click', () => this.openTaskModal());
       byId('editKanbanColumnsButton')?.addEventListener('click', () => this.openColumnsEditor());

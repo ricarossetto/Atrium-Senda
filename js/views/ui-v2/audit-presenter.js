@@ -1,6 +1,9 @@
-// A auditoria é lida por gente: CPF e CNPJ aparecem mascarados e identificador interno sai do texto.
+import { formatOfficeAuditDetail } from '../../core/office-audit-format.js?v=6.164.0';
+
+// A auditoria é lida por gente: códigos internos de acesso são traduzidos, CPF e CNPJ aparecem mascarados e identificador interno sai do texto.
 export function readableAuditDetail(value) {
-  return String(value ?? '')
+  const translated = formatOfficeAuditDetail(value);
+  return String(translated ?? '')
     .replace(/\b(\d{3})\.\d{3}\.\d{3}-(\d{2})\b/g, '$1.***.***-$2')
     .replace(/\b(\d{2})\.\d{3}\.\d{3}\/\d{4}-(\d{2})\b/g, '$1.***.***/****-$2')
     .replace(/\b(?:task|intimation|proc|process|contact):[\w:.-]{6,}/gi, '(registro)')

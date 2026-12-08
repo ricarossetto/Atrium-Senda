@@ -31,6 +31,9 @@ const IOS_DIRECT_TARGETS = [
   '.financial-donut-item',
   '.pub-quick-actions button',
   '[data-treatment-action]',
+  '#btnMarkTreated',
+  '[data-providence-create-selected]',
+  '[data-detail-action="apply-providence"]',
   '#configHapticsToggle',
   '#configHapticsTest'
 ].join(', ');
@@ -47,7 +50,10 @@ const SELECT_CLICK_SELECTOR = [
   '.financial-bars-seg button',
   '.financial-upcoming-horizons button',
   '.financial-donut-item',
-  '.financial-period-tile[data-fin-flow]'
+  '.financial-period-tile[data-fin-flow]',
+  '[data-providence-select-index]',
+  '.publication-meta-tile.is-interactive',
+  '[data-providence-assignee-id]'
 ].join(', ');
 
 const MEDIUM_CLICK_SELECTOR = [
@@ -56,7 +62,10 @@ const MEDIUM_CLICK_SELECTOR = [
   '.toolbar-actions .button.gold',
   '.v2-button.is-primary',
   '.pub-quick-actions button',
-  '[data-treatment-action]'
+  '[data-treatment-action]',
+  '#btnMarkTreated',
+  '[data-providence-create-selected]',
+  '[data-detail-action="apply-providence"]'
 ].join(', ');
 
 let switchInputEl = null;

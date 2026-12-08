@@ -1,8 +1,8 @@
-import { Store } from '../core/store.js?v=3.4.0';
-import { iconSvg } from '../views/ui-v2/icons.js?v=3.4.0';
-import { describeLinkSafety, safeImageSource } from '../core/link-safety.js?v=3.4.0';
-import { MAX_SUSPENSIONS, describeSuspension, normalizeSuspension, normalizeSuspensions } from '../core/suspension-calendar.js?v=3.4.0';
-import { installPanelSizeToggle, resetPanelSize } from '../components/panel-size.js?v=3.4.0';
+import { Store } from '../core/store.js?v=6.151.1';
+import { iconSvg } from '../views/ui-v2/icons.js?v=6.128.0';
+import { describeLinkSafety, safeImageSource } from '../core/link-safety.js?v=6.83.0';
+import { MAX_SUSPENSIONS, describeSuspension, normalizeSuspension, normalizeSuspensions } from '../core/suspension-calendar.js?v=6.77.0';
+import { installPanelSizeToggle, resetPanelSize } from '../components/panel-size.js?v=6.77.0';
 
 export function createOfficeIdentityFeature({
   store = Store,
@@ -13,7 +13,9 @@ export function createOfficeIdentityFeature({
   onRenderMonitoring,
   confirmFn = message => globalThis.window?.confirm?.(message) ?? false,
   presentation = null,
-  lookupCnpj = null
+  lookupCnpj = null,
+  imageEditor = null,
+  onSidebarOfficeClick = null
 } = {}) {
   let initialized = false;
   let tempOfficeLogo = null;
@@ -46,14 +48,32 @@ export function createOfficeIdentityFeature({
     init() {
       if (initialized) return false;
       initialized = true;
-      documentRef?.querySelector('.sidebar-office')?.addEventListener('click', () => this.open());
+      const sidebarOffice = documentRef?.querySelector('.sidebar-office');
+      const handleSidebarOfficeActivate = event => {
+        if (documentRef?.documentElement?.dataset?.officeRole === 'secretary') return;
+        if (typeof onSidebarOfficeClick === 'function' && onSidebarOfficeClick(sidebarOffice, event) === true) {
+          return;
+        }
+        this.open();
+      };
+      sidebarOffice?.addEventListener('click', handleSidebarOfficeActivate);
+      sidebarOffice?.addEventListener('keydown', event => {
+        if (!['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        handleSidebarOfficeActivate(event);
+      });
       byId('officeSetupClose')?.addEventListener('click', () => this.requestClose());
       byId('officeSetupCancel')?.addEventListener('click', () => this.requestClose());
       byId('officeSetupBackdrop')?.addEventListener('click', event => {
         if (event.target === byId('officeSetupBackdrop')) this.requestClose();
       });
       byId('btnChooseOfficeLogo')?.addEventListener('click', () => byId('officeLogoInput')?.click());
-      byId('officeLogoInput')?.addEventListener('change', event => this.handleLogoUpload(event.target.files?.[0]));
+      byId('officeLogoInput')?.addEventListener('change', event => {
+        const file = event.target.files?.[0];
+        if (event.target) event.target.value = '';
+        if (file) void this.handleLogoUpload(file);
+      });
+      byId('btnAdjustOfficeLogo')?.addEventListener('click', () => { void this.adjustCurrentLogo(); });
       byId('btnRemoveOfficeLogo')?.addEventListener('click', () => {
         tempOfficeLogo = null;
         this.updateLogoPreview();
@@ -89,7 +109,7 @@ export function createOfficeIdentityFeature({
       const planEl = byId('sidebarOfficePlan');
       if (planEl) {
         const plan = globalThis.window?.AtriumAuth?.currentWorkspace?.plan || '';
-        const label = ({ basic: 'Basic', pro: 'Pro', pro_ia: 'Pro IA' })[plan] || '';
+        const label = ({ basic: 'Basic', pro: 'Pro', pro_ia: 'Pro' })[plan] || '';
         planEl.textContent = label;
         planEl.hidden = !label;
       }
@@ -99,15 +119,14 @@ export function createOfficeIdentityFeature({
           avatarEl.style.background = 'transparent';
           avatarEl.style.backgroundImage = 'none';
         } else {
-          avatarEl.innerHTML = '';
-          avatarEl.style.backgroundImage = "url('assets/icons/team.svg')";
-          avatarEl.style.backgroundSize = 'cover';
-          avatarEl.style.backgroundPosition = 'center';
+          avatarEl.removeAttribute?.('style');
+          avatarEl.innerHTML = '<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=6.128.0#atrium-icon-office"></use></svg>';
         }
       }
     },
 
     open() {
+      if (documentRef?.documentElement?.dataset?.officeRole === 'secretary') return false;
       const settings = store.state.settings || {};
       const primaryTerm = primaryTermOf() || {};
       byId('officeInputName').value = settings.officeName || 'Meu Escritório';
@@ -239,20 +258,68 @@ export function createOfficeIdentityFeature({
 
     updateLogoPreview() {
       const preview = byId('officeLogoPreview');
+      const adjustButton = byId('btnAdjustOfficeLogo');
       const removeButton = byId('btnRemoveOfficeLogo');
       if (!preview) return;
       const safePreview = safeImageSource(tempOfficeLogo);
       if (safePreview) {
         preview.innerHTML = `<img src="${escapeHtml(safePreview)}" alt="Prévia">`;
+        adjustButton?.classList?.remove('hidden');
         removeButton?.classList.remove('hidden');
       } else {
         preview.innerHTML = `${iconSvg('office', { className: 'nav-svg atrium-icon' })}<span class="office-logo-fallback-copy">Marca do escritório</span>`;
+        adjustButton?.classList?.add('hidden');
         removeButton?.classList.add('hidden');
       }
     },
 
+    resolveImageEditor() {
+      if (imageEditor && typeof imageEditor.open === 'function') return imageEditor;
+      if (typeof documentRef?.createElement === 'function' && typeof globalThis.window?.AtriumImageEditor?.open === 'function') {
+        return globalThis.window.AtriumImageEditor;
+      }
+      return null;
+    },
+
+    async openLogoEditor(source, { title = 'Ajustar logo do escritório' } = {}) {
+      const editor = this.resolveImageEditor();
+      if (!editor || !source) return false;
+      try {
+        const result = await editor.open({
+          source,
+          preset: 'office-logo',
+          title,
+          previewMeta: {
+            officeName: byId('officeInputName')?.value?.trim() || store?.state?.settings?.officeName || 'Meu Escritório'
+          }
+        });
+        if (!result?.dataUrl) return false;
+        tempOfficeLogo = result.dataUrl;
+        this.updateLogoPreview();
+        showToast?.('Logo ajustada com sucesso.', 'success');
+        return true;
+      } catch (error) {
+        showToast?.(error?.message || 'Não foi possível ajustar a logo.', 'danger');
+        return false;
+      }
+    },
+
+    adjustCurrentLogo() {
+      const safePreview = safeImageSource(tempOfficeLogo);
+      if (!safePreview) return false;
+      return this.openLogoEditor(safePreview, { title: 'Ajustar recorte da logo' });
+    },
+
     handleLogoUpload(file) {
       if (!file) return false;
+      const editor = this.resolveImageEditor();
+      if (editor) {
+        if (file.size > 8 * 1024 * 1024) {
+          showToast?.('A imagem deve ter no máximo 8MB.', 'danger');
+          return false;
+        }
+        return this.openLogoEditor(file);
+      }
       if (file.size > 2 * 1024 * 1024) {
         showToast?.('A imagem deve ter no máximo 2MB.', 'danger');
         return false;

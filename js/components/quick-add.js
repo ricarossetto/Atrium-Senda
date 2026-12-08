@@ -6,7 +6,8 @@ export function createQuickAdd({ documentRef = globalThis.document, onSelect } =
   const byId = id => documentRef.getElementById(id);
   const getButton = () => byId('quickAddButton');
   const getMenu = () => byId('quickAddMenu');
-  const getItems = () => [...(getMenu()?.querySelectorAll('[data-quick-add]') || [])];
+  const getItems = () => [...(getMenu()?.querySelectorAll('[data-quick-add]') || [])]
+    .filter(item => !item.hidden && !item.classList.contains('hidden'));
 
   function applyActive() {
     getItems().forEach((item, index) => {

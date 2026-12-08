@@ -1,5 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.4.0';
-import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.4.0';
+import { Store, isoDate, uid } from '../core/store.js?v=6.151.1';
+import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=6.77.0';
 
 export const LEAD_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const LEAD_DEFAULT_PAGE_SIZE = 25;
@@ -206,6 +206,11 @@ export function createLeadsFeature({
       const filter = statusFilter || 'all';
       const needle = normalizeText(query);
       const leads = store.state.leads || [];
+      const leadsSection = byId('view-leads');
+      if (leadsSection) {
+        if (leads.length === 0) leadsSection.dataset.emptyCollection = 'true';
+        else delete leadsSection.dataset.emptyCollection;
+      }
 
       const validStatuses = ['novo', 'em_analise', 'proposta', 'fechado', 'declinado'];
       const filtered = leads.filter(lead => {
@@ -249,6 +254,9 @@ export function createLeadsFeature({
           fallbackDate: isoDate()
         });
         this.applyLeadViewMode();
+        workspace.querySelectorAll('[data-lead-empty-create]').forEach(button => {
+          button.addEventListener('click', () => this.openLeadModal());
+        });
         workspace.querySelectorAll('[data-lead-id]').forEach(record => {
           record.addEventListener('click', () => {
             const lead = store.state.leads.find(item => item.id === record.dataset.leadId);

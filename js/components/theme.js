@@ -1,4 +1,4 @@
-import { iconSvg } from '../views/ui-v2/primitives.js?v=3.4.0';
+import { iconSvg } from '../views/ui-v2/primitives.js?v=6.128.0';
 
 // Botão com balão próprio não recebe também a dica do navegador: seriam dois textos sobre o mesmo ícone.
 function setToggleHint(button, text) {
@@ -28,7 +28,11 @@ function applyChrome(theme) {
 
 function readStoredTheme() {
   try {
-    return localStorage.getItem('atrium_theme') || localStorage.getItem('jurisflow_theme');
+    const primary = localStorage.getItem('atrium_theme');
+    if (primary === 'dark' || primary === 'light' || primary === 'system') return primary;
+    const legacy = localStorage.getItem('atrium-theme');
+    if (legacy === 'dark' || legacy === 'light') return legacy;
+    return localStorage.getItem('jurisflow_theme');
   } catch {
     return null;
   }
@@ -92,7 +96,10 @@ export function createTheme({ showToast, onChange } = {}) {
       }
     });
     if (persist) {
-      try { localStorage.setItem('atrium_theme', currentTheme); } catch {}
+      try {
+        localStorage.setItem('atrium_theme', currentTheme);
+        localStorage.setItem('atrium-theme', currentTheme);
+      } catch {}
     }
     onChange?.(currentTheme);
   }
@@ -100,7 +107,10 @@ export function createTheme({ showToast, onChange } = {}) {
   function setTheme(theme) {
     if (theme === 'system') {
       followSystem = true;
-      try { localStorage.setItem('atrium_theme', 'system'); } catch {}
+      try {
+        localStorage.setItem('atrium_theme', 'system');
+        localStorage.removeItem('atrium-theme');
+      } catch {}
       applyTheme(getSystemTheme(), { persist: false });
       return;
     }

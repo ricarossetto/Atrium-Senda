@@ -121,14 +121,24 @@ export function createEmailIntegrationFeature({
       const isMasterAdmin = currentUser?.role === 'master_admin';
       byId('btnTestAtriumMail')?.classList.toggle('hidden', !isMasterAdmin);
 
+      const configChip = byId('configMailStatusChip');
+      const applyNonAdminConfigState = async () => {
+        if (byId('atriumMailSwitchContainer')) byId('atriumMailSwitchContainer').style.display = 'none';
+        if (configChip) {
+          configChip.textContent = 'Boletins · 08h, 14h e 20h';
+          configChip.className = 'status-chip connected';
+        }
+        await this.loadReceivers();
+      };
+      if (!isMasterAdmin) {
+        await applyNonAdminConfigState();
+        return null;
+      }
+
       try {
         const response = await secureFetch('/api/admin/mail/status');
         if (!response.ok) {
-          if (response.status === 403) {
-            // User is not master_admin; hide admin switch
-            if (byId('atriumMailSwitchContainer')) byId('atriumMailSwitchContainer').style.display = 'none';
-            await this.loadReceivers();
-          }
+          if (response.status === 403) await applyNonAdminConfigState();
           return null;
         }
 
@@ -142,6 +152,15 @@ export function createEmailIntegrationFeature({
           chip.className = `status-chip ${data.configured && isEnabled ? 'connected' : 'muted'}`;
         }
 
+        if (configChip) {
+          configChip.textContent = !isEnabled
+            ? 'Envios pausados'
+            : data.configured
+              ? 'Boletins ativos · 08h, 14h e 20h'
+              : 'Envios indisponíveis no servidor';
+          configChip.className = `status-chip ${data.configured && isEnabled ? 'connected' : 'muted'}`;
+        }
+
         if (toggleCheckbox) toggleCheckbox.checked = isEnabled;
         if (toggleLabel) toggleLabel.textContent = isEnabled ? 'Ativo' : 'Desativado';
 
@@ -150,7 +169,7 @@ export function createEmailIntegrationFeature({
             ? 'E-mail não configurado. Nenhum e-mail será enviado até o provedor (Resend) ser configurado.'
             : isEnabled
               ? 'E-mail conectado pelo Resend. Notificações automáticas ativas.'
-              : 'E-mail conectado pelo Resend. Envios automáticos pausados neste escritório. Marque a chave para ativar.';
+              : 'E-mail conectado pelo Resend. Envios automáticos pausados neste escritório. Reative em Configurações → Boletins por e-mail.';
         }
 
         // Update telemetry counters
@@ -172,6 +191,10 @@ export function createEmailIntegrationFeature({
         if (chip) {
           chip.textContent = 'Indisponível';
           chip.className = 'status-chip muted';
+        }
+        if (configChip) {
+          configChip.textContent = 'Status indisponível';
+          configChip.className = 'status-chip muted';
         }
         return null;
       }
@@ -208,6 +231,11 @@ export function createEmailIntegrationFeature({
           chip.textContent = enabled ? 'Ativo' : 'Desativado';
           chip.className = `status-chip ${enabled ? 'connected' : 'muted'}`;
         }
+        const configChip = byId('configMailStatusChip');
+        if (configChip) {
+          configChip.textContent = enabled ? 'Boletins ativos · 08h, 14h e 20h' : 'Envios pausados';
+          configChip.className = `status-chip ${enabled ? 'connected' : 'muted'}`;
+        }
 
         showToast(`ATRIUM Mail ${enabled ? 'ativado' : 'desativado'} com sucesso!`, 'success');
         await this.loadStatus();
@@ -218,6 +246,95 @@ export function createEmailIntegrationFeature({
         await this.loadStatus();
         return false;
       }
+    },
+
+    renderIntoConfig(container) {
+      if (!container) return false;
+      const isMasterAdmin = getCurrentUser()?.role === 'master_admin';
+      const gearIcon = presentation?.icon?.('configuration') || '';
+      const addIcon = presentation?.icon?.('add') || '';
+      container.innerHTML = `
+        <div class="mail-config-workspace" id="emailNotificationsWorkspace">
+          <div class="mail-config-card">
+            <div class="mail-config-header">
+              <div>
+                <span class="status-chip muted" id="configMailStatusChip">Carregando</span>
+                <h4>Boletins automáticos por e-mail</h4>
+                <p>Receba resumos programados (08h, 14h e 20h) com novas publicações, prazos críticos e audiências designadas no endereço do seu perfil.</p>
+              </div>
+              <div class="mail-config-actions">
+                <button class="button gold" id="btnConfigureMailPreferences" type="button">${gearIcon}<span>Configurar meus boletins</span></button>
+                <button class="button ghost ${isMasterAdmin ? '' : 'hidden'}" id="btnAddExternalRecipient" type="button">${addIcon}<span>Adicionar destinatário externo</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="email-receivers-section ${isMasterAdmin ? '' : 'hidden'}" id="emailReceiversSection">
+            <div class="email-receivers-heading">
+              <div>
+                <h4>Destinatários externos</h4>
+                <p>Outros endereços do escritório autorizados a receber boletins conforme os eventos liberados.</p>
+              </div>
+              <span id="emailReceiversCount" class="badge-chip">0 cadastrados</span>
+            </div>
+            <div id="emailReceiversList" class="email-receivers-list"></div>
+          </div>
+        </div>
+      `;
+      byId('btnConfigureMailPreferences')?.addEventListener('click', () => this.openPreferencesDrawer());
+      byId('btnAddExternalRecipient')?.addEventListener('click', () => this.openReceiverModal());
+      byId('emailReceiversList')?.addEventListener('click', event => {
+        const toggleButton = event.target.closest('[data-receiver-action="toggle"]');
+        if (toggleButton) {
+          this.toggleReceiver(toggleButton.dataset.receiverId, toggleButton.dataset.receiverEnabled !== 'true');
+          return;
+        }
+        const editButton = event.target.closest('[data-receiver-action="edit"]');
+        if (editButton) {
+          const receiver = emailReceivers.find(item => item.id === editButton.dataset.receiverId);
+          if (receiver) this.openReceiverModal(receiver);
+          return;
+        }
+        const deleteButton = event.target.closest('[data-receiver-action="delete"]');
+        if (deleteButton) this.deleteReceiver(deleteButton.dataset.receiverId);
+      });
+      void this.loadStatus();
+      return true;
+    },
+
+    renderIntoAdmin(container) {
+      if (!container) return false;
+      const isMasterAdmin = getCurrentUser()?.role === 'master_admin';
+      const mailIcon = presentation?.icon?.('email') || '';
+      container.innerHTML = `
+        <div class="admin-mail-panel" id="atriumMailAdminPanel">
+          <div class="admin-card-title">
+            <div>
+              <span class="status-chip muted" id="emailIntegrationStatus">Carregando</span>
+              <h4>Transporte de e-mail e fila de envios</h4>
+              <p class="admin-card-desc" id="emailIntegrationDetail">Verificando estado do transporte transacional e de boletins do escritório.</p>
+            </div>
+            <div class="admin-mail-actions">
+              <button class="button gold ${isMasterAdmin ? '' : 'hidden'}" id="btnTestAtriumMail" type="button">${mailIcon}<span>Enviar e-mail de teste</span></button>
+            </div>
+          </div>
+          <div id="atriumMailTelemetry" class="mail-telemetry">
+            <div>
+              <small>Hoje / Limite</small>
+              <strong id="atriumMailTodayCount">0 / 100</strong>
+            </div>
+            <div>
+              <small>Mês / Limite</small>
+              <strong id="atriumMailMonthCount">0 / 3000</strong>
+            </div>
+            <div>
+              <small>Na fila de envio</small>
+              <strong id="atriumMailQueueCount">0 na fila</strong>
+            </div>
+          </div>
+        </div>
+      `;
+      byId('btnTestAtriumMail')?.addEventListener('click', () => this.openTestModal());
+      return this.loadStatus();
     },
 
     async loadReceivers() {

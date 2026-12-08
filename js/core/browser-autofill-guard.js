@@ -2,14 +2,16 @@
 // outros clientes. Fica desligado em todo o sistema. A tela de entrada mantém só os campos
 // de credencial, para o gerenciador de senhas continuar funcionando.
 const AUTH_AREA = '#authGate, #adminLoginScreen';
-const AUTH_TOKENS = new Set(['username', 'current-password', 'new-password', 'one-time-code']);
+const AUTH_TOKENS = new Set(['username', 'username webauthn', 'current-password', 'new-password', 'one-time-code']);
 const APP_TOKENS = new Set(['new-password', 'one-time-code']);
 // O cadastro público de escritório pede os dados da própria pessoa: nome, e-mail e nome
 // do escritório podem vir do navegador. Nenhum dado de cliente circula nesse formulário.
 const REGISTER_AREA = '#authRegisterForm';
 const REGISTER_TOKENS = new Set(['name', 'email', 'organization']);
 const SKIPPED_TYPES = new Set(['hidden', 'checkbox', 'radio', 'file', 'range', 'color', 'button', 'submit', 'reset', 'image']);
-const MANAGER_IGNORE = { 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other' };
+// LastPass, 1Password, Bitwarden, Dashlane e Proton Pass (este último abre o
+// "Novo alias de e-mail" sobre a busca mesmo com autocomplete="off").
+const MANAGER_IGNORE = { 'data-lpignore': 'true', 'data-1p-ignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other', 'data-protonpass-ignore': 'true' };
 
 function setIfDifferent(element, name, value) {
   if (element.getAttribute(name) !== value) element.setAttribute(name, value);
