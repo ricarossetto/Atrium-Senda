@@ -2113,13 +2113,30 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // pode forjar nem apagar registros produzidos pela sincronização.
     value.communications = Array.isArray(current.state?.communications) ? structuredClone(current.state.communications) : [];
     if (!value.settings || typeof value.settings !== 'object' || Array.isArray(value.settings)) value.settings = {};
-    // Configuração de administrador não muda pelo flush de quem não administra o escritório.
+    // Configuração de administrador não muda pelo flush de quem não administra o escritório (fail-closed):
+    // apenas chaves de preferência pessoal de interface na whitelist explícita podem ser gravadas por não-admins.
+    const NON_ADMIN_WRITABLE_SETTINGS_KEYS = [
+      'activityInboxAcknowledged',
+      'dismissedBanner',
+      'guidedTourSeen',
+      'a1Choice',
+      'kanbanColumns',
+      'dashboardWidgets',
+      'processDiscoverySuppressions'
+    ];
     const canEditAdminSettings = !session || isPrivilegedRole(session.role) || security.hasOfficePermission(session, 'office.manage');
     if (!canEditAdminSettings) {
-      for (const name of ['aiClassifier', 'aiAutoOrganize', 'workspaceProfile', 'onboardingWizardCompleted', 'officeName', 'officeSlogan', 'officeLogo', 'officeCnpj', 'datajudApiKey']) {
-        if (current.state?.settings?.[name] === undefined) delete value.settings[name];
-        else value.settings[name] = structuredClone(current.state.settings[name]);
+      const incomingSettings = value.settings;
+      const baseSettings = current.state?.settings && typeof current.state.settings === 'object' && !Array.isArray(current.state.settings)
+        ? structuredClone(current.state.settings)
+        : {};
+      for (const key of NON_ADMIN_WRITABLE_SETTINGS_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(incomingSettings, key)) {
+          if (incomingSettings[key] === undefined) delete baseSettings[key];
+          else baseSettings[key] = incomingSettings[key];
+        }
       }
+      value.settings = baseSettings;
     }
     value.settings.documentNamingTemplate = String(current.state?.settings?.documentNamingTemplate || '');
     value.settings.deadlineMode = value.settings.deadlineMode === 'manual' ? 'manual' : 'auto';
