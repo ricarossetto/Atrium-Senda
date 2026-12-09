@@ -19,5 +19,4 @@
 ## Limites conhecidos desta versão
 
 - A sincronização com o Pro não foi concluída. Faltam, entre outros, as duas datas em Tarefas, a busca local e o editor de imagens.
-- O instalador Windows (Tauri/NSIS/MSI) ainda não está incluído nesta versão. O aplicativo empacotado com o Node oficial foi iniciado e respondeu em `/api/health`.
 - O ATRIUM Senda continua sendo a edição Básica e Local: Financeiro, Documentos com OCR, Atrium IA e módulos exclusivos do Pro seguem bloqueados pelo paywall.
