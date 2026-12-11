@@ -1,32 +1,151 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <title>ATRIUM</title>
   <style>
-    :root { color-scheme: dark; }
+    /* Tela local do aplicativo desktop: segue o tema do sistema e não depende de rede.
+       Cores tiradas dos tokens da UI V2 (css/views/ui-v2/tokens.css). */
+    :root {
+      color-scheme: light;
+      --startup-bg: #F3F4F2;
+      --startup-surface: #FAFAF8;
+      --startup-fg: #252A2E;
+      --startup-muted: #565E63;
+      --startup-border: #D2D6D5;
+      --startup-gold: #806226;
+      --startup-gold-track: rgba(128, 98, 38, .18);
+      --startup-danger: #9D4D45;
+      --startup-action-bg: rgba(194, 220, 234, .62);
+      --startup-action-hover: rgba(184, 214, 230, .76);
+      --startup-action-border: rgba(128, 172, 196, .50);
+      --startup-action-text: #2A4554;
+      --startup-focus: #4C5E6B;
+      --startup-code-bg: #ECEEEB;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --startup-bg: #0B0D0E;
+        --startup-surface: #181B1E;
+        --startup-fg: #ECEEED;
+        --startup-muted: #989FA4;
+        --startup-border: #343A3F;
+        --startup-gold: #C8A24B;
+        --startup-gold-track: rgba(223, 190, 106, .18);
+        --startup-danger: #CD7F77;
+        --startup-action-bg: rgba(142, 116, 62, .30);
+        --startup-action-hover: rgba(156, 128, 70, .40);
+        --startup-action-border: rgba(186, 155, 91, .52);
+        --startup-action-text: #F3E9D0;
+        --startup-focus: #C0A261;
+        --startup-code-bg: #111315;
+      }
+    }
     html, body {
-      margin: 0; height: 100%;
-      background: #0B0D0E;
-      display: grid; place-items: center;
+      margin: 0; min-height: 100%;
+      background: var(--startup-bg);
+      color: var(--startup-fg);
       font-family: "Inter", "Segoe UI", system-ui, sans-serif;
     }
+    body { display: grid; place-items: center; min-height: 100vh; padding: 24px; box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    /* Sem atributo de estilo inline: a CSP do Tauri recebe hashes e passa a bloquear esses atributos. */
+    .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
     .mark { display: grid; place-items: center; gap: 18px; }
     .mark img { width: 96px; height: 96px; }
-    .mark span { color: #C8A24B; letter-spacing: .35em; font-size: 13px; font-weight: 700; text-transform: uppercase; }
-    .bar { width: 160px; height: 2px; background: rgba(223, 190, 106, .18); overflow: hidden; border-radius: 2px; }
-    .bar::after { content: ""; display: block; width: 40%; height: 100%; background: #DFBE6A; animation: sweep 1.1s ease-in-out infinite alternate; }
+    .brand { color: var(--startup-gold); letter-spacing: .35em; font-size: 13px; font-weight: 700; text-transform: uppercase; }
+    .bar { width: 160px; height: 2px; background: var(--startup-gold-track); overflow: hidden; border-radius: 2px; }
+    .bar::after { content: ""; display: block; width: 40%; height: 100%; background: var(--startup-gold); animation: sweep 1.1s ease-in-out infinite alternate; }
+    .status { margin: 0; min-height: 1.4em; color: var(--startup-muted); font-size: 13px; }
     @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
     @media (prefers-reduced-motion: reduce) { .bar::after { animation: none; } }
+
+    .error {
+      width: min(560px, 100%);
+      box-sizing: border-box;
+      padding: 32px;
+      background: var(--startup-surface);
+      border: 1px solid var(--startup-border);
+      border-radius: 14px;
+      display: grid; gap: 16px;
+    }
+    .error-head { display: flex; align-items: center; gap: 12px; }
+    .error-head img { width: 40px; height: 40px; flex: none; }
+    .error h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
+    .error h1:focus { outline: none; }
+    .reason { margin: 0; display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.5; }
+    .reason svg { width: 20px; height: 20px; flex: none; color: var(--startup-danger); margin-top: 1px; }
+    .log { display: grid; gap: 6px; min-width: 0; }
+    .log-label { font-size: 12px; font-weight: 600; color: var(--startup-muted); }
+    .log code {
+      display: block; padding: 10px 12px;
+      background: var(--startup-code-bg); border: 1px solid var(--startup-border); border-radius: 6px;
+      font-family: "Cascadia Mono", Consolas, "SFMono-Regular", monospace; font-size: 12.5px; line-height: 1.5;
+      word-break: break-all; user-select: all;
+    }
+    .hint { margin: 0; font-size: 13px; line-height: 1.5; color: var(--startup-muted); }
+    .actions { display: flex; justify-content: flex-end; }
+    .retry {
+      display: inline-flex; align-items: center; gap: 8px;
+      min-height: 40px; padding: 0 16px;
+      font: inherit; font-size: 14px; font-weight: 600;
+      color: var(--startup-action-text);
+      background: var(--startup-action-bg);
+      border: 1px solid var(--startup-action-border);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .retry svg { width: 18px; height: 18px; flex: none; }
+    .retry:hover { background: var(--startup-action-hover); }
+    .retry:focus-visible { outline: 2px solid var(--startup-focus); outline-offset: 2px; }
+    .retry:disabled { cursor: progress; opacity: .7; }
+    @media (max-width: 480px) {
+      .error { padding: 20px; }
+      .actions { justify-content: stretch; }
+      .retry { width: 100%; justify-content: center; min-height: 44px; }
+    }
   </style>
 </head>
 <body>
-  <div class="mark">
+  <!-- Símbolos copiados do sprite oficial assets/icons/atrium-ui-icons.svg:
+       a tela local abre antes do servidor e não alcança os assets da aplicação. -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="atrium-icon-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.05-5.35"/><path d="M18.07 4.05 17.95 6.65 15.35 6.52"/></symbol>
+    <symbol id="atrium-icon-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.4 4.6Q12 3.4 13.6 4.6L19.6 16.6Q20.3 19 18 19H6Q3.7 19 4.4 16.6Z"/><path d="M12 9v4"/><circle cx="12" cy="16" r="1.05" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+
+  <section id="splash" class="mark" aria-live="polite">
     <img src="emblem.png" alt="">
-    <span>ATRIUM</span>
+    <span class="brand">ATRIUM</span>
     <div class="bar" aria-hidden="true"></div>
-  </div>
+    <p id="splash-status" class="status">Iniciando o servidor local…</p>
+  </section>
+
+  <section id="startup-error" class="error" role="alert" aria-labelledby="error-title" hidden>
+    <div class="error-head">
+      <img src="emblem.png" alt="">
+      <h1 id="error-title" tabindex="-1">Não foi possível abrir o ATRIUM</h1>
+    </div>
+    <p class="reason">
+      <svg class="atrium-icon" aria-hidden="true"><use href="#atrium-icon-warning"></use></svg>
+      <span id="error-reason">O servidor local não respondeu a tempo.</span>
+    </p>
+    <div class="log">
+      <span class="log-label" id="error-log-label">Registro de execução (server.log)</span>
+      <code id="error-log-path" aria-labelledby="error-log-label"></code>
+    </div>
+    <p class="hint">Tente de novo. Se o problema continuar, guarde esse arquivo: ele mostra o que aconteceu na abertura.</p>
+    <div class="actions">
+      <button id="retry-button" class="retry" type="button">
+        <svg class="atrium-icon btn-icon" aria-hidden="true"><use href="#atrium-icon-refresh"></use></svg>
+        Tentar de novo
+      </button>
+    </div>
+  </section>
+
+  <script src="startup.js"></script>
 </body>
 </html>
