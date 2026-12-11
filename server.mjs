@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { plural } from './lib/plural.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
+import { renameWithRetry } from './lib/atomic-rename.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -331,6 +332,8 @@ async function acquireInstanceLock() {
         try { process.kill(holderPid, 0); alive = true; } catch (probeError) { alive = probeError?.code === 'EPERM'; }
       }
       if (alive) {
+        // Marcador estável para o shell desktop identificar o processo que segura a trava.
+        console.error(`[ATRIUM_INSTANCE_LOCKED] pid=${holderPid}`);
         throw new Error(`ATRIUM já está em execução neste diretório de dados (PID ${holderPid}). Encerrando para evitar perda de dados.`);
       }
       await unlink(INSTANCE_LOCK_FILE).catch(error => { if (error?.code !== 'ENOENT') throw error; });
@@ -2037,7 +2040,8 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   const tmpFile = `${stateFile}.tmp-${randomBytes(6).toString('hex')}`;
   try {
     await writeFile(tmpFile, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await rename(tmpFile, stateFile);
+    // Windows: antivírus/indexador podem segurar o destino por instantes (EPERM/EBUSY).
+    await renameWithRetry(tmpFile, stateFile);
   } catch (error) {
     await unlink(tmpFile).catch(() => {});
     throw error;
@@ -9515,7 +9519,19 @@ function startGoogleCalendarScheduler() {
 
 void disableUndiciHttp2();
 
+// Porta ocupada (corrida entre o shell reservar a porta e o Node abrir o listener):
+// sai com código próprio e marcador estável, para o shell tentar outra porta.
+const SERVER_PORT_IN_USE_EXIT_CODE = 98;
+function handleListenError(error) {
+  if (error?.code === 'EADDRINUSE') {
+    console.error(`[ATRIUM_PORT_IN_USE] port=${PORT} A porta ${PORT} já está em uso em ${HOST}. Encerrando sem abrir o servidor.`);
+    process.exit(SERVER_PORT_IN_USE_EXIT_CODE);
+  }
+  throw error;
+}
+server.once('error', handleListenError);
 server.listen(PORT, HOST, () => {
+  server.off('error', handleListenError);
   console.log(`ATRIUM ${APP_VERSION} — Escritório Integrado: http://${HOST}:${PORT}`);
   console.log('Autenticação segura ativa (AES-256-GCM + TOTP 2FA).');
 });
