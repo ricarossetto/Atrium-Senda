@@ -1,0 +1,251 @@
+// Regressão de layout/acessibilidade da barra de situação, do diálogo de conflito e do
+// bloqueio de ações da toolbar em estado não pronto. Dados 100% sintéticos.
+import assert from 'node:assert/strict';
+import { prepareUiV2Page, startUiV2Session } from './ui_v2_helpers.mjs';
+
+const CONFLICT_DETAIL = 'Não foi possível salvar: o mesmo dado mudou em outro lugar. Suas alterações continuam nesta tela.';
+
+function rectsOverlap(a, b) {
+  return a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y;
+}
+
+async function dismissFirstSteps(page) {
+  await page.locator('[data-first-steps-hide]').click({ timeout: 700 }).catch(() => {});
+}
+
+async function dispatchConflict(page) {
+  await page.evaluate(message => {
+    window.dispatchEvent(new CustomEvent('atrium:store-persistence-conflict', { detail: { message } }));
+  }, CONFLICT_DETAIL);
+}
+
+async function measureStatusAction(page) {
+  return page.evaluate(() => {
+    const bar = document.getElementById('systemStatusBar');
+    const action = document.getElementById('systemStatusAction');
+    const detail = document.getElementById('systemStatusDetail');
+    const r = action.getBoundingClientRect();
+    const br = bar.getBoundingClientRect();
+    const dr = detail.getBoundingClientRect();
+    return {
+      text: action.textContent.trim(),
+      action: { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom, scrollWidth: action.scrollWidth, clientWidth: action.clientWidth },
+      bar: { x: br.x, y: br.y, width: br.width, height: br.height, right: br.right, bottom: br.bottom },
+      detail: { x: dr.x, y: dr.y, width: dr.width, height: dr.height, right: dr.right, bottom: dr.bottom },
+      overflowX: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth
+    };
+  });
+}
+
+function assertActionGeometry(measured, viewportWidth, expectedText) {
+  assert.equal(measured.text, expectedText);
+  const touch = viewportWidth <= 860;
+  assert.ok(measured.action.width >= 90, `${viewportWidth}px: botão da barra estreito (${measured.action.width}px).`);
+  assert.ok(measured.action.width <= measured.bar.width * 0.6, `${viewportWidth}px: botão da barra esticado (${measured.action.width}px de ${measured.bar.width}px).`);
+  assert.ok(Math.round(measured.action.height) >= (touch ? 44 : 30), `${viewportWidth}px: alvo do botão abaixo do mínimo (${measured.action.height}px).`);
+  assert.ok(measured.action.x >= measured.bar.x - 1 && measured.action.right <= measured.bar.right + 1, `${viewportWidth}px: botão fora da barra horizontalmente.`);
+  assert.ok(measured.action.y >= measured.bar.y - 1 && measured.action.bottom <= measured.bar.bottom + 1, `${viewportWidth}px: botão fora da barra verticalmente.`);
+  assert.ok(measured.action.scrollWidth <= measured.action.clientWidth + 1, `${viewportWidth}px: texto vaza do botão (${measured.action.scrollWidth} > ${measured.action.clientWidth}).`);
+  assert.equal(rectsOverlap(measured.action, measured.detail), false, `${viewportWidth}px: botão sobrepõe o texto da barra.`);
+  assert.ok(measured.overflowX <= 1, `${viewportWidth}px: overflow horizontal global (${measured.overflowX}px).`);
+}
+
+const session = await startUiV2Session();
+try {
+  // 1. Geometria e interação do botão da barra em claro/escuro, desktop 1280 e mobile 390.
+  for (const theme of ['light', 'dark']) {
+    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+      const context = await session.createContext({ viewport });
+      try {
+        const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme });
+        await dismissFirstSteps(page);
+        await dispatchConflict(page);
+        await page.locator('#systemStatusAction').waitFor({ state: 'visible' });
+        const measured = await measureStatusAction(page);
+        assertActionGeometry(measured, viewport.width, 'Resolver conflito');
+
+        // Abre pelo botão, foco inicial no diálogo e fechamento devolve foco ao gatilho.
+        await page.locator('#systemStatusAction').click();
+        await page.locator('#conflictResolutionModalBackdrop .v2-conflict-dialog').waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'btnConflictKeepLocal');
+        await page.locator('#btnConflictClose').click();
+        await page.locator('#conflictResolutionModalBackdrop').waitFor({ state: 'detached' });
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'systemStatusAction');
+        assert.equal(await page.evaluate(() => document.getElementById('appShell').hasAttribute('inert')), false);
+        assert.deepEqual(pageErrors, [], `${theme} ${viewport.width}px: pageerror (${pageErrors.join(' | ')})`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+
+  // 2. LOAD_FAILED em 390px: botão "Tentar novamente" também respeita a geometria.
+  {
+    const context = await session.createContext({ viewport: { width: 390, height: 844 } });
+    await context.route('**/api/state', route => route.abort());
+    try {
+      const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+      await page.locator('#view-dashboard .v2-view-loading-shell.is-error').waitFor();
+      await page.locator('#systemStatusAction').waitFor({ state: 'visible' });
+      assertActionGeometry(await measureStatusAction(page), 390, 'Tentar novamente');
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 3. Ferramenta bloqueada, fundo inerte, scroll travado, foco contido em busy e sucesso
+  //    com gatilho oculto devolvendo foco para a aplicação.
+  {
+    const context = await session.createContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+      await dismissFirstSteps(page);
+      await dispatchConflict(page);
+      await page.locator('#systemStatusAction').click();
+      await page.locator('#conflictResolutionModalBackdrop .v2-conflict-dialog').waitFor();
+
+      const opened = await page.evaluate(() => ({
+        inert: document.getElementById('appShell').hasAttribute('inert'),
+        bodyOverflow: document.body.style.overflow,
+        dialogBusy: document.querySelector('.v2-conflict-dialog').getAttribute('aria-busy'),
+        active: document.activeElement?.id
+      }));
+      assert.equal(opened.inert, true, 'Fundo precisa ficar inerte com o diálogo aberto.');
+      assert.equal(opened.bodyOverflow, 'hidden', 'Scroll do body precisa ficar travado com o diálogo aberto.');
+      assert.equal(opened.dialogBusy, null);
+      assert.equal(opened.active, 'btnConflictKeepLocal');
+
+      // Tab e Shift+Tab não escapam do modal.
+      for (let index = 0; index < 6; index++) {
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.querySelector('.v2-conflict-dialog').contains(document.activeElement)), true, `Tab ${index + 1} escapou do modal.`);
+      }
+      for (let index = 0; index < 4; index++) {
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await page.evaluate(() => document.querySelector('.v2-conflict-dialog').contains(document.activeElement)), true, `Shift+Tab ${index + 1} escapou do modal.`);
+      }
+
+      // Busy prolongado: botões desabilitados, aria-busy e foco permanece no diálogo.
+      await page.evaluate(() => {
+        window.Atrium.Store.rebaseOnServerState = async () => {
+          await new Promise(resolve => setTimeout(resolve, 450));
+          window.Atrium.Store.lastRebaseFailure = 'network';
+          return false;
+        };
+      });
+      await page.locator('#btnConflictKeepLocal').click();
+      await page.waitForFunction(() => document.querySelector('.v2-conflict-dialog')?.getAttribute('aria-busy') === 'true');
+      const busy = await page.evaluate(() => ({
+        allDisabled: [...document.querySelectorAll('.v2-conflict-dialog button')].every(button => button.disabled),
+        inside: document.querySelector('.v2-conflict-dialog').contains(document.activeElement),
+        activeTag: document.activeElement?.tagName,
+        activeClass: document.activeElement?.className || ''
+      }));
+      assert.equal(busy.allDisabled, true);
+      assert.equal(busy.inside, true, 'Foco não pode cair no body durante o busy.');
+      assert.match(busy.activeClass, /v2-conflict-dialog/);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.querySelector('.v2-conflict-dialog').contains(document.activeElement)), true, 'Tab durante busy não pode escapar.');
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await page.evaluate(() => document.querySelector('.v2-conflict-dialog').contains(document.activeElement)), true, 'Shift+Tab durante busy não pode escapar.');
+
+      // Resultado de rede: modal permanece aberto com mensagem e controles reabilitados.
+      await page.waitForFunction(() => document.querySelector('.v2-conflict-dialog')?.getAttribute('aria-busy') !== 'true');
+      const failed = await page.evaluate(() => ({
+        open: Boolean(document.querySelector('.v2-conflict-dialog')),
+        status: document.getElementById('conflictResolutionStatus')?.textContent || '',
+        anyDisabled: [...document.querySelectorAll('.v2-conflict-dialog button')].some(button => button.disabled)
+      }));
+      assert.equal(failed.open, true);
+      assert.match(failed.status, /Não foi possível falar com o servidor/);
+      assert.equal(failed.anyDisabled, false);
+
+      // Escape fecha e devolve o foco ao gatilho ainda visível.
+      await page.keyboard.press('Escape');
+      await page.locator('#conflictResolutionModalBackdrop').waitFor({ state: 'detached' });
+      const afterEscape = await page.evaluate(() => ({
+        active: document.activeElement?.id,
+        inert: document.getElementById('appShell').hasAttribute('inert'),
+        bodyOverflow: document.body.style.overflow
+      }));
+      assert.equal(afterEscape.active, 'systemStatusAction');
+      assert.equal(afterEscape.inert, false);
+      assert.equal(afterEscape.bodyOverflow, '');
+
+      // Sucesso via "Recarregar versão do servidor": a barra oculta o gatilho; o foco vai
+      // para um destino visível (#appMain), não para o body.
+      await page.locator('#systemStatusAction').click();
+      await page.locator('#conflictResolutionModalBackdrop .v2-conflict-dialog').waitFor();
+      await page.locator('#btnConflictUseServer').click();
+      await page.locator('#conflictResolutionModalBackdrop').waitFor({ state: 'detached', timeout: 10000 });
+      const afterSuccess = await page.evaluate(() => ({
+        activeId: document.activeElement?.id,
+        activeTag: document.activeElement?.tagName,
+        inert: document.getElementById('appShell').hasAttribute('inert'),
+        bodyOverflow: document.body.style.overflow,
+        actionHidden: document.getElementById('systemStatusAction')?.hidden === true
+      }));
+      assert.equal(afterSuccess.inert, false, 'Inert precisa ser removido após o sucesso.');
+      assert.equal(afterSuccess.bodyOverflow, '', 'Scroll do body precisa ser restaurado após o sucesso.');
+      assert.notEqual(afterSuccess.activeTag, 'BODY', 'Foco não pode ficar no body após o sucesso.');
+      assert.equal(afterSuccess.activeId, 'appMain', 'Sem gatilho visível, o foco volta para o conteúdo principal.');
+      assert.equal(afterSuccess.actionHidden, true);
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await context.close();
+    }
+  }
+
+  // 4. Estado bloqueado: toolbar e "Novo" não oferecem ação; título/contexto permanecem.
+  {
+    const context = await session.createContext({ viewport: { width: 1280, height: 900 } });
+    await context.route('**/api/state', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ stateStatus: 'RECOVERY_REQUIRED' })
+    }));
+    try {
+      const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+      await page.locator('#view-dashboard .v2-view-loading-shell.is-error').waitFor();
+      const locked = await page.evaluate(() => {
+        const section = document.getElementById('view-dashboard');
+        const actions = section.querySelector('.section-toolbar .toolbar-actions');
+        const button = document.getElementById('btnDashboardNewTask');
+        const quick = document.querySelector('.quick-add');
+        const toolbar = section.querySelector('.section-toolbar');
+        return {
+          stateStatus: window.Atrium.Store.stateStatus,
+          pending: section.getAttribute('data-state-pending'),
+          shellPending: document.getElementById('appShell').getAttribute('data-state-pending'),
+          actionsInert: actions?.hasAttribute('inert') === true,
+          buttonVisibility: button ? getComputedStyle(button).visibility : null,
+          buttonPointer: button ? getComputedStyle(button).pointerEvents : null,
+          quickInert: quick?.hasAttribute('inert') === true,
+          quickVisibility: quick ? getComputedStyle(quick).visibility : null,
+          toolbarText: toolbar?.textContent.trim() || '',
+          blockedScreen: section.querySelector('.v2-view-loading-shell.is-error')?.textContent || ''
+        };
+      });
+      assert.equal(locked.stateStatus, 'RECOVERY_REQUIRED');
+      assert.equal(locked.pending, '1');
+      assert.equal(locked.shellPending, '1');
+      assert.equal(locked.actionsInert, true);
+      assert.equal(locked.buttonVisibility, 'hidden');
+      assert.equal(locked.buttonPointer, 'none');
+      assert.equal(locked.quickInert, true);
+      assert.equal(locked.quickVisibility, 'hidden');
+      assert.match(locked.toolbarText, /Hoje|Hoje,/, 'O contexto/título da toolbar continua legível.');
+      assert.match(locked.blockedScreen, /precisam de recuperação/);
+      await page.evaluate(() => document.getElementById('btnDashboardNewTask')?.focus());
+      assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'btnDashboardNewTask', 'Ação da toolbar não pode receber foco em estado bloqueado.');
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await session.stop();
+}
+
+console.log('ui_v2_state_screens_browser.mjs: PASS');

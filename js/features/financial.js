@@ -1,4 +1,4 @@
-import { Store } from '../core/store.js?v=3.5.0';
+import { Store } from '../core/store.js?v=3.5.1-ui.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.5.0';

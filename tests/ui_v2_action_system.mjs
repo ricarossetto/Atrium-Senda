@@ -37,7 +37,9 @@ try {
       assert.equal(style.transform, 'none');
       assert.equal(style.textShadow, 'none');
     }
-    const expectedColor = theme === 'light' ? 'rgb(42, 69, 84)' : 'rgb(243, 233, 208)';
+    // Tokens atuais (css/views/ui-v2/tokens.css): no escuro o botão principal usa a família
+    // azul-ardósia com texto #E3EDF4; dourado permanece identidade, não cor de botão.
+    const expectedColor = theme === 'light' ? 'rgb(42, 69, 84)' : 'rgb(227, 237, 244)';
     for (const style of styles) assert.equal(style.color, expectedColor, `${theme}/${style.id}: contraste textual do material primário.`);
     assert.deepEqual(pageErrors, []);
     await context.close();
