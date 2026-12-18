@@ -1,4 +1,4 @@
-import { Store } from '../core/store.js?v=3.5.0';
+import { Store } from '../core/store.js?v=3.5.1-ui.1';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
 import { materializeCollection } from '../core/recurrence.js?v=3.5.0';
 import { buildActivityInbox } from '../core/activity-inbox.js?v=3.5.0';
