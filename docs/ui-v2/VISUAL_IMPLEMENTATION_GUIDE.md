@@ -315,6 +315,15 @@ Não usar dados privados para tornar fixtures “realistas”. Não encurtar o t
 - Não editar assets compilados/gerados como única correção quando há fonte responsável. Preserve IDs, atributos de acessibilidade e hooks usados pelos controladores/testes.
 - Se precisar de novo token, justificar por que nenhum token semântico atual representa o papel. Não criar `--cor-nova-botao-azul` para uma exceção cosmética.
 
+### 16.1 Borda lateral grossa com canto arredondado é proibida
+
+Regra permanente: cartão, caixa, aviso, widget ou chamada com `border-radius` não usa `border-left` nem `border-inline-start` de 2px ou mais. A borda grossa encontra o canto arredondado, afina na curva e desenha um parêntese torto. O modelo de referência está nas prévias do ATRIUM - DESIGN (`border-left-antes-depois.html`).
+
+- **Padrão (Opção A, superfície calma):** borda completa de 1px no token de borda do domínio. Só alerta real recebe fundo tintado suave (`color-mix` com cerca de 7% da cor de estado sobre a superfície) e borda tintada (cerca de 30% da cor de estado sobre a borda). Quando o elemento já tem rótulo ou título, a cor de estado pode aparecer num marcador de ponto ao lado dele. Kanban e listas não recebem fundo tintado.
+- **Exceção controlada (Opção B, barra reta):** reservada ao destaque urgente, hoje só o item urgente do painel. Use uma barra interna reta (`::before` com `left: 10px`, `top` e `bottom` iguais ao padding, largura 3px e raio 2px, com padding esquerdo ampliado) ou uma borda superior reta de 2px. Nova ocorrência da Opção B precisa de justificativa no registro da seção 21.
+- **Continua permitido:** linha de lista sem canto arredondado (por exemplo, item de tabela ou de lista com raio 0) e citação editorial reta, sem raio, como `blockquote` de artigo.
+- Ao revisar, confirme por `getComputedStyle` que o elemento alterado não combina `border-left-width` ou `border-inline-start-width` >= 2px com raio diferente de zero.
+
 ## 17. Acessibilidade como critério visual verificável
 
 Metas de projeto: texto normal com contraste de pelo menos 4,5:1; texto grande e componentes/gráficos essenciais, 3:1. São critérios de aceitação a medir nas combinações usadas, não uma declaração de conformidade de todo o ATRIUM. Se um token existente falhar no contexto, documente o par e resolva no escopo correto; não modifique a paleta global incidentalmente.
