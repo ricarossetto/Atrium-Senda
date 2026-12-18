@@ -44,7 +44,7 @@ import {
   createConflictResolutionController,
   resolveStoreConflictKeepLocal,
   resolveStoreConflictUseServer
-} from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.2';
+} from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.3';
 import { officeScopeItems } from './core/office-scope.js?v=3.5.0';
 import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js?v=3.5.0';
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
@@ -1708,6 +1708,25 @@ function getAssistantContextSearchComponent() {
     isStateReadyForRender(status = Store.stateStatus) {
       return isStateReadyForRender(status);
     },
+    syncShellActionLock(locked) {
+      const appShell = document.getElementById('appShell');
+      if (!appShell) return;
+      const quickAdd = document.getElementById('quickAddButton');
+      const quickAddRoot = quickAdd?.closest?.('.quick-add') || quickAdd;
+      if (locked) {
+        appShell.dataset.statePending = '1';
+        if (quickAddRoot && !quickAddRoot.hasAttribute('inert')) {
+          quickAddRoot.setAttribute('inert', '');
+          quickAddRoot.dataset.stateInert = '1';
+        }
+      } else {
+        appShell.removeAttribute('data-state-pending');
+        if (quickAddRoot?.dataset.stateInert === '1') {
+          quickAddRoot.removeAttribute('inert');
+          delete quickAddRoot.dataset.stateInert;
+        }
+      }
+    },
     syncViewLoadingState(view = this.currentView) {
       const section = document.getElementById(`view-${view}`);
       if (!section) return;
@@ -1716,14 +1735,30 @@ function getAssistantContextSearchComponent() {
       if (ready) {
         existingShell?.remove();
         section.removeAttribute('aria-busy');
+        section.removeAttribute('data-state-pending');
         section.querySelectorAll(':scope > [data-loading-hidden="1"]').forEach(child => {
           child.hidden = false;
           child.removeAttribute('data-loading-hidden');
         });
+        section.querySelectorAll(':scope > .section-toolbar [data-state-inert="1"]').forEach(node => {
+          node.removeAttribute('inert');
+          delete node.dataset.stateInert;
+        });
+        this.syncShellActionLock(false);
         return;
       }
       // O título da tela (.section-toolbar) e faixas marcadas com data-loading-keep ficam
       // visíveis; o esqueleto ou a tela bloqueada entram logo abaixo, no lugar do conteúdo.
+      // As ações da toolbar e o "Novo" do topo ficam inertes/ocultos enquanto o estado não
+      // permite operar (o espaço é preservado para não saltar o layout).
+      section.setAttribute('data-state-pending', '1');
+      section.querySelectorAll(':scope > .section-toolbar .toolbar-actions').forEach(actions => {
+        if (!actions.hasAttribute('inert')) {
+          actions.setAttribute('inert', '');
+          actions.dataset.stateInert = '1';
+        }
+      });
+      this.syncShellActionLock(true);
       const keepWhileLoading = child => child.matches?.('.section-toolbar, [data-loading-keep]');
       Array.from(section.children).forEach(child => {
         if (child.classList?.contains('v2-view-loading-shell')) return;
@@ -3105,7 +3140,6 @@ function getAssistantContextSearchComponent() {
       owner: 'conflict',
       actionLabel: 'Resolver conflito',
       ariaLabel: 'Resolver conflito de versão',
-      ariaControls: 'conflictResolutionModalBackdrop',
       onActivate: () => App.openConflictResolutionModal({ message })
     });
     if (!statusBarCarriesError()) App.toast(message, 'error');
@@ -3128,9 +3162,10 @@ function getAssistantContextSearchComponent() {
           void refreshCompletionNotifications();
           document.documentElement.dataset.canCollect = String(App.canStartCollection());
           document.getElementById('btnOpenSetupWizard')?.classList.toggle('hidden', window.AtriumAuth?.currentUser?.role !== 'master_admin');
+          const blockedAfterLoad = blockedStateScreen(Store.stateStatus);
           if (loaded) {
             getSystemStatusComponent().setState('ready', 'Pronto', null, { clearOwner: true, owner: null });
-          } else if (loadFailed) {
+          } else if (loadFailed || blockedAfterLoad) {
             App.syncStateLoadFailureBanner();
           } else {
             getSystemStatusComponent().setState('offline', 'Modo offline: estado anterior mantido');

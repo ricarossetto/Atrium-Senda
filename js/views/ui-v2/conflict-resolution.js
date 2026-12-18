@@ -11,9 +11,20 @@ function escapeHtml(value) {
   }[char]));
 }
 
+async function waitForPendingFlush(store) {
+  // Serializa a resolução com um flush/save em voo (AGENTS §10); se já terminou, segue direto.
+  if (!store?.flushPromise || typeof store.flushPromise.then !== 'function') return;
+  try {
+    await store.flushPromise;
+  } catch {
+    // O resultado do flush anterior é lido pelo fluxo principal de conflito.
+  }
+}
+
 export async function resolveStoreConflictUseServer(store) {
   clearTimeout(store.saveTimer);
   store.saveTimer = null;
+  await waitForPendingFlush(store);
   const prevPending = store.canonicalRefreshPending;
   const prevSourceRevision = store.canonicalRefreshSourceRevision;
   try {
@@ -36,6 +47,7 @@ export async function resolveStoreConflictUseServer(store) {
 export async function resolveStoreConflictKeepLocal(store) {
   clearTimeout(store.saveTimer);
   store.saveTimer = null;
+  await waitForPendingFlush(store);
   if (store.canonicalRefreshPending) {
     return {
       ok: false,
@@ -95,6 +107,14 @@ export function createConflictResolutionController({
   let busy = false;
   let keydownHandler = null;
   let previouslyFocused = null;
+  let appShellInertApplied = false;
+  let previousBodyOverflow = null;
+
+  function canRestoreFocus(element) {
+    if (!element || element.isConnected === false || element.hidden === true || element.disabled === true) return false;
+    if (typeof element.getClientRects === 'function' && element.getClientRects().length === 0) return false;
+    return typeof element.focus === 'function';
+  }
 
   function close({ restoreFocus = true } = {}) {
     if (keydownHandler) {
@@ -104,16 +124,42 @@ export function createConflictResolutionController({
     backdropEl?.remove();
     backdropEl = null;
     busy = false;
-    if (restoreFocus && previouslyFocused?.isConnected) previouslyFocused.focus?.();
+    const appShell = documentRef?.getElementById?.('appShell');
+    if (appShell && appShellInertApplied) appShell.removeAttribute?.('inert');
+    appShellInertApplied = false;
+    if (previousBodyOverflow !== null) {
+      if (documentRef?.body?.style) documentRef.body.style.overflow = previousBodyOverflow;
+      previousBodyOverflow = null;
+    }
+    if (restoreFocus) {
+      // Se o gatilho foi ocultado pelo sucesso (barra de situação), devolve o foco
+      // para um ponto visível da aplicação em vez de deixá-lo no body.
+      const target = canRestoreFocus(previouslyFocused)
+        ? previouslyFocused
+        : (canRestoreFocus(documentRef?.getElementById?.('appMain')) ? documentRef.getElementById('appMain') : null);
+      target?.focus?.();
+    }
     previouslyFocused = null;
   }
 
   function setBusy(nextBusy, statusText = '') {
     busy = Boolean(nextBusy);
     if (!backdropEl) return;
+    const dialog = backdropEl.querySelector('.v2-conflict-dialog');
+    if (busy) {
+      dialog?.setAttribute?.('aria-busy', 'true');
+      // Move o foco para o próprio diálogo antes de desabilitar os botões: desabilitar o
+      // botão focado joga o foco no body e deixaria o Tab escapar do modal.
+      dialog?.focus?.({ preventScroll: true });
+    } else {
+      dialog?.removeAttribute?.('aria-busy');
+    }
     backdropEl.querySelectorAll('button').forEach(btn => {
       btn.disabled = busy;
     });
+    const active = documentRef?.activeElement;
+    const activeInside = typeof backdropEl.contains === 'function' ? backdropEl.contains(active) : true;
+    if (!busy && dialog && !activeInside) dialog.focus?.();
     const statusEl = backdropEl.querySelector('#conflictResolutionStatus');
     if (statusEl) {
       statusEl.textContent = statusText;
@@ -150,6 +196,11 @@ export function createConflictResolutionController({
     if (!documentRef?.body) return null;
     close({ restoreFocus: false });
     previouslyFocused = documentRef?.activeElement || null;
+    previousBodyOverflow = documentRef?.body?.style?.overflow ?? '';
+    if (documentRef?.body?.style) documentRef.body.style.overflow = 'hidden';
+    const appShell = documentRef?.getElementById?.('appShell');
+    appShellInertApplied = Boolean(appShell) && !appShell.hasAttribute?.('inert');
+    if (appShellInertApplied) appShell.setAttribute?.('inert', '');
 
     const detailText = String(message || '').trim()
       || 'O mesmo dado foi alterado em outro lugar. Suas alterações continuam preservadas nesta tela.';
@@ -159,7 +210,7 @@ export function createConflictResolutionController({
     backdrop.className = 'v2-conflict-backdrop';
     backdrop.setAttribute('role', 'presentation');
     backdrop.innerHTML = `
-      <div class="v2-conflict-dialog" role="dialog" aria-modal="true" aria-labelledby="conflictResolutionTitle" aria-describedby="conflictResolutionDesc">
+      <div class="v2-conflict-dialog" role="dialog" aria-modal="true" aria-labelledby="conflictResolutionTitle" aria-describedby="conflictResolutionDesc" tabindex="-1">
         <div class="v2-conflict-header">
           <h3 id="conflictResolutionTitle">Resolver conflito de versão</h3>
           <button type="button" class="button ghost v2-conflict-close" id="btnConflictClose" aria-label="Fechar janela">Fechar</button>
@@ -196,19 +247,21 @@ export function createConflictResolutionController({
         return;
       }
       if (event.key !== 'Tab' || !backdropEl) return;
-      const focusable = Array.from(backdropEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
-      if (!focusable.length) return;
-      const active = documentRef?.activeElement;
-      const inside = typeof backdropEl.contains === 'function' ? backdropEl.contains(active) : true;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && (active === first || !inside)) {
-        event.preventDefault();
-        last.focus?.();
-      } else if (!event.shiftKey && (active === last || !inside)) {
-        event.preventDefault();
-        first.focus?.();
+      event.preventDefault();
+      const dialog = backdropEl.querySelector('.v2-conflict-dialog');
+      const focusable = Array.from(backdropEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+        .filter(element => typeof element.getClientRects !== 'function' || element.getClientRects().length > 0);
+      if (!focusable.length) {
+        dialog?.focus?.();
+        return;
       }
+      const active = documentRef?.activeElement;
+      let index = focusable.indexOf(active);
+      if (index === -1) index = event.shiftKey ? focusable.length : -1;
+      const nextIndex = event.shiftKey
+        ? (index <= 0 ? focusable.length - 1 : index - 1)
+        : (index >= focusable.length - 1 ? 0 : index + 1);
+      focusable[nextIndex]?.focus?.();
     };
     documentRef.addEventListener?.('keydown', keydownHandler);
 

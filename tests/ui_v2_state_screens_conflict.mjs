@@ -48,6 +48,15 @@ assert.match(portalSource, /actionLabel:\s*'Resolver conflito'/);
 assert.match(conflictSource, /Recarregar versão do servidor \(descarta as alterações deste aparelho\)/);
 assert.match(conflictSource, /Manter minhas alterações e salvar novamente/);
 assert.doesNotMatch(conflictSource, /atualização estrutural|reconcili/i);
+// Modal: fundo inerte, scroll travado, aria-busy e retorno de foco para alvo visível.
+assert.match(conflictSource, /appShellInertApplied[\s\S]{0,120}setAttribute\?\.\('inert'/);
+assert.match(conflictSource, /documentRef\.body\.style\.overflow = 'hidden'/);
+assert.match(conflictSource, /setAttribute\?\.\('aria-busy', 'true'\)/);
+assert.match(conflictSource, /getElementById\?\.\('appMain'\)/);
+// Estado não pronto: toolbar/Novo bloqueados por atributo + inert.
+assert.match(portalSource, /data-state-pending/);
+assert.match(portalSource, /syncShellActionLock\(/);
+assert.match(portalSource, /toolbar-actions[\s\S]{0,160}setAttribute\('inert'/);
 
 // 3. Retry decide pelo stateStatus; exceção em load() nunca vira sucesso.
 assert.match(portalSource, /const outcome = await retryStateLoad\(Store,/);
