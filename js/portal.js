@@ -44,7 +44,7 @@ import {
   createConflictResolutionController,
   resolveStoreConflictKeepLocal,
   resolveStoreConflictUseServer
-} from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.1';
+} from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.2';
 import { officeScopeItems } from './core/office-scope.js?v=3.5.0';
 import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js?v=3.5.0';
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície

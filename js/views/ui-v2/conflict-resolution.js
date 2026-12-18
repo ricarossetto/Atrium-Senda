@@ -94,8 +94,9 @@ export function createConflictResolutionController({
   let backdropEl = null;
   let busy = false;
   let keydownHandler = null;
+  let previouslyFocused = null;
 
-  function close() {
+  function close({ restoreFocus = true } = {}) {
     if (keydownHandler) {
       documentRef?.removeEventListener?.('keydown', keydownHandler);
       keydownHandler = null;
@@ -103,6 +104,8 @@ export function createConflictResolutionController({
     backdropEl?.remove();
     backdropEl = null;
     busy = false;
+    if (restoreFocus && previouslyFocused?.isConnected) previouslyFocused.focus?.();
+    previouslyFocused = null;
   }
 
   function setBusy(nextBusy, statusText = '') {
@@ -145,7 +148,8 @@ export function createConflictResolutionController({
 
   function open({ message = '' } = {}) {
     if (!documentRef?.body) return null;
-    close();
+    close({ restoreFocus: false });
+    previouslyFocused = documentRef?.activeElement || null;
 
     const detailText = String(message || '').trim()
       || 'O mesmo dado foi alterado em outro lugar. Suas alterações continuam preservadas nesta tela.';
@@ -189,6 +193,21 @@ export function createConflictResolutionController({
       if (event.key === 'Escape' && !busy) {
         event.preventDefault();
         close();
+        return;
+      }
+      if (event.key !== 'Tab' || !backdropEl) return;
+      const focusable = Array.from(backdropEl.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      if (!focusable.length) return;
+      const active = documentRef?.activeElement;
+      const inside = typeof backdropEl.contains === 'function' ? backdropEl.contains(active) : true;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault();
+        last.focus?.();
+      } else if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault();
+        first.focus?.();
       }
     };
     documentRef.addEventListener?.('keydown', keydownHandler);
