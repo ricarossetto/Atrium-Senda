@@ -114,11 +114,16 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     if (response.status === 429) {
       if (pageRetries < 3) {
         pageRetries += 1;
-        await sleep(2000 * pageRetries);
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), 30_000);
+        await sleep(retryAfterMs !== null ? retryAfterMs : 2000 * pageRetries);
         pagina -= 1;
         continue;
       }
       throw new Error(`DJEN limitou requisições (HTTP 429). Tente novamente em instantes.`);
+    }
+
+    if (response.status === 403 && isCloudFrontGeoBlock(response)) {
+      throw new Error(`DJEN respondeu HTTP 403 (bloqueio CloudFront/WAF/GeoIP) para ${processQuery ? `o processo ${processQuery}` : `OAB ${variant}/${uf}`}. Use um IP brasileiro ou configure um proxy.`);
     }
 
     if (!response.ok) throw new Error(`DJEN respondeu HTTP ${response.status} para ${processQuery ? `o processo ${processQuery}` : `OAB ${variant}/${uf}`}.`);
@@ -572,11 +577,33 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
+function parseRetryAfterMs(headerValue, maxMs = 30_000) {
+  if (headerValue === null || headerValue === undefined) return null;
+  const raw = String(headerValue).trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds < 0) return null;
+    return Math.min(maxMs, Math.max(0, seconds * 1000));
+  }
+  const parsedDate = Date.parse(raw);
+  if (!Number.isFinite(parsedDate)) return null;
+  return Math.min(maxMs, Math.max(0, parsedDate - Date.now()));
+}
+
+function isCloudFrontGeoBlock(response) {
+  const server = String(response?.headers?.get?.('server') || '').toLowerCase();
+  const xCache = String(response?.headers?.get?.('x-cache') || '').toLowerCase();
+  return server.includes('cloudfront') || xCache.includes('cloudfront');
+}
+
 export const djenInternals = {
   djenProcessDigits,
   formatProcessNumber,
   htmlToText,
+  isCloudFrontGeoBlock,
   normalizeDateOnly,
+  parseRetryAfterMs,
   safeOfficialLink,
   saoPauloDateWindow,
   termIdentity,

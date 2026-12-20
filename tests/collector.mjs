@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { collectDjen, djenInternals } from '../collector/adapters/djen.mjs';
-import { collectDatajud, datajudInternals } from '../collector/adapters/datajud.mjs';
+import { collectDatajud, datajudInternals, OFFICIAL_DEFAULT_KEY } from '../collector/adapters/datajud.mjs';
 import { assertTrustedPortal, pjeInternals } from '../collector/adapters/pje.mjs';
+import { DatajudClient } from '../lib/judicial-intelligence/providers/datajud/client.mjs';
 
 const portalCatalog = JSON.parse(await readFile(new URL('../collector/portals.example.json', import.meta.url), 'utf8'));
 const authenticatedPortals = portalCatalog.portals.filter(item => item.accountScoped && item.group !== 'Sistemas do escritório');
@@ -185,4 +186,90 @@ assert.equal(datajudInternals.classifyDatajudFailure(new Error('DataJud responde
 assert.equal(datajudInternals.classifyDatajudFailure(new Error('fetch failed')), 'network');
 assert.equal(datajudInternals.classifyDatajudFailure(new Error('algo inesperado')), 'other');
 
-console.log('Testes dos coletores DJEN/DataJud/PJe passaram: origens restritas, rotação de chave, HTML neutralizado e ciência não automatizada.');
+// Regressão DJEN: honrar Retry-After (segundos inteiros e HTTP-date com teto de 30s) em HTTP 429.
+assert.equal(djenInternals.parseRetryAfterMs('7'), 7000);
+assert.equal(djenInternals.parseRetryAfterMs('120'), 30000, 'Retry-After deve respeitar o teto seguro de 30s.');
+assert.equal(djenInternals.parseRetryAfterMs(''), null);
+const futureDateMs = djenInternals.parseRetryAfterMs(new Date(Date.now() + 5000).toUTCString());
+assert.ok(futureDateMs !== null && futureDateMs >= 1000 && futureDateMs <= 30000, 'Retry-After em HTTP-date deve ser convertido em ms dentro do teto.');
+
+const djen429Waits = [];
+let djen429Attempts = 0;
+const djen429Target = { events: [], tasks: [], intimations: [], processes: [], contacts: [], sources: [] };
+await collectDjen({
+  id: 'djen-cnj', name: 'DJEN / Comunica PJe', url: 'https://comunicaapi.pje.jus.br/api/v1/comunicacao',
+  numeroOab: '222222', ufOab: 'RS', queryOabVariants: false, requestSpacingMs: 0
+}, { monitoredTerm: { id: 'term-retry', name: 'Advogada Retry Teste', registration: 'OAB/RS 222222' } }, djen429Target, {
+  sleep: async ms => { djen429Waits.push(ms); },
+  fetchImpl: async () => {
+    djen429Attempts += 1;
+    if (djen429Attempts === 1) {
+      return new Response('', { status: 429, headers: { 'Retry-After': '4' } });
+    }
+    if (djen429Attempts === 2) {
+      return new Response('', { status: 429, headers: { 'Retry-After': '999' } });
+    }
+    return new Response(JSON.stringify({ count: 0, items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+});
+assert.deepEqual(djen429Waits, [4000, 30000], 'DJEN deve honrar Retry-After em 429 respeitando o teto de 30s.');
+
+// Regressão DJEN: diagnosticar bloqueio CloudFront/WAF/GeoIP em HTTP 403 mantendo o código 403.
+let djen403Error = null;
+try {
+  await collectDjen({
+    id: 'djen-cnj', name: 'DJEN / Comunica PJe', url: 'https://comunicaapi.pje.jus.br/api/v1/comunicacao',
+    numeroOab: '333333', ufOab: 'RS', queryOabVariants: false, requestSpacingMs: 0
+  }, { monitoredTerm: { id: 'term-geo', name: 'Advogada Geo Teste', registration: 'OAB/RS 333333' } }, {
+    events: [], tasks: [], intimations: [], processes: [], contacts: [], sources: []
+  }, {
+    sleep: async () => {},
+    fetchImpl: async () => new Response('<html>403 ERROR</html>', {
+      status: 403,
+      headers: { server: 'CloudFront', 'x-cache': 'Error from cloudfront' }
+    })
+  });
+} catch (error) {
+  djen403Error = error;
+}
+assert.ok(djen403Error, 'DJEN 403 CloudFront deve lançar erro.');
+assert.match(djen403Error.message, /HTTP 403/, 'Mensagem deve preservar HTTP 403.');
+assert.match(djen403Error.message, /CloudFront|GeoIP|IP brasileiro|proxy/i, 'Mensagem deve diagnosticar bloqueio CloudFront/GeoIP e orientar IP brasileiro ou proxy.');
+
+// Regressão DataJud: diagnóstico acionável em HTTP 401 com chave padrão orientando DATAJUD_API_KEY.
+const defaultKeyAuthMsg = datajudInternals.buildDatajudAuthErrorMessage(401, true);
+assert.match(defaultKeyAuthMsg, /HTTP 401/);
+assert.match(defaultKeyAuthMsg, /DATAJUD_API_KEY/);
+assert.equal(datajudInternals.classifyDatajudFailure(new Error(defaultKeyAuthMsg)), 'forbidden');
+
+const datajud401Target = { events: [], tasks: [], intimations: [], contacts: [], sources: [], processes: [] };
+const datajud401Result = await collectDatajud(
+  { id: 'datajud-cnj', name: 'DataJud / CNJ', autoRefreshKey: false, requestSpacingMs: 0, maxAttempts: 1 },
+  {}, datajud401Target,
+  {
+    apiKey: OFFICIAL_DEFAULT_KEY,
+    sleep: async () => {},
+    processNumbers: ['1234567-89.2026.8.21.0001'],
+    fetchImpl: async () => new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'Content-Type': 'application/json' } })
+  }
+);
+assert.equal(datajud401Result.failed, 1);
+assert.equal(datajud401Result.failureReasons.forbidden, 1);
+
+const datajudClient = new DatajudClient({
+  apiKey: OFFICIAL_DEFAULT_KEY,
+  transport: {
+    request: async () => ({ ok: false, status: 401, body: Buffer.from('{"error":"unauthorized"}') })
+  }
+});
+let client401Error = null;
+try {
+  await datajudClient.searchAlias('tjrs', { size: 1, query: { match_all: {} } });
+} catch (error) {
+  client401Error = error;
+}
+assert.ok(client401Error, 'DatajudClient deve rejeitar HTTP 401.');
+assert.match(client401Error.message, /HTTP 401/);
+assert.match(client401Error.message, /DATAJUD_API_KEY/);
+
+console.log('Testes dos coletores DJEN/DataJud/PJe passaram: origens restritas, rotação de chave, Retry-After 429, diagnóstico 403 CloudFront, diagnóstico 401 DataJud, HTML neutralizado e ciência não automatizada.');
