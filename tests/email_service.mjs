@@ -6,22 +6,10 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { EmailService } from '../lib/email/email-service.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 import { serverSourceText } from './server-source.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-
-// O anti-replay de TOTP consome cada passo de 30s uma única vez por usuário.
-// Logins sucessivos do mesmo usuário avançam o contador e aguardam a janela ±1.
-const consumedTotpSteps = new Map();
-async function freshTotp(secret) {
-  const counter = () => Math.floor(Date.now() / 30_000);
-  let target = consumedTotpSteps.has(secret) ? consumedTotpSteps.get(secret) + 1 : counter();
-  while (target > counter() + 1) await new Promise(resolve => setTimeout(resolve, 1_000));
-  target = Math.max(target, counter());
-  consumedTotpSteps.set(secret, target);
-  return generateTotp(secret, target);
-}
 
 const portalSource = await readFile(path.join(ROOT, 'js', 'portal.js'), 'utf8');
 const serverSource = serverSourceText;
@@ -537,7 +525,7 @@ try {
     password: adminPassword
   });
   const setupData = await res.json();
-  res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setupData.setupToken, code: generateTotp(setupData.manualSecret) });
+  res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setupData.setupToken, code: await freshTotp(setupData.manualSecret) });
   const verified = await res.json();
   const adminCookie = res.headers.get('set-cookie').split(';')[0];
   const adminCsrf = verified.csrfToken;
@@ -588,7 +576,7 @@ try {
   const regData = await res.json();
   res = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regData.setupToken,
-    code: generateTotp(regData.manualSecret)
+    code: await freshTotp(regData.manualSecret)
   });
   assert.equal(res.status, 200, 'Registro de colaborador falhou.');
 
@@ -1045,7 +1033,7 @@ try {
     const reg2Data = await regRes.json();
     const admin2Verification = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
       setupToken: reg2Data.setupToken,
-      code: generateTotp(reg2Data.manualSecret)
+      code: await freshTotp(reg2Data.manualSecret)
     });
     assert.equal(admin2Verification.status, 200, 'Verificação do admin secundário deve retornar 200.');
 

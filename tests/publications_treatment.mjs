@@ -2,8 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { startTestServer, postJson } from './helpers.mjs';
-import { generateTotp } from '../lib/security.mjs';
+import { startTestServer, postJson, freshTotp } from './helpers.mjs';
 import { runStateMigrations, migrate7To8, migrate8To9, CURRENT_SCHEMA_VERSION } from '../lib/state-migrations.mjs';
 import { isoDate } from '../js/core/store.js';
 
@@ -201,7 +200,7 @@ try {
   const setupData = await res.json();
   res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setupData.setupToken,
-    code: generateTotp(setupData.manualSecret)
+    code: await freshTotp(setupData.manualSecret)
   });
   const verified = await res.json();
   const sessionCookie = res.headers.get('set-cookie').split(';')[0];
@@ -540,7 +539,7 @@ try {
       await page.locator('#authLoginForm.active').waitFor();
       await page.locator('#authLoginForm [name="username"]').fill('admin_treatment');
       await page.locator('#authLoginForm [name="password"]').fill(adminPassword);
-      await page.locator('#authLoginForm [name="code"]').fill(generateTotp(setupData.manualSecret));
+      await page.locator('#authLoginForm [name="code"]').fill(await freshTotp(setupData.manualSecret));
       await page.locator('#authLoginForm button[type="submit"]').click();
       await page.locator('#appShell:not(.hidden)').waitFor();
 
