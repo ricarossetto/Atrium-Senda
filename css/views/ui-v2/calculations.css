@@ -467,6 +467,17 @@ html[data-theme="light"] .calc-items select {
   letter-spacing: .02em;
 }
 
+@media (max-width: 860px) {
+  .calc-detalhe-avancado > summary,
+  .calc-import summary,
+  .calc-memorial summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--v2-space-2) 0;
+  }
+}
+
 .calc-detalhe-avancado[open] > summary {
   margin-bottom: var(--v2-space-3);
 }

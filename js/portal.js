@@ -38,7 +38,7 @@ import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.5.1-ui.1';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.5.1-ui.2';
 import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
 import {
   createConflictResolutionController,
@@ -64,7 +64,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.5.0';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.1';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.0';
+import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.1';
 import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.1';
 import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -92,7 +92,7 @@ import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.1';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.1';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.2';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
@@ -1713,17 +1713,30 @@ function getAssistantContextSearchComponent() {
       if (!appShell) return;
       const quickAdd = document.getElementById('quickAddButton');
       const quickAddRoot = quickAdd?.closest?.('.quick-add') || quickAdd;
+      const syncButtons = [document.getElementById('syncButton'), document.getElementById('agendaSyncButton')].filter(Boolean);
       if (locked) {
         appShell.dataset.statePending = '1';
         if (quickAddRoot && !quickAddRoot.hasAttribute('inert')) {
           quickAddRoot.setAttribute('inert', '');
           quickAddRoot.dataset.stateInert = '1';
         }
+        for (const button of syncButtons) {
+          button.disabled = true;
+          button.setAttribute('inert', '');
+          button.dataset.stateLocked = '1';
+        }
       } else {
         appShell.removeAttribute('data-state-pending');
         if (quickAddRoot?.dataset.stateInert === '1') {
           quickAddRoot.removeAttribute('inert');
           delete quickAddRoot.dataset.stateInert;
+        }
+        for (const button of syncButtons) {
+          if (button.dataset.stateLocked === '1') {
+            button.removeAttribute('inert');
+            if (!this.syncInProgress) button.disabled = false;
+            delete button.dataset.stateLocked;
+          }
         }
       }
     },
@@ -2823,6 +2836,7 @@ function getAssistantContextSearchComponent() {
         null,
         {
           owner: 'state-load',
+          label: 'Falha ao carregar os dados',
           actionLabel: 'Tentar novamente',
           ariaLabel: 'Tentar carregar os dados do escritório novamente',
           onActivate: () => { void this.retryInitialStateLoad(); }
@@ -2885,6 +2899,7 @@ function getAssistantContextSearchComponent() {
     },
     /** Membro comum: o botão traz o que já foi coletado, sem iniciar coleta nos tribunais. */
     async refreshWithoutCollection() {
+      if (!this.isStateReadyForRender()) return false;
       this.syncInProgress = true;
       try {
         if (!await Store.flush()) throw new Error('As alterações locais ainda não foram salvas. Tente de novo em instantes.');
@@ -2910,7 +2925,14 @@ function getAssistantContextSearchComponent() {
       this.firstSync = ok === false ? { status: 'failed', message: '' } : { status: 'done' };
       this.renderDashboard?.();
     },
+    stopSyncProgressPolling() {
+      if (typeof this._stopSyncProgressPolling === 'function') {
+        try { this._stopSyncProgressPolling(); } catch {}
+        this._stopSyncProgressPolling = null;
+      }
+    },
     async syncAll({ silent = false, trigger = 'manual' } = {}) {
+      if (!this.isStateReadyForRender()) return false;
       if (this.syncInProgress) return false;
       if (!this.canStartCollection()) return this.refreshWithoutCollection();
       this.syncInProgress = true;
@@ -2921,6 +2943,14 @@ function getAssistantContextSearchComponent() {
       let syncProgressPollTimer = null;
       let pollBusy = false;
       let pollClosed = false;
+      const cleanupPoll = () => {
+        pollClosed = true;
+        if (syncProgressPollTimer) {
+          window.clearInterval(syncProgressPollTimer);
+          syncProgressPollTimer = null;
+        }
+      };
+      this._stopSyncProgressPolling = cleanupPoll;
       try {
         if (!await Store.flush()) {
           if (Store.lastFlush?.reason === 'conflict' || Store.canonicalRefreshPending) {
@@ -2933,13 +2963,13 @@ function getAssistantContextSearchComponent() {
         }
         if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
           syncProgressPollTimer = window.setInterval(async () => {
-            if (pollBusy || pollClosed) return;
+            if (pollBusy || pollClosed || !window.AtriumAuth?.authenticated) return;
             pollBusy = true;
             try {
               const pollRes = await window.AtriumAuth.secureFetch('/api/sync/status', { method: 'GET', headers: { Accept: 'application/json' } });
               if (pollRes.ok) {
                 const prog = await pollRes.json();
-                if (!pollClosed && prog && prog.active) {
+                if (!pollClosed && window.AtriumAuth?.authenticated && prog && prog.active) {
                   getSystemStatusComponent().setState('syncing', prog.detail || 'Consultando tribunais…', prog.percent);
                 }
               }
@@ -3028,13 +3058,16 @@ function getAssistantContextSearchComponent() {
         if (!silent) this.toast(message, 'error');
         return false;
       } finally {
-        pollClosed = true;
+        cleanupPoll();
+        if (this._stopSyncProgressPolling === cleanupPoll) this._stopSyncProgressPolling = null;
         this.syncInProgress = false;
-        if (syncProgressPollTimer) {
-          window.clearInterval(syncProgressPollTimer);
-          syncProgressPollTimer = null;
-        }
-        buttons.forEach(button => { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } });
+        const canReenable = this.isStateReadyForRender();
+        buttons.forEach(button => {
+          if (button) {
+            if (canReenable) button.disabled = false;
+            button.removeAttribute('aria-busy');
+          }
+        });
       }
     },
     async importJson(file) {
@@ -3114,6 +3147,7 @@ function getAssistantContextSearchComponent() {
   let sessionCleared = false;
   const clearClientSession = () => {
     sessionCleared = true;
+    try { App.stopSyncProgressPolling(); } catch {}
     Store.clearSession({ scrub: true });
     clearCompletionNotifications();
     resetOfficeDirectoryCache();

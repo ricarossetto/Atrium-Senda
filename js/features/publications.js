@@ -613,7 +613,10 @@ const setBriefTaskBlocked = value => {
         const id = byId('discardPublicationIdInput')?.value;
         const note = byId('discardReasonInput')?.value;
         this.closeDiscardModal();
-        await this.applyTreatmentAction(id, 'discard', note);
+        const result = await this.applyTreatmentAction(id, 'discard', note);
+        if (result && canonicalIntimationId(selectedIntimation) === canonicalIntimationId(id)) {
+          this.closeDetail();
+        }
       });
       byId('treatPublicationClose')?.addEventListener('click', () => this.closeTreatModal());
       byId('treatPublicationCancel')?.addEventListener('click', () => this.closeTreatModal());

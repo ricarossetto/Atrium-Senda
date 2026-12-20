@@ -79,15 +79,75 @@ try {
     }
   }
 
-  // 2. LOAD_FAILED em 390px: botão "Tentar novamente" também respeita a geometria.
+  // 2. LOAD_FAILED em 390px: botão "Tentar novamente" respeita geometria, #syncButton fica
+  //    desabilitado/inerte, syncAll() não sobrescreve a barra e retry bem-sucedido restaura tudo.
   {
     const context = await session.createContext({ viewport: { width: 390, height: 844 } });
-    await context.route('**/api/state', route => route.abort());
+    let failState = true;
+    await context.route('**/api/state', route => (failState ? route.abort() : route.continue()));
     try {
       const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
       await page.locator('#view-dashboard .v2-view-loading-shell.is-error').waitFor();
       await page.locator('#systemStatusAction').waitFor({ state: 'visible' });
       assertActionGeometry(await measureStatusAction(page), 390, 'Tentar novamente');
+
+      const blockedSync = await page.evaluate(async () => {
+        const syncBtn = document.getElementById('syncButton');
+        const agendaSyncBtn = document.getElementById('agendaSyncButton');
+        const labelBefore = document.getElementById('systemStatusLabel')?.textContent?.trim() || '';
+        const syncResult = await window.Atrium.App.syncAll();
+        const detailAfter = document.getElementById('systemStatusDetail')?.textContent?.trim() || '';
+        const actionBtn = document.getElementById('systemStatusAction');
+        return {
+          labelBefore,
+          syncDisabled: syncBtn?.disabled === true,
+          syncInert: syncBtn?.hasAttribute('inert') === true,
+          agendaSyncDisabled: agendaSyncBtn ? agendaSyncBtn.disabled === true : true,
+          agendaSyncInert: agendaSyncBtn ? agendaSyncBtn.hasAttribute('inert') === true : true,
+          syncResult,
+          detailAfter,
+          actionHidden: actionBtn?.hidden === true,
+          actionText: actionBtn?.textContent?.trim() || ''
+        };
+      });
+      assert.equal(blockedSync.labelBefore, 'Falha ao carregar os dados', 'LOAD_FAILED não pode exibir "Alterações não salvas".');
+      assert.equal(blockedSync.syncDisabled, true, '#syncButton deve ficar desabilitado em LOAD_FAILED.');
+      assert.equal(blockedSync.syncInert, true, '#syncButton deve ficar inert em LOAD_FAILED.');
+      assert.equal(blockedSync.agendaSyncDisabled, true, '#agendaSyncButton deve ficar desabilitado em LOAD_FAILED.');
+      assert.equal(blockedSync.agendaSyncInert, true, '#agendaSyncButton deve ficar inert em LOAD_FAILED.');
+      assert.equal(blockedSync.syncResult, false, 'App.syncAll() deve abortar em estado bloqueado.');
+      assert.notEqual(blockedSync.detailAfter, 'Pronto', 'App.syncAll() não pode sobrescrever a barra para "Pronto" em LOAD_FAILED.');
+      assert.equal(blockedSync.actionHidden, false, 'App.syncAll() não pode ocultar #systemStatusAction em LOAD_FAILED.');
+      assert.equal(blockedSync.actionText, 'Tentar novamente');
+
+      // Libera /api/state e aciona retry via #systemStatusAction: restaura syncButton, quick-add e toolbar-actions.
+      failState = false;
+      await page.locator('#systemStatusAction').click();
+      await page.locator('#view-dashboard .v2-view-loading-shell.is-error').waitFor({ state: 'detached', timeout: 10_000 });
+      const restored = await page.evaluate(() => {
+        const syncBtn = document.getElementById('syncButton');
+        const agendaSyncBtn = document.getElementById('agendaSyncButton');
+        const quick = document.querySelector('.quick-add');
+        const actions = document.querySelector('#view-dashboard .section-toolbar .toolbar-actions');
+        return {
+          stateStatus: window.Atrium.Store.stateStatus,
+          shellPending: document.getElementById('appShell')?.getAttribute('data-state-pending'),
+          syncDisabled: syncBtn?.disabled === true,
+          syncInert: syncBtn?.hasAttribute('inert') === true,
+          agendaSyncDisabled: agendaSyncBtn ? agendaSyncBtn.disabled === true : false,
+          agendaSyncInert: agendaSyncBtn ? agendaSyncBtn.hasAttribute('inert') === true : false,
+          quickInert: quick?.hasAttribute('inert') === true,
+          actionsInert: actions?.hasAttribute('inert') === true
+        };
+      });
+      assert.ok(['READY', 'NEW_INSTALL'].includes(restored.stateStatus), `Retry deve restaurar estado pronto (recebido ${restored.stateStatus}).`);
+      assert.equal(restored.shellPending, null);
+      assert.equal(restored.syncDisabled, false, '#syncButton deve ser reabilitado após retry bem-sucedido.');
+      assert.equal(restored.syncInert, false, '#syncButton não pode permanecer inert após retry.');
+      assert.equal(restored.agendaSyncDisabled, false, '#agendaSyncButton deve ser reabilitado após retry.');
+      assert.equal(restored.agendaSyncInert, false, '#agendaSyncButton não pode permanecer inert após retry.');
+      assert.equal(restored.quickInert, false, '.quick-add deve ser restaurado após retry.');
+      assert.equal(restored.actionsInert, false, '.toolbar-actions deve ser restaurado após retry.');
       assert.deepEqual(pageErrors, []);
     } finally {
       await context.close();

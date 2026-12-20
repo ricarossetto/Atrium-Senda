@@ -662,6 +662,7 @@ try {
       await page.waitForTimeout(400);
 
       // Mudar filtro para "Em análise" via card de métrica
+      await page.evaluate(() => document.getElementById('publicationDetailClose')?.click());
       await page.click('.pub-metric-card[data-filter="in_review"]');
       await page.waitForTimeout(300);
 
@@ -706,6 +707,7 @@ try {
       assert.ok(Number(treatedTodayCount) >= 1);
 
       // Mudar filtro para "Tratadas" via card de métrica
+      await page.evaluate(() => document.getElementById('publicationDetailClose')?.click());
       await page.click('.pub-metric-card[data-filter="treated"]');
       await page.waitForTimeout(300);
 
@@ -722,6 +724,7 @@ try {
       await page.waitForTimeout(400);
 
       // Mudar filtro para "Em análise"
+      await page.evaluate(() => document.getElementById('publicationDetailClose')?.click());
       await page.click('.pub-metric-card[data-filter="in_review"]');
       await page.waitForTimeout(300);
       await page.evaluate(() => window.Atrium.App.selectIntimation('pub-test-1'));
@@ -738,6 +741,8 @@ try {
       await page.click('#discardPublicationSubmitBtn');
       await page.locator('#discardPublicationBackdrop').waitFor({ state: 'hidden' });
       await page.waitForTimeout(400);
+      const detailStillOpenAfterDiscard = await page.evaluate(() => Boolean(document.getElementById('view-inbox')?.classList.contains('publication-detail-open')));
+      assert.equal(detailStillOpenAfterDiscard, false, 'Confirmar descarte da publicação aberta deve fechar #intimationDetail.');
 
       // Mudar filtro para "Descartadas" via abas
       await page.click('#inboxFilters button[data-filter="discarded"]');
@@ -755,6 +760,7 @@ try {
       await page.waitForTimeout(400);
 
       // Mudar filtro para "Não tratadas"
+      await page.evaluate(() => document.getElementById('publicationDetailClose')?.click());
       await page.click('.pub-metric-card[data-filter="untreated"]');
       await page.waitForTimeout(300);
       await page.evaluate(() => window.Atrium.App.selectIntimation('pub-test-1'));

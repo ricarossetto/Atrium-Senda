@@ -824,6 +824,7 @@ html[data-theme="light"] .auth-gate .auth-tab.active {
   .auth-gate .auth-panel { padding: 16px 12px 20px; }
   .auth-gate .auth-card { padding: 18px 16px; border-radius: 14px; }
   .auth-gate .auth-tabs { display: grid; grid-template-columns: 1fr; }
+  .auth-gate .auth-tabs button { min-height: 44px; }
   .auth-gate .auth-step h2 { font-size: 24px; }
   .auth-gate .auth-qr { width: min(190px, 74vw); height: auto; aspect-ratio: 1; }
 }

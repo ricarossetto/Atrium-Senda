@@ -296,6 +296,13 @@
       byId('profileSettingsBackdrop')?.addEventListener('click', event => {
         if (event.target === byId('profileSettingsBackdrop')) this.closeProfile();
       });
+      document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        const backdrop = byId('profileSettingsBackdrop');
+        if (!backdrop || backdrop.classList.contains('hidden')) return;
+        event.preventDefault();
+        this.closeProfile();
+      });
       byId('profileSettingsForm')?.addEventListener('submit', event => this.saveProfile(event));
       byId('profilePhotoInput')?.addEventListener('change', event => this.readProfilePhoto(event));
       byId('profilePhotoRemove')?.addEventListener('click', () => {
@@ -814,6 +821,7 @@
     },
     openProfile() {
       const user = state.user || {};
+      state.profileTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : byId('profileButton');
       byId('profileDisplayName').value = user.displayName || '';
       byId('profileEmail').value = user.email || '';
       byId('profilePhone').value = user.phone || '';
@@ -923,7 +931,9 @@
         && !window.confirm('Há alterações não salvas no perfil. Deseja realmente fechar?')) return false;
       backdrop.classList.add('hidden');
       document.body.classList.remove('profile-settings-open');
-      byId('profileButton')?.focus();
+      const trigger = state.profileTrigger?.isConnected ? state.profileTrigger : byId('profileButton');
+      state.profileTrigger = null;
+      trigger?.focus?.();
       return true;
     },
     async readProfilePhoto(event) {

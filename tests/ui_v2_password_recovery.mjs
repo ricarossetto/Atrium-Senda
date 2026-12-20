@@ -199,6 +199,11 @@ try {
 
   await appPage.locator('#profileButton').click();
   await appPage.locator('#profileSettingsBackdrop:not(.hidden)').waitFor();
+  await appPage.keyboard.press('Escape');
+  await appPage.locator('#profileSettingsBackdrop.hidden').waitFor();
+  check((await appPage.evaluate(() => document.activeElement?.id)) === 'profileButton', 'Escape deve fechar #profileSettingsBackdrop e devolver o foco ao gatilho');
+  await appPage.locator('#profileButton').click();
+  await appPage.locator('#profileSettingsBackdrop:not(.hidden)').waitFor();
   check(await appPage.locator('#profileCurrentPassword').isVisible(), 'bloco de alteração de senha deve existir no perfil');
   check(await appPage.locator('#btnProfilePasswordChange').isVisible(), 'ação de atualizar senha deve estar visível');
   await appPage.screenshot({ path: path.join(OUTPUT, '06-light-1440-profile-password.png') });

@@ -1974,9 +1974,10 @@ html[data-ui="v2"] .task-move-control {
 
 html[data-ui="v2"] .task-move-control select {
   width: 100%;
+  min-width: 148px;
   height: 36px;
   min-height: 36px;
-  padding: 8px 24px 8px 8px;
+  padding: 6px 20px 6px 8px;
   color: var(--v2-color-foreground);
   background: var(--v2-color-surface-inset);
   border: 1px solid var(--v2-color-border);

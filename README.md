@@ -84,14 +84,14 @@ Baixe o pacote da sua plataforma na [página oficial do Senda](https://senda.atr
 
 | Sistema | Arquivo |
 | --- | --- |
-| Windows 10 e 11 x64 | `ATRIUM_3.5.0_x64-setup.exe` (NSIS) ou `ATRIUM_3.5.0_x64_pt-BR.msi` |
-| Windows 11 ARM64 | `ATRIUM_3.5.0_arm64-setup.exe` (NSIS) |
-| Debian, Ubuntu, Mint, Pop!_OS, Zorin | `ATRIUM_3.5.0_amd64.deb` |
-| Fedora, RHEL, Rocky, Alma, openSUSE | `ATRIUM-3.5.0-1.x86_64.rpm` |
+| Windows 10 e 11 x64 | `ATRIUM_3.5.1_x64-setup.exe` (NSIS) ou `ATRIUM_3.5.1_x64_pt-BR.msi` |
+| Windows 11 ARM64 | `ATRIUM_3.5.1_arm64-setup.exe` (NSIS) |
+| Debian, Ubuntu, Mint, Pop!_OS, Zorin | `ATRIUM_3.5.1_amd64.deb` |
+| Fedora, RHEL, Rocky, Alma, openSUSE | `ATRIUM-3.5.1-1.x86_64.rpm` |
 | Arch, Manjaro, EndeavourOS | AppImage ou `PKGBUILD` anexado à release |
-| Qualquer Linux x64 | `ATRIUM_3.5.0_amd64.AppImage` |
-| macOS Apple Silicon | `ATRIUM_3.5.0_aarch64.dmg` |
-| macOS Intel | `ATRIUM_3.5.0_x64.dmg` |
+| Qualquer Linux x64 | `ATRIUM_3.5.1_amd64.AppImage` |
+| macOS Apple Silicon | `ATRIUM_3.5.1_aarch64.dmg` |
+| macOS Intel | `ATRIUM_3.5.1_x64.dmg` |
 
 No Linux, o script oficial detecta a distribuição e instala o formato certo:
 

@@ -122,6 +122,7 @@ export function createSystemStatusBar({
     }
 
     const isDeterminate = isSyncing && options.determinate !== false && typeof percent === 'number' && Number.isFinite(percent);
+    const resolvedLabel = String(options.label || definition.label);
 
     if (isSyncing) {
       if (isDeterminate) {
@@ -130,9 +131,9 @@ export function createSystemStatusBar({
         if (percentEl) {
           percentEl.classList.remove('hidden');
           percentEl.textContent = `${activeVisualPercent}%`;
-          if (label) label.textContent = definition.label;
+          if (label) label.textContent = resolvedLabel;
         } else if (label) {
-          label.textContent = `${definition.label} (${activeVisualPercent}%)`;
+          label.textContent = `${resolvedLabel} (${activeVisualPercent}%)`;
         }
       } else {
         if (!wasSyncing) activeVisualPercent = 0;
@@ -140,7 +141,7 @@ export function createSystemStatusBar({
           percentEl.classList.add('hidden');
           percentEl.textContent = '';
         }
-        if (label) label.textContent = definition.label;
+        if (label) label.textContent = resolvedLabel;
       }
     } else {
       activeVisualPercent = 0;
@@ -149,7 +150,7 @@ export function createSystemStatusBar({
         percentEl.textContent = '';
       }
       if (label) {
-        label.textContent = definition.label;
+        label.textContent = resolvedLabel;
       }
     }
 
@@ -245,7 +246,7 @@ export function createSystemStatusBar({
     windowRef?.addEventListener?.('online', () => setState('ready', 'Conexão restabelecida; aguardando a próxima confirmação de sincronização.'));
     if (windowRef?.navigator?.onLine === false) setState('offline');
     else if (stateStatus === 'LOAD_FAILED') {
-      setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load' });
+      setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load', label: 'Falha ao carregar os dados' });
     } else if (['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) {
       setState('blocked', stateStatus === 'FUTURE_SCHEMA_ERROR'
         ? 'Os dados foram gravados por uma versão mais nova do ATRIUM. Recarregue a página.'

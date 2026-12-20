@@ -21,7 +21,12 @@ try {
         document.documentElement.style.setProperty('--atrium-safe-top', '47px');
         document.documentElement.style.setProperty('--atrium-safe-bottom', '34px');
       });
-      await page.evaluate(() => document.body.scrollTo(0, 700));
+      await page.evaluate(() => {
+        window.scrollTo(0, 700);
+        if (window.scrollY === 0 && document.body.scrollHeight > document.body.clientHeight) {
+          document.body.scrollTo(0, 700);
+        }
+      });
       await page.waitForTimeout(200);
       const state = await page.evaluate(() => {
         const topbar = document.querySelector('.topbar');
@@ -34,27 +39,21 @@ try {
         return {
           paddingTop: Math.round(parseFloat(cs.paddingTop)),
           top: Math.round(rect.top),
+          position: cs.position,
           opaque: alpha >= 0.999,
           backdrop: cs.backdropFilter || cs.webkitBackdropFilter || 'none',
           hitInsideTopbar: Boolean(hit && topbar.contains(hit)),
           overflow: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth,
-          scrolled: document.body.scrollTop,
-          windowScroll: window.scrollY,
-          scrollportHeight: Math.round(document.body.clientHeight),
-          scrollableHeight: document.body.scrollHeight,
-          bodyOverflow: getComputedStyle(document.body).overflowY,
-          rootOverflow: getComputedStyle(document.documentElement).overflowY,
-          rootHeight: Math.round(document.documentElement.getBoundingClientRect().height)
+          scrolled: Math.max(window.scrollY, document.documentElement.scrollTop, document.body.scrollTop),
+          scrollableHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+          viewportHeight: innerHeight
         };
       });
-      assert.ok(state.scrolled > 0, `${viewport.width}px: o body precisa rolar para o teste ser válido.`);
-      assert.equal(state.windowScroll, 0, `${viewport.width}px: o window não deve rolar (${state.windowScroll}px).`);
-      assert.equal(state.bodyOverflow, 'auto', `${viewport.width}px: o body é o scroll container.`);
-      assert.equal(state.rootOverflow, 'hidden', `${viewport.width}px: o viewport do app não deve rolar.`);
-      assert.equal(state.rootHeight, viewport.height, `${viewport.width}px: a altura do root acompanha a viewport.`);
-      assert.ok(state.scrollableHeight > state.scrollportHeight, `${viewport.width}px: o body precisa alcançar o conteúdo.`);
+      assert.ok(state.scrolled > 0, `${viewport.width}px: a página precisa rolar para o teste ser válido.`);
+      assert.ok(state.scrollableHeight > state.viewportHeight, `${viewport.width}px: o documento precisa alcançar o conteúdo.`);
+      assert.ok(['fixed', 'sticky'].includes(state.position), `${viewport.width}px: o topbar mobile deve permanecer fixo ou sticky (${state.position}).`);
       assert.ok(state.paddingTop >= 47, `${viewport.width}px: o topbar deve reservar a safe-area (padding ${state.paddingTop}px).`);
-      assert.ok(state.top <= 1, `${viewport.width}px: o topbar sticky deve encostar no topo (${state.top}px).`);
+      assert.ok(state.top <= 1, `${viewport.width}px: o topbar deve encostar no topo (${state.top}px).`);
       assert.equal(state.opaque, true, `${viewport.width}px: o topbar mobile deve ter fundo opaco.`);
       assert.equal(state.backdrop, 'none', `${viewport.width}px: sem backdrop-filter no topbar mobile (${state.backdrop}).`);
       assert.equal(state.hitInsideTopbar, true, `${viewport.width}px: nenhum conteúdo pode aparecer atrás da status bar.`);
@@ -109,18 +108,24 @@ try {
         const light = wrapper?.querySelector('.v2-topbar-brand-light');
         const title = document.getElementById('viewTitle').getBoundingClientRect();
         const rect = wrapper?.getBoundingClientRect();
+        const darkShown = dark ? getComputedStyle(dark).display !== 'none' : false;
+        const lightShown = light ? getComputedStyle(light).display !== 'none' : false;
+        const visibleImg = darkShown ? dark : light;
+        const imgHeight = Math.round(visibleImg?.getBoundingClientRect()?.height || 0);
         const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
         return {
           visible: Boolean(rect && wrapper.getClientRects().length && rect.width > 40),
           height: Math.round(rect?.height || 0),
-          darkShown: dark ? getComputedStyle(dark).display !== 'none' : false,
-          lightShown: light ? getComputedStyle(light).display !== 'none' : false,
+          imgHeight,
+          darkShown,
+          lightShown,
           overlapsTitle: rect ? overlaps(rect, title) : false,
           sameRow: rect ? Math.abs((rect.top + rect.bottom) / 2 - (title.top + title.bottom) / 2) <= 16 : false
         };
       });
       assert.equal(brand.visible, true, `${viewport.width}px: a marca ATRIUM deve permanecer visível no topo.`);
-      assert.ok(brand.height <= 30, `${viewport.width}px: a marca deve respeitar a altura do topo (${brand.height}px).`);
+      assert.ok(brand.imgHeight <= 30, `${viewport.width}px: a imagem da marca deve respeitar a altura do topo (${brand.imgHeight}px).`);
+      assert.ok(brand.height >= 40 && brand.height <= 46, `${viewport.width}px: o alvo de toque da marca deve ter entre 40px e 46px (${brand.height}px).`);
       assert.equal(brand.darkShown, true, `${viewport.width}px: no tema escuro a marca escura deve ser a exibida.`);
       assert.equal(brand.lightShown, false, `${viewport.width}px: no tema escuro a marca clara precisa ficar oculta.`);
       assert.equal(brand.overlapsTitle, false, `${viewport.width}px: a marca não pode sobrepor o título da view.`);

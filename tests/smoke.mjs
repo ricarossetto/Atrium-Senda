@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { generateTotp } from '../lib/security.mjs';
 import { freshTotp, startTestServer } from './helpers.mjs';
 
 const server = await startTestServer();
