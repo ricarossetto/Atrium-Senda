@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 let masterStepUsed = 0;
 function masterStepUpCode(secret) {
@@ -106,7 +106,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
 
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(registration.manualSecret)
   });
   assert.equal(response.status, 200);
 
@@ -127,7 +127,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
   response = await postJson(`${baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200);

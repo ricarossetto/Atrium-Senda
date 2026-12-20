@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // Escalonamento de privilégio: o convidante não concede papel ou permissão
 // que ele próprio não possui. Só o titular do escritório concede gestor/titular.
@@ -29,7 +29,7 @@ async function loginWithTotp({ username, password, manualSecret, setupToken }) {
   let response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(manualSecret)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -51,7 +51,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
   assert.equal(response.status, 200, JSON.stringify(registered));
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: principal.cookie } });
@@ -77,7 +77,7 @@ async function loginAfterPromotion({ username, password, manualSecret }) {
   const response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(manualSecret, Math.floor(Date.now() / 30_000) + 1)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));

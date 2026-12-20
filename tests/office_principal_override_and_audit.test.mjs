@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { registerOfficeRoles, resolveOfficePermissions } from '../lib/office/role-catalog.mjs';
 import { generateTotp, SecurityManager } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 console.log('\n===============================================================');
 console.log('  ATRIUM — PROTEÇÃO DE office.principal E AUDITORIA OVERRIDES  ');
@@ -138,10 +138,9 @@ try {
   const setup = await res.json();
   assert.equal(res.status, 200, JSON.stringify(setup));
 
-  const principalBaseStep = Math.floor(Date.now() / 30_000);
   res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret, principalBaseStep - 1)
+    code: await freshTotp(setup.manualSecret)
   });
   const verified = await res.json();
   assert.equal(res.status, 200, JSON.stringify(verified));
@@ -160,7 +159,7 @@ try {
   const setupLoginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: 'titular_http',
     password: principalPassword,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(setupLoginRes.status, 200, 'Login auxiliar do titular falhou.');
   const setupLogin = await setupLoginRes.json();
@@ -180,7 +179,7 @@ try {
 
     res = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
       setupToken: registered.setupToken,
-      code: generateTotp(registered.manualSecret)
+      code: await freshTotp(registered.manualSecret)
     });
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
 
@@ -199,7 +198,7 @@ try {
     const logRes = await postJson(`${server.baseUrl}/api/auth/login`, {
       username,
       password,
-      code: generateTotp(registered.manualSecret)
+      code: await freshTotp(registered.manualSecret)
     });
     const logged = await logRes.json();
     assert.equal(logRes.status, 200, JSON.stringify(logged));
@@ -372,7 +371,7 @@ try {
   const newPrincipalLogin = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: manager.username,
     password: manager.password,
-    code: generateTotp(manager.manualSecret, Math.floor(Date.now() / 30_000) + 1)
+    code: await freshTotp(manager.manualSecret)
   });
   const newPrincipalBody = await newPrincipalLogin.json();
   assert.equal(newPrincipalLogin.status, 200, JSON.stringify(newPrincipalBody));

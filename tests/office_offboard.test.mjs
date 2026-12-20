@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
 import { handleOfficeRoute } from '../lib/http/office-routes.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // Offboarding de membro com transferência de carteira (Lote D-1).
 // Contrato conferido em `lib/http/office-routes.mjs` (trecho que trata `/offboard`)
@@ -37,7 +37,7 @@ const jsonHeaders = (cookie, csrf) => ({ ...auth(cookie, csrf), 'Content-Type': 
 
 async function loginWithTotp({ username, password, manualSecret, setupToken }) {
   void setupToken;
-  let response = await postJson(`${server.baseUrl}/api/auth/login`, { username, password, code: generateTotp(manualSecret) });
+  let response = await postJson(`${server.baseUrl}/api/auth/login`, { username, password, code: await freshTotp(manualSecret) });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   const cookie = response.headers.get('set-cookie').split(';')[0];
@@ -50,7 +50,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
   let response = await postJson(`${server.baseUrl}/api/auth/register`, { username, displayName, email, password, officeRoleId }, actorHeaders);
   const registered = await response.json();
   assert.equal(response.status, 200, JSON.stringify(registered));
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: generateTotp(registered.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: principal.cookie } });
   const memberUser = (await usersResponse.json()).users.find(user => user.username === username);

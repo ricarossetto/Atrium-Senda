@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
+import { freshTotp } from './helpers.mjs';
 import { CURRENT_DATA_VERSION, CURRENT_SCHEMA_VERSION } from '../lib/state-migrations.mjs';
 import { serverSourceText } from './server-source.mjs';
 
@@ -359,7 +360,7 @@ async function setupCollaborator(baseUrl, master) {
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(registration.manualSecret)
   });
   assert.equal(response.status, 200);
   response = await fetch(`${baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } });
@@ -375,7 +376,7 @@ async function setupCollaborator(baseUrl, master) {
   response = await postJson(`${baseUrl}/api/auth/login`, {
     username: 'colaborador.restore',
     password,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200);

@@ -1,5 +1,5 @@
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const frontendOrigin = 'https://app.atrium.example.test';
 const server = await startTestServer({
@@ -167,7 +167,7 @@ try {
   assert(response.status === 200 && registered.setupToken && registered.manualSecret, 'Administrador não conseguiu cadastrar a colaboradora.');
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(registered.manualSecret)
   });
   const invitedVerification = await response.json();
   assert(response.ok && invitedVerification.status === 'pending_approval' && invitedVerification.recoveryCodes.length === 8, 'Colaboradora não ativou a conta protegida por MFA.');
@@ -184,7 +184,7 @@ try {
   response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: 'convidada-a',
     password,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   const invitedLogin = await response.json();
   assert(response.ok && invitedLogin.user.workspaceId === first.user.workspaceId, 'Convidada entrou no escritório incorreto.');

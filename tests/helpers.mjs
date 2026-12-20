@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateTotp } from '../lib/security.mjs';
 
 // No Windows o SQLite pode segurar o arquivo por instantes: pasta temporária que sobra não reprova o teste.
 async function removeDataDirectory(directory, options) {
@@ -97,4 +98,28 @@ async function findAvailablePort() {
 
 export async function postJson(url, body, headers = {}) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+
+// O anti-replay de TOTP (RFC 6238 §5.2) consome cada passo de 30s uma única vez
+// por usuário no onboarding (verify) e no login. Este provedor usa o passo atual K
+// no primeiro uso e avança monotonicamente para K + 1 (dentro da janela ±1 aceita
+// pelo servidor), aguardando a virada de janela apenas se necessário — evitando
+// `step - 1` (frágil na borda :00/:30).
+const defaultConsumedTotpSteps = new Map();
+
+export function createTotpStepProvider(usedSteps = new Map()) {
+  return async function nextTotp(secret) {
+    const counter = () => Math.floor(Date.now() / 30_000);
+    let target = usedSteps.has(secret) ? usedSteps.get(secret) + 1 : counter();
+    while (target > counter() + 1) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    target = Math.max(target, counter());
+    usedSteps.set(secret, target);
+    return generateTotp(secret, target);
+  };
+}
+
+export async function freshTotp(secret, usedSteps = defaultConsumedTotpSteps) {
+  return createTotpStepProvider(usedSteps)(secret);
 }

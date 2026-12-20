@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { TenantManager } from '../lib/tenant/tenant-manager.mjs';
 import { TenantContextRegistry } from '../lib/tenant/tenant-context.mjs';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 console.log('===============================================================');
 console.log('  ATRIUM — MULTI-TENANT ISOLATION, RBAC & IDOR TEST SUITE      ');
@@ -178,7 +178,7 @@ try {
 
   res = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regLawyerA.setupToken,
-    code: generateTotp(regLawyerA.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(regLawyerA.manualSecret)
   });
   assert.ok(res.ok, 'Falha na verificação de LAWYER_A');
 
@@ -205,7 +205,7 @@ try {
   res = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: 'lawyer_a',
     password,
-    code: generateTotp(regLawyerA.manualSecret)
+    code: await freshTotp(regLawyerA.manualSecret)
   });
   const authLawyerA = await res.json();
   assert.ok(res.ok && res.headers.get('set-cookie'), 'LAWYER_A aprovado deve conseguir logar');
@@ -226,7 +226,7 @@ try {
   const regAssistantA = await res.json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regAssistantA.setupToken,
-    code: generateTotp(regAssistantA.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(regAssistantA.manualSecret)
   });
   usersRes = await fetch(`${server.baseUrl}/api/admin/users`, { headers: { Cookie: cookieAdminA } });
   usersListA = await usersRes.json();
@@ -243,7 +243,7 @@ try {
   res = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: 'assistant_a',
     password,
-    code: generateTotp(regAssistantA.manualSecret)
+    code: await freshTotp(regAssistantA.manualSecret)
   });
   const authAssistantA = await res.json();
   const cookieAssistantA = res.headers.get('set-cookie').split(';')[0];
@@ -263,7 +263,7 @@ try {
   const regLawyerB = await res.json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regLawyerB.setupToken,
-    code: generateTotp(regLawyerB.manualSecret, Math.floor(Date.now() / 30_000) - 1)
+    code: await freshTotp(regLawyerB.manualSecret)
   });
   const usersResB = await fetch(`${server.baseUrl}/api/admin/users`, { headers: { Cookie: cookieAdminB } });
   const usersListB = await usersResB.json();
@@ -280,7 +280,7 @@ try {
   res = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: 'lawyer_b',
     password,
-    code: generateTotp(regLawyerB.manualSecret)
+    code: await freshTotp(regLawyerB.manualSecret)
   });
   const authLawyerB = await res.json();
   const cookieLawyerB = res.headers.get('set-cookie').split(';')[0];

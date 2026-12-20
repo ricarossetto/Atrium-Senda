@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { generateTotp, SecurityManager } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const MASTER_PASSWORD = 'Senha-Mestre-2026!';
 const MASTER_NEW_PASSWORD = 'Senha-Mestre-Nova-2026!';
@@ -118,19 +118,6 @@ async function login(baseUrl, { username, password, code, trustBrowser }, header
   return postJson(`${baseUrl}/api/auth/login`, { username, password, code, trustBrowser }, headers);
 }
 
-// O anti-replay de TOTP consome cada passo de 30s uma única vez por usuário.
-// Re-logins sintéticos avançam o contador monotonicamente e aguardam o relógio
-// quando o próximo passo ainda está fora da janela ±1 aceita pelo servidor.
-const consumedTotpSteps = new Map();
-async function freshTotp(secret) {
-  const counter = () => Math.floor(Date.now() / 30_000);
-  let target = consumedTotpSteps.has(secret) ? consumedTotpSteps.get(secret) + 1 : counter();
-  while (target > counter() + 1) await new Promise(resolve => setTimeout(resolve, 1_000));
-  target = Math.max(target, counter());
-  consumedTotpSteps.set(secret, target);
-  return generateTotp(secret, target);
-}
-
 const server = await startTestServer({
   env: {
     NODE_ENV: 'test',
@@ -158,7 +145,7 @@ try {
     workspaceName: 'Escritorio Teste A'
   });
   const setup = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const verified = await response.json();
   const masterSecret = setup.manualSecret;
   let masterCookie = sessionCookie(response);
@@ -176,7 +163,7 @@ try {
     password: COLLABORATOR_PASSWORD
   }, { Cookie: masterCookie, 'X-CSRF-Token': masterCsrf });
   const registration = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: generateTotp(registration.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: await freshTotp(registration.manualSecret) });
   const collaboratorVerification = await response.json();
   const collaboratorRecoveryCodes = collaboratorVerification.recoveryCodes;
   const collaboratorSecret = registration.manualSecret;
@@ -195,7 +182,7 @@ try {
     workspaceName: 'Escritorio Teste B'
   });
   const workspaceRegistration = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, { setupToken: workspaceRegistration.setupToken, code: generateTotp(workspaceRegistration.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, { setupToken: workspaceRegistration.setupToken, code: await freshTotp(workspaceRegistration.manualSecret) });
   const workspaceBVerified = await response.json();
   const workspaceBSecret = workspaceRegistration.manualSecret;
   let workspaceBId = workspaceBVerified.workspace.id;
@@ -490,7 +477,7 @@ try {
   const manager = new SecurityManager({ dataDirectory: unitDirectory, sessionSecret, encryptionKey });
   await manager.init();
   const setup = await manager.beginSetup({ username: 'mestre.teste', displayName: 'Mestre Teste', email: 'mestre@example.test', password: 'Senha-Mestre-Unit-2026!', workspaceName: 'Escritorio Unit' }, '127.0.0.1');
-  await manager.finishSetup({ setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  await manager.finishSetup({ setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
 
   const request = await manager.requestPasswordReset({ identifier: 'mestre@example.test' }, '203.0.113.10');
   check(request.delivered === true, 'unit: solicitação deve gerar token para conta ativa');
