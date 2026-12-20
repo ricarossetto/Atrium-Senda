@@ -244,7 +244,7 @@ if (!BUILD_ID) BUILD_ID = GIT_SHA.slice(0, 7);
 // Fora do beta, o estado efetivo é sempre desligado; ver lib/beta/feature-flags.mjs.
 const BETA_STATUS = publicBetaStatus(process.env);
 
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || process.env.DATA_DIR || path.join(ROOT, 'data'));
 const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.json')) ? path.join(ROOT, 'collector', 'portals.json') : path.join(ROOT, 'collector', 'portals.example.json');
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
@@ -4451,22 +4451,23 @@ async function parseUploadedSpreadsheet({ filename = '', base64 = '', content = 
     try {
       const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
       const sheetName = wb.SheetNames[0];
-      if (!sheetName) throw new Error('A planilha está vazia.');
+      if (!sheetName) throw Object.assign(new Error('A planilha está vazia.'), { statusCode: 400 });
       const sheet = wb.Sheets[sheetName];
       matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     } catch (err) {
-      throw new Error(`Não foi possível processar a planilha: ${err.message}`);
+      if (err?.statusCode) throw err;
+      throw Object.assign(new Error(`Não foi possível processar a planilha: ${err.message}`), { statusCode: 400 });
     }
   } else if (content) {
     const lines = content.split(/\r?\n/).filter(line => line.trim());
-    if (!lines.length) throw new Error('Arquivo de texto vazio.');
+    if (!lines.length) throw Object.assign(new Error('Arquivo de texto vazio.'), { statusCode: 400 });
     const delimiter = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
     matrix = lines.map(line => line.split(delimiter).map(p => p.replace(/^["']|["']$/g, '').trim()));
   } else {
-    throw new Error('Nenhum dado de planilha enviado.');
+    throw Object.assign(new Error('Nenhum dado de planilha enviado.'), { statusCode: 400 });
   }
 
-  if (!matrix.length) throw new Error('A planilha não contém dados legíveis.');
+  if (!matrix.length) throw Object.assign(new Error('A planilha não contém dados legíveis.'), { statusCode: 400 });
   if (matrix.length > SPREADSHEET_LIMITS.rows) {
     throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.rows.toLocaleString('pt-BR')} linhas e não foi processada.`), { statusCode: 400 });
   }
