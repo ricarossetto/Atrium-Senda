@@ -50,7 +50,7 @@ try {
   assert.deepEqual(sanitized.tags, ['ab', 'ok']);
 
   // Regressão HTTP: POST /api/import/spreadsheet sem base64/content ou com conteúdo inválido deve retornar 400 (nunca 500).
-  const httpServer = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  const httpServer = await startTestServer();
   try {
     const setupRes = await postJson(`${httpServer.baseUrl}/api/auth/setup`, {
       username: 'import.admin',
@@ -72,6 +72,15 @@ try {
 
     const emptyTextRes = await postJson(`${httpServer.baseUrl}/api/import/spreadsheet`, { filename: 'vazia.csv', content: '   \n  ' }, headers);
     assert.equal(emptyTextRes.status, 400, 'Arquivo de texto vazio deve retornar HTTP 400.');
+
+    const nullBodyRes = await postJson(`${httpServer.baseUrl}/api/import/spreadsheet`, null, headers);
+    assert.equal(nullBodyRes.status, 400, 'Corpo null em /api/import/spreadsheet deve retornar HTTP 400.');
+
+    const invalidBase64TypeRes = await postJson(`${httpServer.baseUrl}/api/import/spreadsheet`, { filename: 'bad.xlsx', base64: 12345 }, headers);
+    assert.equal(invalidBase64TypeRes.status, 400, 'Campo base64 não-string deve retornar HTTP 400.');
+
+    const invalidContentTypeRes = await postJson(`${httpServer.baseUrl}/api/import/spreadsheet`, { filename: 'bad.csv', content: { raw: 'a,b' } }, headers);
+    assert.equal(invalidContentTypeRes.status, 400, 'Campo content não-string deve retornar HTTP 400.');
   } finally {
     await httpServer.stop();
   }

@@ -586,6 +586,9 @@ function parseRetryAfterMs(headerValue, maxMs = 30_000) {
     if (!Number.isFinite(seconds) || seconds < 0) return null;
     return Math.min(maxMs, Math.max(0, seconds * 1000));
   }
+  // Exige formato HTTP-date (RFC 7231 contém dia/mês por extenso), evitando que V8
+  // aceite strings numéricas malformadas como '-5' ou '1.5' em Date.parse.
+  if (!/[a-zA-Z]{3}/.test(raw)) return null;
   const parsedDate = Date.parse(raw);
   if (!Number.isFinite(parsedDate)) return null;
   return Math.min(maxMs, Math.max(0, parsedDate - Date.now()));

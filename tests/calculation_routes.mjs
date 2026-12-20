@@ -270,6 +270,9 @@ assert.equal(tempoRejected.statusCode, 403, 'Preview de tempo exige CSRF.');
 const tempoInvalid = await post('/api/calc/tempo/preview', {}, { 'x-csrf-token': 'token-teste' }).catch(error => error);
 assert.equal(tempoInvalid.statusCode, 400);
 
+const complementarNullBody = await post('/api/calc/previdenciario/complementar', null, { 'x-csrf-token': 'token-teste' }).catch(error => error);
+assert.equal(complementarNullBody.statusCode, 400, 'Corpo null em /api/calc/previdenciario/complementar deve responder 400, nunca 500.');
+
 const complementar = await post('/api/calc/previdenciario/complementar', {
   pcd: { sexo: 'feminino', grau: 'grave', tempoMeses: 260, carenciaMeses: 210, media: '6554.10' },
   fator: { sexo: 'masculino', idadeAnos: 55, tempoContribuicaoMeses: 420, expectativaSobrevidaAnos: 25 },

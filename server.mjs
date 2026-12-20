@@ -244,7 +244,7 @@ if (!BUILD_ID) BUILD_ID = GIT_SHA.slice(0, 7);
 // Fora do beta, o estado efetivo é sempre desligado; ver lib/beta/feature-flags.mjs.
 const BETA_STATUS = publicBetaStatus(process.env);
 
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || process.env.DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || path.join(ROOT, 'data'));
 const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.json')) ? path.join(ROOT, 'collector', 'portals.json') : path.join(ROOT, 'collector', 'portals.example.json');
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
@@ -4435,7 +4435,17 @@ function xlsxDeclaredUncompressedBytes(buffer) {
   return total;
 }
 
-async function parseUploadedSpreadsheet({ filename = '', base64 = '', content = '' }) {
+async function parseUploadedSpreadsheet(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw Object.assign(new Error('Dados de planilha inválidos.'), { statusCode: 400 });
+  }
+  const { filename = '', base64 = '', content = '' } = input;
+  if (base64 !== undefined && base64 !== null && base64 !== '' && typeof base64 !== 'string') {
+    throw Object.assign(new Error('O campo base64 da planilha deve ser uma string.'), { statusCode: 400 });
+  }
+  if (content !== undefined && content !== null && content !== '' && typeof content !== 'string') {
+    throw Object.assign(new Error('O campo content da planilha deve ser uma string.'), { statusCode: 400 });
+  }
   let matrix = [];
   if (base64) {
     const buffer = Buffer.from(base64, 'base64');

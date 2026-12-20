@@ -190,6 +190,8 @@ assert.equal(datajudInternals.classifyDatajudFailure(new Error('algo inesperado'
 assert.equal(djenInternals.parseRetryAfterMs('7'), 7000);
 assert.equal(djenInternals.parseRetryAfterMs('120'), 30000, 'Retry-After deve respeitar o teto seguro de 30s.');
 assert.equal(djenInternals.parseRetryAfterMs(''), null);
+assert.equal(djenInternals.parseRetryAfterMs('-5'), null, 'Retry-After negativo deve retornar null para usar backoff padrão.');
+assert.equal(djenInternals.parseRetryAfterMs('1.5'), null, 'Retry-After decimal malformado deve retornar null para usar backoff padrão.');
 const futureDateMs = djenInternals.parseRetryAfterMs(new Date(Date.now() + 5000).toUTCString());
 assert.ok(futureDateMs !== null && futureDateMs >= 1000 && futureDateMs <= 30000, 'Retry-After em HTTP-date deve ser convertido em ms dentro do teto.');
 
