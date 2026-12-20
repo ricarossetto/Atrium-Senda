@@ -444,11 +444,18 @@ try {
       error => error.statusCode === 401,
       'login por senha sem código deve falhar após ativação de MFA'
     );
-    const totpLogin = await activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20');
+    await expectRejection(
+      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      error => error.statusCode === 401,
+      'replay imediato do código usado em enableUserMfa deve retornar 401'
+    );
+    mock.timers.tick(30_000);
+    const loginCode = generateTotp(enrollment.manualSecret);
+    const totpLogin = await activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20');
     const totpSession = activeMfaReloaded.requireSession({ headers: { cookie: `atrium_session=${totpLogin.token}` } });
     assert(Boolean(totpLogin.csrfToken) && totpSession.username === workspaceAccount.username && totpSession.role === 'master_admin' && totpSession.workspaceId === workspaceSetup.workspace.id && totpSession.mfaVerified === true, 'login com TOTP deve autenticar o responsável no mesmo escritório com MFA verificado');
     await expectRejection(
-      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20'),
       error => error.statusCode === 401,
       'login com MFA ativado posteriormente não pode reutilizar o passo TOTP'
     );
@@ -456,7 +463,7 @@ try {
     await totpReloaded.init();
     assert(totpReloaded.state.users.find(user => user.username === workspaceAccount.username)?.totpLastUsedStep === Math.floor(Date.now() / 30_000), 'passo TOTP consumido deve estar persistido após reload');
     await expectRejection(
-      () => totpReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      () => totpReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20'),
       error => error.statusCode === 401,
       'replay após ativação posterior deve continuar bloqueado após reload'
     );

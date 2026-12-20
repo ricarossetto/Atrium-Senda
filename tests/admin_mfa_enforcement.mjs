@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
-import { startTestServer } from './helpers.mjs';
+import { startTestServer, freshTotp } from './helpers.mjs';
 
 console.log('=== admin_mfa_enforcement: 2FA opcional, ativavel depois e nunca bloqueante ===');
 
@@ -97,7 +97,8 @@ try {
   const enrollment = await response.json();
   check(typeof enrollment.manualSecret === 'string' && enrollment.manualSecret.length >= 16, 'enroll deve devolver o segredo manual');
   check(String(enrollment.qrCode || '').startsWith('data:image/'), 'enroll deve devolver o QR como data URL');
-  response = await postJson(`${base}/api/auth/mfa/enable`, { password: PASSWORD, code: generateTotp(enrollment.manualSecret, step() + 1) }, csrfHeaders(session, csrf));
+  const enableCode = await freshTotp(enrollment.manualSecret);
+  response = await postJson(`${base}/api/auth/mfa/enable`, { password: PASSWORD, code: enableCode }, csrfHeaders(session, csrf));
   check(response.status === 200, `enable com o segredo do enroll deve ativar (status=${response.status})`);
   payload = await response.json();
   check(payload.mfaEnabled === true, 'resposta deve confirmar mfaEnabled');
@@ -107,7 +108,9 @@ try {
   check(payload.mfaEnabled === true, 'status deve refletir o 2FA ativo');
   response = await postJson(`${base}/api/auth/login`, { username: USERNAME, password: PASSWORD });
   check(response.status === 401, `login sem codigo com 2FA ativo deve falhar (status=${response.status})`);
-  const codeValid = generateTotp(enrollment.manualSecret, step() + 1);
+  response = await postJson(`${base}/api/auth/login`, { username: USERNAME, password: PASSWORD, code: enableCode });
+  check(response.status === 401, `replay imediato do codigo de enable deve ser rejeitado (status=${response.status})`);
+  const codeValid = await freshTotp(enrollment.manualSecret);
   response = await postJson(`${base}/api/auth/login`, { username: USERNAME, password: PASSWORD, code: codeValid });
   check(response.status === 200, `login com codigo valido deve autenticar (status=${response.status})`);
   session = sessionCookie(response);
