@@ -299,7 +299,7 @@ import { createReauthRunner } from '../js/core/reauth.js';
 
   assert.match(
     portalCode,
-    /if\s*\(\s*typeof\s+this\.modalMode\.defaults\?\.onSubmit\s*===\s*['"]function['"]\s*\)\s*\{[\s\S]*?if\s*\(\s*submittedMode\s*===\s*['"]reauth['"]\s*\)\s*\{\s*await\s+onSubmit\(data\);\s*return;\s*\}[\s\S]*?this\.closeModal\(\);[\s\S]*?onSubmit\(data\)[\s\S]*?return;\s*\}/,
+    /if\s*\(\s*typeof\s+this\.modalMode\.defaults\?\.onSubmit\s*===\s*['"]function['"]\s*\)\s*\{[\s\S]*?if\s*\(\s*submittedMode\s*===\s*['"]reauth['"]\s*\)\s*\{\s*await\s+onSubmit\(data\);\s*return;\s*\}[\s\S]*?onSubmit\(data\)[\s\S]*?this\.closeModal\(\);[\s\S]*?return;\s*\}/,
     'handleModalSubmit deve despachar diretamente para defaults.onSubmit e desacoplar modais de origem'
   );
 

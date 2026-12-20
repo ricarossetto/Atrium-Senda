@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
+import { freshTotp } from './helpers.mjs';
 import { prepareUiV2Page, startUiV2Session, switchUiV2View } from './ui_v2_helpers.mjs';
 
 const VIEWPORT = { width: 1280, height: 800 };
@@ -32,7 +33,7 @@ try {
   const registerResponse = await fetch(`${session.server.baseUrl}/api/auth/register/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ setupToken: created.body.setupToken, code: generateTotp(created.body.manualSecret) })
+    body: JSON.stringify({ setupToken: created.body.setupToken, code: await freshTotp(created.body.manualSecret) })
   });
   const registered = await registerResponse.json();
   assert.equal(registerResponse.status, 200, JSON.stringify(registered));
@@ -54,7 +55,7 @@ try {
   const loginResponse = await fetch(`${session.server.baseUrl}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ username: USERNAME, password: PASSWORD, code: generateTotp(created.body.manualSecret, Math.floor(Date.now() / 30_000) + 1) })
+    body: JSON.stringify({ username: USERNAME, password: PASSWORD, code: await freshTotp(created.body.manualSecret) })
   });
   const logged = await loginResponse.json();
   assert.equal(loginResponse.status, 200, JSON.stringify(logged));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const PASSWORD = 'Senha-Reauth-Runtime-2026!';
 const USERNAME = 'admin_reauth_runtime';
@@ -20,14 +20,14 @@ try {
 
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(response.status, 200, 'setup com MFA deve autenticar');
   const setupResult = await response.json();
   const reauthOriginResponse = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: USERNAME,
     password: PASSWORD,
-    code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(reauthOriginResponse.status, 200, 'sessão auxiliar do teste deve validar');
   const reauthCookies = typeof reauthOriginResponse.headers.getSetCookie === 'function'

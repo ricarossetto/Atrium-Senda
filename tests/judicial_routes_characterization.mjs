@@ -4,7 +4,7 @@
  * Roda com dados vazios, sem certificado nem termos. O membro é recusado ao iniciar coleta, por decisão do responsável.
  */
 import assert from 'node:assert/strict';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 import { generateTotp } from '../lib/security.mjs';
 
 const PASSWORD = 'Senha-Caracterizacao-2026!';
@@ -203,7 +203,7 @@ try {
     headers: { 'Content-Type': 'application/json', Cookie: admin.cookie, 'X-CSRF-Token': admin.csrf },
     body: JSON.stringify({ username: 'membro_judicial', displayName: 'Membro Teste', email: 'membro.judicial@example.test', password: PASSWORD, officeRoleId: 'associate' })
   })).json();
-  await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: generateTotp(registered.manualSecret) });
+  await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   const usersForApproval = await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: admin.cookie } })).json();
   const memberForApproval = usersForApproval.users.find(u => u.username === 'membro_judicial');
   const approval = await (await fetch(`${server.baseUrl}/api/auth/users/manage`, {
@@ -212,7 +212,7 @@ try {
     body: JSON.stringify({ userId: memberForApproval.id, status: 'active', password: PASSWORD, code: generateTotp(setup.manualSecret) })
   })).json();
   assert.equal(approval.ok, true, 'aprovação do membro falhou');
-  const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_judicial', password: PASSWORD, code: generateTotp(registered.manualSecret, Math.floor(Date.now() / 30_000) + 1) });
+  const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_judicial', password: PASSWORD, code: await freshTotp(registered.manualSecret) });
   assert.equal(login.status, 200, 'membro não entrou');
   const member = { cookie: login.headers.get('set-cookie').split(';')[0], csrf: (await login.json()).csrfToken };
 
