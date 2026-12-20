@@ -1036,7 +1036,8 @@ const testSuites = [
   { name: 'Segurança: reautenticação em integrações críticas', file: 'tests/security_integration_reauth.mjs' },
   { name: 'UI V2: saída limpa de camadas, modais e drawers', file: 'tests/ui_v2_layer_exit.mjs' },
   { name: 'Classificador IA: contrato de sugestão em publicações', file: 'tests/ai_classifier_suggestion_contract.mjs' },
-  { name: 'Classificador IA: privacidade na calibração e histórico', file: 'tests/ai_classifier_calibration_privacy.test.mjs' }
+  { name: 'Classificador IA: privacidade na calibração e histórico', file: 'tests/ai_classifier_calibration_privacy.test.mjs' },
+  { name: 'Hardening HTTP: validação de entrada, SQLite/UNIQUE, auditoria e LC 142', file: 'tests/api_input_hardening.test.mjs' }
 ];
 
 const RUN_TIMEOUT_MS = Number(process.env.ATRIUM_TEST_TIMEOUT_MS) || 300_000;

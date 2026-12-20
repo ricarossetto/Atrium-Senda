@@ -3825,10 +3825,13 @@ function json(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 const parsedJsonBodies = new WeakMap();
-async function readJson(req, limit = 1_000_000) {
+async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {}) {
   const cached = parsedJsonBodies.get(req);
   if (cached) {
     if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
+    if (!allowNonObject && (!cached.body || typeof cached.body !== 'object' || Array.isArray(cached.body))) {
+      throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
+    }
     return cached.body;
   }
   const chunks = []; let size = 0;
@@ -3844,6 +3847,9 @@ async function readJson(req, limit = 1_000_000) {
     throw Object.assign(new Error('Corpo JSON inválido.'), { statusCode: 400 });
   }
   parsedJsonBodies.set(req, { body, size });
+  if (!allowNonObject && (!body || typeof body !== 'object' || Array.isArray(body))) {
+    throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
+  }
   return body;
 }
 
