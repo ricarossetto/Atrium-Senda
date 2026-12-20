@@ -972,11 +972,7 @@ async function clearWorkspaceRuntimeInstances(workspaceId) {
   documentStorageInstances.delete(workspaceId);
   eprocSweepJobs.delete(workspaceId);
   collectorRegistry.removeJob(workspaceId);
-  if (publicAppStateCache.key === directory) {
-    publicAppStateCache.key = '';
-    publicAppStateCache.stamp = '';
-    publicAppStateCache.payload = null;
-  }
+  invalidatePublicAppStateCache(directory);
   workspaceSearchIndexes.delete(directory);
   workspaceRuntimeHealth.delete(directory);
   workspaceStateHealth.delete(directory);
@@ -2047,9 +2043,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
     throw error;
   }
 
-  publicAppStateCache.key = '';
-  publicAppStateCache.stamp = '';
-  publicAppStateCache.payload = null;
+  invalidatePublicAppStateCache(workspaceDataDirectory());
   stateHealth().status = 'READY';
   googleCalendarSync.markDirty(currentWorkspaceId());
   return { updatedAt: envelope.updatedAt, revision: envelope.revision, schemaVersion: CURRENT_SCHEMA_VERSION };
@@ -2992,8 +2986,17 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
   }
 }
 
-const publicAppStateCache = { key: '', stamp: '', payload: null };
+const MAX_PUBLIC_STATE_CACHE_WORKSPACES = 4;
+const publicAppStateCache = new Map();
 const workspaceStateRecheckPromises = new Map();
+
+function invalidatePublicAppStateCache(cacheKey = null) {
+  if (cacheKey) {
+    publicAppStateCache.delete(cacheKey);
+    return;
+  }
+  publicAppStateCache.clear();
+}
 
 async function recheckNewInstallStateOnDisk() {
   const key = workspaceDataDirectory();
@@ -3007,6 +3010,7 @@ async function recheckNewInstallStateOnDisk() {
     // concorrentes de escrita seguem serializadas em enqueueAppStateMutation.
     if (stateHealth().status !== 'NEW_INSTALL') return { status: stateHealth().status };
     if (!existsSync(appStateFile())) return { status: 'NEW_INSTALL' };
+    invalidatePublicAppStateCache(key);
     return initServerState();
   })().finally(() => {
     if (workspaceStateRecheckPromises.get(key) === promise) {
@@ -3066,8 +3070,13 @@ async function readPublicAppStateEnvelope() {
     const info = await stat(stateFile);
     stamp = `${info.mtimeMs}:${info.size}`;
   } catch {}
-  if (stamp && publicAppStateCache.key === cacheKey && publicAppStateCache.stamp === stamp && publicAppStateCache.payload) {
-    return publicAppStateCache.payload;
+  if (stamp) {
+    const cached = publicAppStateCache.get(cacheKey);
+    if (cached && cached.stamp === stamp && cached.payload) {
+      publicAppStateCache.delete(cacheKey);
+      publicAppStateCache.set(cacheKey, cached);
+      return cached.payload;
+    }
   }
 
   const envelope = await readAppStateEnvelope();
@@ -3091,6 +3100,9 @@ async function readPublicAppStateEnvelope() {
   if (Array.isArray(publicState?.documents)) {
     publicState.documents = sanitizeDocumentsForClient(publicState.documents);
   }
+  if (publicState && typeof publicState === 'object' && 'contactMergeHistory' in publicState) {
+    delete publicState.contactMergeHistory;
+  }
   const payload = {
     stateStatus: 'READY',
     state: publicState,
@@ -3105,9 +3117,12 @@ async function readPublicAppStateEnvelope() {
     environment: process.env.NODE_ENV || 'production'
   };
   if (stamp) {
-    publicAppStateCache.key = cacheKey;
-    publicAppStateCache.stamp = stamp;
-    publicAppStateCache.payload = payload;
+    publicAppStateCache.delete(cacheKey);
+    publicAppStateCache.set(cacheKey, { stamp, payload });
+    while (publicAppStateCache.size > MAX_PUBLIC_STATE_CACHE_WORKSPACES) {
+      const oldestKey = publicAppStateCache.keys().next().value;
+      publicAppStateCache.delete(oldestKey);
+    }
   }
   return payload;
 }
