@@ -249,6 +249,9 @@ assert.equal(previdenciarioCorrigido.res.body.calculo.resumo.salarioBeneficio, p
 const previdenciarioInvalid = await post('/api/calc/previdenciario/preview', { sexo: 'feminino', competencias: [] }, { 'x-csrf-token': 'token-teste' }).catch(error => error);
 assert.equal(previdenciarioInvalid.statusCode, 400);
 
+const tempoNullBody = await post('/api/calc/tempo/preview', null, { 'x-csrf-token': 'token-teste' }).catch(error => error);
+assert.equal(tempoNullBody.statusCode, 400, 'Corpo null em /api/calc/tempo/preview deve responder 400, nunca 500.');
+
 const tempoPreview = await post('/api/calc/tempo/preview', {
   dataReferencia: '2026-01-31',
   vinculos: [

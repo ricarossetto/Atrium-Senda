@@ -43,6 +43,8 @@ const emAberto = calcularTempoContribuicao({
 assert.equal(emAberto.vinculos[0].fim, '2026-01-10');
 assert.equal(emAberto.vinculos[0].dias, 41);
 
+assert.throws(() => calcularTempoContribuicao(null), TempoContribuicaoError);
+assert.throws(() => calcularTempoContribuicao([]), TempoContribuicaoError);
 assert.throws(() => calcularTempoContribuicao({}), TempoContribuicaoError);
 assert.throws(() => calcularTempoContribuicao({ vinculos: [{ inicio: '2024-13-01', fim: '2024-12-01' }] }), TempoContribuicaoError);
 assert.throws(() => calcularTempoContribuicao({ vinculos: [{ inicio: '2024-06-01', fim: '2024-01-01' }] }), TempoContribuicaoError);
@@ -71,6 +73,8 @@ assert.equal(desempregado.acrescimoDesemprego, 12);
 assert.equal(desempregado.fimPeriodo, '2027-01-31');
 assert.equal(desempregado.mantemQualidade, true);
 
+assert.throws(() => calcularPeriodoGraca(null), TempoContribuicaoError);
+assert.throws(() => calcularPeriodoGraca([]), TempoContribuicaoError);
 assert.throws(() => calcularPeriodoGraca({ ultimaContribuicao: '2025-06-15', contribuicoesMeses: -1 }), TempoContribuicaoError);
 assert.throws(() => calcularPeriodoGraca({ ultimaContribuicao: '15/06/2025', contribuicoesMeses: 10 }), TempoContribuicaoError);
 

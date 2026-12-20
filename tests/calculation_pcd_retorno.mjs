@@ -44,6 +44,8 @@ const pcdTeto = avaliarAposentadoriaPcd({
 assert.equal(pcdTeto.rmi, '8157.41');
 assert.equal(pcdTeto.limiteAplicado, 'teto');
 
+assert.throws(() => avaliarAposentadoriaPcd(null), PcdError);
+assert.throws(() => avaliarAposentadoriaPcd([]), PcdError);
 assert.throws(() => avaliarAposentadoriaPcd({ sexo: 'feminino', grau: 'grave', tempoMeses: -1, carenciaMeses: 180 }), PcdError);
 assert.throws(() => avaliarAposentadoriaPcd({ sexo: 'feminino', grau: 'grave', tempoMeses: 240, carenciaMeses: 180, media: '-5' }), PcdError);
 
@@ -65,6 +67,8 @@ const fatorMulher = fatorPrevidenciario({
 assert.equal(fatorMulher.alfa, '0.26');
 assert.ok(Number(fatorMulher.fator) > 0.54 && Number(fatorMulher.fator) < 0.56);
 
+assert.throws(() => fatorPrevidenciario(null), RetornoError);
+assert.throws(() => fatorPrevidenciario([]), RetornoError);
 assert.throws(() => fatorPrevidenciario({ sexo: 'outro', idadeAnos: 55, tempoContribuicaoMeses: 420, expectativaSobrevidaAnos: 25 }), RetornoError);
 assert.throws(() => fatorPrevidenciario({ sexo: 'masculino', idadeAnos: 55, tempoContribuicaoMeses: 420, expectativaSobrevidaAnos: 0 }), RetornoError);
 
