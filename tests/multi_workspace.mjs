@@ -167,7 +167,7 @@ try {
   assert(response.status === 200 && registered.setupToken && registered.manualSecret, 'Administrador não conseguiu cadastrar a colaboradora.');
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret)
+    code: generateTotp(registered.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   const invitedVerification = await response.json();
   assert(response.ok && invitedVerification.status === 'pending_approval' && invitedVerification.recoveryCodes.length === 8, 'Colaboradora não ativou a conta protegida por MFA.');

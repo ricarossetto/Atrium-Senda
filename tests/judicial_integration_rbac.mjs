@@ -106,7 +106,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
 
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret)
+    code: generateTotp(registration.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   assert.equal(response.status, 200);
 
