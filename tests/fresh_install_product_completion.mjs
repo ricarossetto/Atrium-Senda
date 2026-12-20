@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 console.log('\nATRIUM — FRESH INSTALL / PRIMEIRO DIA SINTÉTICO');
 
-const server = await startTestServer();
+// Esta suíte exercita o primeiro dia da superfície completa (incluindo Leads,
+// Documentos e Financeiro com feeAmount). Em Senda Basic, o backend bloqueia
+// campos financeiros; o desbloqueio dev explicita a superfície Pro exercitada.
+const server = await startTestServer({ env: { JEV_CMD_BIN: process.execPath, ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 try {
   let response = await postJson(`${server.baseUrl}/api/auth/setup`, {
@@ -14,7 +16,7 @@ try {
   assert.equal(response.status, 200);
   const setup = await response.json();
   assert.ok(setup.manualSecret && setup.setupToken, 'Setup deve oferecer MFA TOTP sem persistir segredo no frontend jurídico.');
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   assert.equal(response.status, 200);
   const cookie = response.headers.get('set-cookie').split(';')[0];
   const separator = cookie.indexOf('=');
