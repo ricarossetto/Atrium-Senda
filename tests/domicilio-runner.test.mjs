@@ -229,15 +229,14 @@ console.log('[C5] Portal bloqueando o servidor (403) e declarado, com e sem prox
   }
 }
 
-console.log('[C5] O servidor agenda a captura sem instalação local...');
+console.log('[C5] O servidor expõe a captura manual do Domicílio sem agendador automático (edição Senda)...');
 {
   const serverSource = serverSourceText;
   assert.match(serverSource, /createDomicilioRunner/, 'Servidor precisa criar o runner do Domicílio.');
-  assert.match(serverSource, /runDomicilioCaptureForWorkspace\(ws\.id\)/, 'Ciclo agendado precisa rodar a captura no servidor.');
   assert.match(serverSource, /'\/api\/judicial\/domicilio\/sync'/, 'Rota manual autenticada para capturar agora.');
   assert.match(serverSource, /persistExternalCollectionsToCanonical\(\{ intimations \}, \{ trigger \}\)/, 'Persistência do runner usa o caminho oficial compartilhado.');
-  assert.match(serverSource, /DomicilioScheduler/, 'Log honesto do agendador do Domicílio.');
-  console.log('  ✓ Runner server-side, agendador e rota manual conectados (cloud-first).');
+  assert.doesNotMatch(serverSource, /DomicilioScheduler/, 'Edição manual do Senda não deve manter agendador automático do Domicílio.');
+  console.log('  ✓ Runner server-side e rota manual conectados sem agendador automático.');
 }
 
 console.log('[C6] WAF transit?rio (403) e repetido uma vez antes de declarar bloqueio...');

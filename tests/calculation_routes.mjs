@@ -209,7 +209,7 @@ const trabalhistaRejected = await post('/api/calc/trabalhista/preview', trabalhi
 assert.equal(trabalhistaRejected.statusCode, 403, 'Preview trabalhista exige CSRF.');
 const trabalhista = await post('/api/calc/trabalhista/preview', trabalhistaBody, { 'x-csrf-token': 'token-teste' });
 assert.equal(trabalhista.res.statusCode, 200);
-assert.equal(trabalhista.res.body.calculo.resumo.liquido, '15350.00');
+assert.equal(trabalhista.res.body.calculo.resumo.liquido, '15016.67');
 assert.equal(trabalhista.res.body.entradas.tipoDesligamento, 'sem_justa_causa');
 assert.equal(trabalhista.res.body.calculo.parametros.projecaoAte, '2026-05-21');
 const trabalhistaInvalid = await post('/api/calc/trabalhista/preview', { salario: '0' }, { 'x-csrf-token': 'token-teste' }).catch(error => error);

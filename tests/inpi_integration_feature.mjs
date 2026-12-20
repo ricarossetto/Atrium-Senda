@@ -442,7 +442,11 @@ test('INPI - Sync global inclui a fonte ativa e declara falha parcial sem falso 
 
 test('INPI - Falha do scanner atravessa sync HTTP real e acompanhamento parcial', async () => {
   const preload = new URL('./fixtures/inpi-sync-failure.mjs', import.meta.url);
-  const server = await startTestServer({ env: { NODE_OPTIONS: `--import="${preload.href}"` } });
+  const server = await startTestServer({
+    env: {
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import="${preload.href}"`].filter(Boolean).join(' ')
+    }
+  });
   try {
     const setupResponse = await postJson(`${server.baseUrl}/api/auth/setup`, {
       username: 'rpi_test', displayName: 'Advogada Teste', email: 'teste@example.test', password: 'Synthetic-Rpi-2026!'

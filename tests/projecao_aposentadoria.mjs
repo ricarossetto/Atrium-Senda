@@ -156,16 +156,24 @@ function competenciasDe(inicioAno, inicioMes, quantidade, salario) {
 
 /* ---------- 6. Pedágio de 50%: alcançável com tempo anterior ao PBC ---------- */
 {
-  // 91 meses anteriores a 1994-07 + 305 competências (1994-07 a 2019-11) = 396
-  // meses até a reforma. Faltavam 24 meses para os 420 → pedágio de 50% aplicável,
-  // com pedágio de 12 meses (total exigido: 432).
+  // 92 meses anteriores a 1994-07 + 305 competências (1994-07 a 2019-11) = 397
+  // meses até a reforma (> 396 meses = mais de 33 anos, EC 103/2019, art. 17).
+  // Faltavam 23 meses (< 24) para os 420 → pedágio de 50% aplicável.
   const comum = {
     sexo: 'masculino',
     dataNascimento: '1965-01-01',
     dataReferencia: '2019-12-31',
     competencias: competenciasDe(1994, 7, 305, '2500.00'),
-    mesesContribuicaoAnteriores: 91
+    mesesContribuicaoAnteriores: 92
   };
+
+  // Fronteira estrita do art. 17: 91 + 305 = 396 meses exatos (faltavam 24 meses,
+  // não menos de 2 anos) → fora do pedágio de 50%.
+  const fronteira91 = projetarAposentadoria({ ...comum, mesesContribuicaoAnteriores: 91 });
+  check(
+    fronteira91.regraEscolhida !== 'pedagio-50' && !(fronteira91.regrasElegiveisSemRmi || []).includes('pedagio-50'),
+    'fronteira de 91 meses (396 meses exatos até a EC 103) fica fora do pedágio de 50%'
+  );
 
   const semExpectativa = projetarAposentadoria(comum);
   igual(semExpectativa.regraEscolhida, null, 'sem RMI calculável não há regra vencedora');

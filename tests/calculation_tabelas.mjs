@@ -42,7 +42,7 @@ assert.equal(inssAcimaTeto.total, '988.09', 'Acima do teto a contribuição fica
 assert.throws(() => calcularInss('-1'), TabelaFiscalError);
 
 const redutor5000 = calcularRedutorIrrf('5000.00');
-assert.equal(toFixedString(redutor5000, 2), '312.90', 'Redutor em R$ 5.000 zera o imposto (312,89 na lei; arredondamento a centavos).');
+assert.equal(toFixedString(redutor5000, 2), '312.89', 'Redutor em R$ 5.000 respeita o teto legal de R$ 312,89 (Lei 15.270/2025, art. 2º).');
 const redutor7000 = calcularRedutorIrrf('7000.00');
 assert.equal(toFixedString(redutor7000, 2), '46.61', 'Redutor em R$ 7.000 ≈ R$ 46,60.');
 const redutor8000 = calcularRedutorIrrf('8000.00');

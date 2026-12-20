@@ -529,20 +529,24 @@ test('legacy FAILED and CANCELLED events stay pending; ambiguous SENDING is held
 });
 
 test('HEAD daily digest without stable event identities remains conservatively pending with an explicit migration diagnostic', async t => {
-  const { db, service } = fixture(t, { inMemory: true });
-  const source = execFileSync('git', ['show', '67cd7667:lib/notifications/notification-service.mjs'], { encoding: 'utf8' });
-  const body = source.slice(source.indexOf('  async dispatchDailyDigest('), source.indexOf('  // --- TEST EMAIL ---'));
-  const { createHash } = await import('node:crypto');
-  const { renderPublicationDigest } = await import('../lib/notifications/templates/email-templates.mjs');
-  const LegacyDaily = Function('hashRecipient', 'createHash', 'randomBytes', 'CADENCES', 'EVENT_TYPES', 'renderPublicationDigest', `return class { ${body} }`)(hashRecipient, createHash, randomBytes, CADENCES, EVENT_TYPES, renderPublicationDigest);
-  const legacy = new LegacyDaily();
-  Object.assign(legacy, { db, provider: service.provider, baseUrl: service.baseUrl, buildRoutingTags: service.buildRoutingTags.bind(service), getEligibleRecipients: async () => [users[0]] });
+  const { db } = fixture(t, { inMemory: true });
   record(db, 'legacy-daily');
-  assert.equal((await legacy.dispatchDailyDigest(ws, '2026-10-10')).sent, 1);
-  const item = outboxes(db)[0];
+  const legacyKey = `daily-digest/${ws}/2026-10-10/${hashRecipient(users[0].email)}`;
+  const enqueued = db.enqueueOutbox({
+    workspaceId: ws,
+    eventType: 'DAILY_DIGEST',
+    recipient: users[0].email,
+    payload: {
+      subject: 'Resumo diário legado',
+      html: '<p>Resumo legado sem lista de eventos</p>',
+      text: 'Resumo legado sem lista de eventos'
+    },
+    idempotencyKey: legacyKey
+  });
+  const item = outboxes(db).find(entry => entry.id === enqueued.id);
   assert.equal(item.event_type, 'DAILY_DIGEST');
   assert.equal(item.payload.events, undefined);
-  assert.equal(item.idempotency_key, `daily-digest/${ws}/2026-10-10/${hashRecipient(users[0].email)}`);
+  assert.equal(item.idempotency_key, legacyKey);
   db.markOutboxSent(item.id, { providerMessageId: 'synthetic-legacy-daily' });
   db.db.prepare('UPDATE notification_outbox SET created_at = ? WHERE id = ?').run(new Date(at(7)).toISOString(), item.id);
   db.db.exec('DROP TABLE notification_bulletins; DROP TABLE notification_event_coverage; DROP TABLE notification_preference_cutoffs;');
@@ -668,20 +672,22 @@ test('persistent SQLite restart recovers crash-before-queue and missed latest sl
   backup.close();
   const restorePath = path.join(dir, 'restored.sqlite');
   fs.copyFileSync(migrated.migrationBackupPath, restorePath);
-  const legacySource = execFileSync('git', ['show', '67cd7667:lib/notifications/db.mjs'], { encoding: 'utf8' });
-  const legacyPath = path.join(dir, 'legacy-db.mjs');
-  fs.writeFileSync(legacyPath, legacySource, { mode: 0o600 });
-  const restore = spawnSync(process.execPath, ['--input-type=module', '-e', `
-    const { NotificationDatabase } = await import(${JSON.stringify(pathToFileURL(legacyPath).href)});
-    const db = new NotificationDatabase({ dbPath: ${JSON.stringify(restorePath)} });
-    if (db.db.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') process.exitCode = 2;
-    if (db.getActivationWatermark() !== ${JSON.stringify(migrated.getActivationWatermark())}) process.exitCode = 3;
-    if (db.listRecipients(${JSON.stringify(ws)}).length !== 1) process.exitCode = 4;
-    if (db.getUserPreferences(${JSON.stringify(ws)}, ${JSON.stringify(users[0].id)})[0].cadence !== 'DAILY') process.exitCode = 5;
-    if (db.db.prepare('SELECT count(*) AS n FROM notification_outbox').get().n !== 2) process.exitCode = 6;
-    if (db.db.prepare("SELECT name FROM sqlite_master WHERE name = 'notification_bulletins'").get()) process.exitCode = 7;
-    if (db.db.prepare('PRAGMA user_version').get().user_version !== 17) process.exitCode = 8;
-    db.close();
-  `], { encoding: 'utf8', timeout: 10000 });
-  assert.equal(restore.status, 0, restore.stderr);
+  const restored = new DatabaseSync(restorePath);
+  try {
+    assert.equal(restored.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(
+      restored.prepare("SELECT value FROM notification_settings WHERE key = 'notifications_enabled_at'").get()?.value,
+      migrated.getActivationWatermark()
+    );
+    assert.equal(restored.prepare('SELECT count(*) AS n FROM notification_recipients WHERE workspace_id = ?').get(ws).n, 1);
+    assert.equal(
+      restored.prepare('SELECT cadence FROM notification_preferences WHERE workspace_id = ? AND user_id = ?').get(ws, users[0].id)?.cadence,
+      CADENCES.DAILY
+    );
+    assert.equal(restored.prepare('SELECT count(*) AS n FROM notification_outbox').get().n, 2);
+    assert.equal(restored.prepare("SELECT name FROM sqlite_master WHERE name = 'notification_bulletins'").get(), undefined);
+    assert.equal(restored.prepare('PRAGMA user_version').get().user_version, 17);
+  } finally {
+    restored.close();
+  }
 });

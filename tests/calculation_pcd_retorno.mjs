@@ -64,8 +64,9 @@ const fatorMulher = fatorPrevidenciario({
   tempoContribuicaoMeses: 360,
   expectativaSobrevidaAnos: 24
 });
-assert.equal(fatorMulher.alfa, '0.26');
-assert.ok(Number(fatorMulher.fator) > 0.54 && Number(fatorMulher.fator) < 0.56);
+assert.equal(fatorMulher.alfa, '0.31', 'Alíquota do fator previdenciário é 0,31 para ambos os sexos (Lei 8.213/91, art. 29, § 7º).');
+assert.equal(fatorMulher.acrescimoMulherAnos, 5, 'Compensação feminina aplica acréscimo de 5 anos em Tc (art. 29, § 9º, I).');
+assert.equal(fatorMulher.fator, '0.7724');
 
 assert.throws(() => fatorPrevidenciario(null), RetornoError);
 assert.throws(() => fatorPrevidenciario([]), RetornoError);

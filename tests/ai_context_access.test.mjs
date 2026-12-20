@@ -60,8 +60,9 @@ const preloadUrl = pathToFileURL(preloadPath).href;
 
 const server = await startTestServer({
   env: {
-    NODE_OPTIONS: `--import ${preloadUrl}`,
-    ATRIUM_TEST_AI_CAPTURE: capturePath
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${preloadUrl}`].filter(Boolean).join(' '),
+    ATRIUM_TEST_AI_CAPTURE: capturePath,
+    ATRIUM_SENDA_UNLOCK_PRO_DEV: '1'
   }
 });
 
@@ -113,7 +114,7 @@ try {
 
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret)
+    code: generateTotp(registered.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
 

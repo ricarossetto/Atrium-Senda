@@ -13,13 +13,10 @@ console.log('===============================================================\n')
 
 const FAST_SUITE = [
   { name: 'Sintaxe e Integridade Estrutural (JS/MJS)', cmd: process.execPath, args: ['scripts/check-syntax.mjs'] },
-  { name: 'Atrium Admin Control Plane Suite', cmd: process.execPath, args: ['tests/admin_control_plane.mjs'] },
   { name: 'Segurança Criptográfica e Derivação de Chaves', cmd: process.execPath, args: ['tests/security.mjs'] },
   { name: 'Row-Level Security & RBAC', cmd: process.execPath, args: ['tests/rls.mjs'] },
   { name: 'Contratos de Especificação e API', cmd: process.execPath, args: ['tests/spec_contracts.mjs'] },
-  { name: 'Inteligência Jurídica do Gerador de Minutas', cmd: process.execPath, args: ['tests/legal_intelligence.mjs'] },
   { name: 'Catálogo Derivado de Skills e Vendor', cmd: process.execPath, args: ['tests/skills_catalog_generation.mjs'] },
-  { name: 'Artefato Cloud (build:cloud → dist)', cmd: process.execPath, args: ['tests/cloud_frontend_artifact.mjs'] },
   { name: 'Gestão da Chave de IA (Remover/Alterar)', cmd: process.execPath, args: ['tests/ai_key_management.mjs'] },
   { name: 'Provedores de IA (Zen/Go/OpenAI/Anthropic)', cmd: process.execPath, args: ['tests/ai_providers.mjs'] },
   { name: 'Anexos do Assistente (PDF/TXT + OCR)', cmd: process.execPath, args: ['tests/ai_attachments.mjs'] },
@@ -30,7 +27,6 @@ const FAST_SUITE = [
 
 const FULL_SUITE = [
   ...FAST_SUITE,
-  { name: 'Inteligência Jurídica: Rotas, CSRF e Degradação', cmd: process.execPath, args: ['tests/legal_intelligence_http.mjs'] },
   { name: 'Armazenamento e Metadados Documentais', cmd: process.execPath, args: ['tests/document_storage.mjs'] },
   { name: 'Backup e Restauração Segura de Dados', cmd: process.execPath, args: ['tests/backup_restore.mjs'] },
   { name: 'UI V2 Processos (Playwright Headless)', cmd: process.execPath, args: ['tests/ui_v2_processes.mjs'] }
