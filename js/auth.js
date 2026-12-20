@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const state = { authenticated: false, configured: false, csrfToken: null, setupToken: null, workspaceSetupToken: null, resetToken: null, pendingUser: null, user: null, workspace: null, workspaceRegistrationEnabled: true, setupMfaRequired: false, profileAvatarDraft: '', profileSnapshot: '' };
+  const state = { authenticated: false, configured: false, csrfToken: null, setupToken: null, workspaceSetupToken: null, resetToken: null, pendingUser: null, user: null, workspace: null, workspaceRegistrationEnabled: true, setupMfaRequired: false, profileAvatarDraft: '', profileSnapshot: '', profileBusy: false, mfaBusy: false, profileTrigger: null };
   let pendingSetupSession = null;
   let runtimeSessionKey = null;
   let registrationStep = 0;
@@ -297,11 +297,17 @@
         if (event.target === byId('profileSettingsBackdrop')) this.closeProfile();
       });
       document.addEventListener('keydown', event => {
-        if (event.key !== 'Escape') return;
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        const mfaBackdrop = byId('mfaEnrollBackdrop');
+        if (mfaBackdrop && !mfaBackdrop.classList.contains('hidden')) {
+          event.preventDefault();
+          if (!state.mfaBusy) this.closeMfaModal();
+          return;
+        }
         const backdrop = byId('profileSettingsBackdrop');
         if (!backdrop || backdrop.classList.contains('hidden')) return;
         event.preventDefault();
-        this.closeProfile();
+        if (!state.profileBusy) this.closeProfile();
       });
       byId('profileSettingsForm')?.addEventListener('submit', event => this.saveProfile(event));
       byId('profilePhotoInput')?.addEventListener('change', event => this.readProfilePhoto(event));
@@ -447,6 +453,7 @@
       if (newPassword === currentPassword) return this.profilePasswordFeedback('A nova senha deve ser diferente da senha atual.', 'error');
       const button = byId('btnProfilePasswordChange');
       if (button) button.disabled = true;
+      state.profileBusy = true;
       this.profilePasswordFeedback('Atualizando senha…');
       try {
         const response = await this.secureFetch('/api/auth/password/change', {
@@ -467,6 +474,7 @@
       } catch (error) {
         this.profilePasswordFeedback(error.message, 'error');
       } finally {
+        state.profileBusy = false;
         if (button) button.disabled = false;
       }
     },
@@ -535,7 +543,8 @@
       byId('mfaEnrollBackdrop')?.classList.remove('hidden');
       byId('mfaEnrollPassword')?.focus();
     },
-    closeMfaModal() {
+    closeMfaModal({ force = false } = {}) {
+      if (!force && state.mfaBusy) return;
       byId('mfaEnrollBackdrop')?.classList.add('hidden');
       ['mfaEnrollPassword', 'mfaEnrollCode'].forEach(id => {
         const input = byId(id);
@@ -544,7 +553,7 @@
     },
     async confirmMfaModal() {
       if (this.mfaMode === 'done') {
-        this.closeMfaModal();
+        this.closeMfaModal({ force: true });
         this.mfaMode = 'enable';
         return;
       }
@@ -553,6 +562,7 @@
       if (!password) return this.mfaFeedback('Informe sua senha para confirmar.', 'error');
       const button = byId('mfaEnrollConfirm');
       if (button) button.disabled = true;
+      state.mfaBusy = true;
       this.mfaFeedback('Confirmando…');
       try {
         const enabling = this.mfaMode !== 'disable';
@@ -578,11 +588,12 @@
           return;
         }
         this.mfaFeedback(enabling ? 'Proteção ativada.' : 'Proteção desativada.', 'success');
-        this.closeMfaModal();
+        this.closeMfaModal({ force: true });
         this.refreshMfaStatus();
       } catch (error) {
         this.mfaFeedback(error.message, 'error');
       } finally {
+        state.mfaBusy = false;
         if (button) button.disabled = false;
       }
     },
@@ -821,7 +832,12 @@
     },
     openProfile() {
       const user = state.user || {};
-      state.profileTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : byId('profileButton');
+      const backdrop = byId('profileSettingsBackdrop');
+      const wasClosed = !backdrop || backdrop.classList.contains('hidden');
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (wasClosed && (!active || !backdrop?.contains(active))) {
+        state.profileTrigger = active || byId('profileButton');
+      }
       byId('profileDisplayName').value = user.displayName || '';
       byId('profileEmail').value = user.email || '';
       byId('profilePhone').value = user.phone || '';
@@ -927,6 +943,7 @@
     closeProfile({ force = false } = {}) {
       const backdrop = byId('profileSettingsBackdrop');
       if (!backdrop || backdrop.classList.contains('hidden')) return true;
+      if (!force && state.profileBusy) return false;
       if (!force && state.profileSnapshot && this.profileFormSnapshot() !== state.profileSnapshot
         && !window.confirm('Há alterações não salvas no perfil. Deseja realmente fechar?')) return false;
       backdrop.classList.add('hidden');
@@ -975,6 +992,7 @@
       event.preventDefault();
       const form = event.currentTarget;
       let reauthFocus = false;
+      state.profileBusy = true;
       this.busy(form, true);
       this.profileFeedback('Salvando…');
       try {
@@ -1036,12 +1054,14 @@
       } catch (error) {
         this.profileFeedback(error.message, 'error');
       } finally {
+        state.profileBusy = false;
         this.busy(form, false);
         if (reauthFocus) this.focusProfileReauthField();
       }
     },
     async resetProfile() {
       if (!window.confirm('Deseja realmente redefinir as preferências e foto do seu perfil para os padrões iniciais?')) return;
+      state.profileBusy = true;
       this.profileFeedback('Redefinindo…');
       try {
         const response = await this.secureFetch('/api/auth/profile/reset', {
@@ -1057,6 +1077,8 @@
         window.dispatchEvent(new CustomEvent('keller:profile-updated', { detail: payload.user }));
       } catch (error) {
         this.profileFeedback(error.message, 'error');
+      } finally {
+        state.profileBusy = false;
       }
     },
     async deleteProfile() {
@@ -1070,6 +1092,7 @@
       // está ativo) em vez de abrir outra camada sobre o perfil já aberto.
       const password = byId('profileEmailCurrentPassword')?.value || '';
       const code = byId('profileEmailMfaCode')?.value || '';
+      state.profileBusy = true;
       this.profileFeedback('Excluindo perfil…');
       try {
         const response = await this.secureFetch('/api/auth/profile/delete', {
@@ -1096,6 +1119,8 @@
         this.feedback('Perfil excluído com sucesso.', 'success');
       } catch (error) {
         this.profileFeedback(error.message, 'error');
+      } finally {
+        state.profileBusy = false;
       }
     },
     profileFeedback(message, type = '') {

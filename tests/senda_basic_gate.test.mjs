@@ -112,7 +112,31 @@ try {
   assert.equal(calcRes.status, 200, `POST /api/calc/trabalhista/preview deve permanecer liberado no Senda Basic (recebido ${calcRes.status}: ${JSON.stringify(calcBody)}).`);
   assert.equal(calcBody.calculo?.resumo?.liquido, '15016.67');
 
-  console.log('✓ Gate Senda Basic HTTP 402 validado (documents, ai, ai-classifier, legal-intelligence, traversal e isenção /api/calc/*).');
+  // 4. Novo escritório criado via /api/auth/workspaces/register em modo Senda Basic
+  // deve nascer com plan === 'basic', mesmo que o payload tente autodeclarar 'pro'.
+  const registerRes = await postJson(`${server.baseUrl}/api/auth/workspaces/register`, {
+    username: 'titular.senda.basic.reg',
+    displayName: 'Advogada Teste Registro Basic',
+    email: 'registro.basic@example.test',
+    workspaceName: 'Escritório Teste Registro Basic',
+    password,
+    plan: 'pro'
+  });
+  assert.equal(registerRes.status, 200, 'POST /api/auth/workspaces/register deve aceitar cadastro sintético.');
+  const registerPayload = await registerRes.json();
+  const registerVerifyRes = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, {
+    setupToken: registerPayload.setupToken,
+    code: await freshTotp(registerPayload.manualSecret)
+  });
+  assert.equal(registerVerifyRes.status, 200, 'POST /api/auth/workspaces/register/verify deve concluir cadastro sintético.');
+  const registeredWorkspace = await registerVerifyRes.json();
+  assert.equal(
+    registeredWorkspace.workspace?.plan,
+    'basic',
+    `Workspace criado via /api/auth/workspaces/register em modo Senda Basic deve nascer com plan === 'basic' (recebido ${registeredWorkspace.workspace?.plan}).`
+  );
+
+  console.log('✓ Gate Senda Basic HTTP 402 e plano Basic no registro validados (documents, ai, ai-classifier, legal-intelligence, traversal, isenção /api/calc/* e workspaces/register).');
 } finally {
   await server.stop();
 }

@@ -64,7 +64,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.5.0';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.1';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.1';
+import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.2';
 import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.1';
 import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -3050,9 +3050,10 @@ function getAssistantContextSearchComponent() {
         const message = isNetworkError
           ? 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.'
           : (rawMsg || 'Não foi possível sincronizar.');
+        const isConflict = Store.lastFlush?.reason === 'conflict' || Boolean(Store.canonicalRefreshPending);
         if (/sessão|autent/i.test(message)) {
           getSystemStatusComponent().setState('reauth', message);
-        } else {
+        } else if (!isConflict) {
           getSystemStatusComponent().setState('ready', 'Pronto', null, { clearOwner: true, owner: null });
         }
         if (!silent) this.toast(message, 'error');

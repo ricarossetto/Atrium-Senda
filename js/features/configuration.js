@@ -1086,7 +1086,7 @@ export function createConfigurationFeature({
             <div>
               <p style="color: var(--v2-color-gold, #C0A261); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;">ATRIUM Pro na Nuvem</p>
               <h3 id="sendaProUpgradeHeading">Desbloqueie Financeiro, Documentos com OCR e Atrium IA</h3>
-              <span>O ATRIUM Senda é a edição Básica e Local. No <strong>ATRIUM Pro (R$ 119/mês)</strong> na nuvem você libera Financeiro jurídico com cobrança Pix/Boleto automática, Cálculos cíveis/trabalhistas/previdenciários, Documentos com OCR, Google Agenda, monitoramento 24/7 com o PC desligado, acesso para toda a equipe sem custo por usuário e o robô Atrium IA.</span>
+              <span>O ATRIUM Senda é a edição Básica e Local. No <strong>ATRIUM Pro (R$ 119/mês)</strong> na nuvem você libera Financeiro jurídico com cobrança Pix/Boleto automática, Documentos com OCR, Google Agenda, monitoramento 24/7 com o PC desligado, acesso para toda a equipe sem custo por usuário e o robô Atrium IA.</span>
             </div>
             <div style="display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;">
               <a class="button gold" href="https://atrium.adv.br/discover/?utm_source=atrium-senda&utm_medium=config-upgrade" target="_blank" rel="noopener noreferrer" style="text-align: center; text-decoration: none;">Testar 14 dias grátis no Pro</a>

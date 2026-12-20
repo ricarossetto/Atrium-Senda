@@ -265,7 +265,7 @@ try {
   const relogin = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: TARGET.username,
     password: TARGET.password,
-    code: generateTotp(target.manualSecret, Math.floor(Date.now() / 30_000) + 1)
+    code: await freshTotp(target.manualSecret)
   });
   assert.notEqual(relogin.status, 200, 'Membro inativo não pode autenticar de novo.');
   assert.ok([401, 403].includes(relogin.status), `Login do inativo deve ser recusado (recebido ${relogin.status}).`);
