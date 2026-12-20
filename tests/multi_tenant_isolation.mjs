@@ -110,7 +110,8 @@ const server = await startTestServer({
   env: {
     ATRIUM_PUBLIC_SIGNUP: 'true',
     JURISFLOW_CLOUD_MODE: 'true',
-    COOKIE_SECURE: 'false'
+    COOKIE_SECURE: 'false',
+    ATRIUM_SENDA_UNLOCK_PRO_DEV: '1'
   }
 });
 
@@ -177,7 +178,7 @@ try {
 
   res = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regLawyerA.setupToken,
-    code: generateTotp(regLawyerA.manualSecret)
+    code: generateTotp(regLawyerA.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   assert.ok(res.ok, 'Falha na verificação de LAWYER_A');
 
@@ -225,7 +226,7 @@ try {
   const regAssistantA = await res.json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regAssistantA.setupToken,
-    code: generateTotp(regAssistantA.manualSecret)
+    code: generateTotp(regAssistantA.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   usersRes = await fetch(`${server.baseUrl}/api/admin/users`, { headers: { Cookie: cookieAdminA } });
   usersListA = await usersRes.json();
@@ -262,7 +263,7 @@ try {
   const regLawyerB = await res.json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: regLawyerB.setupToken,
-    code: generateTotp(regLawyerB.manualSecret)
+    code: generateTotp(regLawyerB.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   const usersResB = await fetch(`${server.baseUrl}/api/admin/users`, { headers: { Cookie: cookieAdminB } });
   const usersListB = await usersResB.json();

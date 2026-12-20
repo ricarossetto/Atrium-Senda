@@ -29,7 +29,7 @@ async function expectRejection(operation, predicate, message) {
   throw new Error(message);
 }
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const password = 'Senha-2026';
 try {
   let response = await fetch(`${server.baseUrl}/api/auth/status`); let payload = await response.json();
@@ -55,11 +55,18 @@ try {
   response = await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'admin', displayName: 'Advogado Administrador', email: 'admin@example.test', oab: '000000', oabUf: 'RS', enableMonitoring: true, password }); payload = await response.json();
   assert(response.ok && payload.setupToken && payload.manualSecret && payload.qrCode.startsWith('data:image/png'), 'Configuração TOTP não foi iniciada.');
 
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: payload.setupToken, code: generateTotp(payload.manualSecret) });
+  const setupStep = Math.floor(Date.now() / 30_000);
+  const setupCode = generateTotp(payload.manualSecret, setupStep);
+  consumedTotpSteps.set(payload.manualSecret, setupStep);
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: payload.setupToken, code: setupCode });
   const verified = await response.json();
   assert(response.ok && verified.recoveryCodes.length === 8, 'Segundo fator não foi ativado.');
   assert(verified.user.email === 'admin@example.test' && verified.user.oab === '000000' && verified.user.oabUf === 'RS' && verified.user.judicialMonitoringEnabled === true, 'E-mail, OAB e escolha de monitoramento do responsável não foram preservados no perfil mestre.');
   const cookie = response.headers.get('set-cookie').split(';')[0]; const csrf = verified.csrfToken; const recovery = verified.recoveryCodes[0];
+
+  // Regressão anti-replay: código TOTP consumido em setup/verify não pode ser reutilizado no 1º login.
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password, code: setupCode });
+  assert(response.status === 401, 'Código TOTP do setup/verify não pode ser reutilizado no primeiro login.');
 
   const collaboratorPassword = 'Colaborador-2026!';
   response = await postJson(`${server.baseUrl}/api/auth/register`, { username: 'colaborador', displayName: 'Pessoa Colaboradora', email: 'colaborador@example.test', password: collaboratorPassword }, { Cookie: cookie, 'X-CSRF-Token': csrf });
@@ -67,7 +74,10 @@ try {
   assert(response.ok && registration.setupToken && registration.manualSecret && registration.qrCode.startsWith('data:image/png'), 'Cadastro de colaborador não exigiu configuração TOTP.');
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret) });
   assert(response.status === 401, 'Cadastro incompleto conseguiu autenticar antes de confirmar o TOTP.');
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: generateTotp(registration.manualSecret) });
+  const collabStep = Math.floor(Date.now() / 30_000);
+  const collabVerifyCode = generateTotp(registration.manualSecret, collabStep);
+  consumedTotpSteps.set(registration.manualSecret, collabStep);
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: collabVerifyCode });
   assert(response.ok && (await response.json()).status === 'pending_approval', 'Novo colaborador não ficou pendente de aprovação.');
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret) });
   assert(response.status === 403, 'Colaborador acessou o sistema antes da aprovação administrativa.');
@@ -83,7 +93,7 @@ try {
   }
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword });
   assert(response.status === 401, 'Colaborador aprovado conseguiu entrar sem o segundo fator.');
-  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret), trustBrowser: true });
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: await freshTotp(registration.manualSecret), trustBrowser: true });
   const collaboratorLogin = await response.json();
   const collaboratorCookies = response.headers.getSetCookie();
   const collaboratorSessionCookie = collaboratorCookies.map(value => value.split(';')[0]).find(value => value.startsWith('keller_session='));
@@ -292,7 +302,9 @@ try {
     email: 'hardening@example.test',
     password: masterPassword
   }, '198.51.100.10');
-  await manager.finishSetup({ setupToken: hardeningSetup.setupToken, code: generateTotp(hardeningSetup.manualSecret) });
+  const hardeningStep = Math.floor(Date.now() / 30_000);
+  consumedTotpSteps.set(hardeningSetup.manualSecret, hardeningStep);
+  await manager.finishSetup({ setupToken: hardeningSetup.setupToken, code: generateTotp(hardeningSetup.manualSecret, hardeningStep) });
 
   // (i) Cinco falhas bloqueiam e o bloqueio sobrevive ao reinício do SecurityManager.
   for (let attempt = 0; attempt < 5; attempt += 1) {

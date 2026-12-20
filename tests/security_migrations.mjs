@@ -44,7 +44,7 @@ async function setupAuth(server, username) {
   assert.equal(response.status, 200);
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   const verified = await response.json();
   assert.equal(response.status, 200);

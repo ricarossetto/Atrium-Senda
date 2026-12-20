@@ -359,7 +359,7 @@ async function setupCollaborator(baseUrl, master) {
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret)
+    code: generateTotp(registration.manualSecret, Math.floor(Date.now() / 30_000) - 1)
   });
   assert.equal(response.status, 200);
   response = await fetch(`${baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } });
