@@ -7,7 +7,7 @@ import { startTestServer, postJson } from './helpers.mjs';
 // Contrato: o classificador de IA projeta o estado pela autoridade de acesso da sessão
 // antes de ler/egressar. Publicação privada de outro membro não é classificada nem
 // indexada. Ver run-5 (crítico, subsistema AI classifier).
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 try {
   let res = await postJson(`${server.baseUrl}/api/auth/setup`, {
     username: 'admin_cls', displayName: 'Admin Cls', email: 'cls-admin@example.test', password: 'Senha-Admin-2026!'

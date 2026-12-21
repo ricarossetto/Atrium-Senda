@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 let masterStepUsed = 0;
 function masterStepUpCode(secret) {
@@ -63,12 +63,15 @@ try {
   assert.equal(response.status, 200, 'Diagnósticos judiciais de leitura não devem ganhar restrição administrativa.');
 
   response = await postJson(`${server.baseUrl}/api/integrations/judicial/sync`, {}, collaborator.headers);
-  assert.equal(response.status, 503, 'Rota legada de sync deve falhar fechada na nuvem sem barrar o colaborador com 401/403.');
+  assert.equal(response.status, 403, 'Rota de sync judicial deve rejeitar colaborador sem permissão administrativa com 403.');
+
+  response = await postJson(`${server.baseUrl}/api/integrations/judicial/sync`, {}, admin.headers);
+  assert.equal(response.status, 503, 'Rota legada de sync deve falhar fechada na nuvem para admin.');
   const syncBody = await response.json();
   assert.equal(syncBody.ok, false, 'Rota legada não pode afirmar sucesso sem iniciar coleta na nuvem.');
   assert.equal(syncBody.state, 'NOT_AVAILABLE', 'Resposta deve declarar indisponibilidade explícita do runtime cloud-only.');
 
-  console.log('Judicial integration RBAC test aprovado: 401, 403, CSRF, admin, master_admin e rotas não administrativas preservadas (sync legado fail-closed na nuvem).');
+  console.log('Judicial integration RBAC test aprovado: 401, 403, CSRF, admin, master_admin e rotas não administrativas preservadas (sync legado exige admin e falha fechado na nuvem).');
 } finally {
   await server.stop();
 }
@@ -106,7 +109,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
 
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   assert.equal(response.status, 200);
 
@@ -127,7 +130,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
   response = await postJson(`${baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200);

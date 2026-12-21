@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const PASSWORD = 'Senha-Reauth-Runtime-2026!';
 const USERNAME = 'admin_reauth_runtime';
@@ -20,14 +20,14 @@ try {
 
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(response.status, 200, 'setup com MFA deve autenticar');
   const setupResult = await response.json();
   const reauthOriginResponse = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: USERNAME,
     password: PASSWORD,
-    code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(reauthOriginResponse.status, 200, 'sessão auxiliar do teste deve validar');
   const reauthCookies = typeof reauthOriginResponse.headers.getSetCookie === 'function'
@@ -101,33 +101,29 @@ try {
   response = await page.goto(server.baseUrl, { waitUntil: 'networkidle' });
   assert.ok(response?.ok(), 'portal deve carregar');
   await page.locator('#appShell:not(.hidden)').waitFor();
-  await page.evaluate(() => window.Atrium.App.switchView('admin'));
-  await page.locator('#view-admin.active').waitFor();
-  await page.locator('.admin-nav-tab[data-admin-tab="users"]').click();
-  const editButton = page.locator(`.btn-admin-edit-user[data-user-id="${colabUserId}"]`);
-  await editButton.waitFor();
-  await editButton.click();
-  await page.locator('#modalBackdrop[data-modal-mode="adminEditUser"]:not(.hidden)').waitFor();
-
-  const editRole = await page.locator('#modalForm [name="role"]').inputValue();
-  const editStatus = await page.locator('#modalForm [name="status"]').inputValue();
-  const firstSubmit = page.waitForRequest(request => request.url().endsWith('/api/admin/users/role') && request.method() === 'POST');
-  await page.locator('#modalForm button[type="submit"]').click();
+  await page.evaluate(() => window.Atrium.App.switchView('configuration'));
+  await page.locator('#view-configuration.active').waitFor();
+  await page.locator('#configurationTabs button[data-config-section="users"]').click();
+  const statusButton = page.locator(`[data-auth-user-id="${colabUserId}"] [data-auth-user-status]`);
+  await statusButton.waitFor();
+  const nextStatus = await statusButton.getAttribute('data-auth-user-status');
+  const firstSubmit = page.waitForRequest(request => request.url().endsWith('/api/auth/users/manage') && request.method() === 'POST');
+  await statusButton.click();
   await firstSubmit;
 
   await page.locator('#modalBackdrop[data-modal-mode="reauth"]:not(.hidden)').waitFor({ timeout: 10_000 });
-  assert.equal(await page.locator('#modalForm button[type="submit"]').isEnabled(), true, 'submit do modal step-up deve estar habilitado após encerrar o modal de edição');
+  assert.equal(await page.locator('#modalForm button[type="submit"]').isEnabled(), true, 'submit do modal step-up deve estar habilitado');
   await page.locator('#modalForm [name="password"]').fill(PASSWORD);
-  await page.locator('#modalForm [name="code"]').fill(generateTotp(setup.manualSecret));
+  await page.locator('#modalForm [name="code"]').fill(await freshTotp(setup.manualSecret));
 
-  const retryResponse = page.waitForResponse(result => result.url().endsWith('/api/admin/users/role') && result.request().method() === 'POST' && result.status() === 200);
+  const retryResponse = page.waitForResponse(result => result.url().endsWith('/api/auth/users/manage') && result.request().method() === 'POST' && result.status() === 200);
   await page.locator('#modalForm button[type="submit"]').click();
   await retryResponse;
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
 
   assert.equal(await page.evaluate(() => window.Atrium.App.modalSubmitInFlight), false, 'trava do submit deve ser liberada');
   assert.deepEqual(pageErrors, [], `sem erros de runtime: ${pageErrors.join(' | ')}`);
-  console.log(`ui_reauth_runtime: PASS (dispatch real, retry step-up e adminEditUser role=${editRole} status=${editStatus})`);
+  console.log(`ui_reauth_runtime: PASS (dispatch real, retry step-up e manageAuthUser nextStatus=${nextStatus})`);
 } finally {
   await browser?.close();
   await server.stop();

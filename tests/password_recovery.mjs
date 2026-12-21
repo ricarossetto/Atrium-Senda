@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { generateTotp, SecurityManager } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const MASTER_PASSWORD = 'Senha-Mestre-2026!';
 const MASTER_NEW_PASSWORD = 'Senha-Mestre-Nova-2026!';
@@ -118,19 +118,6 @@ async function login(baseUrl, { username, password, code, trustBrowser }, header
   return postJson(`${baseUrl}/api/auth/login`, { username, password, code, trustBrowser }, headers);
 }
 
-// O anti-replay de TOTP consome cada passo de 30s uma única vez por usuário.
-// Re-logins sintéticos avançam o contador monotonicamente e aguardam o relógio
-// quando o próximo passo ainda está fora da janela ±1 aceita pelo servidor.
-const consumedTotpSteps = new Map();
-async function freshTotp(secret) {
-  const counter = () => Math.floor(Date.now() / 30_000);
-  let target = consumedTotpSteps.has(secret) ? consumedTotpSteps.get(secret) + 1 : counter();
-  while (target > counter() + 1) await new Promise(resolve => setTimeout(resolve, 1_000));
-  target = Math.max(target, counter());
-  consumedTotpSteps.set(secret, target);
-  return generateTotp(secret, target);
-}
-
 const server = await startTestServer({
   env: {
     NODE_ENV: 'test',
@@ -158,7 +145,7 @@ try {
     workspaceName: 'Escritorio Teste A'
   });
   const setup = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const verified = await response.json();
   const masterSecret = setup.manualSecret;
   let masterCookie = sessionCookie(response);
@@ -176,7 +163,7 @@ try {
     password: COLLABORATOR_PASSWORD
   }, { Cookie: masterCookie, 'X-CSRF-Token': masterCsrf });
   const registration = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: generateTotp(registration.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: await freshTotp(registration.manualSecret) });
   const collaboratorVerification = await response.json();
   const collaboratorRecoveryCodes = collaboratorVerification.recoveryCodes;
   const collaboratorSecret = registration.manualSecret;
@@ -195,7 +182,7 @@ try {
     workspaceName: 'Escritorio Teste B'
   });
   const workspaceRegistration = await response.json();
-  response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, { setupToken: workspaceRegistration.setupToken, code: generateTotp(workspaceRegistration.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, { setupToken: workspaceRegistration.setupToken, code: await freshTotp(workspaceRegistration.manualSecret) });
   const workspaceBVerified = await response.json();
   const workspaceBSecret = workspaceRegistration.manualSecret;
   let workspaceBId = workspaceBVerified.workspace.id;
@@ -269,7 +256,8 @@ try {
   const trustedLogin = await response.json();
   const trustedCookie = sessionCookie(response, 'keller_trusted');
   check(response.status === 200 && Boolean(trustedCookie), 'login com dispositivo confiável deve emitir cookie de confiança');
-  check((await statusFor(server.baseUrl, trustedCookie)).authenticated === true, 'dispositivo confiável deve autenticar antes da redefinição');
+  check((await statusFor(server.baseUrl, trustedCookie)).trustedDevice === true, 'dispositivo confiável deve ser reconhecido antes da redefinição');
+  check((await login(server.baseUrl, { username: 'titular.teste', password: MASTER_PASSWORD }, { Cookie: trustedCookie })).status === 200, 'dispositivo confiável deve dispensar MFA no login antes da redefinição');
 
   const hashBeforeReset = findUser(readSecurityState(server.dataDirectory), 'titular.teste').passwordHash;
   const saltBeforeReset = findUser(readSecurityState(server.dataDirectory), 'titular.teste').salt;
@@ -283,7 +271,8 @@ try {
   check(masterAfterReset.mfaEnabled === true && (masterAfterReset.recoveryHashes || []).length === 8, 'MFA e códigos de recuperação devem permanecer intactos');
   check((stateAfterReset.passwordResetTokens || []).length === 0, 'token utilizado deve ser consumido');
   check((stateAfterReset.trustedDevices || []).length === 0, 'trusted devices devem ser revogados');
-  check((await statusFor(server.baseUrl, trustedCookie)).authenticated === false, 'cookie de trusted device deve perder acesso');
+  check((await statusFor(server.baseUrl, trustedCookie)).trustedDevice === false, 'cookie de trusted device deve perder confiança após a redefinição');
+  check((await login(server.baseUrl, { username: 'titular.teste', password: MASTER_NEW_PASSWORD }, { Cookie: trustedCookie })).status === 401, 'cookie de trusted device não deve mais dispensar MFA após a redefinição');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: masterCookie } })).status === 401, 'sessão anterior deve ser invalidada');
   masterCookie = '';
   check(!server.output().includes(firstToken), 'token não pode aparecer nos logs após a redefinição');
@@ -324,7 +313,8 @@ try {
   const collaboratorTrustedCookie = sessionCookie(response, 'keller_trusted');
   let collaboratorCsrf = (await response.json()).csrfToken;
   check(Boolean(collaboratorCookie), 'colaboradora deve autenticar com a senha redefinida');
-  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).authenticated === true, 'dispositivo confiável da colaboradora deve autenticar antes da alteração');
+  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).trustedDevice === true, 'dispositivo confiável da colaboradora deve ser reconhecido antes da alteração');
+  check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_NEW_PASSWORD }, { Cookie: collaboratorTrustedCookie })).status === 200, 'dispositivo confiável da colaboradora deve dispensar MFA antes da alteração');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: collaboratorCookie } })).status === 200, 'sessão da colaboradora deve estar ativa antes da alteração');
 
   const changeBase = { currentPassword: COLLABORATOR_NEW_PASSWORD, newPassword: 'Senha-Invalida-Sem-Grupos' };
@@ -347,7 +337,7 @@ try {
   const successfulChange = await postJson(`${server.baseUrl}/api/auth/password/change`, {
     currentPassword: COLLABORATOR_NEW_PASSWORD,
     newPassword: COLLABORATOR_PASSWORD,
-    code: generateTotp(collaboratorSecret)
+    code: await freshTotp(collaboratorSecret)
   }, { Cookie: collaboratorCookie, 'X-CSRF-Token': collaboratorCsrf });
   const changePayload = await successfulChange.json();
   check(successfulChange.status === 200 && Boolean(changePayload.csrfToken), 'alteração válida deve retornar novo CSRF');
@@ -355,7 +345,8 @@ try {
   check(Boolean(rotatedCookie) && rotatedCookie !== collaboratorCookie, 'a sessão deve ser rotacionada na alteração de senha');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: collaboratorCookie } })).status === 401, 'sessão anterior à alteração deve ser invalidada');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: rotatedCookie } })).status === 200, 'sessão rotacionada deve continuar autorizada');
-  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).authenticated === false, 'trusted device da colaboradora deve ser revogado na alteração');
+  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).trustedDevice === false, 'trusted device da colaboradora deve ser revogado na alteração');
+  check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_PASSWORD }, { Cookie: collaboratorTrustedCookie })).status === 401, 'trusted device revogado da colaboradora não deve dispensar MFA');
   check((readSecurityState(server.dataDirectory).trustedDevices || []).filter(device => device.username === 'colaboradora.teste').length === 0, 'nenhum trusted device da colaboradora deve permanecer');
   check(!server.output().includes(firstToken), 'token não pode aparecer nos logs após a alteração de senha');
   check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_NEW_PASSWORD, code: generateTotp(collaboratorSecret) })).status === 401, 'senha anterior não deve autenticar após a alteração');
@@ -490,7 +481,7 @@ try {
   const manager = new SecurityManager({ dataDirectory: unitDirectory, sessionSecret, encryptionKey });
   await manager.init();
   const setup = await manager.beginSetup({ username: 'mestre.teste', displayName: 'Mestre Teste', email: 'mestre@example.test', password: 'Senha-Mestre-Unit-2026!', workspaceName: 'Escritorio Unit' }, '127.0.0.1');
-  await manager.finishSetup({ setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  await manager.finishSetup({ setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
 
   const request = await manager.requestPasswordReset({ identifier: 'mestre@example.test' }, '203.0.113.10');
   check(request.delivered === true, 'unit: solicitação deve gerar token para conta ativa');
@@ -537,7 +528,7 @@ try {
     workspaceId: afterExpiry.state.defaultWorkspaceId,
     currentPassword: 'Senha-Unit-Nova-2026!',
     newPassword: 'Senha-Unit-Terceira-2026!',
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   }, '203.0.113.10');
   check(changed.ok === true, 'unit: alteração com segundo fator deve concluir');
   const pendingBefore = await afterExpiry.requestPasswordReset({ identifier: 'mestre@example.test' }, '203.0.113.11');
@@ -547,7 +538,7 @@ try {
     workspaceId: afterExpiry.state.defaultWorkspaceId,
     currentPassword: 'Senha-Unit-Terceira-2026!',
     newPassword: 'Senha-Unit-Quarta-2026!',
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   }, '203.0.113.12');
   check((afterExpiry.state.passwordResetTokens || []).length === 0, 'unit: alteração de senha deve invalidar tokens de redefinição pendentes');
   await assert.rejects(

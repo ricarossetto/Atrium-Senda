@@ -246,12 +246,19 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     // (motion.css), para a camada não trocar de formato enquanto some. Se o modal reabrir antes,
     // o modo novo prevalece e este não é apagado.
     const closingMode = backdrop?.getAttribute('data-modal-mode');
+    const panel = modalPanel();
     if (backdrop && closingMode !== null) {
       setTimeout(() => {
-        if (backdrop.classList.contains('hidden') && backdrop.getAttribute('data-modal-mode') === closingMode) backdrop.removeAttribute('data-modal-mode');
+        if (backdrop.classList.contains('hidden')) {
+          if (backdrop.getAttribute('data-modal-mode') === closingMode) backdrop.removeAttribute('data-modal-mode');
+          resetPanelSize(panel);
+        }
+      }, layerExitMilliseconds() + 40);
+    } else if (backdrop) {
+      setTimeout(() => {
+        if (backdrop.classList.contains('hidden')) resetPanelSize(panel);
       }, layerExitMilliseconds() + 40);
     }
-    resetPanelSize(modalPanel());
     document.getElementById('appShell')?.removeAttribute('inert');
     onModeChange?.(null);
     document.getElementById('modalForm').reset();

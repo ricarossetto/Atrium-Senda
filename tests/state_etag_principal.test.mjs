@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { generateTotp } from '../lib/security.mjs';
+import { handleStateRoute } from '../lib/http/state-routes.mjs';
 import { startTestServer, postJson } from './helpers.mjs';
 
 // Contrato: /api/state é projetado por principal (escopo privado/papéis). O ETag
@@ -57,8 +59,120 @@ try {
   const revalid = await fetch(`${server.baseUrl}/api/state`, { headers: { ...adminAuth, 'If-None-Match': etagAdmin } });
   assert.equal(revalid.status, 304, 'mesmo principal deve continuar recebendo 304');
 
+  const revalidWeak = await fetch(`${server.baseUrl}/api/state`, { headers: { ...adminAuth, 'If-None-Match': `W/${etagAdmin}` } });
+  assert.equal(revalidWeak.status, 304, 'ETag fraco do mesmo principal deve receber 304');
+
   const cross = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagAdmin } });
   assert.notEqual(cross.status, 304, 'ETag de outro principal não pode gerar 304 (replay de corpo)');
+
+  // Mudança de equipe (teamIds) deve alterar ETag e nunca devolver 304 stale.
+  const teamRes = await postJson(`${server.baseUrl}/api/office/teams`, { name: 'Equipe Cível' }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
+  assert.equal(teamRes.status, 201, 'admin deve criar equipe');
+  const teamId = (await teamRes.json()).team.id;
+  const assignTeamRes = await fetch(`${server.baseUrl}/api/office/members/${member.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...adminAuth, 'X-CSRF-Token': adminCsrf },
+    body: JSON.stringify({ teamIds: [teamId] })
+  });
+  assert.equal(assignTeamRes.status, 200, 'admin deve vincular membro à equipe');
+  const memberAfterTeam = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMember } });
+  assert.equal(memberAfterTeam.status, 200, 'mudança de equipe deve invalidar ETag e responder 200');
+  const etagMemberAfterTeam = memberAfterTeam.headers.get('etag');
+  assert.notEqual(etagMemberAfterTeam, etagMember, 'ETag deve mudar após alteração de teamIds');
+
+  // Mudança de memberKind/papel deve alterar ETag e nunca devolver 304 stale.
+  const roleRes = await fetch(`${server.baseUrl}/api/office/members/${member.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...adminAuth, 'X-CSRF-Token': adminCsrf },
+    body: JSON.stringify({ memberKind: 'staff', officeRoleId: 'paralegal' })
+  });
+  assert.equal(roleRes.status, 200, `admin deve alterar memberKind/papel do membro (${roleRes.status}: ${await roleRes.text()})`);
+  const memberAfterKind = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMemberAfterTeam } });
+  assert.equal(memberAfterKind.status, 200, 'mudança de memberKind/papel deve invalidar ETag e responder 200');
+  assert.notEqual(memberAfterKind.headers.get('etag'), etagMemberAfterTeam, 'ETag deve mudar após alteração de memberKind');
+
+  // Mudança de revisão deve alterar ETag e nunca devolver 304 stale.
+  const currentStateRes = await fetch(`${server.baseUrl}/api/state`, { headers: adminAuth });
+  const currentStateBody = await currentStateRes.json();
+  const etagBeforeRev = currentStateRes.headers.get('etag');
+  const save2 = await postJson(
+    `${server.baseUrl}/api/state`,
+    { revision: currentStateBody.revision, state: { ...currentStateBody.state, tasks: [{ id: 't1', title: 'Tarefa ETag' }, { id: 't2', title: 'Nova Tarefa' }] } },
+    { ...adminAuth, 'X-CSRF-Token': adminCsrf }
+  );
+  assert.equal(save2.status, 200);
+  const adminAfterRev = await fetch(`${server.baseUrl}/api/state`, { headers: { ...adminAuth, 'If-None-Match': etagBeforeRev } });
+  assert.equal(adminAfterRev.status, 200, 'mudança de revisão deve invalidar ETag e responder 200');
+  assert.notEqual(adminAfterRev.headers.get('etag'), etagBeforeRev, 'ETag deve mudar após nova revisão');
+
+  // Fast-path 304: não executa projeção pesada e invalida na virada de dia UTC.
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T23:59:50.000Z').getTime() });
+  try {
+    let projectionCalls = 0;
+    const makeRes = () => {
+      const headers = new Map();
+      return {
+        statusCode: 0,
+        headers,
+        setHeader(k, v) { headers.set(String(k).toLowerCase(), v); },
+        getHeader(k) { return headers.get(String(k).toLowerCase()); },
+        writeHead(status, extra = {}) {
+          this.statusCode = status;
+          for (const [k, v] of Object.entries(extra)) headers.set(String(k).toLowerCase(), v);
+        },
+        end() { return this; }
+      };
+    };
+    const fakeSession = {
+      workspaceId: 'ws-1',
+      username: 'adv_fast',
+      role: 'admin',
+      officeRoleId: 'partner',
+      memberKind: 'lawyer',
+      isPrincipal: false,
+      teamIds: ['t-b', 't-a'],
+      permissions: ['processes.read']
+    };
+    const fakeCtx = {
+      assertAuthenticated: () => fakeSession,
+      readPublicAppStateEnvelope: async () => ({ stateStatus: 'READY', revision: 'rev-1', state: { processes: [], contacts: [], tasks: [] } }),
+      security: {
+        officeProfile: () => ({ accessMode: 'enforced' }),
+        listTeams: () => { projectionCalls += 1; return []; }
+      },
+      applySecurityHeaders: () => {},
+      buildProcessIndex: () => { projectionCalls += 1; return new Map(); },
+      buildContactIndex: () => { projectionCalls += 1; return new Map(); },
+      filterPrivateScopeState: s => { projectionCalls += 1; return s; },
+      filterOfficeState: s => { projectionCalls += 1; return s; },
+      filterSecretaryRestrictedState: s => { projectionCalls += 1; return s; },
+      officeStats: () => { projectionCalls += 1; return { overdueTasks: 0 }; },
+      json: (res, status, payload, extra = {}) => { res.writeHead(status, extra); res.body = payload; return res; }
+    };
+
+    const url = new URL('http://localhost/api/state');
+    const res200 = makeRes();
+    await handleStateRoute(fakeCtx, { method: 'GET', headers: {} }, res200, url);
+    assert.equal(res200.statusCode, 200);
+    const day1Etag = res200.getHeader('etag');
+    assert.ok(day1Etag && projectionCalls > 0);
+
+    // 304 no mesmo dia UTC não pode executar projeção
+    projectionCalls = 0;
+    const res304 = makeRes();
+    await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, res304, url);
+    assert.equal(res304.statusCode, 304);
+    assert.equal(projectionCalls, 0, 'fast-path 304 não deve executar projeção de acesso ou officeStats');
+
+    // Virada de dia UTC (2026-10-21) deve invalidar ETag e responder 200
+    mock.timers.tick(20_000);
+    const resNextDay = makeRes();
+    await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, resNextDay, url);
+    assert.equal(resNextDay.statusCode, 200, 'virada de dia UTC deve invalidar ETag para atualizar overdueTasks');
+    assert.notEqual(resNextDay.getHeader('etag'), day1Etag, 'ETag deve mudar na virada de dia UTC');
+  } finally {
+    mock.timers.reset();
+  }
 
   console.log('state_etag_principal: PASS');
 } finally {

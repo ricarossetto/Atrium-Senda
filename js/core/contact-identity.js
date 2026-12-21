@@ -84,7 +84,7 @@ export function pickKeeperIndex(records, indexes) {
   for (const index of unique.slice(1)) {
     const date = String(records[index]?.registeredAt || records[index]?.createdAt || '');
     if (!date) continue;
-    if (!bestDate || date <= bestDate) { best = index; bestDate = date; }
+    if (!bestDate || date < bestDate) { best = index; bestDate = date; }
   }
   return best;
 }
@@ -123,7 +123,7 @@ export function rewireContactReferences(state, keeperId, loserIds) {
   for (const process of state?.processes || []) {
     if (process && move(process.contactId)) { process.contactId = keeperId; moved++; }
   }
-  for (const collection of [state?.tasks, state?.agenda, state?.events]) {
+  for (const collection of [state?.tasks, state?.agenda, state?.events, state?.intimations, state?.financialEntries]) {
     for (const record of collection || []) {
       if (!record) continue;
       if (move(record.contactId)) { record.contactId = keeperId; moved++; }

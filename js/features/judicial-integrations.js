@@ -1438,7 +1438,7 @@ export function createJudicialIntegrationsFeature({
             </div>
             <div class="v2-eproc-card-body">
               <h4>${escapeHtml(p.name)}</h4>
-              <p>${escapeHtml(p.court)} · Grau ${p.level}</p>
+              <p>${escapeHtml(p.court)} · Grau ${escapeHtml(p.level)}</p>
               <div class="v2-eproc-auth-method">
                 ${presentation?.icon?.('security') || '<svg class="atrium-icon" aria-hidden="true"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-security"></use></svg>'}
                 <span>${escapeHtml(p.authType)}</span>

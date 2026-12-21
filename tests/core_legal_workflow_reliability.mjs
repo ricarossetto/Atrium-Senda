@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const dataDirectory = await mkdtemp(path.join(tmpdir(), 'atrium-core-reliability-'));
 const catalogPath = new URL('../collector/portals.example.json', import.meta.url);
@@ -166,7 +166,7 @@ async function setupMaster(baseUrl, userPassword) {
   let response = await postJson(`${baseUrl}/api/auth/setup`, { username: 'master.reliability', displayName: 'Master Reliability Sintética', password: userPassword });
   const setup = await response.json();
   assert.equal(response.status, 200);
-  response = await postJson(`${baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const verified = await response.json();
   assert.equal(response.status, 200);
   const cookie = response.headers.get('set-cookie').split(';')[0];
@@ -174,7 +174,7 @@ async function setupMaster(baseUrl, userPassword) {
 }
 
 async function loginMaster(baseUrl, userPassword, totpSecret) {
-  const response = await postJson(`${baseUrl}/api/auth/login`, { username: 'master.reliability', password: userPassword, code: generateTotp(totpSecret) });
+  const response = await postJson(`${baseUrl}/api/auth/login`, { username: 'master.reliability', password: userPassword, code: await freshTotp(totpSecret) });
   assert.equal(response.status, 200);
   return { cookie: response.headers.get('set-cookie').split(';')[0] };
 }

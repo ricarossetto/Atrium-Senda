@@ -7,7 +7,18 @@
  * descartado em silêncio.
  */
 const SERVER_OWNED_FIELDS = new Set(['revision', 'updatedAt', 'appVersion', 'schemaVersion', 'dataVersion']);
+const RECORD_TIMESTAMP_FIELDS = new Set(['updatedAt']);
 const SERVER_STAMPED_RECORD_FIELDS = new Set(['createdByUserId', 'assigneeUserId', 'followerUserIds', 'responsibleUserIds', 'completedAt', 'completedBy']);
+
+const isCollectionRecordPath = path => /^\/[^/]+\/[^/]+$/.test(path);
+const pickLatestTimestamp = (mine, theirs) => {
+  const mineMs = Date.parse(mine);
+  const theirsMs = Date.parse(theirs);
+  if (Number.isFinite(mineMs) && Number.isFinite(theirsMs)) {
+    return mineMs >= theirsMs ? mine : theirs;
+  }
+  return mine ?? theirs;
+};
 
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 const isEmptyStampValue = value => value === undefined || value === null
@@ -79,6 +90,10 @@ function rebaseValue(base, mine, theirs, conflicts, path) {
     const result = { ...theirs };
     for (const field of new Set([...Object.keys(safeBase), ...Object.keys(mine)])) {
       if (path === '' && SERVER_OWNED_FIELDS.has(field)) continue;
+      if (isCollectionRecordPath(path) && RECORD_TIMESTAMP_FIELDS.has(field)) {
+        if (field in mine) result[field] = pickLatestTimestamp(mine[field], theirs[field]);
+        continue;
+      }
       if (field in mine) result[field] = rebaseValue(safeBase[field], mine[field], theirs[field], conflicts, `${path}/${field}`);
       else if (same(safeBase[field], theirs[field])) delete result[field];
     }

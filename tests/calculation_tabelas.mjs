@@ -42,7 +42,7 @@ assert.equal(inssAcimaTeto.total, '988.09', 'Acima do teto a contribuição fica
 assert.throws(() => calcularInss('-1'), TabelaFiscalError);
 
 const redutor5000 = calcularRedutorIrrf('5000.00');
-assert.equal(toFixedString(redutor5000, 2), '312.90', 'Redutor em R$ 5.000 zera o imposto (312,89 na lei; arredondamento a centavos).');
+assert.equal(toFixedString(redutor5000, 2), '312.89', 'Redutor em R$ 5.000 respeita o teto legal de R$ 312,89 (Lei 15.270/2025, art. 2º).');
 const redutor7000 = calcularRedutorIrrf('7000.00');
 assert.equal(toFixedString(redutor7000, 2), '46.61', 'Redutor em R$ 7.000 ≈ R$ 46,60.');
 const redutor8000 = calcularRedutorIrrf('8000.00');
@@ -70,6 +70,11 @@ assert.equal(irrfBaseBaixa.irrf, '0.00');
 
 const irrfZero = calcularIrrf({ rendimento: '0', inss: '0' });
 assert.equal(irrfZero.irrf, '0.00');
+assert.throws(() => calcularIrrf(null), TabelaFiscalError);
+assert.throws(() => calcularIrrf([]), TabelaFiscalError);
+assert.throws(() => calcularIrrf({ rendimento: '5000.00', inss: '-1000.00', metodo: 'legal' }), TabelaFiscalError);
+assert.throws(() => calcularIrrf({ rendimento: '5000.00', pensao: '-100.00', metodo: 'legal' }), TabelaFiscalError);
+assert.throws(() => calcularIrrf({ rendimento: '5000.00', outrasDeducoes: '-50.00', metodo: 'legal' }), TabelaFiscalError);
 assert.throws(() => calcularIrrf({ rendimento: '1000', metodo: 'outro' }), TabelaFiscalError);
 assert.throws(() => calcularIrrf({ rendimento: '1000', dependentes: 21 }), TabelaFiscalError);
 assert.throws(() => calcularIrrf({ rendimento: '1000', ano: 1998 }), TabelaFiscalError);
@@ -81,6 +86,8 @@ assert.ok(parseDec(decimo3000.redutor) > 0n);
 const decimo10000 = calcularIrrfExclusivo({ rendimento: '10000.00', inss: calcularInss('10000.00').total, dependentes: 1 });
 assert.ok(parseDec(decimo10000.irrf) > 0n);
 assert.equal(decimo10000.metodo, 'legal', 'Imposto exclusivo do 13º não usa desconto simplificado.');
+assert.throws(() => calcularIrrfExclusivo(null), TabelaFiscalError);
+assert.throws(() => calcularIrrfExclusivo({ rendimento: '5000.00', inss: '-200.00' }), TabelaFiscalError);
 assert.throws(() => calcularIrrfExclusivo({ rendimento: '1000', dependentes: -1 }), TabelaFiscalError);
 
 console.log('Tabelas fiscais 2026 aprovadas: INSS progressivo, teto, redutor do IRRF, métodos e 13º exclusivo PASS.');

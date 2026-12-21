@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 
 try {

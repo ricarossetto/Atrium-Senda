@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 console.log('\n===============================================================');
 console.log('  ATRIUM - DESFAZER COM ABSORVIDA PULADA E SALVAMENTO NEUTRO ');
@@ -114,28 +114,37 @@ try {
   assert.equal(response.status, 200);
   revision = (await response.json()).revision;
 
-  // O administrador desfaz: a absorvida é privada de outro usuário e deve ser pulada (A14).
+  // O administrador tenta desfazer: a absorvida é privada de outro usuário e o servidor
+  // recusa com 403 sem vazar o ID da tarefa privada nem mutar o estado.
   response = await postJson(`${server.baseUrl}/api/publications/pub-undo/task/undo`, {
     taskId,
     revision
   }, master.headers);
-  assert.equal(response.status, 200, 'O salvamento neutro não pode impedir o desfazer (A12).');
+  assert.equal(response.status, 403, 'Outro usuário sem acesso à absorvida privada recebe 403.');
+  const deniedBody = await response.json();
+  assert.equal(deniedBody.skippedAbsorbedTaskIds, undefined, 'A resposta 403 não pode vazar IDs de tarefas privadas.');
+
+  // O colaborador (dono da tarefa privada absorvida) desfaz com sucesso (200) mesmo após salvamento neutro (A12).
+  response = await postJson(`${server.baseUrl}/api/publications/pub-undo/task/undo`, {
+    taskId,
+    revision
+  }, collaborator.headers);
+  assert.equal(response.status, 200, 'O salvamento neutro não pode impedir o desfazer pelo dono da tarefa privada (A12).');
   const undone = await response.json();
-  assert.deepEqual(undone.skippedAbsorbedTaskIds, ['task-generica'], 'A absorvida inacessível deve ser declarada como pulada (A14).');
-  assert.deepEqual(undone.restoredTaskIds, [], 'A absorvida inacessível não entra na lista de restauradas.');
+  assert.deepEqual(undone.restoredTaskIds, ['task-generica'], 'A absorvida privada do próprio dono é restaurada.');
   assert.equal(undone.removedTaskId, taskId);
 
   response = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: collaborator.cookie } });
   const afterUndo = await response.json();
   const reactivated = afterUndo.state.tasks.find(task => task.id === 'task-generica');
-  assert.equal(reactivated?.active, true, 'A absorvida pulada volta a ficar ativa.');
+  assert.equal(reactivated?.active, true, 'A absorvida restaurada volta a ficar ativa.');
   assert.equal(reactivated?.absorbedInto, undefined, 'O vínculo órfão é removido.');
   const publication = afterUndo.state.intimations.find(item => item.id === 'pub-undo');
-  assert.equal(publication.linkedTaskIds.includes('task-generica'), false, 'A pulada não é reacoplada à publicação.');
+  assert.equal(publication.linkedTaskIds.includes('task-generica'), true, 'A tarefa restaurada volta a ficar vinculada à publicação.');
   assert.equal(afterUndo.state.tasks.some(task => task.id === taskId), false, 'A tarefa da sugestão sai do acervo.');
 
-  console.log('V Salvamento neutro não bloqueia o desfazer; absorvida inacessível é pulada, reativada e declarada.');
-  console.log('\n>>> DESFAZER COM ABSORVIDA PULADA: PASS <<<\n');
+  console.log('V Sigilo preservado (403 para terceiro sem vazar ID) e salvamento neutro não bloqueia o desfazer pelo dono (200).');
+  console.log('\n>>> DESFAZER COM ABSORVIDA PRIVADA: PASS <<<\n');
 } finally {
   await server.stop();
 }
@@ -181,7 +190,7 @@ async function setupCollaborator(baseUrl, master) {
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   assert.equal(response.status, 200);
   response = await fetch(`${baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } });
@@ -198,7 +207,7 @@ async function setupCollaborator(baseUrl, master) {
   response = await postJson(`${baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200);

@@ -331,9 +331,11 @@ export function computeProductivityReport(tasks = [], { configuration = {}, now 
   });
 }
 
+const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
+
 function csvCell(value) {
   let text = String(value ?? '');
-  if (typeof value !== 'number' && /^[=+\-@\t\r]/.test(text)) {
+  if (typeof value !== 'number' && /^\s*[=+\-@\t\r]/.test(text) && !PURE_NEGATIVE_NUMBER_RE.test(text)) {
     text = `'${text}`;
   }
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;

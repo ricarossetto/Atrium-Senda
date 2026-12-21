@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = path.join(ROOT, 'artifacts', 'visual-qa', 'password-recovery');
@@ -14,18 +14,6 @@ const PUBLIC_MESSAGE = 'Se este identificador estiver vinculado a uma conta ATRI
 const PASSWORD = 'Senha-UI-Recuperacao-2026!';
 const NEW_PASSWORD = 'Senha-UI-Redefinida-2026!';
 const RESET_PASSWORD = 'Senha-UI-Link-Real-2026!';
-
-// O anti-replay de TOTP consome cada passo de 30s uma única vez por usuário.
-// Logins sucessivos do mesmo usuário avançam o contador e aguardam a janela ±1.
-const consumedTotpSteps = new Map();
-async function freshTotp(secret) {
-  const counter = () => Math.floor(Date.now() / 30_000);
-  let target = consumedTotpSteps.has(secret) ? consumedTotpSteps.get(secret) + 1 : counter();
-  while (target > counter() + 1) await new Promise(resolve => setTimeout(resolve, 1_000));
-  target = Math.max(target, counter());
-  consumedTotpSteps.set(secret, target);
-  return generateTotp(secret, target);
-}
 
 function decryptEnvelope(value, encryptionKey) {
   const raw = String(value ?? '');
@@ -189,7 +177,7 @@ try {
   });
   const setup = await response.json();
   const manualSecret = setup.manualSecret;
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(manualSecret) });
   check(response.status === 200, 'sessão sintética da UI deve ser criada');
 
   const appContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'pt-BR', deviceScaleFactor: 1 });
@@ -211,6 +199,17 @@ try {
 
   await appPage.locator('#profileButton').click();
   await appPage.locator('#profileSettingsBackdrop:not(.hidden)').waitFor();
+  await appPage.keyboard.press('Escape');
+  await appPage.locator('#profileSettingsBackdrop.hidden').waitFor();
+  check((await appPage.evaluate(() => document.activeElement?.id)) === 'profileButton', 'Escape deve fechar #profileSettingsBackdrop e devolver o foco ao gatilho');
+  await appPage.locator('#profileButton').click();
+  await appPage.locator('#profileSettingsBackdrop:not(.hidden)').waitFor();
+  await appPage.locator('#btnProfileMfaDisable:not(.hidden)').waitFor();
+  await appPage.locator('#btnProfileMfaDisable').click();
+  await appPage.locator('#mfaEnrollBackdrop:not(.hidden)').waitFor();
+  await appPage.keyboard.press('Escape');
+  await appPage.locator('#mfaEnrollBackdrop.hidden').waitFor();
+  check(await appPage.locator('#profileSettingsBackdrop:not(.hidden)').isVisible(), 'Escape com #mfaEnrollBackdrop sobreposto deve fechar apenas o modal MFA e manter #profileSettingsBackdrop aberto');
   check(await appPage.locator('#profileCurrentPassword').isVisible(), 'bloco de alteração de senha deve existir no perfil');
   check(await appPage.locator('#btnProfilePasswordChange').isVisible(), 'ação de atualizar senha deve estar visível');
   await appPage.screenshot({ path: path.join(OUTPUT, '06-light-1440-profile-password.png') });

@@ -7,7 +7,7 @@ import {
   Store,
   isoDate,
   uid
-} from './core/store.js?v=3.5.0';
+} from './core/store.js?v=3.5.1-ui.2';
 import { applyClientReconciliation } from './core/client-reconciliation.js?v=3.5.0';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.5.0';
@@ -17,9 +17,9 @@ import { resetTaskTriageForTests } from './core/task-triage.js?v=3.5.0';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.5.0';
 import { searchContent } from './core/api.js?v=3.5.0';
 import { createReauthRunner } from './core/reauth.js?v=3.5.0';
-import { createGlobalSearch } from './components/global-search.js?v=3.5.0';
+import { createGlobalSearch } from './components/global-search.js?v=3.5.1-ui.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.0';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.1-ui.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -38,13 +38,19 @@ import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.5.0';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.5.1-ui.2';
+import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
+import {
+  createConflictResolutionController,
+  resolveStoreConflictKeepLocal,
+  resolveStoreConflictUseServer
+} from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.3';
 import { officeScopeItems } from './core/office-scope.js?v=3.5.0';
 import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js?v=3.5.0';
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.5.0';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.5.1-ui.3';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -52,15 +58,15 @@ import { renderPromptsV2Presentation } from './views/ui-v2/prompts-presenter.js?
 import { renderMonitoringV2Presentation, renderDjenCaptureErrorsV2Presentation } from './views/ui-v2/monitoring-presenter.js?v=3.5.0';
 import { createJudicialIntegrationsPresenter } from './views/ui-v2/judicial-integrations-presenter.js?v=3.5.0';
 import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-presenter.js?v=3.5.0';
-import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.0';
+import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
-import { createAgendaFeature } from './features/agenda.js?v=3.5.0';
-import { createAssistantFeature } from './features/assistant.js?v=3.5.0';
-import { createAuditFeature } from './features/audit.js?v=3.5.0';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.0';
-import { createContactsFeature } from './features/contacts.js?v=3.5.0';
-import { createDashboardFeature } from './features/dashboard.js?v=3.5.0';
+import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
+import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.2';
+import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
+import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.4';
+import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.3';
+import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -72,27 +78,27 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.5.0';
+import { createDocumentsFeature } from './features/documents.js?v=3.5.1-ui.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.5.0';
-import { createCalculationsFeature } from './features/calculations.js?v=3.5.0';
+import { createFinancialFeature } from './features/financial.js?v=3.5.1-ui.3';
+import { createCalculationsFeature } from './features/calculations.js?v=3.5.1-ui.3';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
-import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.0';
-import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.0';
-import { createLeadsFeature } from './features/leads.js?v=3.5.0';
-import { createLinksFeature } from './features/links.js?v=3.5.0';
-import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
-import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.0';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.0';
+import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.1-ui.1';
+import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
+import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
+import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
+import { createMonitoringFeature } from './features/monitoring.js?v=3.5.1-ui.1';
+import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.4';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.5.0';
+import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.4';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.0';
-import { createReportsFeature } from './features/reports.js?v=3.5.0';
+import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.6';
+import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.3';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -685,7 +691,7 @@ function getAssistantContextSearchComponent() {
     configurationAdminPresenter ||= createConfigurationAdminPresenter({
       documentRef: document,
       onOpenOfficeIdentity: () => getOfficeIdentityFeature().open(),
-      onCloseOfficeIdentity: () => getOfficeIdentityFeature().close()
+      onCloseOfficeIdentity: () => getOfficeIdentityFeature().requestClose()
     });
     return configurationAdminPresenter;
   }
@@ -1382,6 +1388,7 @@ function getAssistantContextSearchComponent() {
       installStaticFieldContext();
       this.applyPlanDensity();
       await Store.load();
+      const stateReady = this.isStateReadyForRender();
       await this.loadAuthUsers({ shared: true });
       void refreshCompletionNotifications();
       window.setInterval(() => {
@@ -1398,20 +1405,22 @@ function getAssistantContextSearchComponent() {
       this.bindNavigation();
       this.bindActions();
       this.renderAll();
-      this.checkServerStatus();
-      this.checkAiStatus();
+      if (stateReady) {
+        this.checkServerStatus();
+        this.checkAiStatus();
+      }
       document.getElementById('todayLabel').textContent = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date());
       if (Store.state.settings.dismissedBanner) document.getElementById('environmentBanner').classList.add('hidden');
       // Espera o restante da abertura, que ainda escolhe a tela pelo endereço.
       window.setTimeout(() => this.checkFirstAccessTour(), 500);
-      void this.loadSetupStatus().then(() => this.renderDashboard?.());
+      if (stateReady) void this.loadSetupStatus().then(() => this.renderDashboard?.());
       this.checkA1Onboarding();
       this.checkSetupWizard();
       installGlobalErrorReporting();
       // Sincronização automática: apenas no primeiro acesso (conta recém-criada).
       // Os ciclos seguintes são silenciosos no servidor (07h/19h BRT) ou por ação
       // explícita no botão Sincronizar. Recarregar a página nunca sincroniza.
-      if (window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
+      if (stateReady && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
         window.sessionStorage.removeItem('atrium_initial_sync_pending');
         void this.runFirstSync();
       }
@@ -1423,7 +1432,21 @@ function getAssistantContextSearchComponent() {
         if (!initialFromPath && initialFromHash) window.history.replaceState(null, '', pathForView(initialView));
         this.switchView(initialView);
       }
-      this.openPublicationFromLocation();
+      this.syncStateLoadFailureBanner();
+      if (!stateReady && Store.stateStatus !== 'LOADING') {
+        const sidebarOffice = document.querySelector('.sidebar-office');
+        if (sidebarOffice) {
+          sidebarOffice.removeAttribute('data-office-loading');
+          sidebarOffice.removeAttribute('aria-busy');
+        }
+        const labelEl = document.getElementById('sidebarOfficeLabel');
+        const nameEl = document.getElementById('sidebarOfficeName');
+        if (labelEl && !labelEl.textContent) labelEl.textContent = 'Escritório';
+        if (nameEl && !nameEl.textContent) {
+          nameEl.textContent = window.AtriumAuth?.currentWorkspace?.name || 'Meu Escritório';
+        }
+      }
+      if (stateReady) this.openPublicationFromLocation();
     },
     initials(name) {
       if (!name) return 'AD';
@@ -1486,6 +1509,12 @@ function getAssistantContextSearchComponent() {
             return;
           }
         }
+        const retryLoadBtn = event.target.closest('[data-retry-state-load]');
+        if (retryLoadBtn) {
+          event.preventDefault();
+          void this.retryInitialStateLoad(retryLoadBtn);
+          return;
+        }
         const link = event.target.closest('[data-view-link]');
         if (link) {
           this.switchView(link.dataset.viewLink);
@@ -1509,7 +1538,7 @@ function getAssistantContextSearchComponent() {
           getInpiIntegrationFeature().closeModal();
         }
         if (event.key === 'Enter') {
-          const interactive = event.target.closest('[data-view-link], [data-process-id], [data-contact-id], [data-agenda-id], [data-source-id], #primaryTermCard, .sidebar-office, .v2-attention-item');
+          const interactive = event.target.closest('[data-view-link], [data-process-id], [data-contact-id], [data-agenda-id], [data-source-id], .sidebar-office, .v2-attention-item');
           if (interactive && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(event.target.tagName)) { event.preventDefault(); interactive.click(); }
         }
       });
@@ -1624,6 +1653,14 @@ function getAssistantContextSearchComponent() {
         document.getElementById('viewTitle').textContent = section.dataset.title;
         document.getElementById('viewEyebrow').textContent = section.dataset.eyebrow;
       }
+      if (!this.isStateReadyForRender()) {
+        this.syncViewLoadingState(view);
+        getUiShellComponent().syncMobileNavigation?.(view);
+        getUiShellComponent().closeNavigation?.({ restoreFocus: false });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        return;
+      }
+      this.syncViewLoadingState(view);
       if (view === 'dashboard') this.renderDashboard();
       if (view === 'inbox') this.renderInbox();
       if (view === 'kanban') this.renderKanban();
@@ -1651,6 +1688,11 @@ function getAssistantContextSearchComponent() {
     // Identidade, contadores e a view ativa atualizam aqui; o corpo completo do painel só
     // renderiza quando `dashboard` está em exibição (switchView renderiza ao entrar).
     renderAll() {
+      if (!this.isStateReadyForRender()) {
+        this.syncViewLoadingState(this.currentView);
+        return;
+      }
+      this.syncViewLoadingState(this.currentView);
       const viewRenderers = {
         inbox: 'renderInbox', kanban: 'renderKanban', processes: 'renderProcesses', contacts: 'renderContacts',
         leads: 'renderLeads', financial: 'renderFinancial', reports: 'renderReports', documents: 'renderDocuments',
@@ -1662,6 +1704,105 @@ function getAssistantContextSearchComponent() {
       methods.forEach(method => {
         try { this[method]?.(); } catch (error) { console.error(`Falha em ${method}:`, error); }
       });
+    },
+    isStateReadyForRender(status = Store.stateStatus) {
+      return isStateReadyForRender(status);
+    },
+    syncShellActionLock(locked) {
+      const appShell = document.getElementById('appShell');
+      if (!appShell) return;
+      const quickAdd = document.getElementById('quickAddButton');
+      const quickAddRoot = quickAdd?.closest?.('.quick-add') || quickAdd;
+      const syncButtons = [document.getElementById('syncButton'), document.getElementById('agendaSyncButton')].filter(Boolean);
+      if (locked) {
+        appShell.dataset.statePending = '1';
+        if (quickAddRoot && !quickAddRoot.hasAttribute('inert')) {
+          quickAddRoot.setAttribute('inert', '');
+          quickAddRoot.dataset.stateInert = '1';
+        }
+        for (const button of syncButtons) {
+          button.disabled = true;
+          button.setAttribute('inert', '');
+          button.dataset.stateLocked = '1';
+        }
+      } else {
+        appShell.removeAttribute('data-state-pending');
+        if (quickAddRoot?.dataset.stateInert === '1') {
+          quickAddRoot.removeAttribute('inert');
+          delete quickAddRoot.dataset.stateInert;
+        }
+        for (const button of syncButtons) {
+          if (button.dataset.stateLocked === '1') {
+            button.removeAttribute('inert');
+            if (!this.syncInProgress) button.disabled = false;
+            delete button.dataset.stateLocked;
+          }
+        }
+      }
+    },
+    syncViewLoadingState(view = this.currentView) {
+      const section = document.getElementById(`view-${view}`);
+      if (!section) return;
+      const ready = this.isStateReadyForRender();
+      const existingShell = section.querySelector(':scope > .v2-view-loading-shell');
+      if (ready) {
+        existingShell?.remove();
+        section.removeAttribute('aria-busy');
+        section.removeAttribute('data-state-pending');
+        section.querySelectorAll(':scope > [data-loading-hidden="1"]').forEach(child => {
+          child.hidden = false;
+          child.removeAttribute('data-loading-hidden');
+        });
+        section.querySelectorAll(':scope > .section-toolbar [data-state-inert="1"]').forEach(node => {
+          node.removeAttribute('inert');
+          delete node.dataset.stateInert;
+        });
+        this.syncShellActionLock(false);
+        return;
+      }
+      // O título da tela (.section-toolbar) e faixas marcadas com data-loading-keep ficam
+      // visíveis; o esqueleto ou a tela bloqueada entram logo abaixo, no lugar do conteúdo.
+      // As ações da toolbar e o "Novo" do topo ficam inertes/ocultos enquanto o estado não
+      // permite operar (o espaço é preservado para não saltar o layout).
+      section.setAttribute('data-state-pending', '1');
+      section.querySelectorAll(':scope > .section-toolbar .toolbar-actions').forEach(actions => {
+        if (!actions.hasAttribute('inert')) {
+          actions.setAttribute('inert', '');
+          actions.dataset.stateInert = '1';
+        }
+      });
+      this.syncShellActionLock(true);
+      const keepWhileLoading = child => child.matches?.('.section-toolbar, [data-loading-keep]');
+      Array.from(section.children).forEach(child => {
+        if (child.classList?.contains('v2-view-loading-shell')) return;
+        if (keepWhileLoading(child)) return;
+        if (!child.hidden) {
+          child.hidden = true;
+          child.setAttribute('data-loading-hidden', '1');
+        }
+      });
+      const shell = existingShell || document.createElement('div');
+      shell.className = 'v2-view-loading-shell';
+      const blockedScreen = blockedStateScreen(Store.stateStatus);
+      if (blockedScreen) {
+        shell.classList.add('is-error');
+        shell.classList.toggle('is-warning', blockedScreen.tone === 'warning');
+        shell.dataset.stateStatus = Store.stateStatus;
+        shell.setAttribute('role', 'alert');
+        shell.innerHTML = renderBlockedStateScreen(Store.stateStatus);
+        section.removeAttribute('aria-busy');
+      } else {
+        shell.classList.remove('is-error', 'is-warning');
+        delete shell.dataset.stateStatus;
+        shell.removeAttribute('role');
+        showSkeleton(shell, { label: 'Carregando dados do escritório…', variant: 'list', rows: 4 });
+        section.setAttribute('aria-busy', 'true');
+      }
+      if (!existingShell) {
+        const kept = Array.from(section.children).filter(keepWhileLoading).pop();
+        if (kept) kept.after(shell);
+        else section.prepend(shell);
+      }
     },
     renderReports() { return getReportsFeature().render(); },
     renderOfficeIdentity() { return getOfficeIdentityFeature().render(); },
@@ -1768,6 +1909,7 @@ function getAssistantContextSearchComponent() {
       return getProductTour().start();
     },
     checkFirstAccessTour() {
+      if (!this.isStateReadyForRender()) return;
       if (sessionStorage.getItem('atrium_pending_setup_wizard') === 'true'
         || sessionStorage.getItem('atrium_pending_a1_onboarding') === 'true') return;
       if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
@@ -1805,6 +1947,7 @@ function getAssistantContextSearchComponent() {
       return getSetupWizardFeature().open(Store.state.settings?.workspaceProfile || {});
     },
     checkSetupWizard() {
+      if (!this.isStateReadyForRender()) return;
       if (Store.state.settings?.onboardingWizardCompleted === true) {
         sessionStorage.removeItem('atrium_pending_setup_wizard');
         return;
@@ -1813,8 +1956,8 @@ function getAssistantContextSearchComponent() {
       if (!isMaster) return;
       const isPending = sessionStorage.getItem('atrium_pending_setup_wizard') === 'true';
       if (!isPending) return;
-      const a1Backdrop = document.getElementById('onboardingCertificateBackdrop');
-      if (a1Backdrop && !a1Backdrop.classList.contains('hidden')) return;
+      const activeOverlay = document.querySelector('.modal-backdrop:not(.hidden):not(#setupWizardBackdrop)');
+      if (activeOverlay) return;
       const wizard = getSetupWizardFeature();
       if (!wizard.isOpen()) wizard.open(Store.state.settings?.workspaceProfile || {});
     },
@@ -1863,11 +2006,14 @@ function getAssistantContextSearchComponent() {
       return true;
     },
     checkA1Onboarding() {
+      if (!this.isStateReadyForRender()) return;
       const isMaster = window.AtriumAuth?.currentUser?.role === 'master_admin';
       if (!isMaster) return;
       if (Store.state.settings?.hasA1Certificate !== undefined) return;
       const isPending = sessionStorage.getItem('atrium_pending_a1_onboarding') === 'true';
       if (!isPending) return;
+      const activeOverlay = document.querySelector('.modal-backdrop:not(.hidden):not(#onboardingCertificateBackdrop)');
+      if (activeOverlay) return;
       this.openA1OnboardingModal();
     },
     openA1OnboardingModal() {
@@ -2483,7 +2629,10 @@ function getAssistantContextSearchComponent() {
     openCalendarConfigModal() { return getExternalCalendarFeature().open(); },
     closeCalendarConfigModal() { return getExternalCalendarFeature().close(); },
     handleCalendarConfigSubmit(event) { return getExternalCalendarFeature().submit(event); },
-    checkAiStatus() { return getAssistantFeature().checkStatus(); },
+    checkAiStatus() {
+      if (!this.isStateReadyForRender()) return false;
+      return getAssistantFeature().checkStatus();
+    },
     openGeminiKeyModal() { return getAssistantFeature().openKeyModal(); },
     closeGeminiKeyModal() { return getAssistantFeature().closeKeyModal(); },
     saveGeminiKey(apiKey) { return getAssistantFeature().saveKey(apiKey); },
@@ -2608,12 +2757,23 @@ function getAssistantContextSearchComponent() {
       }
       Store.save();
       this.renderAll();
-      if (!await Store.flush()) throw new Error('Não foi possível persistir o registro. Tente novamente.');
+      if (!await Store.flush()) {
+        if (Store.lastFlush?.reason === 'conflict' || Store.canonicalRefreshPending) {
+          this.closeModal();
+          this.openConflictResolutionModal({
+            message: 'Não foi possível salvar: o mesmo dado mudou em outro lugar. Suas alterações continuam preservadas nesta tela.'
+          });
+          return;
+        }
+        const persistenceError = new Error('Não foi possível persistir o registro. Tente novamente.');
+        if (Store.lastFlush?.reason === 'error') persistenceError.alreadyNotified = true;
+        throw persistenceError;
+      }
       this.closeModal();
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {
         if (submittedMode !== 'feedback' && typeof this.modalMode?.defaults?.onSubmit !== 'function') Store.state = modalStateBeforeSubmit;
-        this.toast(error.message || 'Não foi possível salvar o registro.', 'error');
+        if (!error?.alreadyNotified) this.toast(error.message || 'Não foi possível salvar o registro.', 'error');
       } finally {
         this.modalSubmitInFlight = false;
         if (modalSubmitButton?.isConnected) {
@@ -2648,7 +2808,91 @@ function getAssistantContextSearchComponent() {
     closeInpiModal() {
       return getInpiIntegrationFeature().closeModal();
     },
+    openConflictResolutionModal({ message = '' } = {}) {
+      if (!this._conflictResolutionController) {
+        this._conflictResolutionController = createConflictResolutionController({
+          documentRef: document,
+          onUseServer: async () => {
+            const result = await resolveStoreConflictUseServer(Store);
+            if (result.ok) {
+              getSystemStatusComponent().setState('ready', 'Versão do servidor carregada.', null, { clearOwner: true, owner: null });
+              this.syncStateLoadFailureBanner();
+              this.renderAll();
+            }
+            return result;
+          },
+          onKeepLocal: async () => {
+            const result = await resolveStoreConflictKeepLocal(Store);
+            if (result.ok) {
+              getSystemStatusComponent().setState('saved', 'Suas alterações foram salvas com sucesso.', null, { clearOwner: true, owner: null });
+              this.renderAll();
+            }
+            return result;
+          },
+          onToast: (text, type) => this.toast(text, type)
+        });
+      }
+      return this._conflictResolutionController.open({ message });
+    },
+    syncStateLoadFailureBanner() {
+      // A tela bloqueada dentro da view e a barra de situação já mostram o motivo e a ação;
+      // um terceiro aviso acima do topo duplicava a mesma mensagem e empurrava o cabeçalho.
+      document.getElementById('stateLoadFailedBanner')?.remove();
+      if (Store.stateStatus !== 'LOAD_FAILED') {
+        const blocked = blockedStateScreen(Store.stateStatus);
+        if (blocked) getSystemStatusComponent().setState('blocked', blocked.title, null, { clearOwner: true, owner: null });
+        return;
+      }
+      getSystemStatusComponent().setState(
+        'error',
+        'Não foi possível carregar os dados do escritório. A gravação está bloqueada para proteger seu acervo.',
+        null,
+        {
+          owner: 'state-load',
+          label: 'Falha ao carregar os dados',
+          actionLabel: 'Tentar novamente',
+          ariaLabel: 'Tentar carregar os dados do escritório novamente',
+          onActivate: () => { void this.retryInitialStateLoad(); }
+        }
+      );
+    },
+    async retryInitialStateLoad(triggerEl = null) {
+      if (this._retryingStateLoad) return false;
+      this._retryingStateLoad = true;
+      if (triggerEl) triggerEl.disabled = true;
+      try {
+        const outcome = await retryStateLoad(Store, {
+          onReady: () => {
+            this.syncStateLoadFailureBanner();
+            getSystemStatusComponent().setState('ready', 'Dados do escritório carregados.', null, { clearOwner: true, owner: null });
+            this.renderAll();
+            this.checkServerStatus();
+            this.checkAiStatus();
+            void this.loadSetupStatus().then(() => this.renderDashboard?.());
+            this.checkFirstAccessTour();
+            this.checkA1Onboarding();
+            this.checkSetupWizard();
+            this.toast('Dados do escritório carregados com sucesso.', 'success');
+          },
+          onBlocked: (status, screen) => {
+            this.syncStateLoadFailureBanner();
+            this.renderAll();
+            this.toast(screen.title, 'warning');
+          },
+          onFailed: () => {
+            this.syncStateLoadFailureBanner();
+            this.renderAll();
+            this.toast('Ainda não foi possível carregar os dados do escritório. Tente novamente em instantes.', 'error');
+          }
+        });
+        return outcome === 'ready';
+      } finally {
+        this._retryingStateLoad = false;
+        if (triggerEl?.isConnected) triggerEl.disabled = false;
+      }
+    },
     async checkServerStatus() {
+      if (Store.stateStatus === 'LOAD_FAILED' || !this.isStateReadyForRender()) return;
       try {
         const response = await window.AtriumAuth.secureFetch('/api/status', { headers: { Accept: 'application/json' } });
         if (!response.ok) return;
@@ -2668,6 +2912,7 @@ function getAssistantContextSearchComponent() {
     },
     /** Membro comum: o botão traz o que já foi coletado, sem iniciar coleta nos tribunais. */
     async refreshWithoutCollection() {
+      if (!this.isStateReadyForRender()) return false;
       this.syncInProgress = true;
       try {
         if (!await Store.flush()) throw new Error('As alterações locais ainda não foram salvas. Tente de novo em instantes.');
@@ -2693,7 +2938,14 @@ function getAssistantContextSearchComponent() {
       this.firstSync = ok === false ? { status: 'failed', message: '' } : { status: 'done' };
       this.renderDashboard?.();
     },
+    stopSyncProgressPolling() {
+      if (typeof this._stopSyncProgressPolling === 'function') {
+        try { this._stopSyncProgressPolling(); } catch {}
+        this._stopSyncProgressPolling = null;
+      }
+    },
     async syncAll({ silent = false, trigger = 'manual' } = {}) {
+      if (!this.isStateReadyForRender()) return false;
       if (this.syncInProgress) return false;
       if (!this.canStartCollection()) return this.refreshWithoutCollection();
       this.syncInProgress = true;
@@ -2704,17 +2956,33 @@ function getAssistantContextSearchComponent() {
       let syncProgressPollTimer = null;
       let pollBusy = false;
       let pollClosed = false;
+      const cleanupPoll = () => {
+        pollClosed = true;
+        if (syncProgressPollTimer) {
+          window.clearInterval(syncProgressPollTimer);
+          syncProgressPollTimer = null;
+        }
+      };
+      this._stopSyncProgressPolling = cleanupPoll;
       try {
-        if (!await Store.flush()) throw new Error('As alterações locais ainda não foram salvas. Sincronização cancelada para evitar perda de dados.');
+        if (!await Store.flush()) {
+          if (Store.lastFlush?.reason === 'conflict' || Store.canonicalRefreshPending) {
+            this.openConflictResolutionModal({
+              message: 'Há um conflito de versão pendente. Resolva o conflito antes de sincronizar.'
+            });
+            throw new Error('Há um conflito de versão pendente. Resolva o conflito antes de sincronizar.');
+          }
+          throw new Error('As alterações locais ainda não foram salvas. Sincronização cancelada para evitar perda de dados.');
+        }
         if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
           syncProgressPollTimer = window.setInterval(async () => {
-            if (pollBusy || pollClosed) return;
+            if (pollBusy || pollClosed || !window.AtriumAuth?.authenticated) return;
             pollBusy = true;
             try {
               const pollRes = await window.AtriumAuth.secureFetch('/api/sync/status', { method: 'GET', headers: { Accept: 'application/json' } });
               if (pollRes.ok) {
                 const prog = await pollRes.json();
-                if (!pollClosed && prog && prog.active) {
+                if (!pollClosed && window.AtriumAuth?.authenticated && prog && prog.active) {
                   getSystemStatusComponent().setState('syncing', prog.detail || 'Consultando tribunais…', prog.percent);
                 }
               }
@@ -2795,21 +3063,27 @@ function getAssistantContextSearchComponent() {
         const message = isNetworkError
           ? 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.'
           : (rawMsg || 'Não foi possível sincronizar.');
+        const isConflict = Store.lastFlush?.reason === 'conflict' || Boolean(Store.canonicalRefreshPending);
         if (/sessão|autent/i.test(message)) {
           getSystemStatusComponent().setState('reauth', message);
-        } else {
+        } else if (isNetworkError) {
+          getSystemStatusComponent().setState('offline', message);
+        } else if (!isConflict) {
           getSystemStatusComponent().setState('ready', 'Pronto', null, { clearOwner: true, owner: null });
         }
         if (!silent) this.toast(message, 'error');
         return false;
       } finally {
-        pollClosed = true;
+        cleanupPoll();
+        if (this._stopSyncProgressPolling === cleanupPoll) this._stopSyncProgressPolling = null;
         this.syncInProgress = false;
-        if (syncProgressPollTimer) {
-          window.clearInterval(syncProgressPollTimer);
-          syncProgressPollTimer = null;
-        }
-        buttons.forEach(button => { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } });
+        const canReenable = this.isStateReadyForRender();
+        buttons.forEach(button => {
+          if (button) {
+            if (canReenable) button.disabled = false;
+            button.removeAttribute('aria-busy');
+          }
+        });
       }
     },
     async importJson(file) {
@@ -2887,8 +3161,208 @@ function getAssistantContextSearchComponent() {
 
   let initialized = false;
   let sessionCleared = false;
+  const APP_SHELL_SCRUB_CONTAINER_IDS = [
+    'searchPaletteResults',
+    'notificationPanelBody',
+    'v2PerformancePanel',
+    'v2FirstSteps',
+    'dashboardHearingsList',
+    'dashboardTaskList',
+    'dashboardRemindersList',
+    'activityInboxList',
+    'dashboardActionableInsights',
+    'leadTableBody',
+    'leadsV2Workspace',
+    'financialChart',
+    'financialTableBody',
+    'financialV2Workspace',
+    'calculationsWorkspace',
+    'reportsWorkspace',
+    'documentArchiveStatus',
+    'documentNamingPreview',
+    'documentArchiveList',
+    'documentIntelligenceBody',
+    'processDocumentsBody',
+    'processDocumentPreviewBody',
+    'inboxList',
+    'intimationDetail',
+    'taskListSummary',
+    'taskList',
+    'kanbanBoard',
+    'kanbanColumnsList',
+    'processTableBody',
+    'processInspectorContent',
+    'contactTableBody',
+    'contactsV2Workspace',
+    'agendaDayBadges',
+    'agendaList',
+    'miniCalendar',
+    'monitorTermList',
+    'monitorSourceList',
+    'djenCaptureErrorsList',
+    'emailReceiversList',
+    'inpiMonitorsList',
+    'inpiResultsList',
+    'pjeCommunicationsList',
+    'emailPreviewContainer',
+    'jcoDrawerBody',
+    'importerBadges',
+    'importerFileList',
+    'importerPreviewBody',
+    'configurationMetrics',
+    'configurationList',
+    'auditList',
+    'assistantContextSearchResults',
+    'aiChatAttachments',
+    'promptsGrid',
+    'customLinksGrid'
+  ];
+  const APP_SHELL_SCRUB_TEXT_DEFAULTS = [
+    ['pubMetricUntreated', '0'],
+    ['pubMetricInReview', '0'],
+    ['pubMetricTreatedToday', '0'],
+    ['pubMetricDiscardedToday', '0'],
+    ['pubTodayCount', '0'],
+    ['metricInbox', '0'],
+    ['metricDeadlines', '0'],
+    ['metricTasks', '0'],
+    ['metricSources', '0'],
+    ['v2AttentionAgendaDetail', 'Nenhum compromisso imediato.'],
+    ['v2AttentionAgenda', 'Livre'],
+    ['v2AttentionLate', '0'],
+    ['v2AttentionPublications', '0'],
+    ['v2AttentionDeadlines', '0'],
+    ['agendaDayTitle', 'Agenda jurídica'],
+    ['agendaDayEyebrow', 'Atividades do dia'],
+    ['primaryTermName', 'Dr(a). Advogado(a) Titular'],
+    ['primaryTermRegistration', 'OAB/UF 000000 · Advogado(a) monitorado(a) principal'],
+    ['processInspectorTitle', 'Detalhes do processo'],
+    ['processDocumentsTitle', '0000000-00.0000.8.21.0000'],
+    ['processDocumentsSubtitle', 'Documentos e autos oficiais'],
+    ['processDocumentPreviewTitle', 'Preview do documento'],
+    ['processDocumentPreviewMeta', 'Leitura local preservada'],
+    ['documentIntelligenceTitle', 'Prévia do documento'],
+    ['documentIntelligenceMeta', 'O original permanece preservado.']
+  ];
+  const APP_SHELL_SCRUB_SELECT_DEFAULTS = [
+    ['documentOwnerId', '', 'Selecione'],
+    ['taskBulkAssignSelect', null, null],
+    ['docGenContactSelect', '', 'Selecione o contato'],
+    ['docGenProcessSelect', '', 'Geral / Sem processo'],
+    ['finProcessSelect', '', 'Selecione o processo...'],
+    ['receiverUserSelect', '', 'Carregando usuários...'],
+    ['inpiMonitorFilter', 'all', 'Todos os advogados'],
+    ['portalTotpAccountSelect', '', 'Selecione a conta']
+  ];
+  const scrubAppShellDom = () => {
+    const appShell = document.getElementById('appShell');
+    if (!appShell) return;
+    for (const id of APP_SHELL_SCRUB_CONTAINER_IDS) {
+      try {
+        document.getElementById(id)?.replaceChildren();
+      } catch {}
+    }
+    try {
+      appShell.querySelectorAll('tbody').forEach(tbody => tbody.replaceChildren());
+    } catch {}
+    for (const [id, defaultText] of APP_SHELL_SCRUB_TEXT_DEFAULTS) {
+      try {
+        const element = document.getElementById(id);
+        if (element) element.textContent = defaultText;
+      } catch {}
+    }
+    try {
+      document.querySelectorAll('#publicationsMetrics .pub-metric-card').forEach(card => {
+        const isDefault = card.dataset.filter === 'untreated';
+        card.classList.toggle('active', isDefault);
+        card.setAttribute('aria-pressed', String(isDefault));
+      });
+    } catch {}
+    try {
+      document.querySelectorAll('#eprocSyncStepsList .eproc-sync-step-item').forEach((step, index) => {
+        step.setAttribute('data-status', index === 0 ? 'active' : 'waiting');
+      });
+    } catch {}
+    for (const [id, value, label] of APP_SHELL_SCRUB_SELECT_DEFAULTS) {
+      try {
+        const select = document.getElementById(id);
+        if (!select) continue;
+        select.replaceChildren();
+        if (value !== null) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label || '';
+          select.appendChild(option);
+          select.value = value;
+        } else {
+          select.value = '';
+        }
+      } catch {}
+    }
+    try {
+      appShell.querySelectorAll('input[type="search"], input[type="text"], input:not([type]), textarea').forEach(field => {
+        field.value = '';
+      });
+      const namingTemplate = document.getElementById('documentNamingTemplate');
+      if (namingTemplate) namingTemplate.value = '';
+      const documentOwnerType = document.getElementById('documentOwnerType');
+      if (documentOwnerType) documentOwnerType.value = 'contact';
+    } catch {}
+    try {
+      const globalSearch = document.getElementById('globalSearch');
+      if (globalSearch) {
+        globalSearch.value = '';
+        globalSearch.setAttribute('aria-expanded', 'false');
+        globalSearch.removeAttribute('aria-activedescendant');
+      }
+      document.getElementById('globalSearchPalette')?.classList.add('hidden');
+      document.getElementById('notificationPanel')?.classList.add('hidden');
+      document.getElementById('processInspectorBackdrop')?.classList.add('hidden');
+      document.getElementById('publicationInspectorBackdrop')?.classList.add('hidden');
+    } catch {}
+    try {
+      const primaryTermCard = document.getElementById('primaryTermCard');
+      if (primaryTermCard) primaryTermCard.setAttribute('aria-label', 'Configurar termo principal de monitoramento');
+    } catch {}
+    try {
+      const profileStrong = appShell.querySelector('.profile-copy strong');
+      if (profileStrong) profileStrong.textContent = '';
+      const profileSmall = appShell.querySelector('.profile-copy small');
+      if (profileSmall) profileSmall.textContent = '';
+      const profileInitials = appShell.querySelector('.profile-initials');
+      if (profileInitials) {
+        profileInitials.textContent = '';
+        profileInitials.hidden = false;
+      }
+      const profileButton = document.getElementById('profileButton');
+      if (profileButton) profileButton.removeAttribute('title');
+      const profileAvatar = document.getElementById('profileAvatarImage');
+      if (profileAvatar) {
+        profileAvatar.removeAttribute('src');
+        profileAvatar.hidden = true;
+      }
+      const officeName = document.getElementById('sidebarOfficeName');
+      if (officeName) {
+        officeName.textContent = 'Atrium';
+        officeName.removeAttribute('title');
+      }
+      const officeLabel = document.getElementById('sidebarOfficeLabel');
+      if (officeLabel) officeLabel.textContent = 'Gestão Jurídica';
+      const officePlan = document.getElementById('sidebarOfficePlan');
+      if (officePlan) {
+        officePlan.textContent = '';
+        officePlan.hidden = true;
+      }
+      const officeAvatar = appShell.querySelector('.sidebar-office .office-avatar-icon');
+      if (officeAvatar) {
+        officeAvatar.replaceChildren();
+        officeAvatar.removeAttribute('style');
+      }
+    } catch {}
+  };
   const clearClientSession = () => {
     sessionCleared = true;
+    try { App.stopSyncProgressPolling(); } catch {}
     Store.clearSession({ scrub: true });
     clearCompletionNotifications();
     resetOfficeDirectoryCache();
@@ -2896,9 +3370,11 @@ function getAssistantContextSearchComponent() {
     resetProcessTriageForTests();
     fieldTeamMembersAt = 0;
     try { getTasksFeature().stopTimeSheet(); } catch {}
+    try { documentsFeature?.clearSessionState?.(); } catch {}
     try { assistantFeature?.clearConversation?.({ silent: true }); } catch {}
     try { App.closeModal(); } catch {}
     try { getOfficeIdentityFeature().close(); } catch {}
+    scrubAppShellDom();
   };
   window.addEventListener('keller:logged-out', clearClientSession);
   window.addEventListener('keller:auth-expired', () => {
@@ -2910,8 +3386,14 @@ function getAssistantContextSearchComponent() {
   const statusBarCarriesError = () => Boolean(window.matchMedia?.('(max-width: 860px)').matches)
     && document.documentElement.dataset.ui === 'v2' && Boolean(document.getElementById('systemStatusBar'));
   window.addEventListener(STORE_PERSISTENCE_CONFLICT_EVENT, event => {
-    getSystemStatusComponent().setState('conflict', event.detail?.message);
-    if (!statusBarCarriesError()) App.toast(event.detail?.message || 'Não foi possível salvar: o mesmo dado mudou em outro lugar. Suas alterações continuam nesta tela. Copie o que precisar e recarregue a página.', 'error');
+    const message = event.detail?.message || 'Não foi possível salvar: o mesmo dado mudou em outro lugar. Suas alterações continuam nesta tela. Copie o que precisar e recarregue a página.';
+    getSystemStatusComponent().setState('conflict', message, null, {
+      owner: 'conflict',
+      actionLabel: 'Resolver conflito',
+      ariaLabel: 'Resolver conflito de versão',
+      onActivate: () => App.openConflictResolutionModal({ message })
+    });
+    if (!statusBarCarriesError()) App.toast(message, 'error');
   });
   window.addEventListener(ATRIUM_STORE_PERSISTENCE_ERROR_EVENT, event => {
     getSystemStatusComponent().setState(event.detail?.status === 401 ? 'reauth' : 'error', event.detail?.message);
@@ -2926,23 +3408,30 @@ function getAssistantContextSearchComponent() {
         if (sessionCleared) {
           sessionCleared = false;
           const loaded = await Store.load();
+          const loadFailed = !loaded && Store.stateStatus === 'LOAD_FAILED';
           await App.loadAuthUsers({ shared: true });
           void refreshCompletionNotifications();
           document.documentElement.dataset.canCollect = String(App.canStartCollection());
           document.getElementById('btnOpenSetupWizard')?.classList.toggle('hidden', window.AtriumAuth?.currentUser?.role !== 'master_admin');
+          const blockedAfterLoad = blockedStateScreen(Store.stateStatus);
           if (loaded) {
-            getSystemStatusComponent().setState('ready', 'Pronto');
+            getSystemStatusComponent().setState('ready', 'Pronto', null, { clearOwner: true, owner: null });
+          } else if (loadFailed || blockedAfterLoad) {
+            App.syncStateLoadFailureBanner();
           } else {
             getSystemStatusComponent().setState('offline', 'Modo offline: estado anterior mantido');
           }
-          App.checkServerStatus();
-          App.checkAiStatus();
-          void App.loadSetupStatus();
+          if (App.isStateReadyForRender()) {
+            App.checkServerStatus();
+            App.checkAiStatus();
+            void App.loadSetupStatus();
+          }
           App.applyPlanDensity();
           getUiShellComponent().applyMode(getUiModeComponent().currentMode);
           App.renderAll();
+          App.syncStateLoadFailureBanner();
           App.syncViewUrl(App.currentView);
-          if (window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
+          if (App.isStateReadyForRender() && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
             window.sessionStorage.removeItem('atrium_initial_sync_pending');
             void App.runFirstSync();
           }

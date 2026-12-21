@@ -97,11 +97,17 @@ export async function collectDatajud(portal, config, target, options = {}) {
   const queryWithKeyRefresh = async (requestFn) => {
     let result = await requestFn(apiKey);
     if ((result.status === 401 || result.status === 403) && allowKeyRefresh(portal)) {
-      apiKey = await fetchCurrentPublicKey(fetchImpl, portal);
-      refreshedKey = true;
-      result = await requestFn(apiKey);
+      try {
+        apiKey = await fetchCurrentPublicKey(fetchImpl, portal);
+        refreshedKey = true;
+        result = await requestFn(apiKey);
+      } catch {
+        // Mantém o resultado original 401/403 para diagnóstico acionável abaixo.
+      }
     }
-    if (result.status === 401 || result.status === 403) throw new Error(`DataJud rejeitou a chave pública (HTTP ${result.status}).`);
+    if (result.status === 401 || result.status === 403) {
+      throw new Error(buildDatajudAuthErrorMessage(result.status, apiKey === OFFICIAL_DEFAULT_KEY));
+    }
     if (!result.ok) throw new Error(`DataJud respondeu HTTP ${result.status}${result.esRejected ? ' (es_rejected_execution_exception)' : ''}.`);
     return result;
   };
@@ -212,6 +218,12 @@ export async function collectDatajud(portal, config, target, options = {}) {
   }
 
   return { queried: numbers.length, found, updated, partial, failed, failureReasons, restricted, refreshedKey, complete: failed === 0 && partial === 0 };
+}
+
+export function buildDatajudAuthErrorMessage(status, usingDefaultKey = false) {
+  return usingDefaultKey
+    ? `DataJud rejeitou a chave pública padrão (HTTP ${status}). Configure DATAJUD_API_KEY com a chave vigente em ${OFFICIAL_KEY_PAGE}.`
+    : `DataJud rejeitou a chave pública informada (HTTP ${status}). Verifique DATAJUD_API_KEY ou obtenha a chave vigente em ${OFFICIAL_KEY_PAGE}.`;
 }
 
 // Classifica a falha sem expor payload: apenas a categoria, para o painel explicar
@@ -865,6 +877,7 @@ async function fetchWithTimeout(fetchImpl, url, options, timeoutMs) {
 
 export const datajudInternals = {
   aliasForProcess,
+  buildDatajudAuthErrorMessage,
   normalizeDatajudAlias,
   flattenAssuntos,
   extractPublicKeyFromWikiHtml,

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 import { prepareUiV2Page, startUiV2Session } from './ui_v2_helpers.mjs';
 
 console.log('--- Iniciando Teste HTTP: equipes do escritório ---');
@@ -164,7 +164,7 @@ try {
   });
   const pending = await response.json();
   assert.equal(response.ok, true, pending.message);
-  response = await postJson(`${recoveryServer.baseUrl}/api/auth/setup/verify`, { setupToken: pending.setupToken, code: generateTotp(pending.manualSecret) });
+  response = await postJson(`${recoveryServer.baseUrl}/api/auth/setup/verify`, { setupToken: pending.setupToken, code: await freshTotp(pending.manualSecret) });
   const authBody = await response.json();
   assert.equal(response.ok, true, authBody.message);
   const headers = { Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': authBody.csrfToken, Accept: 'application/json' };
@@ -187,7 +187,7 @@ try {
   await writeFile(path.join(recoveryDataDirectory, 'app-state.json'), '{arquivo-corrompido', 'utf8');
   recoveryServer = await startTestServer({ dataDirectory: recoveryDataDirectory, preserveDataDirectory: true, env: recoverySecrets });
   const loginResponse = await postJson(`${recoveryServer.baseUrl}/api/auth/login`, {
-    username: 'admin_equipe_recovery', password, code: generateTotp(pending.manualSecret)
+    username: 'admin_equipe_recovery', password, code: await freshTotp(pending.manualSecret)
   });
   const loginBody = await loginResponse.json();
   assert.equal(loginResponse.ok, true, loginBody.message);

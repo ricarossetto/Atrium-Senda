@@ -885,10 +885,10 @@ html[data-ui="v2"] .suspension-list li {
 
 html[data-ui="v2"] .suspension-list li.suspension-empty { justify-content: flex-start; color: var(--v2-color-muted-foreground); }
 
-html[data-ui="v2"] .office-identity-section select {
+html[data-ui="v2"] #officeSetupForm .office-identity-section select {
   width: 100%;
   min-height: 44px;
-  padding-inline: var(--v2-space-2);
+  padding-left: var(--v2-space-2);
   color: var(--v2-color-foreground);
   background: var(--v2-color-surface-inset);
   border: 1px solid var(--v2-color-border);

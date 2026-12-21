@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.0';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 
 export const LEAD_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);

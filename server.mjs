@@ -1,7 +1,10 @@
 import http from 'node:http';
 import { plural } from './lib/plural.mjs';
+import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
+import { ensurePrivateDir, ensurePrivateFileMode } from './lib/core/private-fs.mjs';
+import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -14,6 +17,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
+import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
 import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
@@ -61,12 +65,12 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
-import { normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
 import { keepNewestSourceChecks, mergeSourceChecks, withoutRetiredSources } from './lib/office/source-status.mjs';
-import { officeStats, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
+import { officeStats, restoreContactFinanceFields, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
 import { handleProcessAccessRoute, handleProcessAccessRevoke, isProcessAccessRoute, processAccessMatch } from './lib/http/process-access-routes.mjs';
 import { TjrsSidecarClient } from './lib/judicial/tjrs-sidecar-client.mjs';
 import { createTjrsSidecarHttpHandler } from './lib/http/tjrs-sidecar-routes.mjs';
@@ -244,12 +248,23 @@ if (!BUILD_ID) BUILD_ID = GIT_SHA.slice(0, 7);
 // Fora do beta, o estado efetivo é sempre desligado; ver lib/beta/feature-flags.mjs.
 const BETA_STATUS = publicBetaStatus(process.env);
 
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || path.join(ROOT, 'data'));
 const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.json')) ? path.join(ROOT, 'collector', 'portals.json') : path.join(ROOT, 'collector', 'portals.example.json');
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
 const PUBLIC_WORKSPACE_REGISTRATION = !CLOUD_MODE || envFlag(process.env.ATRIUM_PUBLIC_SIGNUP);
-const PORT = Number(process.env.PORT || 4173);
+const RAW_PORT = process.env.PORT;
+let PORT = 4173;
+if (RAW_PORT !== undefined && String(RAW_PORT).trim() !== '') {
+  const trimmedPort = String(RAW_PORT).trim();
+  const parsedPort = /^\d+$/.test(trimmedPort) ? Number(trimmedPort) : Number.NaN;
+  const validPort = Number.isInteger(parsedPort) && (trimmedPort === '0' || (parsedPort >= 1 && parsedPort <= 65535));
+  if (!validPort) {
+    console.error(`[ATRIUM] Variável PORT inválida ("${trimmedPort}"). Informe um número inteiro entre 1 e 65535 (ou 0 para porta efêmera).`);
+    process.exit(1);
+  }
+  PORT = parsedPort;
+}
 const HOST = process.env.HOST || '127.0.0.1';
 const SYNC_TIME_ZONE = process.env.ATRIUM_TIME_ZONE || 'America/Sao_Paulo';
 const PROCESS_RE = /\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b/;
@@ -267,7 +282,22 @@ const PUBLIC_ERROR_CODES = new Set([
   'TEAM_IN_USE',
   'LAST_MANAGER',
   'REVISION_CONFLICT',
-  'PRINCIPAL_TRANSFER_REQUIRED'
+  'PRINCIPAL_TRANSFER_REQUIRED',
+  'MERGE_REFUSED',
+  'CONSOLIDATION_REFUSED'
+]);
+
+const PUBLIC_ERROR_REASONS = new Set([
+  'ja-fundido',
+  'treatment-conflict',
+  'scope-conflict',
+  'registro-ausente',
+  'mesmo-registro',
+  'keeper-indisponivel',
+  'estado-ausente',
+  'nao-funde',
+  'nada-a-absorver',
+  'sem-mudanca'
 ]);
 
 // Serialização global da automação legada, com ownership explícito por workspace.
@@ -377,7 +407,16 @@ const security = new SecurityManager({
   secureCookies: envFlag(process.env.COOKIE_SECURE),
   allowWorkspaceRegistration: PUBLIC_WORKSPACE_REGISTRATION,
 });
-await security.init();
+try {
+  await security.init();
+} catch (error) {
+  if (error?.code === 'SECURITY_STATE_CORRUPT') {
+    console.error(`[ATRIUM Segurança] ${error.message}`);
+    releaseInstanceLock();
+    process.exit(1);
+  }
+  throw error;
+}
 const restoredSessions = await security.restoreSessionsSnapshot();
 if (restoredSessions) console.log(`[ATRIUM Segurança]: ${restoredSessions} ${plural(restoredSessions, 'sessão mantida', 'sessões mantidas')} após o reinício.`);
 await recoverInterruptedFactoryResets({ dataDirectory: DATA_DIR, securityAdapter: security });
@@ -972,11 +1011,7 @@ async function clearWorkspaceRuntimeInstances(workspaceId) {
   documentStorageInstances.delete(workspaceId);
   eprocSweepJobs.delete(workspaceId);
   collectorRegistry.removeJob(workspaceId);
-  if (publicAppStateCache.key === directory) {
-    publicAppStateCache.key = '';
-    publicAppStateCache.stamp = '';
-    publicAppStateCache.payload = null;
-  }
+  invalidatePublicAppStateCache(directory);
   workspaceSearchIndexes.delete(directory);
   workspaceRuntimeHealth.delete(directory);
   workspaceStateHealth.delete(directory);
@@ -1217,6 +1252,7 @@ function projectStateForSession(state, session) {
   const accessMode = security.officeProfile(session.workspaceId).accessMode;
   let projected = filterPrivateScopeState(state, session, { teams });
   if (accessMode === 'enforced') projected = filterOfficeState(projected, session, { teams });
+  projected = filterSecretaryRestrictedState(projected, session);
   return projected;
 }
 
@@ -1243,6 +1279,7 @@ function projectRuntimeForSession(runtime, session, state) {
     return true;
   };
   const result = { ...runtime };
+  const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
   const filters = {
     processes: record => canAccessProcess(session, record, teams),
     intimations: record => canAccessPublication(session, record, processIndex, teams),
@@ -1253,6 +1290,11 @@ function projectRuntimeForSession(runtime, session, state) {
   };
   for (const [key, predicate] of Object.entries(filters)) {
     if (Array.isArray(runtime[key])) result[key] = runtime[key].filter(record => keep(record, predicate));
+  }
+  if (secretaryRestricted) {
+    if (Array.isArray(result.intimations)) result.intimations = [];
+    if (Array.isArray(result.communications)) result.communications = [];
+    if (Array.isArray(result.publications)) result.publications = [];
   }
   return result;
 }
@@ -1300,6 +1342,13 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
   const contactIndex = buildContactIndex(state.contacts);
   const termsById = monitoringTermsById(state.terms);
   const sessionId = String(session.id || session.userId || session.username || '');
+  const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+  if (secretaryRestricted) {
+    delete requested.intimation;
+    delete requested.publication;
+    delete requested.financial;
+    delete requested.calculation;
+  }
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
   const privateAllowed = record => {
     const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
@@ -1308,7 +1357,7 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
   const predicates = {
     process: enforcedOnly(record => canAccessProcess(session, record, teams)),
-    intimation: enforcedOnly(record => canAccessPublication(session, record, processIndex, teams)),
+    intimation: secretaryRestricted ? () => false : enforcedOnly(record => canAccessPublication(session, record, processIndex, teams)),
     document: enforcedOnly(record => canAccessDocument(session, record, processIndex, teams, contactIndex)),
     contact: enforcedOnly(record => canAccessContact(session, record, processIndex, teams))
   };
@@ -1398,17 +1447,50 @@ async function saveAgenticPlans(file) {
   }
 }
 
+function canTreatPublications(session) {
+  return Boolean(
+    isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'publications.treat')
+  );
+}
+
+function assertCanTreatPublications(session) {
+  if (canTreatPublications(session)) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para tratar ou unificar publicações.'),
+    { statusCode: 403 }
+  );
+}
+
+function assertCanUseAi(session) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'ai.use')) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para utilizar o Assistente de IA.'),
+    { statusCode: 403 }
+  );
+}
+
 const handleLegalIntelligenceRequest = legalIntelligenceService
   ? createLegalIntelligenceHttpHandler({
     service: legalIntelligenceService,
     assertAuthenticated,
+    assertCanUseAi,
     readJson,
     json,
+    applySecurityHeaders,
     loadRequestContext: loadLegalIntelligenceRequestContext,
     readApiKey: readAiApiKey,
     callModel: (_apiKey, systemInstruction, contents, options) => callActiveModel(systemInstruction, contents, { operation: options?.operation || 'inteligencia-juridica' }),
     recordCitationOverride,
-    planStore: { read: readAgenticPlans, write: saveAgenticPlans }
+    planStore: { read: readAgenticPlans, write: saveAgenticPlans },
+    security
   })
   : async () => false;
 const handleTaskRequest = createTaskHttpHandler({
@@ -1429,6 +1511,7 @@ const handleTaskRequest = createTaskHttpHandler({
 const handleAiClassifierRequest = createAiClassifierHttpHandler({
   assertAuthenticated,
   assertAdmin,
+  assertCanUseAi,
   readJson,
   json,
   readAppStateEnvelope,
@@ -1732,7 +1815,7 @@ async function latestRuntimeRecoveryDetails() {
 }
 
 async function quarantineCorruptRuntime(reason) {
-  await mkdir(recoveryDirectory(), { recursive: true });
+  await ensurePrivateDir(recoveryDirectory());
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   let filename;
   let targetPath;
@@ -1817,7 +1900,7 @@ async function readRuntimeUnlocked() {
 async function readRuntime() { return readRuntimeUnlocked(); }
 
 async function saveRuntimeUnlocked(payload) {
-  await mkdir(workspaceDataDirectory(), { recursive: true });
+  await ensurePrivateDir(workspaceDataDirectory());
   const envelope = {
     version: 1,
     algorithm: 'aes-256-gcm',
@@ -1843,18 +1926,21 @@ async function mutateRuntime(mutator) {
   });
 }
 async function createPreMigrationBackup(rawEncryptedEnvelope) {
-  await mkdir(migrationsDirectory(), { recursive: true });
+  const dir = migrationsDirectory();
+  await ensurePrivateDir(dir, { ancestors: [path.dirname(dir)] });
   const filename = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
-  const targetPath = path.join(migrationsDirectory(), filename);
+  const targetPath = path.join(dir, filename);
   await writeFile(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await ensurePrivateFileMode(targetPath);
   return targetPath;
 }
 
 async function quarantineCorruptState(rawContent, reason) {
-  await mkdir(recoveryDirectory(), { recursive: true });
+  await ensurePrivateDir(recoveryDirectory());
   const filename = `app-state-corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   const targetPath = path.join(recoveryDirectory(), filename);
   await writeFile(targetPath, typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await ensurePrivateFileMode(targetPath);
   return path.posix.join('recovery', filename);
 }
 
@@ -1890,6 +1976,9 @@ async function initServerState() {
   try {
     if (!envelope || !envelope.encrypted) throw new Error('Envelope criptografado inválido ou sem payload.');
     decryptedState = JSON.parse(security.decrypt(envelope.encrypted));
+    if (!decryptedState || typeof decryptedState !== 'object' || Array.isArray(decryptedState)) {
+      throw new Error('Estado descriptografado inválido: esperado objeto JSON não nulo.');
+    }
   } catch (err) {
     const corruptFile = await quarantineCorruptState(rawText, 'DECRYPTION_ERROR');
     stateHealth().status = 'RECOVERY_REQUIRED';
@@ -2025,7 +2114,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   }
 
   const stateDirectory = workspaceDataDirectory();
-  await mkdir(stateDirectory, { recursive: true });
+  await ensurePrivateDir(stateDirectory);
   const envelope = {
     version: 1,
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -2040,6 +2129,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   const tmpFile = `${stateFile}.tmp-${randomBytes(6).toString('hex')}`;
   try {
     await writeFile(tmpFile, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await ensurePrivateFileMode(tmpFile);
     // Windows: antivírus/indexador podem segurar o destino por instantes (EPERM/EBUSY).
     await renameWithRetry(tmpFile, stateFile);
   } catch (error) {
@@ -2047,9 +2137,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
     throw error;
   }
 
-  publicAppStateCache.key = '';
-  publicAppStateCache.stamp = '';
-  publicAppStateCache.payload = null;
+  invalidatePublicAppStateCache(workspaceDataDirectory());
   stateHealth().status = 'READY';
   googleCalendarSync.markDirty(currentWorkspaceId());
   return { updatedAt: envelope.updatedAt, revision: envelope.revision, schemaVersion: CURRENT_SCHEMA_VERSION };
@@ -2085,34 +2173,52 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
     const financeProcessIndex = buildProcessIndex(current.state?.processes);
-    if (Array.isArray(value.officeExpenses)) {
-      value.officeExpenses = normalizeFinanceEntries({
-        entries: value.officeExpenses,
-        previousEntries: current.state?.officeExpenses,
-        actorUserId,
-        processIndex: financeProcessIndex
-      });
+    for (const name of FINANCE_COLLECTIONS) {
+      if (Array.isArray(value[name])) {
+        value[name] = normalizeFinanceEntries({
+          entries: value[name],
+          previousEntries: current.state?.[name],
+          actorUserId,
+          processIndex: financeProcessIndex
+        });
+      }
     }
-    if (Array.isArray(value.financialEntries)) {
-      value.financialEntries = normalizeFinanceEntries({
-        entries: value.financialEntries,
-        previousEntries: current.state?.financialEntries,
-        actorUserId,
-        processIndex: financeProcessIndex
-      });
-    }
-    // Gravar lançamento exige `finance.write` (ou `office.manage`). Sem isso, a versão
-    // oficial das duas coleções prevalece por inteiro — ler não é gravar. Vale nos dois
-    // modos de acesso, porque é o servidor quem decide o que o flush pode alterar.
+    // Gravar lançamento ou regra financeira exige `finance.write` (ou `office.manage`).
+    // Sem isso, a versão oficial de todas as coleções financeiras prevalece por inteiro —
+    // ler não é gravar. Vale nos dois modos de acesso (shadow e enforced).
     if (!canWriteFinancial(session)) {
-      for (const name of ['officeExpenses', 'financialEntries']) {
+      for (const name of FINANCE_COLLECTIONS) {
         value[name] = Array.isArray(current.state?.[name]) ? structuredClone(current.state[name]) : [];
       }
       restoreProcessFinanceFields(value.processes, current.state?.processes);
+      restoreContactFinanceFields(value.contacts, current.state?.contacts);
     }
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
     // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
-    value.documents = Array.isArray(current.state?.documents) ? structuredClone(current.state.documents) : [];
+    // Porém, quando um processo ou contato é removido do estado, desvinculamos no servidor
+    // os documentos associados para evitar órfãos inacessíveis em modo enforced.
+    const nextProcessIds = new Set((Array.isArray(value.processes) ? value.processes : []).map(item => String(item?.id || '')).filter(Boolean));
+    const nextContactIds = new Set((Array.isArray(value.contacts) ? value.contacts : []).map(item => String(item?.id || '')).filter(Boolean));
+    const unlinkAt = new Date().toISOString();
+    value.documents = (Array.isArray(current.state?.documents) ? structuredClone(current.state.documents) : []).map(doc => {
+      if (!doc || typeof doc !== 'object') return doc;
+      const ownerType = String(doc.ownerType || '').trim();
+      const ownerId = String(doc.ownerId || '').trim();
+      if (!ownerId) return doc;
+      if (ownerType === 'process' && !nextProcessIds.has(ownerId)) {
+        const nextDoc = { ...doc, unlinkedFromOwnerType: 'process', unlinkedAt: unlinkAt, updatedAt: unlinkAt };
+        delete nextDoc.ownerType;
+        delete nextDoc.ownerId;
+        return nextDoc;
+      }
+      if (ownerType === 'contact' && !nextContactIds.has(ownerId)) {
+        const nextDoc = { ...doc, unlinkedFromOwnerType: 'contact', unlinkedAt: unlinkAt, updatedAt: unlinkAt };
+        delete nextDoc.ownerType;
+        delete nextDoc.ownerId;
+        return nextDoc;
+      }
+      return doc;
+    });
     // Comunicações judiciais (PJe) também são server-authoritative: o flush do cliente não
     // pode forjar nem apagar registros produzidos pela sincronização.
     value.communications = Array.isArray(current.state?.communications) ? structuredClone(current.state.communications) : [];
@@ -2257,7 +2363,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     try {
       const wsId = session?.workspaceId || currentWorkspaceId();
       if (Array.isArray(value.tasks) && value.tasks.length > 0) {
-        notificationServiceForWorkspace(wsId).checkDeadlines(wsId, value.tasks).catch(err => console.warn('[NotificationEngine] Erro ao verificar prazos:', err.message));
+        notificationServiceForWorkspace(wsId).checkDeadlines(wsId, value.tasks, { processes: value.processes }).catch(err => console.warn('[NotificationEngine] Erro ao verificar prazos:', err.message));
       }
       if (completionTransitions.length > 0) {
         const members = typeof security?.listUsers === 'function' ? security.listUsers(wsId) : [];
@@ -2508,6 +2614,10 @@ async function classifierProviderDecision({ state, schemaId, sourceText = null }
 
 let lastJevFailure = null;
 
+const HEADLESS_PROBE_CACHE_TTL_MS = 60_000;
+const HEADLESS_PROBE_TIMEOUT_MS = 2_000;
+const headlessProbeCache = new Map();
+
 async function classifierAvailability() {
   const jevKey = await readJevApiKey().catch(() => '');
   if (jevKey) {
@@ -2528,8 +2638,19 @@ async function classifierAvailability() {
         : `provedor de IA do escritório (${provider.id}) — modo degradado, sem o modelo de decisão JEV`
     };
   }
+  const allowHeadless = process.env.ATRIUM_ALLOW_HEADLESS_CLASSIFIER === '1'
+    || Boolean(String(process.env.JEV_CMD_BIN || '').trim());
+  if (!allowHeadless) {
+    return { ok: false, reason: 'nenhum provedor de IA configurado no escritório' };
+  }
   const bin = String(process.env.JEV_CMD_BIN || 'commandcode').trim() || 'commandcode';
-  const ok = await probeHeadlessBin(bin, { timeoutMs: 15000 }).catch(() => false);
+  const now = Date.now();
+  const cached = headlessProbeCache.get(bin);
+  if (cached && now - cached.at < HEADLESS_PROBE_CACHE_TTL_MS) {
+    return { ok: cached.ok, reason: cached.ok ? 'classificador local do servidor (CLI headless)' : 'nenhum provedor de IA configurado no escritório' };
+  }
+  const ok = await probeHeadlessBin(bin, { timeoutMs: HEADLESS_PROBE_TIMEOUT_MS }).catch(() => false);
+  headlessProbeCache.set(bin, { ok, at: Date.now() });
   return { ok, reason: ok ? 'classificador local do servidor (CLI headless)' : 'nenhum provedor de IA configurado no escritório' };
 }
 
@@ -2841,11 +2962,38 @@ function aiAttachmentPaths(id) {
   }
   const directory = path.resolve(aiAttachmentsDirectory());
   const jsonPath = path.resolve(directory, `${safe}.json`);
-  const binaryPath = path.resolve(directory, `${safe}.pdf`);
-  if (!jsonPath.startsWith(directory + path.sep) || !binaryPath.startsWith(directory + path.sep)) {
+  if (!jsonPath.startsWith(directory + path.sep)) {
     throw Object.assign(new Error('Caminho de anexo inválido.'), { statusCode: 400 });
   }
-  return { jsonPath, binaryPath };
+  return { jsonPath };
+}
+
+async function pruneExpiredAiAttachments() {
+  const directory = aiAttachmentsDirectory();
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const maxAge = Math.min(AI_ATTACHMENT_TTL_MS, 24 * 60 * 60 * 1000);
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const filePath = path.join(directory, entry.name);
+    if (entry.name.toLowerCase().endsWith('.pdf')) {
+      await rm(filePath, { force: true }).catch(() => {});
+      continue;
+    }
+    try {
+      const info = await stat(filePath);
+      if (now - info.mtimeMs > maxAge) {
+        await rm(filePath, { force: true }).catch(() => {});
+      }
+    } catch {
+      // Arquivo já removido ou inacessível.
+    }
+  }
 }
 
 function aiAttachmentKind(binary) {
@@ -2855,7 +3003,7 @@ function aiAttachmentKind(binary) {
   return 'text';
 }
 
-async function saveAiAttachment({ binary, name }) {
+async function saveAiAttachment({ binary, name, session }) {
   if (!binary?.length) throw Object.assign(new Error('Anexo vazio.'), { statusCode: 400 });
   if (binary.length > AI_ATTACHMENT_MAX_BYTES) throw Object.assign(new Error('Anexo excede o limite de 20 MB.'), { statusCode: 413 });
   const kind = aiAttachmentKind(binary);
@@ -2885,14 +3033,18 @@ async function saveAiAttachment({ binary, name }) {
 
   const id = `att-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   const directory = aiAttachmentsDirectory();
-  await mkdir(directory, { recursive: true });
-  const { jsonPath, binaryPath } = aiAttachmentPaths(id);
-  if (kind === 'pdf') await writeFile(binaryPath, binary, { mode: 0o600 });
+  await ensurePrivateDir(directory);
+  await pruneExpiredAiAttachments().catch(() => {});
+  const { jsonPath } = aiAttachmentPaths(id);
+  const ownerUserId = String(session?.id || session?.userId || session?.username || '').trim();
+  const workspaceId = String(session?.workspaceId || currentWorkspaceId() || '').trim();
   const envelope = {
     version: 1,
     algorithm: 'aes-256-gcm',
     encrypted: security.encrypt(JSON.stringify({
       id,
+      ownerUserId,
+      workspaceId,
       name: safeName,
       kind,
       chars: text.length,
@@ -2907,7 +3059,7 @@ async function saveAiAttachment({ binary, name }) {
   return { id, name: safeName, chars: text.length, pageCount: Number(extraction.pageCount) || 1, engine: extraction.engine || 'atrium-document-intelligence' };
 }
 
-async function readAiAttachment(id) {
+async function readAiAttachment(id, session = null) {
   const { jsonPath } = aiAttachmentPaths(id);
   let envelope;
   try {
@@ -2926,14 +3078,21 @@ async function readAiAttachment(id) {
     await removeAiAttachment(id);
     return null;
   }
+  if (!session) return null;
+  const expectedWorkspaceId = String(session?.workspaceId || currentWorkspaceId() || '').trim();
+  if (payload?.workspaceId && expectedWorkspaceId && payload.workspaceId !== expectedWorkspaceId) {
+    return null;
+  }
+  if (!payload?.ownerUserId || !ownerMatchesUser(payload.ownerUserId, session)) {
+    return null;
+  }
   return payload;
 }
 
 async function removeAiAttachment(id) {
   try {
-    const { jsonPath, binaryPath } = aiAttachmentPaths(id);
+    const { jsonPath } = aiAttachmentPaths(id);
     await rm(jsonPath, { force: true });
-    await rm(binaryPath, { force: true });
   } catch {
     // Anexo já removido ou inacessível: a limpeza é best-effort.
   }
@@ -2992,8 +3151,17 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
   }
 }
 
-const publicAppStateCache = { key: '', stamp: '', payload: null };
+const MAX_PUBLIC_STATE_CACHE_WORKSPACES = 4;
+const publicAppStateCache = new Map();
 const workspaceStateRecheckPromises = new Map();
+
+function invalidatePublicAppStateCache(cacheKey = null) {
+  if (cacheKey) {
+    publicAppStateCache.delete(cacheKey);
+    return;
+  }
+  publicAppStateCache.clear();
+}
 
 async function recheckNewInstallStateOnDisk() {
   const key = workspaceDataDirectory();
@@ -3007,6 +3175,7 @@ async function recheckNewInstallStateOnDisk() {
     // concorrentes de escrita seguem serializadas em enqueueAppStateMutation.
     if (stateHealth().status !== 'NEW_INSTALL') return { status: stateHealth().status };
     if (!existsSync(appStateFile())) return { status: 'NEW_INSTALL' };
+    invalidatePublicAppStateCache(key);
     return initServerState();
   })().finally(() => {
     if (workspaceStateRecheckPromises.get(key) === promise) {
@@ -3066,8 +3235,13 @@ async function readPublicAppStateEnvelope() {
     const info = await stat(stateFile);
     stamp = `${info.mtimeMs}:${info.size}`;
   } catch {}
-  if (stamp && publicAppStateCache.key === cacheKey && publicAppStateCache.stamp === stamp && publicAppStateCache.payload) {
-    return publicAppStateCache.payload;
+  if (stamp) {
+    const cached = publicAppStateCache.get(cacheKey);
+    if (cached && cached.stamp === stamp && cached.payload) {
+      publicAppStateCache.delete(cacheKey);
+      publicAppStateCache.set(cacheKey, cached);
+      return cached.payload;
+    }
   }
 
   const envelope = await readAppStateEnvelope();
@@ -3091,6 +3265,9 @@ async function readPublicAppStateEnvelope() {
   if (Array.isArray(publicState?.documents)) {
     publicState.documents = sanitizeDocumentsForClient(publicState.documents);
   }
+  if (publicState && typeof publicState === 'object' && 'contactMergeHistory' in publicState) {
+    delete publicState.contactMergeHistory;
+  }
   const payload = {
     stateStatus: 'READY',
     state: publicState,
@@ -3105,9 +3282,12 @@ async function readPublicAppStateEnvelope() {
     environment: process.env.NODE_ENV || 'production'
   };
   if (stamp) {
-    publicAppStateCache.key = cacheKey;
-    publicAppStateCache.stamp = stamp;
-    publicAppStateCache.payload = payload;
+    publicAppStateCache.delete(cacheKey);
+    publicAppStateCache.set(cacheKey, { stamp, payload });
+    while (publicAppStateCache.size > MAX_PUBLIC_STATE_CACHE_WORKSPACES) {
+      const oldestKey = publicAppStateCache.keys().next().value;
+      publicAppStateCache.delete(oldestKey);
+    }
   }
   return payload;
 }
@@ -3825,10 +4005,13 @@ function json(res, status, payload, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 const parsedJsonBodies = new WeakMap();
-async function readJson(req, limit = 1_000_000) {
+async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {}) {
   const cached = parsedJsonBodies.get(req);
   if (cached) {
     if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
+    if (!allowNonObject && (!cached.body || typeof cached.body !== 'object' || Array.isArray(cached.body))) {
+      throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
+    }
     return cached.body;
   }
   const chunks = []; let size = 0;
@@ -3844,6 +4027,9 @@ async function readJson(req, limit = 1_000_000) {
     throw Object.assign(new Error('Corpo JSON inválido.'), { statusCode: 400 });
   }
   parsedJsonBodies.set(req, { body, size });
+  if (!allowNonObject && (!body || typeof body !== 'object' || Array.isArray(body))) {
+    throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
+  }
   return body;
 }
 
@@ -3863,26 +4049,6 @@ const CALENDAR_REDIRECT_LIMIT = 3;
 
 function invalidCalendarUrl(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
-}
-
-function isPrivateNetworkAddress(address = '') {
-  const normalized = String(address).toLowerCase().split('%')[0].replace(/^\[|\]$/g, '');
-  if (isIP(normalized) === 4) {
-    const [a, b, c] = normalized.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224
-      || (a === 100 && b >= 64 && b <= 127)
-      || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && (b === 0 || b === 168))
-      || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
-      || (a === 203 && b === 0 && c === 113);
-  }
-  if (isIP(normalized) === 6) {
-    if (normalized.startsWith('::ffff:')) return isPrivateNetworkAddress(normalized.slice(7));
-    return normalized === '::' || normalized === '::1' || /^f[cd]/.test(normalized)
-      || /^fe[89ab]/.test(normalized) || normalized.startsWith('2001:db8:');
-  }
-  return true;
 }
 
 async function validateCalendarUrl(value) {
@@ -4266,86 +4432,29 @@ async function fetchCalendarSource(value) {
   throw invalidCalendarUrl('Não foi possível obter a agenda externa.');
 }
 
-function unfoldIcs(source) { return source.replace(/\r?\n[ \t]/g, '').split(/\r?\n/); }
-function unescapeIcs(value = '') { return value.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\').trim(); }
-function datePartsInTimeZone(date, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23'
-  }).formatToParts(date);
-  return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-}
-
-function zonedLocalToUtc({ year, month, day, hour, minute, second = 0 }, timeZone) {
-  const targetUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-  let candidate = targetUtc;
-  for (let iteration = 0; iteration < 3; iteration += 1) {
-    const observed = datePartsInTimeZone(new Date(candidate), timeZone);
-    const observedUtc = Date.UTC(Number(observed.year), Number(observed.month) - 1, Number(observed.day), Number(observed.hour), Number(observed.minute), Number(observed.second));
-    candidate += targetUtc - observedUtc;
-  }
-  return new Date(candidate);
-}
-
-function parseIcsDate(raw = '', timeZone = '') {
-  const value = raw.trim();
-  if (/^\d{8}$/.test(value)) return { date: `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`, time: '' };
-  const match = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
-  if (!match) return { date: '', time: '' };
-  if (!match[7] && !timeZone) return { date: `${match[1]}-${match[2]}-${match[3]}`, time: `${match[4]}:${match[5]}` };
-  let instant;
-  try {
-    instant = match[7]
-      ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6] || 0)))
-      : zonedLocalToUtc({ year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour: Number(match[4]), minute: Number(match[5]), second: Number(match[6] || 0) }, timeZone);
-    const brazil = datePartsInTimeZone(instant, 'America/Sao_Paulo');
-    return { date: `${brazil.year}-${brazil.month}-${brazil.day}`, time: `${brazil.hour}:${brazil.minute}` };
-  } catch {
-    return { date: '', time: '' };
-  }
-}
-function parseCalendar(source) {
-  const records = []; let current = null;
-  for (const line of unfoldIcs(source)) {
-    if (line === 'BEGIN:VEVENT') { current = {}; continue; }
-    if (line === 'END:VEVENT') { if (current) records.push(current); current = null; continue; }
-    if (!current) continue;
-    const separator = line.indexOf(':'); if (separator < 0) continue;
-    const [rawName, ...rawParams] = line.slice(0, separator).split(';');
-    const name = rawName.toUpperCase();
-    current[name] = unescapeIcs(line.slice(separator + 1));
-    if (rawParams.length) {
-      current[`${name}Params`] = Object.fromEntries(rawParams.map(param => {
-        const [key, ...value] = param.split('=');
-        return [String(key || '').toUpperCase(), value.join('=')];
-      }));
-    }
-  }
-  return records;
-}
 function calendarPayload(records) {
-  const now = new Date().toISOString();
-  const events = records.map((record, index) => {
-    const start = parseIcsDate(record.DTSTART, record.DTSTARTParams?.TZID || ''); const summary = record.SUMMARY || 'Compromisso externo'; const description = record.DESCRIPTION || '';
-    const process = `${summary} ${description}`.match(PROCESS_RE)?.[0] || '';
-    const externalId = `external-calendar:${record.UID || `${start.date}:${summary}:${index}`}`;
-    return { id: externalId, externalId, title: summary, date: start.date, time: start.time, source: 'Agenda externa', client: record.LOCATION || '', process, description, importedAt: now };
-  }).filter(event => event.date);
-  const tasks = [];
-  return { events, tasks };
+  return buildCalendarPayload(records, PROCESS_RE);
+}
+
+function validIsoCalendarDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return '';
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return '';
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return '';
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 function excelSerialToIsoDate(serial) {
   if (typeof serial === 'number' && serial > 10000 && serial < 100000) {
     const d = new Date(Math.round((serial - 25569) * 86400 * 1000));
-    return d.toISOString().slice(0, 10);
+    return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '';
   }
   if (typeof serial === 'string') {
-    const m = serial.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    if (serial.match(/^\d{4}-\d{2}-\d{2}/)) return serial.slice(0, 10);
+    const trimmed = serial.trim();
+    const m = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return validIsoCalendarDate(Number(m[3]), Number(m[2]), Number(m[1]));
+    const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return validIsoCalendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   return '';
 }
@@ -4394,79 +4503,46 @@ function findHeaderRow(matrix) {
   return bestRow;
 }
 
-const SPREADSHEET_LIMITS = Object.freeze({
-  fileBytes: 15 * 1024 * 1024,
-  uncompressedBytes: 256 * 1024 * 1024,
-  rows: 50_000,
-  cells: 500_000
-});
-
-/**
- * Soma o tamanho descomprimido declarado no diretório central do XLSX (ZIP).
- * Serve para recusar planilha com compressão abusiva antes de entregar o buffer
- * ao parser, que carregaria tudo em memória no processo único do servidor.
- * Devolve null quando o arquivo não é um ZIP legível; nesse caso o parser decide.
- */
-function xlsxDeclaredUncompressedBytes(buffer) {
-  const EOCD_SIGNATURE = 0x06054b50;
-  const CENTRAL_SIGNATURE = 0x02014b50;
-  let eocd = -1;
-  const floor = Math.max(0, buffer.length - 65_557);
-  for (let i = buffer.length - 22; i >= floor; i -= 1) {
-    if (buffer.readUInt32LE(i) === EOCD_SIGNATURE) { eocd = i; break; }
+async function parseUploadedSpreadsheet(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw Object.assign(new Error('Dados de planilha inválidos.'), { statusCode: 400 });
   }
-  if (eocd < 0) return null;
-  const entryCount = buffer.readUInt16LE(eocd + 10);
-  const centralOffset = buffer.readUInt32LE(eocd + 16);
-  if (!entryCount || entryCount === 0xffff || centralOffset === 0xffffffff || centralOffset >= buffer.length) return null;
-  let cursor = centralOffset;
-  let total = 0;
-  for (let index = 0; index < entryCount; index += 1) {
-    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== CENTRAL_SIGNATURE) return null;
-    const entrySize = buffer.readUInt32LE(cursor + 24);
-    if (entrySize === 0xffffffff) return null;
-    total += entrySize;
-    if (total > SPREADSHEET_LIMITS.uncompressedBytes) return total;
-    cursor += 46
-      + buffer.readUInt16LE(cursor + 28)
-      + buffer.readUInt16LE(cursor + 30)
-      + buffer.readUInt16LE(cursor + 32);
+  const { filename: rawFilename = '', base64 = '', content = '' } = input;
+  const filename = typeof rawFilename === 'string' && rawFilename.trim()
+    ? sanitizeDocumentFilename(rawFilename, 'planilha')
+    : '';
+  if (base64 !== undefined && base64 !== null && base64 !== '' && typeof base64 !== 'string') {
+    throw Object.assign(new Error('O campo base64 da planilha deve ser uma string.'), { statusCode: 400 });
   }
-  return total;
-}
-
-async function parseUploadedSpreadsheet({ filename = '', base64 = '', content = '' }) {
+  if (content !== undefined && content !== null && content !== '' && typeof content !== 'string') {
+    throw Object.assign(new Error('O campo content da planilha deve ser uma string.'), { statusCode: 400 });
+  }
   let matrix = [];
   if (base64) {
-    const buffer = Buffer.from(base64, 'base64');
-    if (buffer.length > SPREADSHEET_LIMITS.fileBytes) {
-      throw Object.assign(new Error('A planilha excede o limite de 15 MB.'), { statusCode: 413 });
-    }
-    const isZipContainer = buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
-    const declaredUncompressed = xlsxDeclaredUncompressedBytes(buffer);
-    if ((isZipContainer && declaredUncompressed === null)
-      || (declaredUncompressed !== null && declaredUncompressed > SPREADSHEET_LIMITS.uncompressedBytes)) {
-      throw Object.assign(new Error('A planilha expande além do limite seguro ou tem estrutura ZIP inválida e não foi processada.'), { statusCode: 400 });
-    }
+    const buffer = assertSafeSpreadsheetBuffer(Buffer.from(base64, 'base64'), {
+      filename,
+      requireZipForXlsx: true
+    });
     try {
       const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
       const sheetName = wb.SheetNames[0];
-      if (!sheetName) throw new Error('A planilha está vazia.');
+      if (!sheetName) throw Object.assign(new Error('A planilha está vazia.'), { statusCode: 400 });
       const sheet = wb.Sheets[sheetName];
       matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     } catch (err) {
-      throw new Error(`Não foi possível processar a planilha: ${err.message}`);
+      if (err?.statusCode) throw err;
+      throw Object.assign(new Error(`Não foi possível processar a planilha: ${err.message}`), { statusCode: 400 });
     }
   } else if (content) {
     const lines = content.split(/\r?\n/).filter(line => line.trim());
-    if (!lines.length) throw new Error('Arquivo de texto vazio.');
+    if (!lines.length) throw Object.assign(new Error('Arquivo de texto vazio.'), { statusCode: 400 });
     const delimiter = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
     matrix = lines.map(line => line.split(delimiter).map(p => p.replace(/^["']|["']$/g, '').trim()));
   } else {
-    throw new Error('Nenhum dado de planilha enviado.');
+    throw Object.assign(new Error('Nenhum dado de planilha enviado.'), { statusCode: 400 });
   }
 
-  if (!matrix.length) throw new Error('A planilha não contém dados legíveis.');
+  if (!matrix.length) throw Object.assign(new Error('A planilha não contém dados legíveis.'), { statusCode: 400 });
   if (matrix.length > SPREADSHEET_LIMITS.rows) {
     throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.rows.toLocaleString('pt-BR')} linhas e não foi processada.`), { statusCode: 400 });
   }
@@ -4522,13 +4598,15 @@ async function parseUploadedSpreadsheet({ filename = '', base64 = '', content = 
     const lastEventDate = excelSerialToIsoDate(getVal('datahora', 'dataultimoevento', 'dataandamento') || '');
     const distribDate = excelSerialToIsoDate(getVal('datadistribuicaodoprocesso', 'datadistribuicao', 'datadecadastro', 'cadastro') || '');
     const causeValRaw = getVal('valordacausa', 'valor', 'honorariosvalor');
-    const causeValue = parseSpreadsheetNumber(causeValRaw);
+    const rawCauseValue = parseSpreadsheetNumber(causeValRaw);
+    const causeValue = rawCauseValue !== null && rawCauseValue >= 0 ? rawCauseValue : null;
     const doc = String(getVal('cpfcnpj', 'cpf', 'cnpj', 'documento') || '').trim();
     const mobile = String(getVal('celular', 'telefone', 'whatsapp', 'fone') || '').trim();
     const email = String(getVal('email', 'correioeletronico') || '').trim();
     const feeType = String(getVal('honorarios', 'tipodehonorarios', 'contrato') || '').trim();
     const feePctRaw = getVal('percentual', 'porcentagem', 'exito');
-    const feePct = parseSpreadsheetNumber(feePctRaw);
+    const rawFeePct = parseSpreadsheetNumber(feePctRaw);
+    const feePct = rawFeePct !== null && rawFeePct >= 0 && rawFeePct <= 100 ? rawFeePct : null;
     const taskTitle = String(getVal('tarefa', 'compromisso', 'titulo', 'prazo', 'atividade') || '').trim();
     const deadline = excelSerialToIsoDate(getVal('datalimite', 'vencimento', 'prazo', 'data') || '');
     const responsible = String(getVal('responsavel', 'destinatario', 'advogado') || '').trim();
@@ -4599,6 +4677,9 @@ async function parseUploadedSpreadsheet({ filename = '', base64 = '', content = 
   };
 }
 
+const GEMINI_TIMEOUT_MS = 60_000;
+const GEMINI_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 async function callGeminiApi(apiKey, systemInstruction, contents) {
   const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-1.5-pro'];
   let lastError = null;
@@ -4622,10 +4703,18 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
       });
 
-      const data = await response.json().catch(() => ({}));
+      const rawText = await readLimitedResponseText(response, GEMINI_MAX_RESPONSE_BYTES);
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!response.ok) {
         const errorMsg = data.error?.message || `HTTP ${response.status}: ${JSON.stringify(data)}`;
         if (response.status === 400 && (errorMsg.includes('API key') || errorMsg.includes('API_KEY_INVALID'))) {
@@ -4775,7 +4864,7 @@ function buildCanonicalPublicationTask(input, publicationId, actorName, nowIso) 
     time: publicationTaskText(input.time, 40, 'Horário da atividade'),
     responsible,
     responsibles,
-    status: publicationTaskText(input.status, 100, 'Status da tarefa'),
+    status: publicationTaskText(input.status, 100, 'Status da tarefa').trim() || 'triagem',
     priority: publicationTaskText(input.priority, 100, 'Prioridade da tarefa'),
     points: Number.isFinite(rawPoints) ? rawPoints : 0,
     timeLogs,
@@ -5128,14 +5217,31 @@ function assertDocumentRevision(envelope, revision) {
   }
 }
 
-function appendDocumentAudit(state, action, detail, session) {
+function appendDocumentAudit(state, action, detail, session, target = null) {
   if (!Array.isArray(state.audit)) state.audit = [];
+  let privateScope = {};
+  if (target && typeof target === 'object') {
+    const processIndex = buildProcessIndex(state?.processes);
+    const contactIndex = buildContactIndex(state?.contacts);
+    const owner = privateOwnerForRecord(target, {
+      termsById: monitoringTermsById(state?.terms),
+      processIndex,
+      contactIndex
+    });
+    if (target.scope === 'private' || owner) {
+      const privateOwnerUserId = String(
+        target.privateOwnerUserId || target.ownerUserId || owner || session?.id || session?.userId || session?.username || ''
+      ).trim();
+      if (privateOwnerUserId) privateScope = { scope: 'private', privateOwnerUserId };
+    }
+  }
   state.audit.unshift({
     id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
     at: new Date().toISOString(),
     action: String(action).slice(0, 160),
     detail: String(detail || '').slice(0, 500),
-    actor: documentActor(session)
+    actor: documentActor(session),
+    ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
 }
@@ -5222,6 +5328,19 @@ function invalidBackup(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
 
+const BACKUP_RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripReservedKeysDeep(value) {
+  if (Array.isArray(value)) return value.map(item => stripReservedKeysDeep(item));
+  if (!value || typeof value !== 'object') return value;
+  const clean = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (BACKUP_RESERVED_KEYS.has(key)) continue;
+    clean[key] = stripReservedKeysDeep(item);
+  }
+  return clean;
+}
+
 function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
     throw invalidBackup('Formato de arquivo de backup inválido.');
@@ -5250,12 +5369,18 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
     throw invalidBackup('Falha ao descriptografar o backup. Verifique se a chave do escritório é a mesma.');
   }
 
+  if (!restoredState || typeof restoredState !== 'object' || Array.isArray(restoredState)) {
+    throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
+  }
+
   if (backup.checksum) {
     const actualChecksum = createHash('sha256').update(JSON.stringify(restoredState)).digest('hex');
     if (actualChecksum !== backup.checksum) {
       throw invalidBackup('Falha de integridade: o checksum do backup não confere.');
     }
   }
+
+  restoredState = stripReservedKeysDeep(restoredState);
 
   const foundVersion = Number(restoredState.schemaVersion ?? restoredState.version ?? 1);
   if (foundVersion < CURRENT_SCHEMA_VERSION) {
@@ -5286,10 +5411,11 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
 }
 
 async function writePrivateJsonAtomically(targetPath, payload) {
-  await mkdir(path.dirname(targetPath), { recursive: true });
+  await ensurePrivateDir(path.dirname(targetPath));
   const tmpFile = `${targetPath}.tmp-${randomBytes(6).toString('hex')}`;
   try {
     await writeFile(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await ensurePrivateFileMode(tmpFile);
     await rename(tmpFile, targetPath);
   } catch (error) {
     await unlink(tmpFile).catch(() => {});
@@ -6215,10 +6341,10 @@ const server = http.createServer(async (req, res) => {
       }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login') {
-      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '');
+      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '', req);
       const cookies = [security.sessionCookie(result.token)];
       if (result.trustedToken) cookies.push(security.trustedDeviceCookie(result.trustedToken));
-      return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken) }, { 'Set-Cookie': cookies });
+      return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken || result.trustedDevice) }, { 'Set-Cookie': cookies });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/forgot') {
       const body = await readJson(req);
@@ -6256,7 +6382,7 @@ const server = http.createServer(async (req, res) => {
         workspaceRequestContext.enterWith({ workspaceId: result.workspaceId });
         await appendServerAudit('Redefinição de senha concluída', `Usuário: ${result.username} · Sessões e dispositivos confiáveis revogados.`, result.username);
       } catch {}
-      return json(res, 200, { ok: true, message: 'Senha redefinida com sucesso. Entre com a nova senha.' }, { 'Set-Cookie': [security.clearCookie(), security.clearTrustedDeviceCookie()] });
+      return json(res, 200, { ok: true, message: 'Senha redefinida com sucesso. Entre com a nova senha.' }, { 'Set-Cookie': [...security.clearSessionCookies(), security.clearTrustedDeviceCookie()] });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/change') {
       const session = assertAuthenticated(req, true);
@@ -6270,7 +6396,7 @@ const server = http.createServer(async (req, res) => {
         recoveryCode: body?.recoveryCode
       }, recoveryClientAddress(req));
       await appendServerAudit('Senha alterada pelo usuário', `Usuário: ${session.username} · Sessões anteriores e dispositivos confiáveis revogados.`, session.username);
-      return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
+      return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
       const session = assertAuthenticated(req, true); await security.logout(req);
@@ -6394,7 +6520,9 @@ const server = http.createServer(async (req, res) => {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
       const result = await security.disableUserMfa(session.username, body, remoteAddress(req));
-      return json(res, 200, result);
+      return json(res, 200, { ok: true, mfaEnabled: false, csrfToken: result.csrfToken, user: result.user }, {
+        'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()]
+      });
     }
     if (isGoogleCalendarRoute(url)) {
       const outcome = await handleGoogleCalendarRoute({
@@ -6410,6 +6538,7 @@ const server = http.createServer(async (req, res) => {
     if (isIntegrationsRoute(url)) {
       const routeResult = await handleIntegrationsRoute({
         CLOUD_MODE,
+        COLLECTION_ADMIN_MESSAGE,
         JUDICIAL_ADMIN_FORBIDDEN_MESSAGE,
         appendServerAudit,
         assertAdmin,
@@ -6444,6 +6573,26 @@ const server = http.createServer(async (req, res) => {
         verifyTotp
       }, req, res, url);
       if (routeResult !== INTEGRATIONS_ROUTE_MISS) return routeResult;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/auth/trusted-devices') {
+      const session = assertAuthenticated(req, false);
+      return json(res, 200, { ok: true, devices: security.listTrustedDevices(session.username, session.workspaceId, req) });
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/auth/trusted-devices') {
+      const session = assertAuthenticated(req, true);
+      const result = await security.revokeAllTrustedDevicesForUser(session.username, session.workspaceId);
+      return json(res, 200, result, { 'Set-Cookie': security.clearTrustedDeviceCookie() });
+    }
+    const trustedDeviceDeleteMatch = req.method === 'DELETE' && url.pathname.match(/^\/api\/auth\/trusted-devices\/([^/]+)$/);
+    if (trustedDeviceDeleteMatch) {
+      const session = assertAuthenticated(req, true);
+      const deviceId = decodeURIComponent(trustedDeviceDeleteMatch[1]);
+      const currentTrusted = security.findTrustedDevice(req);
+      const result = await security.revokeTrustedDeviceById(session.username, session.workspaceId, deviceId);
+      const headers = currentTrusted && currentTrusted.id === deviceId
+        ? { 'Set-Cookie': security.clearTrustedDeviceCookie() }
+        : {};
+      return json(res, 200, result, headers);
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/trusted-device/revoke') {
       assertAuthenticated(req, true); const revoked = await security.revokeTrustedDevice(req);
@@ -6545,7 +6694,7 @@ const server = http.createServer(async (req, res) => {
       assertAuthenticated(req); const runtime = await readRuntime();
       let hasCalendar = Boolean(currentWorkspaceId() === security.state.defaultWorkspaceId && process.env.EXTERNAL_CALENDAR_URL);
       try {
-        const env = await readAppStateEnvelope();
+        const env = await readPublicAppStateEnvelope();
         if (env?.state?.settings?.calendarUrl) hasCalendar = true;
       } catch {}
       return json(res, 200, {
@@ -6690,9 +6839,11 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/system/diagnostic/export') {
         const payloadStr = JSON.stringify(diagnostic, null, 2);
         const fileName = `atrium-diagnostic-${new Date().toISOString().slice(0, 10)}.json`;
+        applySecurityHeaders(res);
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Content-Disposition': `attachment; filename="${fileName}"`,
+          'Cache-Control': 'no-store, private',
           'Content-Length': Buffer.byteLength(payloadStr)
         });
         return res.end(payloadStr);
@@ -6707,19 +6858,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/system/backup/create') {
       const session = assertMasterAdmin(req, true);
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode criar backups.'), { statusCode: 403 });
+      const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
+      await assertReauthentication(req, stepUpBody, session);
+
       const appEnv = await readAppStateEnvelope();
       const state = appEnv.state || canonicalEmptyBackupState();
       const backupDir = path.join(workspaceDataDirectory(), 'backups');
-      await mkdir(backupDir, { recursive: true });
+      await ensurePrivateDir(backupDir);
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
-      await assertReauthentication(req, stepUpBody, session);
+      const suffix = randomBytes(4).toString('hex');
       const backupPayload = createEncryptedBackupPayload(state, { createdBy: session.username });
 
-      const backupFileName = `atrium-backup-${timestamp}.atrium-backup`;
+      const backupFileName = `atrium-backup-${timestamp}-${suffix}.atrium-backup`;
       const backupFilePath = path.join(backupDir, backupFileName);
-      await writeFile(backupFilePath, JSON.stringify(backupPayload, null, 2), 'utf8');
+      await writePrivateJsonAtomically(backupFilePath, backupPayload);
 
       return json(res, 200, {
         ok: true,
@@ -6858,6 +7011,7 @@ const server = http.createServer(async (req, res) => {
         buildContactIndex,
         buildProcessIndex,
         canSessionAccessPublication,
+        canTreatPublications,
         canWriteFinancial,
         discardedFinanceCollections,
         enqueueAppStateMutation,
@@ -6899,7 +7053,7 @@ const server = http.createServer(async (req, res) => {
       const query = String(url.searchParams.get('q') || '').trim();
       if (query.length < 2) return json(res, 200, { ok: true, query, results: [], index: currentSearchIndex().status });
       if (query.length > 160) throw Object.assign(new Error('A busca global aceita no máximo 160 caracteres.'), { statusCode: 400 });
-      const envelope = await readAppStateEnvelope();
+      const envelope = await readPublicAppStateEnvelope();
       const synchronization = await currentSearchIndex().ensure({ state: envelope.state || {}, revision: envelope.revision || null });
       const teams = security.listTeams(session.workspaceId);
       const scopedState = applyMonitoringScopes(envelope.state || {});
@@ -6951,6 +7105,7 @@ const server = http.createServer(async (req, res) => {
         createHash,
         decodeDocumentPayload,
         documentActor,
+        documentContentReferenceExists,
         documentNamingValues,
         documentResponseState,
         documentStorage,
@@ -7010,7 +7165,7 @@ const server = http.createServer(async (req, res) => {
           reviewedBy: documentActor(session)
         };
         document.updatedAt = nowIso;
-        appendDocumentAudit(state, 'Metadados documentais revisados', document.name, session);
+        appendDocumentAudit(state, 'Metadados documentais revisados', document.name, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
       });
@@ -7031,7 +7186,10 @@ const server = http.createServer(async (req, res) => {
         'Content-Type': 'application/octet-stream',
         'Content-Length': String(binary.length),
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
-        'Cache-Control': 'no-store, private'
+        'Cache-Control': 'no-store, private',
+        'Content-Security-Policy': "sandbox; default-src 'none'; script-src 'none'; object-src 'none'",
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'X-Content-Type-Options': 'nosniff'
       });
       return res.end(binary);
     }
@@ -7135,18 +7293,22 @@ const server = http.createServer(async (req, res) => {
             }
           };
           document.updatedAt = generatedAt;
-          appendDocumentAudit(state, 'Extração documental supervisionada', `${document.name} · ${extraction.engine} · ${extraction.text.length} caracteres`, session);
+          appendDocumentAudit(state, 'Extração documental supervisionada', `${document.name} · ${extraction.engine} · ${extraction.text.length} caracteres`, session, document);
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
+          if (previousChecksum && previousChecksum !== stored.checksum && !documentContentReferenceExists(state, previousChecksum)) {
+            await documentStorage.delete(previousChecksum);
+          }
           return { document, state, saved };
         });
-        if (previousChecksum && previousChecksum !== stored.checksum && !documentContentReferenceExists(result.state, previousChecksum)) {
-          await documentStorage.delete(previousChecksum);
-        }
         return json(res, 200, { ok: true, intelligence: result.document.intelligence, ...documentResponseState(result.state, result.saved, session) });
       } catch (error) {
         if (stored.created) {
-          const latest = await readAppStateEnvelope().catch(() => null);
-          if (!documentContentReferenceExists(latest?.state, stored.checksum)) await documentStorage.delete(stored.checksum).catch(() => {});
+          await enqueueAppStateMutation(async () => {
+            const latest = await readAppStateEnvelope().catch(() => null);
+            if (!documentContentReferenceExists(latest?.state, stored.checksum)) {
+              await documentStorage.delete(stored.checksum).catch(() => {});
+            }
+          }).catch(() => {});
         }
         throw error;
       }
@@ -7178,6 +7340,17 @@ const server = http.createServer(async (req, res) => {
             throw Object.assign(new Error('Já existe um PDF derivado com este nome para o proprietário selecionado.'), { statusCode: 409 });
           }
           const nowIso = new Date().toISOString();
+          const processIndex = buildProcessIndex(state.processes);
+          const contactIndex = buildContactIndex(state.contacts);
+          const sourcePrivate = privateOwnerForRecord(currentSource, {
+            termsById: monitoringTermsById(state.terms),
+            processIndex,
+            contactIndex
+          });
+          const sourceScopePrivate = currentSource?.scope === 'private' || Boolean(sourcePrivate);
+          const documentPrivateOwner = sourceScopePrivate
+            ? String(currentSource?.privateOwnerUserId || currentSource?.ownerUserId || sourcePrivate || session.id || session.userId || session.username || '').trim()
+            : '';
           const document = {
             id: `doc-${Date.now()}-${randomBytes(5).toString('hex')}`,
             name,
@@ -7189,6 +7362,7 @@ const server = http.createServer(async (req, res) => {
             documentDate: currentSource.documentDate,
             ownerType: currentSource.ownerType,
             ownerId: currentSource.ownerId,
+            ...(sourceScopePrivate && documentPrivateOwner ? { scope: 'private', privateOwnerUserId: documentPrivateOwner } : {}),
             documentType: 'PDF derivado',
             metadata: {
               origin: 'Derivação local supervisionada', tags: ['PDF derivado'], summary: '', context: '', entities: [],
@@ -7210,15 +7384,19 @@ const server = http.createServer(async (req, res) => {
             }
           };
           state.documents.unshift(document);
-          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session);
+          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document);
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           return { document, state, saved };
         });
         return json(res, 201, { ok: true, document: sanitizeDocumentForClient(result.document), ...documentResponseState(result.state, result.saved, session) });
       } catch (error) {
         if (stored.created) {
-          const latest = await readAppStateEnvelope().catch(() => null);
-          if (!documentContentReferenceExists(latest?.state, stored.checksum)) await documentStorage.delete(stored.checksum).catch(() => {});
+          await enqueueAppStateMutation(async () => {
+            const latest = await readAppStateEnvelope().catch(() => null);
+            if (!documentContentReferenceExists(latest?.state, stored.checksum)) {
+              await documentStorage.delete(stored.checksum).catch(() => {});
+            }
+          }).catch(() => {});
         }
         throw error;
       }
@@ -7241,7 +7419,7 @@ const server = http.createServer(async (req, res) => {
           if (document.deletedAt) throw Object.assign(new Error('O documento já está na lixeira.'), { statusCode: 409 });
           document.deletedAt = nowIso;
           document.deletedBy = documentActor(session);
-          appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session);
+          appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session, document);
         } else {
           if (!document.deletedAt) throw Object.assign(new Error('O documento não está na lixeira.'), { statusCode: 409 });
           // A restauração revalida as invariantes de unicidade da criação: sem isso
@@ -7259,7 +7437,7 @@ const server = http.createServer(async (req, res) => {
           document.deletedAt = null;
           document.deletedBy = null;
           document.updatedAt = nowIso;
-          appendDocumentAudit(state, 'Documento restaurado', document.name, session);
+          appendDocumentAudit(state, 'Documento restaurado', document.name, session, document);
         }
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
@@ -7283,18 +7461,23 @@ const server = http.createServer(async (req, res) => {
         const document = state.documents[index];
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
-        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session);
+        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
+        if (!documentContentReferenceExists(state, document.checksum)) await documentStorage.delete(document.checksum);
+        const extractedChecksum = document.intelligence?.ocr?.checksum;
+        if (extractedChecksum && !documentContentReferenceExists(state, extractedChecksum)) await documentStorage.delete(extractedChecksum);
         return { document, state, saved };
       });
-      if (!documentContentReferenceExists(result.state, result.document.checksum)) await documentStorage.delete(result.document.checksum);
-      const extractedChecksum = result.document.intelligence?.ocr?.checksum;
-      if (extractedChecksum && !documentContentReferenceExists(result.state, extractedChecksum)) await documentStorage.delete(extractedChecksum);
       return json(res, 200, { ok: true, permanentlyDeleted: true, ...documentResponseState(result.state, result.saved, session) });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/system/state-diagnostics') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
+      if (!isPrivilegedRole(session.role)
+        && !security.hasOfficePermission(session, 'office.manage')
+        && !security.hasOfficePermission(session, 'settings.manage')) {
+        throw Object.assign(new Error('Seu perfil não tem permissão para ver o diagnóstico do sistema.'), { statusCode: 403 });
+      }
       const profileCount = await (await judicialOrchestratorForCurrentWorkspace()).sessionManager.countProfiles();
       const stateFileExists = existsSync(appStateFile());
       const runtimeFileExists = existsSync(runtimeFile());
@@ -7580,6 +7763,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
 
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 5 ? decodeURIComponent(parts[3] || '').trim() : '';
@@ -7833,6 +8017,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 6 ? decodeURIComponent(parts[3] || '').trim() : '';
       if (!publicationId) throw Object.assign(new Error('ID da publicação não informado.'), { statusCode: 400 });
@@ -7903,9 +8088,16 @@ const server = http.createServer(async (req, res) => {
         if (record.createdBy && record.createdBy !== actorId && !isPrivilegedRole(session.role)) {
           throw Object.assign(new Error('Apenas quem criou a tarefa ou um administrador pode desfazer.'), { statusCode: 403 });
         }
-        const linkedToPublication = [task.intimationId, task.sourceIntimationId, item.id, item.externalId]
-          .map(value => String(value || ''))
-          .includes(String(publicationId));
+        const pubKeys = new Set([
+          item.id,
+          item.externalId,
+          publicationId,
+          ...(Array.isArray(item.sourceAliases) ? item.sourceAliases : [])
+        ].map(v => String(v || '').trim()).filter(Boolean));
+        const taskPubKeys = [task.intimationId, task.sourceIntimationId].map(v => String(v || '').trim()).filter(Boolean);
+        const recordPubKey = String(record.publicationId || '').trim();
+        const linkedToPublication = taskPubKeys.some(key => pubKeys.has(key))
+          && (!recordPubKey || pubKeys.has(recordPubKey));
         if (!linkedToPublication) throw Object.assign(new Error('A tarefa não pertence a esta publicação.'), { statusCode: 409 });
 
         const hashOf = hashTaskText;
@@ -8028,6 +8220,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 5 ? decodeURIComponent(parts[3] || '').trim() : '';
       if (!publicationId) throw Object.assign(new Error('ID da publicação não informado.'), { statusCode: 400 });
@@ -8086,6 +8279,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const body = await readJson(req, 20_000);
       const idA = String(body.publicationId || body.idA || '').trim();
       const idB = String(body.otherId || body.idB || body.relatedId || '').trim();
@@ -8166,6 +8360,14 @@ const server = http.createServer(async (req, res) => {
             throw Object.assign(new Error('Tarefa não localizada no acervo acessível ao seu perfil.'), { statusCode: 404 });
           }
         }
+        if (envelope.revision !== undefined && envelope.revision !== null) {
+          if (body.revision === undefined || body.revision === null || body.revision === '') {
+            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+          if (body.revision !== envelope.revision) {
+            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+        }
         const result = applyTaskGroupConsolidation(envelope.state, {
           keeperId,
           loserIds,
@@ -8215,6 +8417,14 @@ const server = http.createServer(async (req, res) => {
         if (!absorbedTask || !canSessionAccessTask(session, envelope.state, absorbedTask)) {
           throw Object.assign(new Error('Tarefa unificada não encontrada.'), { statusCode: 404 });
         }
+        if (envelope.revision !== undefined && envelope.revision !== null) {
+          if (body.revision === undefined || body.revision === null || body.revision === '') {
+            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+          if (body.revision !== envelope.revision) {
+            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+        }
         const result = undoTaskGroupConsolidation(envelope.state, {
           absorbedId,
           actor: session.displayName || session.username,
@@ -8239,6 +8449,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
 
       const body = await readJson(req, 100_000);
       let publicationId = '';
@@ -8524,38 +8735,58 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ...(await readJevKeyStatus()), ok: true });
     }
     if (req.method === 'POST' && url.pathname === '/api/ai/attachments') {
-      assertAuthenticated(req, true);
+      const session = assertAuthenticated(req, true);
+      assertCanUseAi(session);
       enforceAiAttachmentRateLimit(req);
       const body = await readJson(req, 28_000_000);
+      if (body.name !== undefined && typeof body.name !== 'string') {
+        throw Object.assign(new Error('Nome do anexo inválido.'), { statusCode: 400 });
+      }
       const binary = decodeDocumentPayload(body.contentBase64);
-      const attachment = await saveAiAttachment({ binary, name: body.name });
+      const attachment = await saveAiAttachment({ binary, name: body.name, session });
       return json(res, 200, { ok: true, ...attachment });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/ai/chat') {
       const session = assertAuthenticated(req, true);
+      assertCanUseAi(session);
       enforceAiChatRateLimit(req);
       const body = await readJson(req, 2_000_000);
       const message = String(body.message || '').trim();
       if (!message) throw Object.assign(new Error('Mensagem vazia.'), { statusCode: 400 });
+      if (message.length > 32_000) {
+        throw Object.assign(new Error('Mensagem excede o limite de 32.000 caracteres.'), { statusCode: 413 });
+      }
+      if (body.history !== undefined && !Array.isArray(body.history)) {
+        throw Object.assign(new Error('Histórico da conversa inválido.'), { statusCode: 400 });
+      }
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+      if (rawHistory.length > 50) {
+        throw Object.assign(new Error('O histórico excede o limite de 50 mensagens.'), { statusCode: 400 });
+      }
+      const history = [];
+      for (const item of rawHistory) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw Object.assign(new Error('Item inválido no histórico da conversa.'), { statusCode: 400 });
+        }
+        const itemText = item.text === undefined || item.text === null ? '' : String(item.text);
+        if (itemText.length > 16_000) {
+          throw Object.assign(new Error('Mensagem no histórico excede o limite de 16.000 caracteres.'), { statusCode: 413 });
+        }
+        history.push({ role: item.role, text: itemText });
+      }
 
       const requestedAttachments = Array.isArray(body.attachments)
         ? body.attachments.map(item => String(item?.id || item || '').trim()).filter(Boolean).slice(0, AI_ATTACHMENT_MAX_ITEMS)
         : [];
       const attachments = [];
       for (const attachmentId of requestedAttachments) {
-        const attachment = await readAiAttachment(attachmentId).catch(() => null);
+        const attachment = await readAiAttachment(attachmentId, session).catch(() => null);
         if (attachment) attachments.push(attachment);
       }
       if (requestedAttachments.length && !attachments.length) {
         throw Object.assign(new Error('Anexo não encontrado ou expirado. Envie o arquivo novamente.'), { statusCode: 400 });
       }
-      const attachmentDocuments = attachments.map(attachment => ({
-        name: attachment.name,
-        documentType: 'Anexo do Assistente',
-        text: attachment.text
-      }));
-      await Promise.all(attachments.map(attachment => removeAiAttachment(attachment.id)));
 
       const envelope = await readAppStateEnvelope().catch(() => ({ state: {} }));
       const rawState = envelope?.state || {};
@@ -8567,13 +8798,19 @@ const server = http.createServer(async (req, res) => {
         throw Object.assign(new Error('Nenhum provedor de IA configurado. Configure uma chave em Assistente IA.'), { statusCode: 400 });
       }
 
+      const attachmentDocuments = attachments.map(attachment => ({
+        name: attachment.name,
+        documentType: 'Anexo do Assistente',
+        text: attachment.text
+      }));
+      await Promise.all(attachments.map(attachment => removeAiAttachment(attachment.id)));
+
       const office = state.settings || {};
       const runtime = projectRuntimeForSession(await readRuntime().catch(() => ({})), session, rawState);
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
       const relevantOfficeContext = buildRelevantOfficeContext(state, runtime, message, selectedContext);
-      const history = Array.isArray(body.history) ? body.history : [];
 
       if (legalIntelligenceService) {
         try {
@@ -8737,7 +8974,7 @@ Diretrizes essenciais:
             digestId: `ingest-${next.updatedAt || Date.now()}`
           }).catch(err => console.warn('[NotificationEngine] Erro no digest após ingestão:', err.message));
           if (collections.tasks && collections.tasks.length > 0) {
-            notificationServiceForWorkspace(wsId).checkDeadlines(wsId, collections.tasks).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL na ingestão:', err.message));
+            notificationServiceForWorkspace(wsId).checkDeadlines(wsId, collections.tasks, { processes: [...(appState?.processes || []), ...(next.processes || [])] }).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL na ingestão:', err.message));
           }
         } catch (notifErr) {
           console.warn('[NotificationEngine] Erro ao disparar notificações de ingest:', notifErr.message);
@@ -8748,6 +8985,7 @@ Diretrizes essenciais:
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/import/template') {
+      assertAuthenticated(req);
       const type = url.searchParams.get('type') || 'processes';
       let csvContent = '';
       let filename = 'modelo.csv';
@@ -8761,10 +8999,11 @@ Diretrizes essenciais:
         filename = 'modelo-processos-atrium-senda.csv';
         csvContent = 'Número do Processo;Nome do Cliente;Tribunal / Comarca;Tipo de Ação;Etapa;Tipo de Honorários;Percentual de Êxito;Valor Fixo\n5001234-56.2024.4.04.7100;Maria de Souza;TRF4 · 1ª Vara Federal;Previdenciário;Instrução;exito;30;\n5009876-54.2023.8.21.0001;João da Silva;TJRS · 2ª Vara Cível;Cobrança;Execução;misto;20;1500';
       }
+      applySecurityHeaders(res);
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store'
+        'Cache-Control': 'no-store, private'
       });
       return res.end('\uFEFF' + csvContent);
     }
@@ -8830,15 +9069,37 @@ Diretrizes essenciais:
       return json(res, 200, { ok: true, command: projected });
     }
     if (req.method === 'GET' && url.pathname === '/api/publications/funnel-weekly') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
       // Leitura pura: a semana corrente é calculada na hora e o histórico
       // durável é alimentado pelos ciclos de sincronização (nunca pelo GET).
-      const history = await readPublicationFunnelHistory();
       const envelope = await readPublicAppStateEnvelope();
-      // O funil é um contador do escritório: publicações privadas não entram.
-      const officeIntimations = (envelope?.state?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
+      const teams = security.listTeams(session.workspaceId);
+      const accessMode = security.officeProfile(session.workspaceId).accessMode;
+      const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+      const hasGlobalFunnelView = !secretaryRestricted && (
+        accessMode !== 'enforced'
+        || isPrivilegedRole(session?.role)
+        || security.hasOfficePermission(session, 'office.manage')
+        || security.hasOfficePermission(session, 'publications.read_all')
+        || security.hasOfficePermission(session, 'reports.read_all')
+      );
+      let visibleState = envelope?.state ? applyMonitoringScopes(envelope.state) : {};
+      if (accessMode === 'enforced') {
+        visibleState = filterOfficeState(visibleState, session, { teams });
+      }
+      visibleState = filterSecretaryRestrictedState(visibleState, session);
+      // O funil é um contador do escritório: publicações privadas e suprimidas não entram.
+      const officeIntimations = (visibleState?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
       const current = computePublicationFunnelSnapshot({ intimations: officeIntimations });
-      const weeks = upsertPublicationFunnelSnapshot(history, current).weeks;
+      let weeks;
+      if (secretaryRestricted) {
+        weeks = [];
+      } else if (!hasGlobalFunnelView) {
+        weeks = [current];
+      } else {
+        const history = await readPublicationFunnelHistory();
+        weeks = upsertPublicationFunnelSnapshot(history, current).weeks;
+      }
       return json(res, 200, { ok: true, current, weeks });
     }
     if (req.method === 'POST' && url.pathname === '/api/sync') {
@@ -9322,7 +9583,7 @@ Diretrizes essenciais:
       digestId: `sync-${updatedRuntime.updatedAt || Date.now()}`
     }).catch(err => console.warn('[NotificationEngine] Erro no digest após sync:', err.message));
         if (updatedRuntime.tasks && updatedRuntime.tasks.length > 0) {
-          notificationServiceForWorkspace(wsId).checkDeadlines(wsId, updatedRuntime.tasks).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL após sync:', err.message));
+          notificationServiceForWorkspace(wsId).checkDeadlines(wsId, updatedRuntime.tasks, { processes: [...(appState?.processes || []), ...(updatedRuntime.processes || [])] }).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL após sync:', err.message));
         }
       } catch (syncNotifErr) {
         console.warn('[NotificationEngine] Aviso ao processar eventos de sync:', syncNotifErr.message);
@@ -9438,7 +9699,15 @@ Diretrizes essenciais:
           : 'Falha interna da central.';
     if (!error.statusCode && !isSyntax && !isUri) console.error('[ATRIUM] Falha interna na requisição:', error?.message || error);
     const payload = { message };
-    if (typeof error.code === 'string' && (PUBLIC_ERROR_CODES.has(error.code) || (error.reauthRequired && !String(req?.url || '').includes('/factory-reset')))) payload.code = error.code;
+    if (typeof error.code === 'string' && (PUBLIC_ERROR_CODES.has(error.code) || (error.reauthRequired && !String(req?.url || '').includes('/factory-reset')))) {
+      payload.code = error.code;
+      if ((error.code === 'MERGE_REFUSED' || error.code === 'CONSOLIDATION_REFUSED') && typeof error.reason === 'string' && PUBLIC_ERROR_REASONS.has(error.reason)) {
+        payload.reason = error.reason;
+      }
+      if (error.code === 'REVISION_CONFLICT' && typeof error.currentRevision === 'string' && error.currentRevision) {
+        payload.currentRevision = error.currentRevision;
+      }
+    }
     json(res, statusCode, payload, headers);
   }
 });

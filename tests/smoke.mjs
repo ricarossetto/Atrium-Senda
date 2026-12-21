@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { startTestServer } from './helpers.mjs';
+import { freshTotp, startTestServer } from './helpers.mjs';
 
 const server = await startTestServer();
 const browser = await chromium.launch({ headless: true });
@@ -51,8 +51,8 @@ try {
   const secret = (await page.locator('#authManualSecret').textContent()).trim();
   assert(secret.length >= 32, `Segredo TOTP inválido na interface (tamanho ${secret.length}).`);
   assert(secret === setupPayload.manualSecret, 'O segredo exibido não corresponde ao cadastro atual.');
-  const generatedCode = generateTotp(secret);
-  assert(generateTotp(secret) === generatedCode, 'Geração TOTP instável no teste.');
+  const generatedCode = await freshTotp(secret);
+  assert(/^\d{6}$/.test(generatedCode), 'Geração TOTP instável no teste.');
   await page.locator('#authTotpSetupForm [name="code"]').fill(generatedCode);
   assert(await page.locator('#authTotpSetupForm [name="code"]').inputValue() === generatedCode, 'Código TOTP foi alterado no formulário.');
   const verifyRequestPromise = page.waitForRequest(result => result.url().endsWith('/api/auth/setup/verify') && result.method() === 'POST');
@@ -356,7 +356,7 @@ try {
   await page.locator('#authLoginForm.active').waitFor();
   await page.locator('#authLoginForm [name="username"]').fill('admin');
   await page.locator('#authLoginForm [name="password"]').fill('Senha-Forte-JurisFlow-2026!');
-  await page.locator('#authLoginForm [name="code"]').fill(generateTotp(secret));
+  await page.locator('#authLoginForm [name="code"]').fill(await freshTotp(secret));
   await page.locator('#authLoginForm button[type="submit"]').click();
   await page.locator('#view-kanban.active').waitFor();
   await flushStore();

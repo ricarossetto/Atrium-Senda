@@ -17,11 +17,30 @@ import {
   prepareUiV2AgendaFixture,
   prepareUiV2LeadsFixture,
   prepareUiV2DocumentsFixture,
-  prepareUiV2AssistantFixture,
-  prepareUiV2PromptsFixture,
   prepareUiV2MonitoringFixture,
   prepareUiV2ImporterFixture
 } from './ui_v2_helpers.mjs';
+
+const VALID_THEMES = ['light', 'dark'];
+function parseThemesArg(argv) {
+  let requested = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--theme') {
+      requested = argv[i + 1] || '';
+      i += 1;
+    } else if (arg.startsWith('--theme=')) {
+      requested = arg.slice('--theme='.length);
+    }
+  }
+  if (requested === null) return VALID_THEMES;
+  if (!VALID_THEMES.includes(requested)) {
+    console.error(`Uso: node tests/ui_policy_authenticated.mjs [--theme light|dark] (valor inválido: "${requested}")`);
+    process.exit(2);
+  }
+  return [requested];
+}
+const themes = parseThemesArg(process.argv.slice(2));
 
 console.log('=== Política de interface (lintapple): superfícies autenticadas ===');
 
@@ -57,7 +76,7 @@ const findings = [];
 const audited = [];
 
 try {
-  for (const theme of ['light', 'dark']) {
+  for (const theme of themes) {
     const context = await session.createContext({ viewport: { width: 1440, height: 900 } });
     try {
       const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme });
@@ -122,7 +141,7 @@ if (process.env.REPORT) {
   console.log(`relatório gravado em ${process.env.REPORT} (${findings.length} achados)`);
 }
 
-console.log(`\nViews auditadas: ${audited.length} (${new Set(audited.map(a => a.split('/')[1])).size} views × 2 temas)`);
+console.log(`\nViews auditadas: ${audited.length} (${new Set(audited.map(a => a.split('/')[1])).size} views × ${themes.length} ${themes.length === 1 ? `tema: ${themes[0]}` : 'temas'})`);
 console.log(`Total de achados: ${findings.length}\n`);
 
 const summary = {};

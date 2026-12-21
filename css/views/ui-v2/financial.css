@@ -722,6 +722,14 @@ html[data-ui="v2"] .financial-chart-details {
 }
 
 html[data-ui="v2"] .financial-chart-details summary { cursor: pointer; }
+@media (max-width: 860px) {
+  html[data-ui="v2"] .financial-chart-details summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--v2-space-2) 0;
+  }
+}
 
 html[data-ui="v2"] .financial-chart-details table {
   width: 100%;

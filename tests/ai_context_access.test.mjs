@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateTotp, SecurityManager } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // ── Achado run-5 v01: contexto de IA montado sobre o estado consolidado cru ──────────
 // Dois membros no MESMO workspace. B cria um processo privado com sentinela. Como A,
@@ -60,8 +60,9 @@ const preloadUrl = pathToFileURL(preloadPath).href;
 
 const server = await startTestServer({
   env: {
-    NODE_OPTIONS: `--import ${preloadUrl}`,
-    ATRIUM_TEST_AI_CAPTURE: capturePath
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${preloadUrl}`].filter(Boolean).join(' '),
+    ATRIUM_TEST_AI_CAPTURE: capturePath,
+    ATRIUM_SENDA_UNLOCK_PRO_DEV: '1'
   }
 });
 
@@ -113,7 +114,7 @@ try {
 
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
 
@@ -132,7 +133,7 @@ try {
   response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: MEMBER_USERNAME,
     password: MEMBER_PASSWORD,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   const logged = await response.json();
   assert.equal(response.status, 200, JSON.stringify(logged));

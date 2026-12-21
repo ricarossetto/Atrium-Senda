@@ -12,10 +12,11 @@
 // (processo, telefone ou e-mail). Homônimos sem vínculo vão para revisão
 // humana e NÃO são tocados.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { contactGroupKey, mergeDuplicateGroup, normalizeContactDocument, normalizeContactName, pickKeeperIndex, rewireContactReferences } from '../js/core/contact-identity.js';
+import { ensurePrivateDirSync, PRIVATE_FILE_MODE } from '../lib/core/private-fs.mjs';
 import { SecurityManager } from '../lib/security.mjs';
 import { TenantManager } from '../lib/tenant/tenant-manager.mjs';
 import { CURRENT_SCHEMA_VERSION, validateAppState } from '../lib/state-migrations.mjs';
@@ -160,7 +161,11 @@ async function main() {
   const report = { mode: args.execute ? 'execute' : 'dry-run', tenants: [] };
   for (const tenant of tenants) {
     const workspaceDir = manager.getTenantDataDir(tenant.id);
-    const security = new SecurityManager({ dataDirectory: workspaceDir });
+    const security = new SecurityManager({
+      dataDirectory: workspaceDir,
+      sessionSecret: process.env.AUTH_SESSION_SECRET || randomBytes(48).toString('base64url'),
+      encryptionKey: process.env.AUTH_ENCRYPTION_KEY
+    });
     await security.init();
     const file = path.join(workspaceDir, 'app-state.json');
     if (!existsSync(file)) {
@@ -181,10 +186,13 @@ async function main() {
       console.log(`Revisão humana: ${plan.reviewGroups.length} grupos, ${plan.reviewCount} registros.`);
     }
     if (args.execute && plan.autoRemoveCount > 0) {
-      const backupDir = path.join('/tmp', `atrium-dedupe-backup-${Date.now()}`);
-      mkdirSync(backupDir, { recursive: true });
-      cpSync(workspaceDir, path.join(backupDir, tenant.id), { recursive: true });
-      entry.backup = path.join(backupDir, tenant.id);
+      const backupsRoot = path.join(dataDir, 'backups');
+      const backupDir = path.join(backupsRoot, `dedupe-${Date.now()}`);
+      ensurePrivateDirSync(backupDir, { ancestors: [dataDir, backupsRoot] });
+      const backupTarget = path.join(backupDir, tenant.id);
+      cpSync(workspaceDir, backupTarget, { recursive: true });
+      ensurePrivateDirSync(backupTarget);
+      entry.backup = backupTarget;
       const applied = applyPlan(state, plan);
       state.audit = Array.isArray(state.audit) ? state.audit : [];
       state.audit.unshift({
@@ -198,7 +206,16 @@ async function main() {
       validateAppState(state, CURRENT_SCHEMA_VERSION);
       const nextRevision = randomBytes(12).toString('hex');
       const next = { version: CURRENT_SCHEMA_VERSION, encrypted: security.encrypt(JSON.stringify(state)), updatedAt: new Date().toISOString(), revision: nextRevision };
-      writeFileSync(file, JSON.stringify(next, null, 2), 'utf8');
+      ensurePrivateDirSync(path.dirname(file));
+      const tmpFile = `${file}.tmp-${randomBytes(6).toString('hex')}`;
+      writeFileSync(tmpFile, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
+      if (process.platform !== 'win32') {
+        try { chmodSync(tmpFile, PRIVATE_FILE_MODE); } catch {}
+      }
+      renameSync(tmpFile, file);
+      if (process.platform !== 'win32') {
+        try { chmodSync(file, PRIVATE_FILE_MODE); } catch {}
+      }
       entry.applied = { ...applied, revision: nextRevision };
       if (!args.json) console.log(`Aplicado: ${applied.removed} removidos, ${applied.moved} religados. Backup: ${entry.backup}. Revisão: ${nextRevision}.`);
     }

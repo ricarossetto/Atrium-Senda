@@ -1,6 +1,8 @@
 import { mergeExternalContacts, mergeExternalProcesses } from './datajud.mjs';
 import { derivePublicationDate } from '../../lib/core/business-days.mjs';
 
+import { readResponseJsonWithLimit, DEFAULT_MAX_HTTP_BODY_BYTES } from '../../lib/core/http-body-limit.mjs';
+
 const DEFAULT_ENDPOINT = 'https://comunicaapi.pje.jus.br/api/v1/comunicacao';
 
 export async function collectDjen(portal, config, target, options = {}) {
@@ -114,15 +116,24 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     if (response.status === 429) {
       if (pageRetries < 3) {
         pageRetries += 1;
-        await sleep(2000 * pageRetries);
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'), 30_000);
+        await sleep(retryAfterMs !== null ? retryAfterMs : 2000 * pageRetries);
         pagina -= 1;
         continue;
       }
       throw new Error(`DJEN limitou requisições (HTTP 429). Tente novamente em instantes.`);
     }
 
+    if (response.status === 403 && isCloudFrontGeoBlock(response)) {
+      throw new Error(`DJEN respondeu HTTP 403 (bloqueio CloudFront/WAF/GeoIP) para ${processQuery ? `o processo ${processQuery}` : `OAB ${variant}/${uf}`}. Use um IP brasileiro ou configure um proxy.`);
+    }
+
     if (!response.ok) throw new Error(`DJEN respondeu HTTP ${response.status} para ${processQuery ? `o processo ${processQuery}` : `OAB ${variant}/${uf}`}.`);
-    const payload = await response.json();
+    const maxResponseBytes = Number(portal.maxResponseBytes || DEFAULT_MAX_HTTP_BODY_BYTES);
+    const payload = await readResponseJsonWithLimit(response, { maxBytes: maxResponseBytes, label: 'resposta do DJEN' });
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      break;
+    }
     if (count === null) count = Number(payload.count || 0);
     const pageItems = Array.isArray(payload.items) ? payload.items.filter(validDjenItem) : [];
 
@@ -500,10 +511,13 @@ export function djenProcessDigits(item) {
 }
 
 export function validDjenItem(item) {
+  const digits = djenProcessDigits(item);
   return Boolean(
     item
+    && typeof item === 'object'
     && item.id !== undefined
-    && /^\d{20}$/.test(djenProcessDigits(item))
+    && /^\d{20}$/.test(digits)
+    && !/^0{20}$/.test(digits)
   );
 }
 
@@ -572,11 +586,36 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
+function parseRetryAfterMs(headerValue, maxMs = 30_000) {
+  if (headerValue === null || headerValue === undefined) return null;
+  const raw = String(headerValue).trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds < 0) return null;
+    return Math.min(maxMs, Math.max(0, seconds * 1000));
+  }
+  // Exige formato HTTP-date (RFC 7231 contém dia/mês por extenso), evitando que V8
+  // aceite strings numéricas malformadas como '-5' ou '1.5' em Date.parse.
+  if (!/[a-zA-Z]{3}/.test(raw)) return null;
+  const parsedDate = Date.parse(raw);
+  if (!Number.isFinite(parsedDate)) return null;
+  return Math.min(maxMs, Math.max(0, parsedDate - Date.now()));
+}
+
+function isCloudFrontGeoBlock(response) {
+  const server = String(response?.headers?.get?.('server') || '').toLowerCase();
+  const xCache = String(response?.headers?.get?.('x-cache') || '').toLowerCase();
+  return server.includes('cloudfront') || xCache.includes('cloudfront');
+}
+
 export const djenInternals = {
   djenProcessDigits,
   formatProcessNumber,
   htmlToText,
+  isCloudFrontGeoBlock,
   normalizeDateOnly,
+  parseRetryAfterMs,
   safeOfficialLink,
   saoPauloDateWindow,
   termIdentity,

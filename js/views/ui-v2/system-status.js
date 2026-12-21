@@ -8,6 +8,7 @@ export const SYSTEM_STATUS_STATES = Object.freeze({
   error: Object.freeze({ tone: 'danger', label: 'Alterações não salvas', icon: 'warning', detail: 'A persistência não foi confirmada.' }),
   offline: Object.freeze({ tone: 'warning', label: 'Offline', icon: 'disconnected', detail: 'A conexão está indisponível; não há confirmação de sincronização.' }),
   conflict: Object.freeze({ tone: 'danger', label: 'Conflito de versão', icon: 'conflict', detail: 'Outra revisão venceu. Aguarde a recuperação segura.' }),
+  blocked: Object.freeze({ tone: 'danger', label: 'Gravação bloqueada', icon: 'warning', detail: 'Os dados do escritório não podem ser gravados agora.' }),
   reauth: Object.freeze({ tone: 'danger', label: 'Reautenticação necessária', icon: 'warning', detail: 'Entre novamente antes de salvar.' })
 });
 
@@ -34,18 +35,33 @@ export function createSystemStatusBar({
     else bar.removeAttribute('aria-hidden');
   }
 
-  function setInteractive(handler) {
+  function setInteractive(handler, { actionLabel = '', ariaLabel = '', ariaControls = '' } = {}) {
     const bar = documentRef?.getElementById?.('systemStatusBar');
     activateHandler = typeof handler === 'function' ? handler : null;
     if (!activateHandler && statusOwner === 'eproc') statusOwner = null;
     if (!bar) return;
     const interactive = Boolean(activateHandler);
-    bar.classList.toggle('is-interactive', interactive);
-    if (interactive) {
+    const actionBtn = documentRef?.getElementById?.('systemStatusAction');
+    const labelText = interactive ? String(actionLabel || '').trim() : '';
+    const hasActionButton = Boolean(actionBtn && labelText);
+    if (actionBtn) {
+      actionBtn.textContent = labelText;
+      actionBtn.classList.toggle('hidden', !labelText);
+      actionBtn.hidden = !labelText;
+      if (hasActionButton && ariaLabel) actionBtn.setAttribute('aria-label', ariaLabel);
+      else actionBtn.removeAttribute('aria-label');
+      if (hasActionButton && ariaControls) actionBtn.setAttribute('aria-controls', ariaControls);
+      else actionBtn.removeAttribute('aria-controls');
+    }
+    const barActsAsButton = interactive && !hasActionButton;
+    bar.classList.toggle('is-interactive', barActsAsButton);
+    if (barActsAsButton) {
       bar.setAttribute('tabindex', '0');
       bar.setAttribute('role', 'button');
-      bar.setAttribute('aria-label', 'Abrir acompanhamento da sincronização eproc');
-      bar.setAttribute('aria-controls', 'eprocSyncModalBackdrop');
+      bar.setAttribute('aria-label', ariaLabel || 'Abrir acompanhamento da sincronização eproc');
+      if (ariaControls) bar.setAttribute('aria-controls', ariaControls);
+      else if (!ariaLabel) bar.setAttribute('aria-controls', 'eprocSyncModalBackdrop');
+      else bar.removeAttribute('aria-controls');
     } else {
       bar.removeAttribute('tabindex');
       bar.setAttribute('role', 'status');
@@ -59,7 +75,7 @@ export function createSystemStatusBar({
       if (options.clearOwner) {
         statusOwner = null;
         setInteractive(null);
-      } else if (!['offline', 'conflict', 'reauth', 'error'].includes(state)) {
+      } else if (!['offline', 'conflict', 'reauth', 'error', 'blocked'].includes(state)) {
         return currentState;
       } else {
         statusOwner = null;
@@ -76,7 +92,13 @@ export function createSystemStatusBar({
     const bar = documentRef?.getElementById?.('systemStatusBar');
     if (!bar) return currentState;
     if (options.owner !== undefined) statusOwner = options.owner;
-    if (options.onActivate !== undefined) setInteractive(options.onActivate);
+    if (options.onActivate !== undefined) {
+      setInteractive(options.onActivate, {
+        actionLabel: options.actionLabel,
+        ariaLabel: options.ariaLabel,
+        ariaControls: options.ariaControls
+      });
+    }
     if (dismissTimer) windowRef?.clearTimeout?.(dismissTimer);
     setBarHidden(false);
     bar.dataset.status = currentState;
@@ -100,6 +122,7 @@ export function createSystemStatusBar({
     }
 
     const isDeterminate = isSyncing && options.determinate !== false && typeof percent === 'number' && Number.isFinite(percent);
+    const resolvedLabel = String(options.label || definition.label);
 
     if (isSyncing) {
       if (isDeterminate) {
@@ -108,9 +131,9 @@ export function createSystemStatusBar({
         if (percentEl) {
           percentEl.classList.remove('hidden');
           percentEl.textContent = `${activeVisualPercent}%`;
-          if (label) label.textContent = definition.label;
+          if (label) label.textContent = resolvedLabel;
         } else if (label) {
-          label.textContent = `${definition.label} (${activeVisualPercent}%)`;
+          label.textContent = `${resolvedLabel} (${activeVisualPercent}%)`;
         }
       } else {
         if (!wasSyncing) activeVisualPercent = 0;
@@ -118,7 +141,7 @@ export function createSystemStatusBar({
           percentEl.classList.add('hidden');
           percentEl.textContent = '';
         }
-        if (label) label.textContent = definition.label;
+        if (label) label.textContent = resolvedLabel;
       }
     } else {
       activeVisualPercent = 0;
@@ -127,7 +150,7 @@ export function createSystemStatusBar({
         percentEl.textContent = '';
       }
       if (label) {
-        label.textContent = definition.label;
+        label.textContent = resolvedLabel;
       }
     }
 
@@ -193,8 +216,13 @@ export function createSystemStatusBar({
     if (initialized) return false;
     initialized = true;
     const bar = documentRef?.getElementById?.('systemStatusBar');
+    const actionBtn = documentRef?.getElementById?.('systemStatusAction');
+    actionBtn?.addEventListener?.('click', event => {
+      event?.stopPropagation?.();
+      if (activateHandler) activateHandler();
+    });
     bar?.addEventListener?.('click', () => {
-      if (activateHandler) {
+      if (activateHandler && bar.getAttribute?.('role') === 'button') {
         activateHandler();
       } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
         setBarHidden(true);
@@ -204,7 +232,7 @@ export function createSystemStatusBar({
     });
     bar?.addEventListener?.('keydown', event => {
       if (!['Enter', ' '].includes(event.key)) return;
-      if (activateHandler) {
+      if (activateHandler && bar.getAttribute?.('role') === 'button') {
         event.preventDefault();
         activateHandler();
       } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
@@ -218,9 +246,13 @@ export function createSystemStatusBar({
     windowRef?.addEventListener?.('online', () => setState('ready', 'Conexão restabelecida; aguardando a próxima confirmação de sincronização.'));
     if (windowRef?.navigator?.onLine === false) setState('offline');
     else if (stateStatus === 'LOAD_FAILED') {
-      setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load' });
+      setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load', label: 'Falha ao carregar os dados' });
     } else if (['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) {
-      setState('error', 'O sistema está em modo de recuperação; a gravação permanece bloqueada.');
+      setState('blocked', stateStatus === 'FUTURE_SCHEMA_ERROR'
+        ? 'Os dados foram gravados por uma versão mais nova do ATRIUM. Recarregue a página.'
+        : 'Os dados do escritório precisam de recuperação; nada será gravado até lá.');
+    } else if (stateStatus === 'IMPORT_CONFIRMATION_PENDING') {
+      setState('blocked', 'A importação dos dados deste navegador ainda não foi confirmada pelo servidor.');
     } else setState('ready');
     return true;
   }

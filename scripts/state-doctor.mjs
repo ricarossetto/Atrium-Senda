@@ -9,14 +9,16 @@
  *   node scripts/state-doctor.mjs migrate        — Executa migrations pendentes de forma segura.
  *   node scripts/state-doctor.mjs list-profiles  — Lista perfis de sessão judicial em disco.
  */
-import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rename, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
+const PACKAGE_META = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+const APP_VERSION = String(PACKAGE_META?.version || '3.5.1');
+const DATA_DIR = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
 const APP_STATE_FILE = path.join(DATA_DIR, 'app-state.json');
 const MIGRATIONS_DIR = path.join(DATA_DIR, 'migrations', 'pre-migration');
 const RECOVERY_DIR = path.join(DATA_DIR, 'recovery');
@@ -39,6 +41,7 @@ async function loadEnv(file) {
 await loadEnv(path.join(ROOT, '.env'));
 
 const { SecurityManager } = await import(pathToFileURL(path.join(ROOT, 'lib', 'security.mjs')).href);
+const { ensurePrivateDir, ensurePrivateFileMode, PRIVATE_FILE_MODE } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'private-fs.mjs')).href);
 const {
   CURRENT_SCHEMA_VERSION,
   CURRENT_DATA_VERSION,
@@ -185,11 +188,15 @@ async function cmdBackup() {
     process.exit(1);
   }
 
-  await mkdir(MIGRATIONS_DIR, { recursive: true });
+  await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
   const raw = await readFile(APP_STATE_FILE, 'utf8');
   const filename = `manual-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
   const target = path.join(MIGRATIONS_DIR, filename);
-  await writeFile(target, raw, 'utf8');
+  const tmpBackup = `${target}.tmp-${randomBytes(6).toString('hex')}`;
+  await writeFile(tmpBackup, raw, { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
+  await ensurePrivateFileMode(tmpBackup);
+  await rename(tmpBackup, target);
+  await ensurePrivateFileMode(target);
   console.log(`✅ Backup criado: ${target}`);
   console.log('');
 }
@@ -215,12 +222,17 @@ async function cmdMigrate() {
   console.log(`Migrando: v${foundVer} → v${CURRENT_SCHEMA_VERSION}`);
 
   // Backup obrigatório
-  await mkdir(MIGRATIONS_DIR, { recursive: true });
+  await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
   const backupFile = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
-  await writeFile(path.join(MIGRATIONS_DIR, backupFile), JSON.stringify(envelope, null, 2), 'utf8');
+  const backupPath = path.join(MIGRATIONS_DIR, backupFile);
+  const tmpBackup = `${backupPath}.tmp-${randomBytes(6).toString('hex')}`;
+  await writeFile(tmpBackup, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
+  await ensurePrivateFileMode(tmpBackup);
+  await rename(tmpBackup, backupPath);
+  await ensurePrivateFileMode(backupPath);
   console.log(`📦 Backup pré-migração: ${backupFile}`);
 
-  const result = runStateMigrations(state, '2.0.0');
+  const result = runStateMigrations(state, APP_VERSION);
   console.log(`✅ Migrações aplicadas: ${result.migrationsApplied.join(', ')}`);
 
   // Salvar atomicamente
@@ -232,10 +244,12 @@ async function cmdMigrate() {
     encrypted: security.encrypt(JSON.stringify(result.state)),
     updatedAt: new Date().toISOString()
   };
+  await ensurePrivateDir(path.dirname(APP_STATE_FILE));
   const tmpFile = `${APP_STATE_FILE}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpFile, JSON.stringify(newEnvelope, null, 2), 'utf8');
-  const { rename } = await import('node:fs/promises');
+  await writeFile(tmpFile, JSON.stringify(newEnvelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
+  await ensurePrivateFileMode(tmpFile);
   await rename(tmpFile, APP_STATE_FILE);
+  await ensurePrivateFileMode(APP_STATE_FILE);
   console.log(`✅ Estado migrado e salvo atomicamente.`);
   console.log('');
 }

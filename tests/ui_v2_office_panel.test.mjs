@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { prepareUiV2Page, startUiV2Session, switchUiV2View } from './ui_v2_helpers.mjs';
 
 console.log('--- Iniciando Teste: painel Escritório, convite e equipe ---');
 
+const desktopShotPath = path.join(tmpdir(), `atrium-office-panel-light-1440-${process.pid}.png`);
+const mobileShotPath = path.join(tmpdir(), `atrium-office-panel-light-390-${process.pid}.png`);
 const session = await startUiV2Session({ viewport: { width: 1440, height: 900 } });
 try {
   const context = await session.createContext();
@@ -63,7 +68,7 @@ try {
   assert.ok(geometry.panel.width <= 1440);
   assert.deepEqual(pageErrors, []);
 
-  await page.screenshot({ path: 'C:\\Users\\RICARD~1\\AppData\\Local\\Temp\\opencode\\office-panel-light-1440.png', fullPage: true });
+  await page.screenshot({ path: desktopShotPath, fullPage: true });
   const mobileContext = await session.createContext({ viewport: { width: 390, height: 844 } });
   try {
     const mobile = await prepareUiV2Page(mobileContext, session.server.baseUrl, { theme: 'light' });
@@ -74,7 +79,7 @@ try {
     assert.equal(mobileOverflow, 0, 'painel do escritório não cria overflow no mobile');
     assert.deepEqual(mobile.pageErrors, []);
     await mobile.page.locator('#officeTeamForm').scrollIntoViewIfNeeded();
-    await mobile.page.screenshot({ path: 'C:\\Users\\RICARD~1\\AppData\\Local\\Temp\\opencode\\office-panel-light-390.png' });
+    await mobile.page.screenshot({ path: mobileShotPath });
     await mobileContext.close();
   } catch (error) {
     await mobileContext.close();
@@ -84,4 +89,6 @@ try {
   console.log('\n[PASS] Painel Escritório validado no app real.');
 } finally {
   await session.stop();
+  await rm(desktopShotPath, { force: true });
+  await rm(mobileShotPath, { force: true });
 }

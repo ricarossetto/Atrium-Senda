@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
 import { registerOfficeRoles, roleById } from '../lib/office/role-catalog.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // Isolamento de papéis personalizados entre escritórios.
 // Um papel criado no escritório A pertence ao workspace que o criou: não pode ser
@@ -87,7 +87,7 @@ async function joinWorkspace(actor, { username, email, officeRoleId = 'associate
   assert.equal(response.status, 200, JSON.stringify(registered));
   response = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
     setupToken: registered.setupToken,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: actorHeaders.Cookie } });
@@ -103,7 +103,7 @@ async function joinWorkspace(actor, { username, email, officeRoleId = 'associate
   response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username,
     password: MEMBER_PASSWORD,
-    code: generateTotp(registered.manualSecret)
+    code: await freshTotp(registered.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200, JSON.stringify(login));

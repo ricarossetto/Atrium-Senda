@@ -1,4 +1,18 @@
+const normalizeExternalUrl = value => {
+  try {
+    const url = new URL(String(value ?? '').trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
+  } catch {
+    return '';
+  }
+};
+
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
+const escapeCssSelectorValue = value => {
+  const text = String(value ?? '');
+  if (typeof globalThis.CSS?.escape === 'function') return globalThis.CSS.escape(text);
+  return text.replace(/["\\]/g, '\\$&');
+};
 const MODEL_GROUP_FREE = 'Opções gratuitas';
 const MODEL_GROUP_OTHER = 'Outros modelos';
 const MODEL_GROUP_RULES = Object.freeze([
@@ -510,7 +524,7 @@ export function createAssistantFeature({
       if (!box) return false;
       const provider = providers.find(item => item.id === selectedProviderId) || null;
       const label = provider?.label || 'provedor de IA';
-      const docsUrl = provider?.docsUrl || '';
+      const docsUrl = normalizeExternalUrl(provider?.docsUrl || '');
       const panel = docsUrl
         ? `<a href="${escapeHtml(docsUrl)}" target="_blank" rel="noopener noreferrer">painel do ${escapeHtml(label)}</a>`
         : `painel do ${escapeHtml(label)}`;
@@ -1075,7 +1089,7 @@ export function createAssistantFeature({
       if (!container || !plan?.id) return false;
       const previous = agenticPlans.get(plan.id);
       agenticPlans.set(plan.id, { plan, analysis: analysis || previous?.analysis || null });
-      let slot = container.querySelector?.(`[data-plan-id="${plan.id}"]`);
+      let slot = container.querySelector?.(`[data-plan-id="${escapeCssSelectorValue(plan.id)}"]`);
       if (!slot) {
         slot = documentRef.createElement('div');
         slot.className = 'ai-message assistant-message agentic-plan-message';
@@ -1157,7 +1171,7 @@ export function createAssistantFeature({
       const allowed = ['approve', 'run', 'recover', 'confirm'];
       if (!planId || !allowed.includes(action)) return false;
       const state = agenticPlans.get(planId);
-      const button = documentRef.querySelector?.(`[data-plan-id="${planId}"] [data-plan-action="${action}"]`);
+      const button = documentRef.querySelector?.(`[data-plan-id="${escapeCssSelectorValue(planId)}"] [data-plan-action="${escapeCssSelectorValue(action)}"]`);
       if (button) button.disabled = true;
       try {
         const body = action === 'approve'

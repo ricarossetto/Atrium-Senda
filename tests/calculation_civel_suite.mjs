@@ -144,13 +144,14 @@ assert.equal(reajFrozen.resumo.valorAtual, '3000.00');
 
 // 6. Auditoria e Importação de Planilhas .HTM Legadas
 const htmDiag = auditLegacyHtmSheet(
-  '<html><head><title>Planilha Judicial</title></head><body><script src="http://exemplo.local/calc.js"></script><table><tr><td>10/01/2024</td><td>Principal</td><td>R$ 5.000,00</td></tr></table></body></html>'
+  '<html><head><title>Planilha Judicial</title><link rel="stylesheet" href="http://exemplo.local/calc.css"></head><body><script src="http://exemplo.local/calc.js"></script><table><tr><td>10/01/2024</td><td>Principal</td><td>R$ 5.000,00</td></tr></table></body></html>'
 );
 assert.equal(htmDiag.affectedByPre2023SslBug, true);
-assert.equal(htmDiag.detectedHttpLegacyUrls, 1);
+assert.equal(htmDiag.detectedHttpLegacyUrls, 2);
 assert.equal(htmDiag.extractedItems.length, 1);
 assert.equal(htmDiag.extractedItems[0].valor, '5000.00');
-assert.ok(htmDiag.repairedHtml.includes('https://exemplo.local/calc.js'));
+assert.ok(htmDiag.repairedHtml.includes('https://exemplo.local/calc.css'));
+assert.ok(!/<script\b/i.test(htmDiag.repairedHtml), 'repairedHtml não deve preservar blocos script ativos.');
 
 // 7. Transição automática Lei 14.905/2024 em buildCivelCalculation
 const transicaoRes = buildCivelCalculation({

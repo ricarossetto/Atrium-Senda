@@ -284,6 +284,8 @@ try {
     await page.waitForFunction(() => !document.getElementById('processInspector')?.hasAttribute('data-panel-size'));
     assert.equal(await page.evaluate(() => document.getElementById('processInspector').hasAttribute('data-panel-size')), false);
 
+    const moreToggle = page.locator('#processInspectorMore');
+    if (await moreToggle.isVisible()) await moreToggle.click();
     await page.locator('#processInspectorDocuments').click();
     await page.locator('#processDocumentsBackdrop:not(.hidden)').waitFor();
     const documentsToggle = page.locator('#processDocumentsDrawer [data-panel-size-toggle]');
@@ -377,7 +379,7 @@ try {
     assert.equal(await drawerToggle.isVisible(), true, 'O drawer de preferências deve exibir o controle de tamanho.');
     assert.equal(await drawerToggle.getAttribute('aria-pressed'), 'false');
     assert.match(await drawerToggle.getAttribute('aria-label'), /Maximizar painel/);
-    await page.locator('#mailPrefPublication').selectOption('IMMEDIATE');
+    await page.locator('#mailPrefPublication').selectOption('DISABLED');
     const drawerBefore = await page.evaluate(selector => {
       const rect = document.querySelector(selector).getBoundingClientRect();
       return { width: rect.width, viewport: innerWidth };
@@ -409,7 +411,7 @@ try {
     assert.equal(drawerAfter.pressed, 'true');
     assert.match(drawerAfter.label, /Restaurar painel/);
     assert.match(drawerAfter.icon, /#atrium-icon-restore$/);
-    assert.equal(drawerAfter.preference, 'IMMEDIATE', 'Maximizar não pode perder a seleção em andamento.');
+    assert.equal(drawerAfter.preference, 'DISABLED', 'Maximizar não pode perder a seleção em andamento.');
     assert.ok(drawerBefore.width < drawerAfter.width, 'O drawer normal era mais estreito que o maximizado.');
     await page.keyboard.press('Escape');
     await page.locator('#mailPreferencesBackdrop').waitFor({ state: 'hidden' });
@@ -486,7 +488,7 @@ try {
     await prepareUiV2EmailCalendarFixture(page);
     for (const [triggerId, backdropId, panelSelector] of [
       ['btnTestAtriumMail', 'emailTestBackdrop', '#emailTestBackdrop .email-test-modal'],
-      ['configureCalendarButton', 'calendarConfigBackdrop', '#calendarConfigBackdrop .calendar-config-modal']
+      ['googleCalendarButton', 'googleCalendarBackdrop', '#googleCalendarBackdrop .calendar-config-modal']
     ]) {
       await page.locator(`#${triggerId}`).click();
       await page.locator(`#${backdropId}:not(.hidden)`).waitFor();

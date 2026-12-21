@@ -95,14 +95,13 @@ test('sem envolvido resolvido, conclusão vai para administradores', async t => 
 });
 
 test('digest das 19h é único por destinatário/dia e separado do boletim', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T21:30:00.000Z').getTime() });
   const { db, service } = fixture(t);
-  const at19 = new Date();
-  at19.setUTCHours(22, 0, 0, 0);
   const task = {
     id: 'task-3',
     title: 'Revisar minuta',
     status: 'concluida',
-    completedAt: new Date(at19.getTime() - 30 * 60 * 1000).toISOString(),
+    completedAt: new Date().toISOString(),
     processId: 'proc-1',
     process: process.number,
     client: process.client,
@@ -110,6 +109,8 @@ test('digest das 19h é único por destinatário/dia e separado do boletim', asy
     followerUserIds: ['u-bruno']
   };
   await service.onTasksCompleted(ws, [task], { actor: 'Ana', actorUserId: 'u-ana', processes: [process] });
+  t.mock.timers.tick(30 * 60 * 1000); // 2026-10-20T22:00:00.000Z (19:00 America/Sao_Paulo)
+  const at19 = new Date();
   const first = await service.dispatchTaskCompletionDigest(ws, users, { processes: [process] }, { now: at19 });
   assert.equal(first.enqueued, 3, 'Ana, Bruno e Carla recebem o digest');
   const second = await service.dispatchTaskCompletionDigest(ws, users, { processes: [process] }, { now: at19 });

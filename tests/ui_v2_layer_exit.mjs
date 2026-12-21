@@ -73,9 +73,17 @@ try {
   await page.keyboard.press('Escape');
   const discard = page.locator('[data-discard-changes]');
   if (await discard.count()) await discard.click();
-  assert.equal(await page.locator('#modalBackdrop').getAttribute('data-modal-mode'), 'contact', 'O modo continua durante a saída.');
-  const fadingBox = await page.locator('#modalBackdrop .modal').boundingBox();
-  assert.ok(fadingBox && Math.abs(fadingBox.x - sheetBox.x) <= 2 && Math.abs(fadingBox.width - sheetBox.width) <= 2, 'A gaveta não troca de formato enquanto some.');
+  const fading = await page.evaluate(() => {
+    const backdrop = document.getElementById('modalBackdrop');
+    const modal = backdrop?.querySelector('.modal');
+    const rect = modal?.getBoundingClientRect();
+    return {
+      mode: backdrop?.getAttribute('data-modal-mode'),
+      box: rect && rect.width > 0 ? { x: rect.x, width: rect.width } : null
+    };
+  });
+  assert.equal(fading.mode, 'contact', 'O modo continua durante a saída.');
+  assert.ok(fading.box && Math.abs(fading.box.x - sheetBox.x) <= 2 && Math.abs(fading.box.width - sheetBox.width) <= 2, 'A gaveta não troca de formato enquanto some.');
   await page.waitForFunction(() => getComputedStyle(document.getElementById('modalBackdrop')).display === 'none', null, { timeout: 1000 });
   assert.equal(await page.locator('#modalBackdrop').evaluate(element => getComputedStyle(element).display), 'none');
 

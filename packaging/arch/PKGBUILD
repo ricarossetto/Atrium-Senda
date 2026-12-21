@@ -12,7 +12,7 @@ pkgrel=1
 pkgdesc="Gestão jurídica básica local para advogados brasileiros (Edição Senda)"
 arch=('x86_64')
 url="https://senda.atrium.adv.br/discover/"
-license=('custom:FSL-1.1')
+license=('MIT')
 depends=('fuse2' 'gtk3')
 optdepends=(
   'webkit2gtk-4.1: renderização da interface (o AppImage já inclui)'

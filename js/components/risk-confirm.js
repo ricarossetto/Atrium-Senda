@@ -25,20 +25,9 @@ export const RISK_CONFIRM_COPY = Object.freeze({
 
 export const RISK_CONFIRM_NOTE = 'Cada item fica registrado na auditoria com o seu nome, e a fusão de publicações é reversível (o registro absorvido continua acessível). Nada é apagado.';
 
-/**
- * Render puro do diálogo. `step` é 'ack' (reconhecer o risco) ou 'confirm' (decisão final).
- */
-export function renderRiskConfirm({ options = {}, step = 'ack', skipChecked = false, escapeHtml = String } = {}) {
+function renderRiskConfirmActions({ options = {}, step = 'ack', skipChecked = false, escapeHtml = String } = {}) {
   const copy = { ...RISK_CONFIRM_COPY, ...(options.copy || {}) };
-  const count = Number(options.count) || 0;
-  const details = Array.isArray(options.details) ? options.details.filter(Boolean) : [];
-  const countLabel = count > 0
-    ? `<strong>${escapeHtml(String(count))}</strong> ${escapeHtml(options.countLabel || (count === 1 ? 'item será afetado' : 'itens serão afetados'))}`
-    : '';
-  const detailsHtml = details.length
-    ? `<ul class="risk-confirm-list">${details.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
-    : '';
-  const acknowledge = step === 'confirm'
+  return step === 'confirm'
     ? `<div class="risk-confirm-skip field">
         <label class="risk-confirm-skip-label">
           <input type="checkbox" id="riskConfirmSkip" ${skipChecked ? 'checked' : ''}>
@@ -53,6 +42,22 @@ export function renderRiskConfirm({ options = {}, step = 'ack', skipChecked = fa
         <button type="button" class="button ghost" data-risk-action="cancel" id="riskConfirmCancel">${escapeHtml(copy.cancel)}</button>
         <button type="button" class="button gold" data-risk-action="acknowledge" id="riskConfirmAcknowledge">${escapeHtml(copy.acknowledge)}</button>
       </footer>`;
+}
+
+/**
+ * Render puro do diálogo. `step` é 'ack' (reconhecer o risco) ou 'confirm' (decisão final).
+ */
+export function renderRiskConfirm({ options = {}, step = 'ack', skipChecked = false, escapeHtml = String } = {}) {
+  const copy = { ...RISK_CONFIRM_COPY, ...(options.copy || {}) };
+  const count = Number(options.count) || 0;
+  const details = Array.isArray(options.details) ? options.details.filter(Boolean) : [];
+  const countLabel = count > 0
+    ? `<strong>${escapeHtml(String(count))}</strong> ${escapeHtml(options.countLabel || (count === 1 ? 'item será afetado' : 'itens serão afetados'))}`
+    : '';
+  const detailsHtml = details.length
+    ? `<ul class="risk-confirm-list">${details.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+    : '';
+  const acknowledge = renderRiskConfirmActions({ options, step, skipChecked, escapeHtml });
   return `<div class="modal-backdrop risk-confirm-backdrop" id="riskConfirmBackdrop">
     <section class="modal risk-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="riskConfirmTitle" aria-describedby="riskConfirmDescription">
       <header>
@@ -132,18 +137,8 @@ export function createRiskConfirm({
           }
         };
 
-        const paint = () => {
-          host.innerHTML = renderRiskConfirm({
-            options,
-            step,
-            skipChecked: readSkip(),
-            escapeHtml
-          });
-          const backdrop = host.querySelector('#riskConfirmBackdrop');
-          backdrop?.addEventListener('click', event => {
-            if (event.target === backdrop) close(false);
-          });
-          host.querySelectorAll('[data-risk-action]').forEach(button => {
+        const bindActions = root => {
+          root?.querySelectorAll('[data-risk-action]').forEach(button => {
             button.addEventListener('click', () => {
               const action = button.dataset.riskAction;
               if (action === 'cancel') { close(false); return; }
@@ -151,6 +146,33 @@ export function createRiskConfirm({
               if (action === 'confirm') close(true);
             });
           });
+        };
+
+        const paint = () => {
+          const existingModal = host.querySelector('.risk-confirm-modal');
+          if (existingModal) {
+            existingModal.querySelector('.risk-confirm-skip')?.remove();
+            existingModal.querySelector('footer')?.remove();
+            existingModal.insertAdjacentHTML('beforeend', renderRiskConfirmActions({
+              options,
+              step,
+              skipChecked: readSkip(),
+              escapeHtml
+            }));
+            bindActions(existingModal.querySelector('footer'));
+          } else {
+            host.innerHTML = renderRiskConfirm({
+              options,
+              step,
+              skipChecked: readSkip(),
+              escapeHtml
+            });
+            const backdrop = host.querySelector('#riskConfirmBackdrop');
+            backdrop?.addEventListener('click', event => {
+              if (event.target === backdrop) close(false);
+            });
+            bindActions(host);
+          }
           (host.querySelector('#riskConfirmCancel')
             || host.querySelector('#riskConfirmCancelTop')
             || host.querySelector('[data-risk-action="confirm"]')

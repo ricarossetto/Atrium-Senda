@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // E-1c pelo caminho HTTP: o flush de estado (`POST /api/state`) só altera
 // `officeExpenses`/`financialEntries` para quem tem `finance.write` ou
@@ -22,7 +22,7 @@ console.log('  ATRIUM — GRAVAÇÃO FINANCEIRA EXIGE finance.write             
 console.log('===============================================================\n');
 
 const dataDirectory = await mkdtemp(path.join(tmpdir(), 'tmp-e1c-finance-write-'));
-const server = await startTestServer({ dataDirectory });
+const server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const auth = (cookie, csrf) => ({ Cookie: cookie, 'X-CSRF-Token': csrf, Accept: 'application/json' });
 const jsonHeaders = (cookie, csrf) => ({ ...auth(cookie, csrf), 'Content-Type': 'application/json' });
 const readState = async headers => (await fetch(`${server.baseUrl}/api/state`, { headers })).json();
@@ -37,7 +37,7 @@ const flush = async (headers, revision, state) => {
 
 async function loginWithTotp({ username, password, manualSecret, setupToken }) {
   void setupToken;
-  let response = await postJson(`${server.baseUrl}/api/auth/login`, { username, password, code: generateTotp(manualSecret) });
+  let response = await postJson(`${server.baseUrl}/api/auth/login`, { username, password, code: await freshTotp(manualSecret) });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   return { cookie: response.headers.get('set-cookie').split(';')[0], csrf: body.csrfToken, id: body.user?.id };
@@ -48,7 +48,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
   let response = await postJson(`${server.baseUrl}/api/auth/register`, { username, displayName, email, password, officeRoleId }, headers);
   const registered = await response.json();
   assert.equal(response.status, 200, JSON.stringify(registered));
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: generateTotp(registered.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: principal.cookie } });
   const memberUser = (await usersResponse.json()).users.find(user => user.username === username);

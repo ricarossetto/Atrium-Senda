@@ -21,10 +21,10 @@ assert.ok(setMatch, 'PUBLIC_ERROR_CODES deve existir como Set explícito.');
 const listedCodes = [...setMatch[1].matchAll(/'([A-Z0-9_]+)'/g)].map(match => match[1]).sort();
 assert.deepEqual(
   listedCodes,
-  ['A1_CERT_MISSING', 'A1_PASSPHRASE_MISSING', 'EPROC_BUSY', 'EPROC_CREDENTIAL_MANAGER_REQUIRED', 'EPROC_CREDENTIAL_MISSING', 'LAST_MANAGER', 'PRINCIPAL_TRANSFER_REQUIRED', 'REVISION_CONFLICT', 'ROLE_ESCALATION', 'TEAM_IN_USE', 'TOTP_2FA_MISSING'],
+  ['A1_CERT_MISSING', 'A1_PASSPHRASE_MISSING', 'CONSOLIDATION_REFUSED', 'EPROC_BUSY', 'EPROC_CREDENTIAL_MANAGER_REQUIRED', 'EPROC_CREDENTIAL_MISSING', 'LAST_MANAGER', 'MERGE_REFUSED', 'PRINCIPAL_TRANSFER_REQUIRED', 'REVISION_CONFLICT', 'ROLE_ESCALATION', 'TEAM_IN_USE', 'TOTP_2FA_MISSING'],
   'Somente os códigos públicos aprovados podem estar na allowlist.'
 );
-assert.equal(listedCodes.length, 11, 'A allowlist deve ter exatamente onze códigos públicos.');
+assert.equal(listedCodes.length, 13, 'A allowlist deve ter exatamente treze códigos públicos.');
 assert.match(serverSource, /PUBLIC_ERROR_CODES\.has\(error\.code\)/, 'Handler deve gatear code pela allowlist.');
 console.log('  ✓ Allowlist com exatamente os códigos aprovados.');
 

@@ -72,6 +72,10 @@ esac
 if [ "$VERSION" = "latest" ]; then
   API="https://api.github.com/repos/$REPO/releases/latest"
 else
+  if ! printf '%s' "$VERSION" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+    echo "Versão inválida em --version: $VERSION (use o formato X.Y.Z ou vX.Y.Z)." >&2
+    exit 2
+  fi
   API="https://api.github.com/repos/$REPO/releases/tags/v${VERSION#v}"
 fi
 
@@ -116,25 +120,26 @@ echo "Baixando $(basename "$ASSET_URL")…"
 curl -fL --progress-bar "$ASSET_URL" -o "$FILE"
 
 SUMS_URL="$(pick_asset 'SHA256SUMS\.txt$')"
-if [ -n "$SUMS_URL" ]; then
-  echo "Conferindo SHA-256…"
-  curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.txt"
-  EXPECTED="$(awk -v f="$(basename "$ASSET_URL")" '$2 == f || $2 == "./" f { print $1; exit }' "$TMP_DIR/SHA256SUMS.txt")"
-  if [ -n "$EXPECTED" ]; then
-    ACTUAL="$(hash_file "$FILE")"
-    if [ "$EXPECTED" != "$ACTUAL" ]; then
-      echo "SHA-256 não confere. Download interrompido." >&2
-      echo "esperado: $EXPECTED" >&2
-      echo "obtido:   $ACTUAL" >&2
-      exit 1
-    fi
-    echo "SHA-256 confere."
-  else
-    echo "Aviso: o arquivo não está listado no SHA256SUMS.txt; seguindo com a conferência disponível." >&2
-  fi
-else
-  echo "Aviso: release sem SHA256SUMS.txt; não foi possível conferir o hash." >&2
+if [ -z "$SUMS_URL" ]; then
+  echo "Erro: release sem SHA256SUMS.txt; instalação interrompida por segurança." >&2
+  exit 1
 fi
+
+echo "Conferindo SHA-256…"
+curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.txt"
+EXPECTED="$(awk -v f="$(basename "$ASSET_URL")" '{ name=$2; sub(/^\*/, "", name); if (name == f || name == "./" f) { print tolower($1); exit } }' "$TMP_DIR/SHA256SUMS.txt")"
+if [ -z "$EXPECTED" ]; then
+  echo "Erro: $(basename "$ASSET_URL") não está listado em SHA256SUMS.txt; instalação interrompida por segurança." >&2
+  exit 1
+fi
+ACTUAL="$(hash_file "$FILE" | tr '[:upper:]' '[:lower:]')"
+if [ "$EXPECTED" != "$ACTUAL" ]; then
+  echo "SHA-256 não confere. Download interrompido." >&2
+  echo "esperado: $EXPECTED" >&2
+  echo "obtido:   $ACTUAL" >&2
+  exit 1
+fi
+echo "SHA-256 confere."
 
 run_sudo() {
   if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi

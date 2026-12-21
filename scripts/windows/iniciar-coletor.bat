@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 chcp 65001 > nul
 title ATRIUM — Agente Coletor Judicial
 cls
@@ -20,7 +20,14 @@ echo [OK] Iniciando sincronização do acervo com navegadores isolados...
 echo.
 pushd "%~dp0..\.."
 node collector/agent.mjs
+set COLLECTOR_EXIT=%ERRORLEVEL%
 popd
 echo.
+if %COLLECTOR_EXIT% neq 0 (
+    echo [ERRO] A sincronização terminou com erro (código %COLLECTOR_EXIT%).
+    pause
+    exit /b %COLLECTOR_EXIT%
+)
 echo Sincronização finalizada com sucesso.
 pause
+exit /b %COLLECTOR_EXIT%

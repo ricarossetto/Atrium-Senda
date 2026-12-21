@@ -85,7 +85,7 @@ function renderizar(avancadas) {
       }
     }
   });
-  check(html.includes('2031-06-09'), 'DER não exibida');
+  check(html.includes('09/06/2031'), 'DER não exibida');
   check(html.includes('data-av-status="experimental"'), 'status não declarado');
   check(html.includes('RMI projetada'), 'tile de RMI ausente');
   check(html.includes('2.640,00'), 'RMI não formatada');
@@ -155,7 +155,7 @@ function renderizar(avancadas) {
   });
   check(html.includes('4.800,00'), 'total combinado não exibido');
   check(html.includes('integral'), 'renda integral não rotulada');
-  check(html.includes('72.00'), 'percentual recebido não exibido');
+  check(html.includes('72,00'), 'percentual recebido não exibido');
   check(html.includes('não validada oficialmente'), 'aviso da base não exibido');
 }
 
@@ -181,7 +181,7 @@ function renderizar(avancadas) {
   });
   check(html.includes('Variante facultativa'), 'bloco facultativo ausente');
   check(html.includes('Regra geral (art. 15'), 'bloco da regra geral ausente');
-  check(html.includes('2026-11-16'), 'data de perda não exibida');
+  check(html.includes('16/11/2026'), 'data de perda não exibida');
   check(html.includes('data-av-modelo-aplicado="geral_e_facultativa"'), 'código do modelo não declarado no atributo');
   check(html.includes('Modelo aplicado: regra geral e variante facultativa'), 'modelo aplicado não traduzido para a tela');
   check(html.includes('dia 15 do segundo mês'), 'explicação da variante não exibida');
@@ -204,9 +204,9 @@ function renderizar(avancadas) {
     pensao: { rounding: 'half-even', referenceBase: '1000.00' }
   });
   check(/data-av-field="projecao\.sexo"[^>]*>[\s\S]{0,400}value="masculino" selected/.test(html) || html.includes('value="masculino" selected'), 'sexo não refletido');
-  check(html.includes('value="1966-05-10"'), 'nascimento não refletido');
-  check(html.includes('value="1996-06"'), 'primeira competência não refletida');
-  check(html.includes('value="3000.00"'), 'salário não refletido');
+  check(html.includes('value="10/05/1966"'), 'nascimento não refletido');
+  check(html.includes('value="06/1996"'), 'primeira competência não refletida');
+  check(html.includes('value="3000,00"'), 'salário não refletido');
   check(/value="employee" selected/.test(html), 'categoria não refletida');
   check(/value="half-even" selected/.test(html), 'arredondamento não refletido');
   check(/data-av-field="qualidade\.parouDeContribuir"[^>]*checked/.test(html), 'checkbox não refletido');

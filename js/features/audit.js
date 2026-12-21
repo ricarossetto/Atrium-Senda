@@ -1,4 +1,4 @@
-import { Store, isoDate } from '../core/store.js?v=3.5.0';
+import { Store, isoDate } from '../core/store.js?v=3.5.1-ui.2';
 import { readableAuditDetail } from '../views/ui-v2/audit-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 

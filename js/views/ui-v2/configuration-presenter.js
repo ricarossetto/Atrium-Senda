@@ -154,7 +154,34 @@ export function createConfigurationAdminPresenter({
       if (documentRef.body) documentRef.body.style.overflow = previousBodyOverflow;
       const target = lastFocusedElement;
       lastFocusedElement = null;
-      if (target?.isConnected && typeof target.focus === 'function') target.focus();
+      const isVisibleFocusable = element => {
+        if (!element || !element.isConnected || element === documentRef.body || element === documentRef.documentElement) return false;
+        if (typeof element.focus !== 'function') return false;
+        if (!element.getClientRects?.().length) return false;
+        const style = globalThis.getComputedStyle?.(element);
+        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none')) return false;
+        const sidebar = element.closest?.('.sidebar');
+        const menuToggle = byId('menuToggle');
+        const mobileDrawerMode = Boolean(menuToggle && menuToggle.getClientRects?.().length > 0 && globalThis.getComputedStyle?.(menuToggle)?.display !== 'none');
+        if (sidebar && mobileDrawerMode && !sidebar.classList.contains('open') && documentRef.documentElement?.getAttribute('data-v2-nav-open') !== 'true') {
+          return false;
+        }
+        const rect = element.getBoundingClientRect?.();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+        const vw = globalThis.innerWidth || 0;
+        const vh = globalThis.innerHeight || 0;
+        if (vw > 0 && (rect.right <= 0 || rect.left >= vw)) return false;
+        if (vh > 0 && (rect.bottom <= 0 || rect.top >= vh)) return false;
+        return true;
+      };
+      const candidates = [
+        target,
+        byId('menuToggle'),
+        documentRef.querySelector?.('.sidebar-office'),
+        byId('appMain')
+      ];
+      const destination = candidates.find(isVisibleFocusable);
+      destination?.focus();
       return true;
     }
   });

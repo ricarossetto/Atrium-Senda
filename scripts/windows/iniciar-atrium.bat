@@ -1,11 +1,11 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title ATRIUM 2.1 DEV — Escritório Integrado
+title ATRIUM — Escritório Integrado
 
 cls
 echo ===============================================================
-echo   ATRIUM 2.1 DEV — INICIALIZANDO ESCRITÓRIO INTEGRADO
+echo   ATRIUM — INICIALIZANDO ESCRITÓRIO INTEGRADO
 echo ===============================================================
 echo.
 echo Verificando integridade do ambiente e iniciando servidores locais...

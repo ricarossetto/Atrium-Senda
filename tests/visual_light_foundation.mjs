@@ -3,23 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { startTestServer, postJson } from './helpers.mjs';
-import { generateTotp } from '../lib/security.mjs';
+import { startTestServer, postJson, freshTotp } from './helpers.mjs';
 import { isoDate } from '../js/core/store.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ARTIFACTS_DIR = path.join(ROOT, 'artifacts', 'light-foundation');
-
-// O anti-replay de TOTP consome cada passo de 30s uma única vez por usuário.
-const consumedTotpSteps = new Map();
-async function freshTotp(secret) {
-  const counter = () => Math.floor(Date.now() / 30_000);
-  let target = consumedTotpSteps.has(secret) ? consumedTotpSteps.get(secret) + 1 : counter();
-  while (target > counter() + 1) await new Promise(resolve => setTimeout(resolve, 1_000));
-  target = Math.max(target, counter());
-  consumedTotpSteps.set(secret, target);
-  return generateTotp(secret, target);
-}
 
 console.log('\n===============================================================');
 console.log('  ATRIUM — TESTE VISUAL: FUNDAÇÃO LIGHT, ILHAS DARK E CONTRASTE');
@@ -41,7 +29,7 @@ try {
   const setupData = await res.json();
   res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setupData.setupToken,
-    code: generateTotp(setupData.manualSecret)
+    code: await freshTotp(setupData.manualSecret)
   });
   const verified = await res.json();
   const adminCookie = res.headers.get('set-cookie').split(';')[0];

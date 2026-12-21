@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const password = 'Senha-Restart-2026!';
 let server = await startTestServer({ preserveDataDirectory: true });
@@ -17,7 +17,7 @@ async function createInitialWorkspace() {
   const pending = await response.json();
   assert.equal(response.ok, true);
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
-    setupToken: pending.setupToken, code: generateTotp(pending.manualSecret)
+    setupToken: pending.setupToken, code: await freshTotp(pending.manualSecret)
   });
   const session = await response.json();
   return { ...session, secret: pending.manualSecret, cookie: response.headers.get('set-cookie').split(';')[0] };
@@ -31,7 +31,7 @@ async function createAdditionalWorkspace() {
   const pending = await response.json();
   assert.equal(response.ok, true);
   response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, {
-    setupToken: pending.setupToken, code: generateTotp(pending.manualSecret)
+    setupToken: pending.setupToken, code: await freshTotp(pending.manualSecret)
   });
   const session = await response.json();
   return { ...session, secret: pending.manualSecret, cookie: response.headers.get('set-cookie').split(';')[0] };
@@ -49,7 +49,7 @@ async function saveState(session, marker) {
 
 async function login(username, secret) {
   const response = await postJson(`${server.baseUrl}/api/auth/login`, {
-    username, password, code: generateTotp(secret)
+    username, password, code: await freshTotp(secret)
   });
   const body = await response.json();
   assert.equal(response.ok, true, body.message);

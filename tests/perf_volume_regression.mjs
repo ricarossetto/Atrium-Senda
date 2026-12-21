@@ -67,6 +67,10 @@ try {
   const badges = await page.locator('#searchPaletteResults .search-palette-group-title span').evaluateAll(nodes => nodes.map(node => node.textContent));
   assert.ok(badges.some(text => /10 de 500/.test(text)), `Badge sem total real: ${JSON.stringify(badges.slice(0, 3))}.`);
 
+  // Fecha a paleta de busca global antes de interagir com os controles da view de tarefas.
+  await page.keyboard.press('Escape');
+  await page.locator('#globalSearchPalette.hidden').waitFor();
+
   // Kanban com volume: teto por coluna, contadores integrais e vínculo por índice.
   await page.evaluate(() => {
     const tasks = new Array(250);
@@ -74,6 +78,7 @@ try {
     window.Atrium.Store.state.tasks = tasks;
   });
   await switchUiV2View(page, 'kanban');
+  await page.locator('#taskKanbanViewButton').click();
   const kanbanMs = await page.evaluate(() => {
     const t0 = performance.now();
     window.Atrium.App.renderKanban();

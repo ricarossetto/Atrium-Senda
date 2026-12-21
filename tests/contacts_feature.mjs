@@ -24,7 +24,7 @@ for (const forbiddenSideEffect of ['console.log', 'fetch(', 'XMLHttpRequest', 'W
   assert.equal(contactsSource.includes(forbiddenSideEffect), false, `Contacts não pode introduzir ${forbiddenSideEffect}.`);
 }
 assert.match(contactsSource, /const roleMap = \{ cliente: 'Cliente', testemunha: 'Testemunha', perito: 'Perito Judicial', adverso: 'Adv\. Adverso', correspondente: 'Correspondente', preposto: 'Preposto', outro: 'Outro' \};/);
-assert.match(portalSource, /import \{ createContactsFeature \} from '\.\/features\/contacts\.js(\?v=[\d.]+)?';/);
+assert.match(portalSource, /import \{ createContactsFeature \} from '\.\/features\/contacts\.js(?:\?v=[^']*)?';/);
 assert.equal((portalSource.match(/createContactsFeature\(/g) || []).length, 1, 'Portal deve instanciar Contacts uma única vez.');
 assert.equal(portalSource.includes('contactSort:'), false, 'Sort de Contatos não pode manter shadow state no App.');
 assert.equal(portalSource.includes('this.contactSort'), false, 'Portal não pode continuar manipulando sort de Contatos.');

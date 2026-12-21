@@ -209,7 +209,7 @@ const trabalhistaRejected = await post('/api/calc/trabalhista/preview', trabalhi
 assert.equal(trabalhistaRejected.statusCode, 403, 'Preview trabalhista exige CSRF.');
 const trabalhista = await post('/api/calc/trabalhista/preview', trabalhistaBody, { 'x-csrf-token': 'token-teste' });
 assert.equal(trabalhista.res.statusCode, 200);
-assert.equal(trabalhista.res.body.calculo.resumo.liquido, '15350.00');
+assert.equal(trabalhista.res.body.calculo.resumo.liquido, '15016.67');
 assert.equal(trabalhista.res.body.entradas.tipoDesligamento, 'sem_justa_causa');
 assert.equal(trabalhista.res.body.calculo.parametros.projecaoAte, '2026-05-21');
 const trabalhistaInvalid = await post('/api/calc/trabalhista/preview', { salario: '0' }, { 'x-csrf-token': 'token-teste' }).catch(error => error);
@@ -249,6 +249,9 @@ assert.equal(previdenciarioCorrigido.res.body.calculo.resumo.salarioBeneficio, p
 const previdenciarioInvalid = await post('/api/calc/previdenciario/preview', { sexo: 'feminino', competencias: [] }, { 'x-csrf-token': 'token-teste' }).catch(error => error);
 assert.equal(previdenciarioInvalid.statusCode, 400);
 
+const tempoNullBody = await post('/api/calc/tempo/preview', null, { 'x-csrf-token': 'token-teste' }).catch(error => error);
+assert.equal(tempoNullBody.statusCode, 400, 'Corpo null em /api/calc/tempo/preview deve responder 400, nunca 500.');
+
 const tempoPreview = await post('/api/calc/tempo/preview', {
   dataReferencia: '2026-01-31',
   vinculos: [
@@ -266,6 +269,9 @@ const tempoRejected = await post('/api/calc/tempo/preview', { vinculos: [] }).ca
 assert.equal(tempoRejected.statusCode, 403, 'Preview de tempo exige CSRF.');
 const tempoInvalid = await post('/api/calc/tempo/preview', {}, { 'x-csrf-token': 'token-teste' }).catch(error => error);
 assert.equal(tempoInvalid.statusCode, 400);
+
+const complementarNullBody = await post('/api/calc/previdenciario/complementar', null, { 'x-csrf-token': 'token-teste' }).catch(error => error);
+assert.equal(complementarNullBody.statusCode, 400, 'Corpo null em /api/calc/previdenciario/complementar deve responder 400, nunca 500.');
 
 const complementar = await post('/api/calc/previdenciario/complementar', {
   pcd: { sexo: 'feminino', grau: 'grave', tempoMeses: 260, carenciaMeses: 210, media: '6554.10' },

@@ -1,4 +1,16 @@
 import { memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
+const SAFE_QR_IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const safeImageSource = value => {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  if (SAFE_QR_IMAGE_DATA_URL.test(raw)) return raw;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
+  } catch {
+    return '';
+  }
+};
 const plural = (count, singular, pluralForm) => (Math.abs(Number(count)) === 1 ? singular : pluralForm);
 
 const CONFIGURATION_ICON_NAMES = new Set(['check', 'delete']);
@@ -252,7 +264,10 @@ export function createConfigurationFeature({
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
-  const newMemberResult = result => `${result.qrCode ? `<img class="office-new-member-qr" src="${escapeHtml(result.qrCode)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
+  const newMemberResult = result => {
+    const qrSrc = safeImageSource(result?.qrCode);
+    return `${qrSrc ? `<img class="office-new-member-qr" src="${escapeHtml(qrSrc)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
+  };
 
   const feature = {
     get section() { return configurationSection; },
@@ -629,8 +644,9 @@ export function createConfigurationFeature({
           await feature.loadOfficeData(true);
           feature.render();
         } catch (error) {
-          officeNewMemberFeedback = error.message;
-          if (feedback) feedback.textContent = officeNewMemberFeedback;
+          const safeMessage = String(error?.message || 'Não foi possível criar o membro.');
+          officeNewMemberFeedback = escapeHtml(safeMessage);
+          if (feedback) feedback.textContent = safeMessage;
         }
       });
       documentRef.querySelectorAll('[data-office-team-delete]').forEach(button => button.addEventListener('click', async () => {
@@ -1085,8 +1101,8 @@ export function createConfigurationFeature({
           <header>
             <div>
               <p style="color: var(--v2-color-gold, #C0A261); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;">ATRIUM Pro na Nuvem</p>
-              <h3 id="sendaProUpgradeHeading">Desbloqueie Financeiro, Cálculos, Documentos com OCR e Atrium IA</h3>
-              <span>O ATRIUM Senda é a edição Básica e Local. No <strong>ATRIUM Pro (R$ 119/mês)</strong> na nuvem você libera Financeiro jurídico com cobrança Pix/Boleto automática, Cálculos cíveis/trabalhistas/previdenciários, Documentos com OCR, Google Agenda, monitoramento 24/7 com o PC desligado, acesso para toda a equipe sem custo por usuário e o robô Atrium IA.</span>
+              <h3 id="sendaProUpgradeHeading">Desbloqueie Financeiro, Documentos com OCR e Atrium IA</h3>
+              <span>O ATRIUM Senda é a edição Básica e Local. No <strong>ATRIUM Pro (R$ 119/mês)</strong> na nuvem você libera Financeiro jurídico com cobrança Pix/Boleto automática, Documentos com OCR, Google Agenda, monitoramento 24/7 com o PC desligado, acesso para toda a equipe sem custo por usuário e o robô Atrium IA.</span>
             </div>
             <div style="display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;">
               <a class="button gold" href="https://atrium.adv.br/discover/?utm_source=atrium-senda&utm_medium=config-upgrade" target="_blank" rel="noopener noreferrer" style="text-align: center; text-decoration: none;">Testar 14 dias grátis no Pro</a>
@@ -1375,18 +1391,18 @@ export function createConfigurationFeature({
         if (item.monthlyClosings == null && 'monthlyClosings' in item) {
           meta = '<small>Meta não definida</small>';
         } else {
-          const closings = item.monthlyClosings != null ? `${item.monthlyClosings} fechamentos` : '';
-          const fin = item.financialGoal ? ` · R$ ${Number(item.financialGoal).toLocaleString('pt-BR')}` : '';
+          const closings = item.monthlyClosings != null ? `${escapeHtml(item.monthlyClosings)} fechamentos` : '';
+          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR'))}` : '';
           meta = `<span class="config-points">${closings}${fin}</span>`;
         }
       } else if (effectiveSection === 'actionTypes') {
         const procedure = item.procedure === 'sumarissimo' ? 'Sumaríssimo' : item.procedure === 'execucao' ? 'Execução' : item.procedure === 'especial' ? 'Especial' : item.procedure ? 'Comum' : '';
         const parts = [item.group || 'Geral', procedure ? `Rito ${procedure}` : '', item.defaultCourt || 'TJRS'].filter(Boolean);
         secondary = parts.join(' · ');
-        meta = `<small>${item.estimatedDuration ? item.estimatedDuration + ' meses' : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
+        meta = `<small>${item.estimatedDuration ? `${escapeHtml(item.estimatedDuration)} meses` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'stages') {
         secondary = `${item.phase || 'Judicial'} · ${item.classification || 'Geral'}`;
-        meta = `<small>${item.slaMaxDays ? 'Alerta: ' + item.slaMaxDays + 'd' : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
+        meta = `<small>${item.slaMaxDays ? `Alerta: ${escapeHtml(item.slaMaxDays)}d` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'origins') {
         const commission = item.partnerCommission ? ` · ${item.partnerCommission}%` : '';
         secondary = `${item.channelType || 'Geral'}${commission}`;

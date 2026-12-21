@@ -54,7 +54,10 @@ try {
         await page.locator('#receiverNameInput').fill('Secretaria Externa Sintética');
         await page.locator('#receiverEmailInput').fill('secretaria@synthetic.example.test');
       } else if (scenario.state === 'calendar' || scenario.state === 'calendar-error') {
-        activeBackdrop = 'calendarConfigBackdrop';
+        activeBackdrop = 'googleCalendarBackdrop';
+        if (await page.locator('#googleCalendarBackdrop.hidden').count()) {
+          await page.locator('#googleCalendarButton').click();
+        }
         await page.locator('#configureCalendarButton').click();
         if (scenario.state === 'calendar-error') {
           await page.evaluate(() => {

@@ -5,7 +5,7 @@ import { startTestServer, postJson } from './helpers.mjs';
 // Contrato: o upload de documento não pode anexar a um processo/contato que a
 // sessão não pode acessar. Escopo privado vale nos dois modos; RBAC de escritório
 // vale no modo enforced (mesmo predicado da leitura em /api/documents). Ver run-5 v05.
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 try {
   let res = await postJson(`${server.baseUrl}/api/auth/setup`, {
     username: 'admin_doc', displayName: 'Admin Doc', email: 'doc-admin@example.test', password: 'Senha-Admin-2026!'

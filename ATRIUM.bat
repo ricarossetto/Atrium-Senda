@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title ATRIUM 3.4.0 — Escritório Integrado
+title ATRIUM — Escritório Integrado
 
 pushd "%~dp0" >nul
 set "ATRIUM_MODE="

@@ -4,7 +4,7 @@ import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 import { serverSourceText } from './server-source.mjs';
 
 console.log('\n=== MIGRAÇÕES DE SEGURANÇA: IA LEGADA E FEEDBACK LOCAL ===\n');
@@ -44,7 +44,7 @@ async function setupAuth(server, username) {
   assert.equal(response.status, 200);
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   const verified = await response.json();
   assert.equal(response.status, 200);
@@ -63,7 +63,7 @@ async function login(server, auth) {
   const response = await postJson(`${server.baseUrl}/api/auth/login`, {
     username: auth.username,
     password: PASSWORD,
-    code: generateTotp(auth.manualSecret)
+    code: await freshTotp(auth.manualSecret)
   });
   const payload = await response.json();
   assert.equal(response.status, 200, 'Login após restart deve preservar autenticação.');

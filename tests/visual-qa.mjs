@@ -165,7 +165,7 @@ try {
     assert.ok(!tourTextContent.includes('Atrium Senda'), 'Não deve existir "Atrium Senda" no tour.');
     assert.ok(!tourTextContent.includes('ATRIUM SENDA'), 'Não deve existir "ATRIUM SENDA" no tour.');
     assert.ok(!tourTextContent.includes('Senda (o fluxo'), 'Não deve existir explicação etimológica Senda no tour.');
-    assert.ok(tourTextContent.includes('Bem-vindo ao Atrium'), 'Tour deve conter "Bem-vindo ao Atrium".');
+    assert.match(tourTextContent, /Bem-vindo ao ATRIUM/i, 'Tour deve conter "Bem-vindo ao ATRIUM".');
     assert.ok(tourTextContent.includes('ATRIUM') || tourTextContent.includes('Atrium'), 'Tour deve conter a marca Atrium.');
     assert.ok(tourTextContent.includes('ciência judicial'), 'Tour deve conter ressalva sobre ciência judicial.');
 

@@ -83,6 +83,14 @@ export function createGlobalSearch({
       compact.addEventListener?.('change', applyPlaceholder);
     }
 
+    let lastFocusedBeforeSearch = null;
+    const captureFocusTrigger = candidate => {
+      const target = candidate || document.activeElement;
+      if (!target || target === input || target === document.body || target === document.documentElement) return;
+      if (typeof target.closest === 'function' && target.closest(containerSelector)) return;
+      if (typeof target.focus === 'function') lastFocusedBeforeSearch = target;
+    };
+
     input?.addEventListener('input', event => {
       clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => { void perform(event.target.value); }, 180);
@@ -100,8 +108,17 @@ export function createGlobalSearch({
           selectItem(item);
         }
       } else if (event.key === 'Escape') {
-        close();
-        input.blur();
+        const paletteOpen = !document.getElementById(paletteId)?.classList.contains('hidden');
+        event.preventDefault();
+        if (paletteOpen) {
+          close();
+          return;
+        }
+        const restoreTarget = lastFocusedBeforeSearch;
+        lastFocusedBeforeSearch = null;
+        if (restoreTarget?.isConnected && restoreTarget.getClientRects?.().length > 0 && typeof restoreTarget.focus === 'function') {
+          restoreTarget.focus();
+        }
       }
     });
     results?.addEventListener('click', event => {
@@ -112,17 +129,20 @@ export function createGlobalSearch({
       const item = event.target.closest('.search-palette-item');
       if (item) setActive(getItems().indexOf(item));
     });
-    if (openOnFocus) input?.addEventListener('focus', () => { void perform(input.value); });
+    input?.addEventListener('focus', event => {
+      captureFocusTrigger(event.relatedTarget);
+      if (openOnFocus) void perform(input.value);
+    });
     if (shortcuts) document.addEventListener('keydown', event => {
       const shortcut = ((event.key === 'k' || event.key === 'K') && (event.ctrlKey || event.metaKey))
         || (event.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && !document.activeElement?.isContentEditable);
       if (shortcut) {
         event.preventDefault();
+        captureFocusTrigger(document.activeElement);
         input?.focus();
         input?.select();
       } else if (event.key === 'Escape' && event.target !== input) {
         close();
-        input?.blur();
       }
     });
     document.addEventListener('click', event => {

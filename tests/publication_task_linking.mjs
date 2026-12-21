@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const server = await startTestServer();
 
@@ -220,7 +220,7 @@ async function setupCollaborator(baseUrl, master) {
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/register/verify`, {
     setupToken: registration.setupToken,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   assert.equal(response.status, 200);
   response = await fetch(`${baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } });
@@ -237,7 +237,7 @@ async function setupCollaborator(baseUrl, master) {
   response = await postJson(`${baseUrl}/api/auth/login`, {
     username,
     password,
-    code: generateTotp(registration.manualSecret)
+    code: await freshTotp(registration.manualSecret)
   });
   const login = await response.json();
   assert.equal(response.status, 200);

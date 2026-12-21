@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.0';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
@@ -95,7 +95,7 @@ export function createProcessesFeature({
     const currentUser = globalThis.KellerAuth?.currentUser || {};
     return matchMemberByName(teamDirectory, currentUser.username)
       || matchMemberByName(teamDirectory, currentUser.displayName)
-      || { username: currentUser.username, displayName: currentUser.displayName, email: currentUser.email };
+      || { id: currentUser.id, username: currentUser.username, displayName: currentUser.displayName, email: currentUser.email };
   };
   // Diretório de integrantes para responsáveis do processo (espelho do de tarefas).
   let teamDirectory = [];
@@ -437,10 +437,11 @@ export function createProcessesFeature({
       const contactLookup = buildContactLookup(Array.isArray(store.state.contacts) ? store.state.contacts : []);
       const mineOnlyActive = isProcessMineOnlyActive();
       const me = mineOnlyActive ? resolveProcessMe() : null;
+      const currentUserId = String(me?.id || globalThis.KellerAuth?.currentUser?.id || '').trim();
       let records = allProcesses
         .map(item => ({ ...item, resolvedClient: resolveClientWithLookup(item, contactLookup) }))
         .filter(item => !needle || normalizeText(`${item.number} ${item.resolvedClient || item.client} ${item.court} ${item.county || ''} ${item.nb || ''} ${item.opposingParty || ''} ${item.registeredAt || item.createdAt || ''}`).includes(needle))
-        .filter(item => !mineOnlyActive || !me || userInvolvedInProcess(item, me, getOfficeDirectory().teams || store.state.teams || []));
+        .filter(item => !mineOnlyActive || !me || (currentUserId && String(item.privateOwnerUserId || '').trim() === currentUserId) || userInvolvedInProcess(item, me, getOfficeDirectory().teams || store.state.teams || []));
       records = sortRecords(records, sort);
       updateTableSortHeaders('processTable', sort);
       lastFilteredTotal = records.length;
@@ -2081,39 +2082,78 @@ function addProcessSuppression(state, item) {
   }];
 }
 
+const PROCESS_ROLLBACK_COLLECTIONS = [
+  'processes',
+  'tasks',
+  'intimations',
+  'documents',
+  'agenda',
+  'financialEntries',
+  'contacts',
+  'settings',
+  'audit'
+];
+
 function snapshotProcessCollections(state) {
-  return structuredClone({
-    processes: state.processes,
-    tasks: state.tasks,
-    intimations: state.intimations,
-    documents: state.documents,
-    settings: state.settings,
-    audit: state.audit
-  });
+  const snapshot = {};
+  for (const key of PROCESS_ROLLBACK_COLLECTIONS) snapshot[key] = state[key];
+  return structuredClone(snapshot);
 }
 
 function restoreProcessCollections(state, snapshot) {
-  for (const key of ['processes', 'tasks', 'intimations', 'documents', 'settings', 'audit']) state[key] = snapshot[key];
+  for (const key of PROCESS_ROLLBACK_COLLECTIONS) state[key] = snapshot[key];
 }
 
-function unlinkProcessReferences(state, item) {
+export function unlinkProcessReferences(state, item) {
+  if (!state || !item) return;
   const number = String(item.number || '').trim();
   const cnj = normalizeCnj(number);
-  for (const collection of ['tasks', 'intimations', 'documents']) {
+  const nowIso = new Date().toISOString();
+  for (const collection of ['tasks', 'intimations', 'documents', 'agenda', 'financialEntries']) {
     if (!Array.isArray(state[collection])) continue;
     state[collection] = state[collection].map(record => {
-      const directId = String(record?.processId || '') === String(item.id);
-      const owner = record?.ownerType === 'process' && String(record?.ownerId || '') === String(item.id);
-      const linkedNumber = cnj && normalizeCnj(record?.process || record?.processNumber) === cnj;
-      if (!directId && !owner && !linkedNumber) return record;
-      const next = { ...record, unlinkedProcessNumber: number, unlinkedAt: new Date().toISOString() };
+      if (!record || typeof record !== 'object') return record;
+      const directId = String(record.processId || '') === String(item.id);
+      const owner = record.ownerType === 'process' && String(record.ownerId || '') === String(item.id);
+      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj);
+      let workActionsChanged = false;
+      let nextWorkActions = record.linkedWorkActions;
+      if (collection === 'intimations' && Array.isArray(record.linkedWorkActions)) {
+        nextWorkActions = record.linkedWorkActions.map(action => {
+          if (!action || typeof action !== 'object') return action;
+          if (String(action.processId || '') === String(item.id)) {
+            workActionsChanged = true;
+            const copy = { ...action };
+            delete copy.processId;
+            return copy;
+          }
+          return action;
+        });
+      }
+      if (!directId && !owner && !linkedNumber && !workActionsChanged) return record;
+      const next = { ...record, unlinkedProcessNumber: number, unlinkedAt: nowIso };
       if (directId) delete next.processId;
       if (owner) { delete next.ownerType; delete next.ownerId; }
       if (linkedNumber) {
         if ('process' in next) next.process = '';
         if ('processNumber' in next) next.processNumber = '';
       }
+      if (workActionsChanged) next.linkedWorkActions = nextWorkActions;
       return next;
+    });
+  }
+  if (Array.isArray(state.contacts) && (cnj || number)) {
+    state.contacts = state.contacts.map(contact => {
+      if (!contact || !Array.isArray(contact.relatedProcessNumbers)) return contact;
+      const filtered = contact.relatedProcessNumbers.filter(entry => {
+        const entryText = String(entry || '').trim();
+        if (!entryText) return false;
+        if (cnj && normalizeCnj(entryText) === cnj) return false;
+        if (number && entryText === number) return false;
+        return true;
+      });
+      if (filtered.length === contact.relatedProcessNumbers.length) return contact;
+      return { ...contact, relatedProcessNumbers: filtered };
     });
   }
 }

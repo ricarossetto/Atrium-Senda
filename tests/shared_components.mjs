@@ -99,7 +99,18 @@ async function dismissTour() {
   await page.evaluate(() => {
     localStorage.setItem('jurisflow_tour_seen', 'true');
     localStorage.setItem('atrium_tour_seen', 'true');
+    sessionStorage.removeItem('atrium_pending_a1_onboarding');
+    sessionStorage.removeItem('atrium_pending_setup_wizard');
+    sessionStorage.removeItem('atrium_pending_product_tour');
     window.Atrium.App.closeGuidedTour();
+    const a1Backdrop = document.getElementById('onboardingCertificateBackdrop');
+    if (a1Backdrop && !a1Backdrop.classList.contains('hidden')) {
+      document.getElementById('btnContinueWithoutCert')?.click();
+    }
+    const wizardBackdrop = document.getElementById('setupWizardBackdrop');
+    if (wizardBackdrop && !wizardBackdrop.classList.contains('hidden')) {
+      document.getElementById('btnSkipSetupWizard')?.click();
+    }
   });
 }
 
@@ -112,8 +123,16 @@ async function assertModalBehavior() {
     points.focus();
     points.value = '95';
     points.dispatchEvent(new Event('input', { bubbles: true }));
+    sessionStorage.setItem('atrium_pending_a1_onboarding', 'true');
+    sessionStorage.setItem('atrium_pending_setup_wizard', 'true');
+    app.checkA1Onboarding();
+    app.checkSetupWizard();
+    sessionStorage.removeItem('atrium_pending_a1_onboarding');
+    sessionStorage.removeItem('atrium_pending_setup_wizard');
   });
   await page.waitForTimeout(60);
+  assert.equal(await page.locator('#onboardingCertificateBackdrop:not(.hidden)').count(), 0, 'O onboarding de certificado A1 não pode sobrepor um modal aberto.');
+  assert.equal(await page.locator('#setupWizardBackdrop:not(.hidden)').count(), 0, 'O wizard inicial não pode sobrepor um modal aberto.');
   assert.equal(await page.locator('#modalTitle').textContent(), 'Novo item de configuração', 'O modal deve renderizar título e campos.');
   assert.equal(await page.locator('#modalForm [name="points"]').inputValue(), '95', 'A edição rápida do campo de pontos deve ser preservada.');
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'points', 'O timer de foco não pode roubar foco de outro campo do modal.');

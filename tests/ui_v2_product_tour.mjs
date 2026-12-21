@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 import { generateTotp } from '../lib/security.mjs';
 import { buildTourSteps, shouldStartTour } from '../js/core/product-tour-steps.js';
 import { placeTourCard } from '../js/components/product-tour.js';
@@ -47,11 +47,11 @@ try {
   const adminCookie = verified.headers.get('set-cookie').split(';')[0];
   const adminCsrf = (await verified.json()).csrfToken;
   const registered = await (await postJson(`${server.baseUrl}/api/auth/register`, { username: 'membro_tour', displayName: 'Membro Teste', email: 'membro.tour@example.test', password: PASSWORD, officeRoleId: 'associate' }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf })).json();
-  await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: generateTotp(registered.manualSecret) });
+  await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   const listedUsers = await (await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: adminCookie } })).json());
   const memberUser = listedUsers.users.find(user => user.username === 'membro_tour');
   await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PASSWORD, code: generateTotp(setup.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
-  const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_tour', password: PASSWORD, code: generateTotp(registered.manualSecret, Math.floor(Date.now() / 30_000) + 1) });
+  const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_tour', password: PASSWORD, code: await freshTotp(registered.manualSecret) });
   assert.equal(login.status, 200);
   const memberCookie = login.headers.get('set-cookie').split(';')[0];
 

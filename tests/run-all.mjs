@@ -336,6 +336,7 @@ const checkFiles = [
   'tests/factory_reset_integration.mjs',
   'tests/factory_reset_symlink_resilience.test.mjs',
   'tests/api-error-code-allowlist.mjs',
+  'tests/senda_basic_gate.test.mjs',
   'tests/secret-hygiene.mjs',
   'tests/a1-run-process-termination.mjs',
   'tests/publication_link_search.mjs',
@@ -674,6 +675,7 @@ const testSuites = [
   { name: 'Factory Reset: Integração, Symlinks e Recuperação', file: 'tests/factory_reset_integration.mjs' },
   { name: 'Factory Reset: Resiliência a Symlink/Lock', file: 'tests/factory_reset_symlink_resilience.test.mjs' },
   { name: 'Contrato de Códigos Públicos de Erro (Allowlist)', file: 'tests/api-error-code-allowlist.mjs' },
+  { name: 'Gate HTTP 402 do Senda Basic e Isenção de Cálculos', file: 'tests/senda_basic_gate.test.mjs' },
   { name: 'Higiene de Segredos: Fail-Closed e Ausência de Credenciais Embutidas', file: 'tests/secret-hygiene.mjs' },
   { name: 'A1 Sandbox: Timeout com Término Confirmado de Subprocesso', file: 'tests/a1-run-process-termination.mjs' },
   { name: 'Busca Contextual de Processo e Cliente na Publicação', file: 'tests/publication_link_search.mjs' },
@@ -1034,7 +1036,8 @@ const testSuites = [
   { name: 'Segurança: reautenticação em integrações críticas', file: 'tests/security_integration_reauth.mjs' },
   { name: 'UI V2: saída limpa de camadas, modais e drawers', file: 'tests/ui_v2_layer_exit.mjs' },
   { name: 'Classificador IA: contrato de sugestão em publicações', file: 'tests/ai_classifier_suggestion_contract.mjs' },
-  { name: 'Classificador IA: privacidade na calibração e histórico', file: 'tests/ai_classifier_calibration_privacy.test.mjs' }
+  { name: 'Classificador IA: privacidade na calibração e histórico', file: 'tests/ai_classifier_calibration_privacy.test.mjs' },
+  { name: 'Hardening HTTP: validação de entrada, SQLite/UNIQUE, auditoria e LC 142', file: 'tests/api_input_hardening.test.mjs' }
 ];
 
 const RUN_TIMEOUT_MS = Number(process.env.ATRIUM_TEST_TIMEOUT_MS) || 300_000;

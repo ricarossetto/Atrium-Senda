@@ -29,7 +29,7 @@ async function expectRejection(operation, predicate, message) {
   throw new Error(message);
 }
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const password = 'Senha-2026';
 try {
   let response = await fetch(`${server.baseUrl}/api/auth/status`); let payload = await response.json();
@@ -55,11 +55,18 @@ try {
   response = await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'admin', displayName: 'Advogado Administrador', email: 'admin@example.test', oab: '000000', oabUf: 'RS', enableMonitoring: true, password }); payload = await response.json();
   assert(response.ok && payload.setupToken && payload.manualSecret && payload.qrCode.startsWith('data:image/png'), 'Configuração TOTP não foi iniciada.');
 
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: payload.setupToken, code: generateTotp(payload.manualSecret) });
+  const setupStep = Math.floor(Date.now() / 30_000);
+  const setupCode = generateTotp(payload.manualSecret, setupStep);
+  consumedTotpSteps.set(payload.manualSecret, setupStep);
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: payload.setupToken, code: setupCode });
   const verified = await response.json();
   assert(response.ok && verified.recoveryCodes.length === 8, 'Segundo fator não foi ativado.');
   assert(verified.user.email === 'admin@example.test' && verified.user.oab === '000000' && verified.user.oabUf === 'RS' && verified.user.judicialMonitoringEnabled === true, 'E-mail, OAB e escolha de monitoramento do responsável não foram preservados no perfil mestre.');
   const cookie = response.headers.get('set-cookie').split(';')[0]; const csrf = verified.csrfToken; const recovery = verified.recoveryCodes[0];
+
+  // Regressão anti-replay: código TOTP consumido em setup/verify não pode ser reutilizado no 1º login.
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password, code: setupCode });
+  assert(response.status === 401, 'Código TOTP do setup/verify não pode ser reutilizado no primeiro login.');
 
   const collaboratorPassword = 'Colaborador-2026!';
   response = await postJson(`${server.baseUrl}/api/auth/register`, { username: 'colaborador', displayName: 'Pessoa Colaboradora', email: 'colaborador@example.test', password: collaboratorPassword }, { Cookie: cookie, 'X-CSRF-Token': csrf });
@@ -67,7 +74,10 @@ try {
   assert(response.ok && registration.setupToken && registration.manualSecret && registration.qrCode.startsWith('data:image/png'), 'Cadastro de colaborador não exigiu configuração TOTP.');
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret) });
   assert(response.status === 401, 'Cadastro incompleto conseguiu autenticar antes de confirmar o TOTP.');
-  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: generateTotp(registration.manualSecret) });
+  const collabStep = Math.floor(Date.now() / 30_000);
+  const collabVerifyCode = generateTotp(registration.manualSecret, collabStep);
+  consumedTotpSteps.set(registration.manualSecret, collabStep);
+  response = await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registration.setupToken, code: collabVerifyCode });
   assert(response.ok && (await response.json()).status === 'pending_approval', 'Novo colaborador não ficou pendente de aprovação.');
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret) });
   assert(response.status === 403, 'Colaborador acessou o sistema antes da aprovação administrativa.');
@@ -83,7 +93,7 @@ try {
   }
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword });
   assert(response.status === 401, 'Colaborador aprovado conseguiu entrar sem o segundo fator.');
-  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: generateTotp(registration.manualSecret), trustBrowser: true });
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword, code: await freshTotp(registration.manualSecret), trustBrowser: true });
   const collaboratorLogin = await response.json();
   const collaboratorCookies = response.headers.getSetCookie();
   const collaboratorSessionCookie = collaboratorCookies.map(value => value.split(';')[0]).find(value => value.startsWith('keller_session='));
@@ -95,7 +105,10 @@ try {
   assert(response.status === 403, 'Colaborador conseguiu configurar a chave compartilhada de IA.');
   response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: collaboratorTrustedCookie } });
   const collaboratorTrustedStatus = await response.json();
-  assert(response.ok && collaboratorTrustedStatus.user.username === 'colaborador' && collaboratorTrustedStatus.user.role === 'collaborator', 'Navegador confiável trocou a identidade ou a função do colaborador.');
+  assert(response.ok && !collaboratorTrustedStatus.authenticated && collaboratorTrustedStatus.trustedDevice, 'Cookie keller_trusted isolado não deve auto-autenticar sem senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword }, { Cookie: collaboratorTrustedCookie });
+  const collaboratorTrustedLogin = await response.json();
+  assert(response.ok && collaboratorTrustedLogin.trustedDevice && collaboratorTrustedLogin.user.username === 'colaborador' && collaboratorTrustedLogin.user.role === 'collaborator', 'Navegador confiável não dispensou o TOTP preservando identidade e função do colaborador.');
 
   // Backup criptografado: criação é exclusiva do administrador principal.
   response = await postJson(`${server.baseUrl}/api/system/backup/create`, {}, { Cookie: collaboratorSessionCookie, 'X-CSRF-Token': collaboratorLogin.csrfToken });
@@ -118,7 +131,7 @@ try {
     if (response.status === 429) { chatLimited = true; break; }
   }
   assert(chatLimited, 'Chat do assistente aceitou mais de 30 requisições no mesmo minuto.');
-  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: collaboratorTrustedCookie, 'X-CSRF-Token': collaboratorTrustedStatus.csrfToken });
+  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: `${collaboratorSessionCookie}; ${collaboratorTrustedCookie}`, 'X-CSRF-Token': collaboratorLogin.csrfToken });
   assert(response.ok, 'Colaborador não conseguiu revogar seu navegador confiável.');
   response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: collaborator.id, role: 'master_admin', password, code: generateTotp(payload.manualSecret) }, { Cookie: cookie, 'X-CSRF-Token': csrf });
   assert(response.status === 400, 'Administrador conseguiu criar outro master_admin por payload arbitrário.');
@@ -203,11 +216,14 @@ try {
   assert(response.ok && trustedLogin.trustedDevice && trustedCookie, 'A opção de confiar no navegador não criou um dispositivo confiável.');
   response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: trustedCookie } });
   const trustedStatus = await response.json();
-  assert(trustedStatus.authenticated && trustedStatus.trustedDevice && trustedStatus.csrfToken, 'O navegador confiável não restaurou a sessão sem novo TOTP.');
-  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: trustedCookie, 'X-CSRF-Token': trustedStatus.csrfToken });
+  assert(!trustedStatus.authenticated && trustedStatus.trustedDevice, 'Cookie keller_trusted isolado não deve restaurar sessão autenticada sem senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password }, { Cookie: trustedCookie });
+  const trustedBypassLogin = await response.json();
+  assert(response.ok && trustedBypassLogin.authenticated && trustedBypassLogin.trustedDevice && trustedBypassLogin.csrfToken, 'O navegador confiável não dispensou o TOTP após validação da senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: `${trustedSessionCookie}; ${trustedCookie}`, 'X-CSRF-Token': trustedLogin.csrfToken });
   assert(response.ok, 'A confiança do navegador não pôde ser revogada.');
-  response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: trustedCookie } });
-  assert(!(await response.json()).authenticated, 'O navegador continuou confiável após a revogação.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password }, { Cookie: trustedCookie });
+  assert(response.status === 401, 'O navegador continuou dispensando TOTP após a revogação.');
 
   // Teste de MFA Opcional: usuário registrado com skipMfa consegue logar apenas com senha
   const optionalUserPwd = 'Advogado-SemMfa-2026!';
@@ -255,8 +271,8 @@ try {
     response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
     assert(response.status === 401, 'BUG-013: Desativação de MFA permitida sem segundo fator.');
 
-    // Desativação com senha + código TOTP válido
-    response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd, code: generateTotp(newSecret) }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
+    // Desativação com senha + código TOTP válido (passo monotônico distinto do enable)
+    response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd, code: generateTotp(newSecret, Math.floor(Date.now() / 30000) + 1) }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
     assert(response.ok, 'BUG-013: Desativação de MFA com senha e TOTP falhou.');
     
     // Agora usuário B consegue logar sem código
@@ -292,7 +308,9 @@ try {
     email: 'hardening@example.test',
     password: masterPassword
   }, '198.51.100.10');
-  await manager.finishSetup({ setupToken: hardeningSetup.setupToken, code: generateTotp(hardeningSetup.manualSecret) });
+  const hardeningStep = Math.floor(Date.now() / 30_000);
+  consumedTotpSteps.set(hardeningSetup.manualSecret, hardeningStep);
+  await manager.finishSetup({ setupToken: hardeningSetup.setupToken, code: generateTotp(hardeningSetup.manualSecret, hardeningStep) });
 
   // (i) Cinco falhas bloqueiam e o bloqueio sobrevive ao reinício do SecurityManager.
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -432,11 +450,18 @@ try {
       error => error.statusCode === 401,
       'login por senha sem código deve falhar após ativação de MFA'
     );
-    const totpLogin = await activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20');
+    await expectRejection(
+      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      error => error.statusCode === 401,
+      'replay imediato do código usado em enableUserMfa deve retornar 401'
+    );
+    mock.timers.tick(30_000);
+    const loginCode = generateTotp(enrollment.manualSecret);
+    const totpLogin = await activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20');
     const totpSession = activeMfaReloaded.requireSession({ headers: { cookie: `atrium_session=${totpLogin.token}` } });
     assert(Boolean(totpLogin.csrfToken) && totpSession.username === workspaceAccount.username && totpSession.role === 'master_admin' && totpSession.workspaceId === workspaceSetup.workspace.id && totpSession.mfaVerified === true, 'login com TOTP deve autenticar o responsável no mesmo escritório com MFA verificado');
     await expectRejection(
-      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      () => activeMfaReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20'),
       error => error.statusCode === 401,
       'login com MFA ativado posteriormente não pode reutilizar o passo TOTP'
     );
@@ -444,7 +469,7 @@ try {
     await totpReloaded.init();
     assert(totpReloaded.state.users.find(user => user.username === workspaceAccount.username)?.totpLastUsedStep === Math.floor(Date.now() / 30_000), 'passo TOTP consumido deve estar persistido após reload');
     await expectRejection(
-      () => totpReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: enrollmentCode }, '198.51.100.20'),
+      () => totpReloaded.login({ username: workspaceAccount.username, password: workspaceAccount.password, code: loginCode }, '198.51.100.20'),
       error => error.statusCode === 401,
       'replay após ativação posterior deve continuar bloqueado após reload'
     );

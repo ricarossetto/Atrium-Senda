@@ -192,7 +192,8 @@ export function createInpiIntegrationFeature({
 
     const customHtml = customMonitors.map(monitor => {
       const hits = matches.filter(m => (m.monitores || []).some(hit => hit.id === monitor.id)).length;
-      const typeClass = `inpi-type-${monitor.type || 'marca'}`;
+      const safeType = String(monitor.type || 'marca').replace(/[^a-z0-9_-]/gi, '') || 'marca';
+      const typeClass = `inpi-type-${escapeHtml(safeType)}`;
       const typeLabel = monitor.type === 'processo' ? 'Processo' : monitor.type === 'advogado' ? 'Advogado' : monitor.type === 'geral' ? 'Geral' : 'Marca';
       return `
         <div class="inpi-monitor-tag">
@@ -218,7 +219,7 @@ export function createInpiIntegrationFeature({
       }
       if (customMonitors.length) {
         optionsHtml += `<optgroup label="Termos Personalizados">${customMonitors.map(m => `
-          <option value="${escapeHtml(m.id)}" ${m.id === current ? 'selected' : ''}>[${(m.type || 'marca').toUpperCase()}] ${escapeHtml(m.label || m.term)}</option>
+          <option value="${escapeHtml(m.id)}" ${m.id === current ? 'selected' : ''}>[${escapeHtml(String(m.type || 'marca').toUpperCase())}] ${escapeHtml(m.label || m.term)}</option>
         `).join('')}</optgroup>`;
       }
       select.innerHTML = optionsHtml;

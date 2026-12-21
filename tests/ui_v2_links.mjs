@@ -38,7 +38,7 @@ assert.equal((portalSource.match(/createLinksFeature\s*\(/g) || []).length, 1, '
 /* Aceita o sufixo de cache-busting exigido pelo AGENTS §36: a regex anterior era
  * ancorada em `...store.js';` e passou a falhar quando o módulo recebeu `?v=`,
  * deixando `pnpm test:ui-v2` vermelho na `main`. */
-assert.match(featureSource, /^import \{ Store, uid \} from '\.\.\/core\/store\.js(?:\?v=[\d.]+)?';/m);
+assert.match(featureSource, /^import \{ Store, uid \} from '\.\.\/core\/store\.js(?:\?v=[^']*)?';/m);
 assert.match(featureSource, /const customLinks = store\.state\.customLinks \|\| \[\]/);
 assert.doesNotMatch(portalSource, /Store\.state\.customLinks/, 'Portal não pode criar autoridade paralela para Links.');
 assert.doesNotMatch(featureSource, /\b(?:fetch|secureFetch|XMLHttpRequest)\b|localStorage|sessionStorage|setInterval|setTimeout/);

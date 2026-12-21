@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [string]$ReleaseTag = 'v3.4.0',
+    [string]$ReleaseTag = 'v3.5.1',
     [string]$SourceRef = '',
     [string]$InstallDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ATRIUM')
 )
@@ -33,13 +33,48 @@ function Resolve-OfficialArchive {
     }
 
     if ($ReleaseTag -notmatch '^v\d+\.\d+\.\d+$') {
-        Stop-Install 'Informe uma tag estável no formato v3.4.0.'
+        Stop-Install 'Informe uma tag estável no formato v3.5.1.'
     }
     return [pscustomobject]@{
         Label = "release $ReleaseTag"
         Url = "https://github.com/$Repository/archive/refs/tags/$ReleaseTag.zip"
+        ChecksumsUrl = "https://github.com/$Repository/releases/download/$ReleaseTag/SHA256SUMS.txt"
+        ArchiveName = "$ReleaseTag.zip"
         ExpectedVersion = $ReleaseTag.Substring(1)
     }
+}
+
+function Assert-ArchiveSha256([string]$ArchivePath, [pscustomobject]$Source) {
+    if (-not $Source.PSObject.Properties['ChecksumsUrl'] -or [string]::IsNullOrWhiteSpace($Source.ChecksumsUrl)) {
+        return
+    }
+    $sumsPath = Join-Path (Split-Path -Parent $ArchivePath) 'SHA256SUMS.txt'
+    Write-Host 'Conferindo integridade SHA-256 da release oficial...' -ForegroundColor DarkYellow
+    try {
+        Invoke-WebRequest -Uri $Source.ChecksumsUrl -OutFile $sumsPath -UseBasicParsing
+    } catch {
+        Stop-Install "Não foi possível baixar SHA256SUMS.txt da release ($($Source.ChecksumsUrl)). Instalação interrompida por segurança."
+    }
+    $expectedHash = $null
+    $candidates = @($Source.ArchiveName, "Atrium-Senda-$($Source.ExpectedVersion).zip", "atrium-$($Source.ArchiveName)")
+    foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
+        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+?)\s*$') {
+            $hash = $Matches[1].ToLowerInvariant()
+            $name = $Matches[2].Trim()
+            if ($candidates -contains $name) {
+                $expectedHash = $hash
+                break
+            }
+        }
+    }
+    if (-not $expectedHash) {
+        Stop-Install "O arquivo $($Source.ArchiveName) não consta em SHA256SUMS.txt. Instalação interrompida por segurança."
+    }
+    $actualHash = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        Stop-Install "SHA-256 não confere para $($Source.ArchiveName) (esperado: $expectedHash, obtido: $actualHash). Instalação interrompida."
+    }
+    Write-Host '[OK] SHA-256 verificado com sucesso.' -ForegroundColor Green
 }
 
 function Assert-DownloadedPackage([string]$SourceDirectory, [AllowNull()][string]$ExpectedVersion) {
@@ -104,6 +139,7 @@ try {
     if (-not (Test-Path -LiteralPath $archivePath) -or (Get-Item -LiteralPath $archivePath).Length -lt 1024) {
         Stop-Install 'O download do pacote oficial está vazio ou incompleto.'
     }
+    Assert-ArchiveSha256 $archivePath $source
     Expand-Archive -LiteralPath $archivePath -DestinationPath $TemporaryDirectory -Force
 
     $sourceDirectory = Get-ChildItem -LiteralPath $TemporaryDirectory -Directory |

@@ -158,7 +158,7 @@ assert.match(correcaoHtml, /data-correcao-row="2"/);
 assert.match(correcaoHtml, /is-descartada/);
 assert.match(correcaoHtml, /R\$ 7655,80/, 'Salário corrigido formatado em moeda.');
 assert.match(correcaoHtml, /2 consideradas/);
-assert.match(correcaoHtml, /1 descartadas/);
+assert.match(correcaoHtml, /1 descartada/);
 
 /* O painel de tempo/qualidade é um fluxo próprio do hub, não um bloco empilhado. */
 const tempoPainelHtml = renderCalculationsWorkspace({ aba: 'previdenciario', prevSub: 'tempo', catalog, escapeHtml, formatCurrency });
@@ -203,7 +203,7 @@ assert.match(tempoHtml, /Concomitante \(parcial\)/);
 assert.match(tempoHtml, /Carência \(meses\)/);
 assert.match(tempoHtml, /Até EC 103 \(dias\)/);
 assert.match(tempoHtml, /Qualidade de segurado/);
-assert.match(tempoHtml, /2027-06-30/, 'Fim do período de graça de 24 meses.');
+assert.match(tempoHtml, /30\/06\/2027/, 'Fim do período de graça de 24 meses.');
 assert.match(tempoHtml, /Mantém/);
 assert.doesNotMatch(tempoHtml, /id="calcForm"/, 'Resultado de tempo exibido na tela de resultado.');
 
@@ -233,7 +233,7 @@ assert.match(complementarHtml, /data-calc-action="calcular-complementar"/);
 assert.match(complementarHtml, /Aposentadoria da PcD \(LC 142\/2013\)/);
 assert.match(complementarHtml, /Elegível/);
 assert.match(complementarHtml, /Fator previdenciário/);
-assert.match(complementarHtml, /0\.7198/);
+assert.match(complementarHtml, /0,7198/);
 assert.match(complementarHtml, /Retorno do benefício \(ROI\)/);
 assert.match(complementarHtml, /Bruto com 13º/);
 
@@ -480,7 +480,7 @@ assert.equal(featurePrev.state.previdenciario.competencias[0].salario, '1234.56'
 assert.equal(featurePrev.state.previdenciario.importFonte, 'fabrica', 'Extração oficial deve ser declarada na UI.');
 assert.equal(featurePrev.state.previdenciario.importAvisos.length, 3);
 assert.match(featurePrev.state.previdenciario.importAvisos[0], /Segurado identificado/);
-assert.ok(featurePrev.state.previdenciario.importAvisos.some(aviso => /vínculo\(s\) adicionados/.test(aviso)));
+assert.ok(featurePrev.state.previdenciario.importAvisos.some(aviso => /vínculos? adicionados?/.test(aviso)));
 assert.equal(featurePrev.state.tempo.vinculos.length, 1, 'Linha vazia é substituída pelo vínculo extraído.');
 assert.equal(featurePrev.state.tempo.vinculos[0].inicio, '2020-01-01');
 const cnisRequest = previdenciarioRequests.find(request => request.path === '/api/calc/cnis/importar');

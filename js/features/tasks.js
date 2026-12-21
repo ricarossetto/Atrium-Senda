@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.0';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
@@ -7,10 +7,10 @@ import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.5.0';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.5.0';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.5.1-ui.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
-import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.0';
+import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { refreshCompletionNotifications } from '../core/notification-inbox.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
@@ -224,7 +224,7 @@ export function createTasksFeature({
     const normalized = saved.filter(column => column && column.id && String(column.title || '').trim()).map((column, index) => ({
       id: String(column.id),
       title: String(column.title).trim().slice(0, 48),
-      color: String(column.color || TASK_COLUMNS[index % TASK_COLUMNS.length].color)
+      color: safeColumnColor(column.color || TASK_COLUMNS[index % TASK_COLUMNS.length].color)
     }));
     return normalized.some(column => column.id === 'triagem') && normalized.some(column => column.id === 'concluida')
       ? normalized
@@ -646,7 +646,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ keeperId, loserIds })
+        body: JSON.stringify({ keeperId, loserIds, revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -675,7 +675,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate/undo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ absorbedId })
+        body: JSON.stringify({ absorbedId, revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -965,7 +965,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ keeperId: par.suggestedKeeperId, loserIds: [par.absorbedId] })
+        body: JSON.stringify({ keeperId: par.suggestedKeeperId, loserIds: [par.absorbedId], revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -1018,12 +1018,19 @@ export function createTasksFeature({
     taskRiskLoaded = true;
     try {
       const data = await fetchTaskRisks();
+      const previousEnabled = taskRisk.enabled;
+      const previousSuggestions = taskRisk.suggestions || {};
+      const nextSuggestions = data?.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {};
       taskRisk = {
         enabled: data?.enabled === true,
         pending: Number(data?.pending) || 0,
-        suggestions: data?.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}
+        suggestions: nextSuggestions
       };
       renderTaskAiPanelSafely();
+      const hasSuggestions = Object.keys(nextSuggestions).length > 0 || Object.keys(previousSuggestions).length > 0;
+      if ((taskRisk.enabled !== previousEnabled || hasSuggestions) && (byId('kanbanBoard') || byId('taskList'))) {
+        feature.renderKanban();
+      }
     } finally {
       taskRiskLoading = false;
     }
@@ -1388,7 +1395,7 @@ export function createTasksFeature({
         const structural = column.id === 'triagem' || column.id === 'concluida';
         const removable = !structural && taskCount === 0 && kanbanColumnsDraft.length > 2;
         const reason = structural ? 'Etapa estrutural' : taskCount ? `${taskCount} tarefa${taskCount === 1 ? '' : 's'} nesta coluna` : 'Remover coluna';
-        return `<div class="kanban-column-editor-row" data-column-editor-id="${escapeHtml(column.id)}"><span class="kanban-column-editor-index">${index + 1}</span><i style="--column-editor-color:${escapeHtml(column.color)}"></i><label><span>Nome da coluna</span><input data-kanban-column-title="${escapeHtml(column.id)}" maxlength="48" required value="${escapeHtml(column.title)}"></label><span class="kanban-column-editor-count">${taskCount} tarefa${taskCount === 1 ? '' : 's'}</span><button class="icon-button" type="button" data-remove-kanban-column="${escapeHtml(column.id)}" aria-label="${escapeHtml(reason)}" title="${escapeHtml(reason)}" ${removable ? '' : 'disabled'}>${iconSvg('close')}</button></div>`;
+        return `<div class="kanban-column-editor-row" data-column-editor-id="${escapeHtml(column.id)}"><span class="kanban-column-editor-index">${index + 1}</span><i style="--column-editor-color:${escapeHtml(safeColumnColor(column.color))}"></i><label><span>Nome da coluna</span><input data-kanban-column-title="${escapeHtml(column.id)}" maxlength="48" required value="${escapeHtml(column.title)}"></label><span class="kanban-column-editor-count">${taskCount} tarefa${taskCount === 1 ? '' : 's'}</span><button class="icon-button" type="button" data-remove-kanban-column="${escapeHtml(column.id)}" aria-label="${escapeHtml(reason)}" title="${escapeHtml(reason)}" ${removable ? '' : 'disabled'}>${iconSvg('close')}</button></div>`;
       }).join('');
     },
 
@@ -1926,6 +1933,12 @@ export function createTasksFeature({
       const undoTreatment = status === 'concluida' ? onTaskCompleted?.(task, previous) : null;
       const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`);
       if (!await store.flush()) {
+        if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
+          onRenderAll?.();
+          showToast?.('Conflito de versão detectado. Resolva o conflito na barra de status para concluir.', 'warning');
+          if (isV2()) getPresenter().announce('Conflito de versão detectado ao salvar a movimentação.');
+          return null;
+        }
         undoTreatment?.();
         task.status = previous;
         if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;
@@ -2051,6 +2064,12 @@ export function createTasksFeature({
       const undoTreatment = onTaskCompleted?.(task, previousStatus) ?? null;
       const audit = store.audit('Tarefa concluída', task.title);
       if (!await store.flush()) {
+        if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
+          onRenderAll?.();
+          showToast?.('Conflito de versão detectado. Resolva o conflito na barra de status para concluir.', 'warning');
+          if (isV2()) getPresenter().announce('Conflito de versão detectado ao concluir a tarefa.');
+          return null;
+        }
         undoTreatment?.();
         task.status = previousStatus;
         if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;

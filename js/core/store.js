@@ -1,5 +1,5 @@
 import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0';
-import { rebaseClientState } from './state-rebase.js?v=3.5.0';
+import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
 
@@ -199,6 +199,7 @@ export const Store = {
   saveTimer: null,
   flushPromise: Promise.resolve(),
   lastFlush: null,
+  lastRebaseFailure: null,
   canonicalRefreshPending: false,
   canonicalRefreshSourceRevision: null,
   async load({ expectedFingerprint, expectedRevision, canApply = () => true } = {}) {
@@ -648,14 +649,19 @@ export const Store = {
    * Sem base conhecida ou sem resposta do servidor, nada é trocado e o conflito é informado.
    */
   async rebaseOnServerState() {
-    if (!this.persistedFingerprint) return false;
+    // lastRebaseFailure diz por que a fusão não aconteceu: quem mostra o aviso
+    // precisa diferenciar falha de rede de conflito real no mesmo registro.
+    this.lastRebaseFailure = null;
+    if (!this.persistedFingerprint) { this.lastRebaseFailure = 'no-base'; return false; }
     try {
       const localState = this.state;
       const response = await fetchState();
-      if (!response.ok) return false;
+      if (!response.ok) { this.lastRebaseFailure = 'network'; return false; }
       const fresh = await response.json();
       // Mesma revisão: não há nada novo para reaplicar, e repetir só daria a mesma recusa.
-      if (!fresh?.state || !fresh.revision || fresh.revision === this.revision) return false;
+      // Sem estado ou revisão utilizável não há fusão possível: é falha de resposta, não conflito.
+      if (!fresh?.state || !fresh.revision) { this.lastRebaseFailure = 'network'; return false; }
+      if (fresh.revision === this.revision) { this.lastRebaseFailure = 'same-revision'; return false; }
       const base = JSON.parse(this.persistedFingerprint);
       try {
         this.state = fresh.state;
@@ -665,6 +671,7 @@ export const Store = {
         const { documents: localDocuments, communications: localCommunications, ...mine } = localState;
         const { state: rebased, conflicts } = rebaseClientState({ base, mine, theirs });
         if (conflicts.length) {
+          this.lastRebaseFailure = 'conflict';
           this.state = localState;
           return false;
         }
@@ -673,10 +680,12 @@ export const Store = {
         this.persistedFingerprint = nextFingerprint;
         return true;
       } catch {
+        this.lastRebaseFailure = 'error';
         this.state = localState;
         return false;
       }
     } catch {
+      this.lastRebaseFailure = 'network';
       return false;
     }
   },
@@ -697,6 +706,7 @@ export const Store = {
     this.serverMeta = null;
     this.persistedFingerprint = null;
     this.lastFlush = null;
+    this.lastRebaseFailure = null;
     this.canonicalRefreshPending = false;
     this.canonicalRefreshSourceRevision = null;
     if (scrub) {

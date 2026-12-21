@@ -7,7 +7,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { sanitizeDocumentForClient, sanitizeDocumentsForClient } from '../lib/documents/document-metadata.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + localPath ===\n');
 
@@ -70,7 +70,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
     manualSecret = setup.manualSecret;
     const verifyRes = await postJson(`${server1.baseUrl}/api/auth/setup/verify`, {
       setupToken: setup.setupToken,
-      code: generateTotp(manualSecret)
+      code: await freshTotp(manualSecret)
     });
     assert.equal(verifyRes.status, 200);
     const cookie = verifyRes.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
@@ -129,7 +129,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
     const loginRes = await postJson(`${server2.baseUrl}/api/auth/login`, {
       username,
       password,
-      code: generateTotp(manualSecret)
+      code: await freshTotp(manualSecret)
     });
     assert.equal(loginRes.status, 200);
     const cookie = loginRes.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
@@ -196,7 +196,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
     const principalSecret = setup.manualSecret;
     const verifyRes = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
       setupToken: setup.setupToken,
-      code: generateTotp(principalSecret)
+      code: await freshTotp(principalSecret)
     });
     assert.equal(verifyRes.status, 200);
     const principalCookie = verifyRes.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
@@ -246,7 +246,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
     const uiLoginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
       username: 'titular_ui_offboard',
       password: principalPassword,
-      code: generateTotp(principalSecret)
+      code: await freshTotp(principalSecret)
     });
     assert.equal(uiLoginRes.status, 200, 'Login novo do titular para a UI falhou.');
     const uiCookie = uiLoginRes.headers.get('set-cookie').split(';')[0];
