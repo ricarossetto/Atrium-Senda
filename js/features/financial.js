@@ -245,10 +245,10 @@ export function createFinancialFeature({
         const processExpenses = Array.isArray(proc.expenses) ? proc.expenses : [];
         pendingExpenses += processExpenses
           .filter(expense => (expense.status || 'pendente') === 'pendente')
-          .reduce((total, expense) => total + Number(expense.amount || 0), 0);
+          .reduce((total, expense) => total + finiteAmount(expense.amount), 0);
         if (filter === 'all' || filter === 'despesas') {
           processExpenses.forEach(expense => {
-            const amount = Number(expense.amount || 0);
+            const amount = finiteAmount(expense.amount);
             const status = expense.status || 'pendente';
             if (!needle || normalizeText(`${proc.number} ${proc.client} ${expense.description} ${status}`).includes(needle)) {
               pushRecord({
@@ -318,10 +318,10 @@ export function createFinancialFeature({
         // Cálculo oficial do RPV / Precatório (BUG-003)
         if (proc.requisitionStatus || hasRequisitionAmount || hasRpvAmount) {
           rpvCount++;
-          const gross = Number(proc.requisitionAmount ?? proc.rpvAmount ?? proc.economicValue ?? 0);
-          const feePct = Number(proc.feePercentage ?? 30);
+          const gross = finiteAmount(proc.requisitionAmount ?? proc.rpvAmount ?? proc.economicValue ?? 0);
+          const feePct = finiteAmount(proc.feePercentage ?? 30);
           const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
-          const feeAmount = hasFeeAmount ? Number(proc.feeAmount) : (gross * feePct / 100);
+          const feeAmount = hasFeeAmount ? finiteAmount(proc.feeAmount) : (gross * feePct / 100);
           const netClient = Math.max(0, gross - feeAmount);
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
           const statusInfo = FINANCIAL_STATUS_MAP[rawRequisitionStatus] || {

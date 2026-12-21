@@ -4435,15 +4435,25 @@ function calendarPayload(records) {
   return buildCalendarPayload(records, PROCESS_RE);
 }
 
+function validIsoCalendarDate(year, month, day) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return '';
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return '';
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return '';
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
 function excelSerialToIsoDate(serial) {
   if (typeof serial === 'number' && serial > 10000 && serial < 100000) {
     const d = new Date(Math.round((serial - 25569) * 86400 * 1000));
-    return d.toISOString().slice(0, 10);
+    return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '';
   }
   if (typeof serial === 'string') {
-    const m = serial.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-    if (serial.match(/^\d{4}-\d{2}-\d{2}/)) return serial.slice(0, 10);
+    const trimmed = serial.trim();
+    const m = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return validIsoCalendarDate(Number(m[3]), Number(m[2]), Number(m[1]));
+    const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return validIsoCalendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   return '';
 }
@@ -4587,13 +4597,15 @@ async function parseUploadedSpreadsheet(input) {
     const lastEventDate = excelSerialToIsoDate(getVal('datahora', 'dataultimoevento', 'dataandamento') || '');
     const distribDate = excelSerialToIsoDate(getVal('datadistribuicaodoprocesso', 'datadistribuicao', 'datadecadastro', 'cadastro') || '');
     const causeValRaw = getVal('valordacausa', 'valor', 'honorariosvalor');
-    const causeValue = parseSpreadsheetNumber(causeValRaw);
+    const rawCauseValue = parseSpreadsheetNumber(causeValRaw);
+    const causeValue = rawCauseValue !== null && rawCauseValue >= 0 ? rawCauseValue : null;
     const doc = String(getVal('cpfcnpj', 'cpf', 'cnpj', 'documento') || '').trim();
     const mobile = String(getVal('celular', 'telefone', 'whatsapp', 'fone') || '').trim();
     const email = String(getVal('email', 'correioeletronico') || '').trim();
     const feeType = String(getVal('honorarios', 'tipodehonorarios', 'contrato') || '').trim();
     const feePctRaw = getVal('percentual', 'porcentagem', 'exito');
-    const feePct = parseSpreadsheetNumber(feePctRaw);
+    const rawFeePct = parseSpreadsheetNumber(feePctRaw);
+    const feePct = rawFeePct !== null && rawFeePct >= 0 && rawFeePct <= 100 ? rawFeePct : null;
     const taskTitle = String(getVal('tarefa', 'compromisso', 'titulo', 'prazo', 'atividade') || '').trim();
     const deadline = excelSerialToIsoDate(getVal('datalimite', 'vencimento', 'prazo', 'data') || '');
     const responsible = String(getVal('responsavel', 'destinatario', 'advogado') || '').trim();
