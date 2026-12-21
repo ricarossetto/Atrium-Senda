@@ -569,9 +569,28 @@ html[data-ui="v2"] .profile-settings-modal > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--v2-space-3);
   padding: var(--v2-space-5);
   background: linear-gradient(110deg, var(--v2-color-primary-subtle), transparent 62%);
   border-bottom: 1px solid var(--v2-color-border);
+}
+
+html[data-ui="v2"] #profileSettingsClose {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
+  width: 40px;
+  height: 40px;
+}
+
+html[data-ui="v2"] #appShell .password-toggle,
+html[data-ui="v2"] .modal-backdrop .password-toggle {
+  min-width: 40px;
+  min-height: 40px;
+  width: 40px;
+  height: 40px;
+  right: 4px;
 }
 
 html[data-ui="v2"] .profile-settings-modal > header p:last-child { margin: 4px 0 0; color: var(--v2-color-foreground-secondary); }

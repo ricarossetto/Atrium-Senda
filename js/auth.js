@@ -358,17 +358,41 @@
         if (event.target === byId('profileSettingsBackdrop')) this.closeProfile();
       });
       document.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (event.defaultPrevented) return;
         const mfaBackdrop = byId('mfaEnrollBackdrop');
-        if (mfaBackdrop && !mfaBackdrop.classList.contains('hidden')) {
+        const mfaOpen = Boolean(mfaBackdrop && !mfaBackdrop.classList.contains('hidden'));
+        const profileBackdrop = byId('profileSettingsBackdrop');
+        const profileOpen = Boolean(profileBackdrop && !profileBackdrop.classList.contains('hidden'));
+        if (event.key === 'Escape') {
+          if (mfaOpen) {
+            event.preventDefault();
+            if (!state.mfaBusy) this.closeMfaModal();
+            return;
+          }
+          if (!profileOpen) return;
           event.preventDefault();
-          if (!state.mfaBusy) this.closeMfaModal();
+          if (!state.profileBusy) this.closeProfile();
           return;
         }
-        const backdrop = byId('profileSettingsBackdrop');
-        if (!backdrop || backdrop.classList.contains('hidden')) return;
-        event.preventDefault();
-        if (!state.profileBusy) this.closeProfile();
+        if (event.key === 'Tab' && profileOpen && !mfaOpen) {
+          const modal = profileBackdrop.querySelector('.profile-settings-modal') || profileBackdrop;
+          const focusableSelector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+          const focusable = [...modal.querySelectorAll(focusableSelector)]
+            .filter(element => element.getClientRects().length > 0);
+          if (!focusable.length) return;
+          const first = focusable[0];
+          const last = focusable.at(-1);
+          if (!focusable.includes(document.activeElement)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          } else if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
       });
       byId('profileSettingsForm')?.addEventListener('submit', event => this.saveProfile(event));
       byId('profilePhotoInput')?.addEventListener('change', event => this.readProfilePhoto(event));
@@ -938,6 +962,7 @@
       state.profileSnapshot = this.profileFormSnapshot();
       byId('profileSettingsFeedback')?.classList.add('hidden');
       byId('profileSettingsBackdrop')?.classList.remove('hidden');
+      byId('appShell')?.setAttribute('inert', '');
       document.body.classList.add('profile-settings-open');
       queueMicrotask(() => byId('profileDisplayName')?.focus());
     },
@@ -1009,6 +1034,11 @@
         && !window.confirm('Há alterações não salvas no perfil. Deseja realmente fechar?')) return false;
       backdrop.classList.add('hidden');
       document.body.classList.remove('profile-settings-open');
+      const mfaStillOpen = Boolean(byId('mfaEnrollBackdrop') && !byId('mfaEnrollBackdrop').classList.contains('hidden'));
+      const factoryResetStillOpen = Boolean(byId('workspaceFactoryResetBackdrop') && !byId('workspaceFactoryResetBackdrop').classList.contains('hidden'));
+      if (!mfaStillOpen && !factoryResetStillOpen) {
+        byId('appShell')?.removeAttribute('inert');
+      }
       const trigger = state.profileTrigger?.isConnected ? state.profileTrigger : byId('profileButton');
       state.profileTrigger = null;
       trigger?.focus?.();

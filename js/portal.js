@@ -17,7 +17,7 @@ import { resetTaskTriageForTests } from './core/task-triage.js?v=3.5.0';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.5.0';
 import { searchContent } from './core/api.js?v=3.5.0';
 import { createReauthRunner } from './core/reauth.js?v=3.5.0';
-import { createGlobalSearch } from './components/global-search.js?v=3.5.0';
+import { createGlobalSearch } from './components/global-search.js?v=3.5.1-ui.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
 import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.1-ui.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
@@ -58,7 +58,7 @@ import { renderPromptsV2Presentation } from './views/ui-v2/prompts-presenter.js?
 import { renderMonitoringV2Presentation, renderDjenCaptureErrorsV2Presentation } from './views/ui-v2/monitoring-presenter.js?v=3.5.0';
 import { createJudicialIntegrationsPresenter } from './views/ui-v2/judicial-integrations-presenter.js?v=3.5.0';
 import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-presenter.js?v=3.5.0';
-import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.0';
+import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
@@ -691,7 +691,7 @@ function getAssistantContextSearchComponent() {
     configurationAdminPresenter ||= createConfigurationAdminPresenter({
       documentRef: document,
       onOpenOfficeIdentity: () => getOfficeIdentityFeature().open(),
-      onCloseOfficeIdentity: () => getOfficeIdentityFeature().close()
+      onCloseOfficeIdentity: () => getOfficeIdentityFeature().requestClose()
     });
     return configurationAdminPresenter;
   }
@@ -2765,13 +2765,15 @@ function getAssistantContextSearchComponent() {
           });
           return;
         }
-        throw new Error('Não foi possível persistir o registro. Tente novamente.');
+        const persistenceError = new Error('Não foi possível persistir o registro. Tente novamente.');
+        if (Store.lastFlush?.reason === 'error') persistenceError.alreadyNotified = true;
+        throw persistenceError;
       }
       this.closeModal();
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {
         if (submittedMode !== 'feedback' && typeof this.modalMode?.defaults?.onSubmit !== 'function') Store.state = modalStateBeforeSubmit;
-        this.toast(error.message || 'Não foi possível salvar o registro.', 'error');
+        if (!error?.alreadyNotified) this.toast(error.message || 'Não foi possível salvar o registro.', 'error');
       } finally {
         this.modalSubmitInFlight = false;
         if (modalSubmitButton?.isConnected) {
@@ -3064,6 +3066,8 @@ function getAssistantContextSearchComponent() {
         const isConflict = Store.lastFlush?.reason === 'conflict' || Boolean(Store.canonicalRefreshPending);
         if (/sessão|autent/i.test(message)) {
           getSystemStatusComponent().setState('reauth', message);
+        } else if (isNetworkError) {
+          getSystemStatusComponent().setState('offline', message);
         } else if (!isConflict) {
           getSystemStatusComponent().setState('ready', 'Pronto', null, { clearOwner: true, owner: null });
         }
