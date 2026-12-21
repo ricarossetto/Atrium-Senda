@@ -619,11 +619,27 @@ function prepararCalculoValido(feature, { confirmarRevisao = true } = {}) {
  * A abertura é idempotente, então uma retentativa resolve a flakiness sem
  * afrouxar nenhuma asserção (mesma página, mesmo estado). */
 async function prepararPaginaComRetentativa(context, baseUrl, opcoes) {
+  const opts = { waitUntil: 'domcontentloaded', ...opcoes };
   try {
-    return await prepareUiV2Page(context, baseUrl, opcoes);
+    return await prepareUiV2Page(context, baseUrl, opts);
   } catch (err) {
     if (!/Timeout .*exceeded/i.test(String(err?.message))) throw err;
-    return prepareUiV2Page(context, baseUrl, opcoes);
+    return prepareUiV2Page(context, baseUrl, opts);
+  }
+}
+
+async function prepararViewportTemaLc142(page, viewport, theme) {
+  await page.setViewportSize(viewport);
+  await page.evaluate(selectedTheme => {
+    window.Atrium.App.setTheme(selectedTheme);
+    document.getElementById('toastRegion')?.replaceChildren();
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, theme);
+  const voltar = page.locator('[data-calc-action="lc142-voltar"]');
+  if (await voltar.count()) {
+    await voltar.first().click();
+    await page.locator('[data-calc-action="lc142-abrir"]').waitFor();
   }
 }
 
@@ -638,28 +654,34 @@ const VIEWPORTS = [
 
 const session = await startUiV2Session();
 try {
-  for (const viewport of VIEWPORTS) {
-    for (const theme of ['light', 'dark']) {
-      const context = await session.createContext({ viewport });
-      try {
-        const { page } = await prepararPaginaComRetentativa(context, session.server.baseUrl, { theme });
-        await page.route('**/api/calc/catalog', route => route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ series: [{ key: 'IPCA', rotulo: 'IPCA' }], tabelas: { resumo: { total: 1 } } })
-        }));
-        await page.route('**/api/calc/previdenciario/lc142/capacidades', route => route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ ok: true, capacidades: { nao_suportado: ['graus mistos', 'atividade especial', 'CTC automática'], versao: 'lc142-constant-grade-v1' } })
-        }));
-        await page.route('**/api/calc/previdenciario/lc142/preview', route => route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ ok: true, resultado: ENVELOPE_OK })
-        }));
-        await switchUiV2View(page, 'calculations');
-        await page.locator('#calculationsWorkspace .calc-surface').waitFor();
+  const context = await session.createContext({ viewport: VIEWPORTS[0] });
+  try {
+    const { page } = await prepararPaginaComRetentativa(context, session.server.baseUrl, { theme: 'light' });
+    await page.route('**/api/calc/catalog', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ series: [{ key: 'IPCA', rotulo: 'IPCA' }], tabelas: { resumo: { total: 1 } } })
+    }));
+    await page.route('**/api/calc/previdenciario/lc142/capacidades', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, capacidades: { nao_suportado: ['graus mistos', 'atividade especial', 'CTC automática'], versao: 'lc142-constant-grade-v1' } })
+    }));
+    await page.route('**/api/calc/previdenciario/lc142/preview', route => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: true, resultado: ENVELOPE_OK })
+    }));
+    await switchUiV2View(page, 'calculations');
+    await page.locator('#calculationsWorkspace .calc-surface').waitFor();
+    let primeiraIteracao = true;
+    for (const viewport of VIEWPORTS) {
+      for (const theme of ['light', 'dark']) {
+        if (primeiraIteracao) {
+          primeiraIteracao = false;
+        } else {
+          await prepararViewportTemaLc142(page, viewport, theme);
+        }
 
         // Entrada pela aba Previdenciário (rota da aplicação, sem URL direta).
         await page.locator('[data-calc-action="tab"][data-tab="previdenciario"]').click();
@@ -875,7 +897,7 @@ try {
 
         // Drawer de vínculo: aberto, fundo inerte, Escape devolve foco.
         await page.locator('.lc142-surface [data-lc142-action="assistente-continuar"]').click();
-        await page.locator('[data-lc142-etapa="cnis"]').waitFor().catch(() => {});
+        await page.locator('[data-lc142-etapa="cnis"]').waitFor({ timeout: 1500 }).catch(() => {});
         // Avança até vínculos sem depender do CNIS.
         await page.evaluate(() => {
           const botao = [...document.querySelectorAll('.lc142-surface [data-lc142-action="etapa"]')]
@@ -930,20 +952,12 @@ try {
           const focoDevolvido = await page.evaluate(() => Boolean(document.activeElement?.dataset?.lc142Action === 'vinculo-abrir'));
           ok(focoDevolvido, `${viewport.width}px ${theme}: Escape não devolveu o foco ao gatilho.`);
         }
-      } finally {
-        await context.close();
       }
     }
-  }
 
-  /* Paisagem e altura reduzida: a barra fixa não pode cobrir conteúdo. */
-  for (const viewport of [{ width: 844, height: 390 }, { width: 390, height: 500 }]) {
-    const context = await session.createContext({ viewport });
-    try {
-      const { page } = await prepararPaginaComRetentativa(context, session.server.baseUrl, { theme: 'light' });
-      await page.route('**/api/calc/previdenciario/lc142/capacidades', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, capacidades: { nao_suportado: [] } }) }));
-      await switchUiV2View(page, 'calculations');
-      await page.locator('#calculationsWorkspace .calc-surface').waitFor();
+    /* Paisagem e altura reduzida: a barra fixa não pode cobrir conteúdo. */
+    for (const viewport of [{ width: 844, height: 390 }, { width: 390, height: 500 }]) {
+      await prepararViewportTemaLc142(page, viewport, 'light');
       await page.locator('[data-calc-action="tab"][data-tab="previdenciario"]').click();
       await page.locator('[data-calc-action="lc142-abrir"]').click();
       await page.locator('.lc142-surface').waitFor();
@@ -967,9 +981,9 @@ try {
       igual(medido.overflowGlobal, 0, `${viewport.width}×${viewport.height}: overflow global.`);
       ok(medido.overflowView <= 1, `${viewport.width}×${viewport.height}: view rola na horizontal.`);
       ok(medido.ultimoAcimaDoSticky, `${viewport.width}×${viewport.height}: última ação coberta pela barra fixa.`);
-    } finally {
-      await context.close();
     }
+  } finally {
+    await context.close();
   }
 } finally {
   await session.stop();

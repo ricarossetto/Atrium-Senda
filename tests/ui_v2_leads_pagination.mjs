@@ -95,7 +95,7 @@ try {
   await page.locator('#leadSearch').fill('Volume 001');
   assert.match(await page.locator('.lead-pagination-status').textContent(), /Página 1 de 1 · 1 no filtro/);
   assert.equal(await page.locator('#leadsV2Workspace [data-lead-id]').count(), 1);
-  assert.equal(await page.locator('#leadCount').textContent(), '1 atendimentos');
+  assert.equal(await page.locator('#leadCount').textContent(), '1 atendimento');
   await page.locator('#leadSearch').fill('');
   assert.equal(await page.locator('#leadsV2Workspace [data-lead-id]').count(), 100);
 

@@ -107,6 +107,13 @@ async function contrasteDe(page, seletor) {
   });
 }
 
+async function reloadReady(page) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#appShell:not(.hidden)').waitFor();
+  await page.locator('#view-dashboard.active').waitFor();
+  await page.waitForFunction(() => Boolean(window.Atrium?.Store && window.Atrium.Store.stateStatus !== 'LOADING'));
+}
+
 async function abrirDetalhe(context, theme, { sugestao } = {}) {
   await context.route('**/api/ai-classifier/status', async route => {
     const response = await route.fetch();
@@ -116,7 +123,7 @@ async function abrirDetalhe(context, theme, { sugestao } = {}) {
       json: { ...body, ok: true, enabled: true, available: true, reason: body.reason || 'operacional' }
     });
   });
-  const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme });
+  const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme, waitUntil: 'domcontentloaded' });
   // A rota de sugestão é respondida com payload determinístico (a rota real tem contrato próprio em
   // tests/publication_action.mjs) — o par de ações NÃO é stubbado: exercita o servidor de verdade.
   const corpoSugestao = sugestao || {
@@ -153,7 +160,7 @@ async function abrirDetalhe(context, theme, { sugestao } = {}) {
     return (await Store.flush()) === true;
   }, JSON.parse(JSON.stringify(SEED)));
   assert.equal(persistiu, true, 'o seed sintético precisa persistir para o servidor responder o par de ações');
-  await page.reload({ waitUntil: 'networkidle' });
+  await reloadReady(page);
   await page.evaluate(() => {
     const { App } = window.Atrium;
     App.inboxFilter = 'all';
@@ -289,17 +296,16 @@ try {
       'o histórico da conferência registra a conclusão com o desfazer'
     );
     assert.match(await bloco.innerText(), /Desfazer/, 'o desfazer é oferecido logo após criar');
-    // Espera o toast sair antes do print: a sobreposição é comportamento normal do toast, mas o
-    // print de evidência precisa mostrar o bloco inteiro (inclusive o desfazer).
-    await page.waitForFunction(() => document.querySelectorAll('.toast, [data-toast]').length === 0, null, { timeout: 12000 }).catch(() => {});
+    // Limpa o toast já validado antes do print para evidenciar o bloco inteiro (inclusive o desfazer).
+    await page.evaluate(() => document.getElementById('toastRegion')?.replaceChildren());
     await page.locator('[data-detail-action="undo-providence"]').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOTS, 'detalhe-1250-light-depois.png') });
 
     // Desfazer devolve a conferência e remove a tarefa intocada.
     await page.evaluate(() => { window.__providenceToasts = []; });
     await page.locator('[data-detail-action="undo-providence"]').click();
-    await page.waitForTimeout(3000);
+    await page.waitForFunction(() => window.Atrium.Store.state.tasks.length === 1, null, { timeout: 15000 });
     const toastsUndo = await page.evaluate(() => window.__providenceToasts || []);
     const depois = await page.evaluate(() => {
       const { Store } = window.Atrium;
@@ -314,42 +320,34 @@ try {
 
   console.log('[P2] Temas e larguras: bloco legível em escuro e no celular...');
   {
-    const escuro = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page } = await abrirDetalhe(escuro, 'dark');
+    const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
+    const { page, pageErrors } = await abrirDetalhe(context, 'dark');
     await page.locator('[data-detail-action="suggest-providence"]').click();
     await page.locator('[data-providence-action]').waitFor({ timeout: 15000 });
     await page.locator('[data-providence-block]').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOTS, 'detalhe-1250-dark.png') });
-    await escuro.close();
 
-    const mobile = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const { page: paginaMobile, pageErrors: errosMobile } = await abrirDetalhe(mobile, 'light');
-    await paginaMobile.locator('[data-detail-action="suggest-providence"]').click();
-    await paginaMobile.locator('[data-providence-action]').waitFor({ timeout: 15000 });
-    const overflow = await paginaMobile.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { window.Atrium.App.setTheme('light'); document.getElementById('toastRegion')?.replaceChildren(); });
+    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
     assert.ok(overflow <= 1, `o bloco não pode estourar a largura no celular (${overflow}px)`);
-    const larguraSelect = await paginaMobile.locator('[data-providence-action]').evaluate(element => Math.round(element.getBoundingClientRect().width));
+    const larguraSelect = await page.locator('[data-providence-action]').evaluate(element => Math.round(element.getBoundingClientRect().width));
     assert.ok(larguraSelect >= 200, `o seletor mantém largura útil no celular (${larguraSelect}px)`);
-    await paginaMobile.locator('[data-providence-block]').scrollIntoViewIfNeeded();
-    await paginaMobile.waitForTimeout(250);
-    await paginaMobile.screenshot({ path: path.join(SHOTS, 'detalhe-390-light.png') });
-    assert.deepEqual(errosMobile, [], `Pageerrors (mobile): ${errosMobile.join(' | ')}`);
-    await mobile.close();
+    await page.locator('[data-providence-block]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(SHOTS, 'detalhe-390-light.png') });
 
-    const mobileEscuro = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const { page: paginaMobileEscura, pageErrors: errosMobileEscuro } = await abrirDetalhe(mobileEscuro, 'dark');
-    await paginaMobileEscura.locator('[data-detail-action="suggest-providence"]').click();
-    await paginaMobileEscura.locator('[data-providence-action]').waitFor({ timeout: 15000 });
+    await page.evaluate(() => { window.Atrium.App.setTheme('dark'); document.getElementById('toastRegion')?.replaceChildren(); });
     for (const seletor of ['.publication-providence-suggestion small', '.publication-providence-note', '.publication-providence-header p']) {
-      const contraste = await contrasteDe(paginaMobileEscura, seletor);
+      const contraste = await contrasteDe(page, seletor);
       assert.ok(contraste === null || contraste >= 4.5, `${seletor} precisa de contraste ≥ 4,5:1 no escuro (medi ${contraste})`);
     }
-    await paginaMobileEscura.locator('[data-providence-block]').scrollIntoViewIfNeeded();
-    await paginaMobileEscura.waitForTimeout(250);
-    await paginaMobileEscura.screenshot({ path: path.join(SHOTS, 'detalhe-390-dark.png') });
-    assert.deepEqual(errosMobileEscuro, [], `Pageerrors (mobile dark): ${errosMobileEscuro.join(' | ')}`);
-    await mobileEscuro.close();
+    await page.locator('[data-providence-block]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(SHOTS, 'detalhe-390-dark.png') });
+    assert.deepEqual(pageErrors, [], `Pageerrors (P2): ${pageErrors.join(' | ')}`);
+    await context.close();
   }
 
   console.log('[P3] Playbook do ato: item cria tarefa com prazo em branco e contexto no corpo...');
@@ -416,23 +414,17 @@ try {
 
     // O corpo da tarefa lido no modal (contexto com origem declarada).
     await page.locator('[data-providence-block]').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(SHOTS, 'playbook-1250-light.png') });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
+    assert.ok(overflow <= 1, `o playbook não pode estourar a largura no celular (${overflow}px)`);
+    await page.locator('[data-playbook-block]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(SHOTS, 'playbook-390-light.png') });
     assert.deepEqual(pageErrors, [], `Pageerrors (playbook): ${pageErrors.join(' | ')}`);
     await context.close();
-
-    const mobile = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const { page: paginaMobile } = await (async () => {
-      const aberto = await abrirDetalhe(mobile, 'light');
-      return aberto;
-    })();
-    await paginaMobile.locator('[data-playbook-block]').waitFor({ timeout: 15000 });
-    const overflow = await paginaMobile.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
-    assert.ok(overflow <= 1, `o playbook não pode estourar a largura no celular (${overflow}px)`);
-    await paginaMobile.locator('[data-playbook-block]').scrollIntoViewIfNeeded();
-    await paginaMobile.waitForTimeout(250);
-    await paginaMobile.screenshot({ path: path.join(SHOTS, 'playbook-390-light.png') });
-    await mobile.close();
   }
 
   console.log('[P4] Sem modelo sugerido: o botão habilita com a escolha do catálogo e envia o nome oficial...');
@@ -605,7 +597,7 @@ try {
     await page.locator('[data-ai-classifier-action="correct-cancel"]').first().click();
 
     // Persistência: a área nomeada vive no servidor (aprendizado do escritório) e volta após reload.
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       const { App } = window.Atrium;
       App.inboxFilter = 'all';

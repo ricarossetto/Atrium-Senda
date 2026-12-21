@@ -53,6 +53,12 @@ try {
   });
   await page.evaluate(() => window.Atrium.App.switchView('kanban'));
   await page.locator('#view-kanban.active').waitFor();
+  // Kanban no modo quadro: valida o teto de 200 cards por coluna antes de alternar para Lista.
+  await page.locator('[data-task-view-mode="kanban"]').click();
+  await page.locator('#kanbanBoard:not(.hidden)').waitFor();
+  assert.equal(await page.locator('#kanbanBoard [data-column="andamento"] [data-task-id]').count(), 200);
+  assert.match(await page.locator('#kanbanBoard [data-column="andamento"] .kanban-column-more').textContent(), /Mostrando 200 de 250/);
+  assert.match(await page.locator('#kanbanBoard [data-column="andamento"] .column-count').textContent(), /250/);
   await page.locator('[data-task-view-mode="list"]').click();
   await page.locator('#taskListPanel:not(.hidden)').waitFor();
 
@@ -65,14 +71,11 @@ try {
   // Padrão: 25 por página, para a tela abrir curta; a partir daqui o teste usa 100.
   assert.equal(await page.locator('[data-task-page-size="25"]').getAttribute('aria-pressed'), 'true');
   await page.locator('[data-task-page-size="100"]').click();
-  // Com 100 por página, primeira de três; Kanban com teto por coluna.
+  // Com 100 por página, primeira de três.
   assert.equal(await page.locator('#taskList [data-task-list-id]').count(), 100);
   assert.match(await page.locator('.task-pagination-status').textContent(), /Página 1 de 3 · 250 no filtro/);
   assert.equal(await page.locator('[data-task-page-size="100"]').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('[data-task-page="first"]').isDisabled(), true);
-  assert.equal(await page.locator('#kanbanBoard [data-column="andamento"] [data-task-id]').count(), 200);
-  assert.match(await page.locator('#kanbanBoard [data-column="andamento"] .kanban-column-more').textContent(), /Mostrando 200 de 250/);
-  assert.match(await page.locator('#kanbanBoard [data-column="andamento"] .column-count').textContent(), /250/);
 
   // Navegação: 2, 3 e volta.
   await page.locator('[data-task-page="next"]').click();

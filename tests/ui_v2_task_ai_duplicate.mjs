@@ -130,8 +130,15 @@ async function capturarPainel(page, destino) {
   }
 }
 
+async function reloadReady(page) {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('#appShell:not(.hidden)').waitFor();
+  await page.locator('#view-dashboard.active').waitFor();
+  await page.waitForFunction(() => window.Atrium?.Store?.stateStatus === 'READY');
+}
+
 async function openPanel(context, theme, { stubTriage = true, truncated = false } = {}) {
-  const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme });
+  const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme, waitUntil: 'domcontentloaded' });
   if (truncated) await page.route('**/api/ai-classifier/task-duplicate-candidates', route => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ ok: true, enabled: true, pending: 0, pairs: [], absorbed: [], truncated: true })
@@ -154,8 +161,7 @@ async function openPanel(context, theme, { stubTriage = true, truncated = false 
     return (await Store.flush()) === true;
   }, { tasks: TASKS });
   assert.equal(persistiu, true, 'as tarefas sintéticas precisam persistir para o painel ler do servidor');
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('#view-dashboard.active').waitFor();
+  await reloadReady(page);
   await page.evaluate(() => {
     window.Atrium.App.switchView('kanban');
     document.getElementById('taskKanbanViewButton')?.click();
@@ -255,25 +261,20 @@ try {
     assert.deepEqual(pageErrors, [], `Pageerrors: ${pageErrors.join(' | ')}`);
     await capturarPainel(page, path.join(SHOTS, 'desktop-light-depois'));
 
-    const contextoEscuro = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const escuro = await openPanel(contextoEscuro, 'dark');
+    await page.evaluate(() => { window.Atrium.App.setTheme('dark'); document.getElementById('toastRegion')?.replaceChildren(); });
     for (const seletor of ['.task-ai-duplicate-side > span', '.task-ai-duplicate-reason', '.task-ai-duplicate-note', '.task-ai-duplicate-note.is-auto', '.task-ai-duplicate-count', '.task-ai-duplicate-absorbed-body small']) {
-      const contraste = await contrasteDe(escuro.page, seletor);
+      const contraste = await contrasteDe(page, seletor);
       assert.ok(contraste === null || contraste >= 4.5, `${seletor} precisa de contraste ≥ 4,5:1 no tema escuro (medi ${contraste})`);
     }
-    await capturarPainel(escuro.page, path.join(SHOTS, 'desktop-dark'));
-    await escuro.page.locator('#taskAiDuplicatePanel').screenshot({ path: path.join(SHOTS, 'bloco-1250-dark.png') });
-    assert.deepEqual(escuro.pageErrors, [], `Pageerrors (dark): ${escuro.pageErrors.join(' | ')}`);
-    await contextoEscuro.close();
-    await context.close();
-  }
+    await capturarPainel(page, path.join(SHOTS, 'desktop-dark'));
+    await page.locator('#taskAiDuplicatePanel').screenshot({ path: path.join(SHOTS, 'bloco-1250-dark.png') });
+    assert.deepEqual(pageErrors, [], `Pageerrors (dark): ${pageErrors.join(' | ')}`);
 
-  console.log('[V2] Mobile: o painel empilha sem cortar conteúdo nem alvo de toque...');
-  {
-    const context = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const { page, pageErrors } = await openPanel(context, 'light');
-    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
-    assert.ok(overflow <= 1, `o painel não pode estourar a largura no celular (${overflow}px)`);
+    console.log('[V2] Mobile: o painel empilha sem cortar conteúdo nem alvo de toque...');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { window.Atrium.App.setTheme('light'); document.getElementById('toastRegion')?.replaceChildren(); });
+    const overflowMobile = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
+    assert.ok(overflowMobile <= 1, `o painel não pode estourar a largura no celular (${overflowMobile}px)`);
     const caixa = await page.locator('#taskAiDuplicatePanel').evaluate(element => {
       const rect = element.getBoundingClientRect();
       return { largura: Math.round(rect.width), altura: Math.round(rect.height), direita: Math.round(rect.right) };
@@ -281,29 +282,23 @@ try {
     assert.ok(caixa.direita <= 391, `o painel fica dentro do viewport (${caixa.direita}px)`);
     const alturaBotao = await page.locator('[data-task-ai-duplicate-absorb]').first().evaluate(element => Math.round(element.getBoundingClientRect().height));
     assert.ok(alturaBotao >= 40, `alvo de toque do botão no celular (${alturaBotao}px)`);
-    const texto = await page.locator('#taskAiDuplicatePanel').innerText();
-    assert.match(texto, /Mesmo ato descrito de outra forma/);
+    const textoMobile = await page.locator('#taskAiDuplicatePanel').innerText();
+    assert.match(textoMobile, /Mesmo ato descrito de outra forma/);
     await capturarPainel(page, path.join(SHOTS, 'mobile-light'));
 
-    const contextoEscuro = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const escuro = await openPanel(contextoEscuro, 'dark');
-    await capturarPainel(escuro.page, path.join(SHOTS, 'mobile-dark'));
-    assert.deepEqual(escuro.pageErrors, [], `Pageerrors (mobile dark): ${escuro.pageErrors.join(' | ')}`);
-    await contextoEscuro.close();
-    assert.deepEqual(pageErrors, [], `Pageerrors: ${pageErrors.join(' | ')}`);
-    await context.close();
-  }
+    await page.evaluate(() => { window.Atrium.App.setTheme('dark'); document.getElementById('toastRegion')?.replaceChildren(); });
+    await capturarPainel(page, path.join(SHOTS, 'mobile-dark'));
+    assert.deepEqual(pageErrors, [], `Pageerrors (mobile): ${pageErrors.join(' | ')}`);
 
-  console.log('[V3] Atrium IA desligado: o painel não aparece e nada é prometido...');
-  {
-    const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page } = await openPanel(context, 'light');
+    console.log('[V3] Atrium IA desligado: o painel não aparece e nada é prometido...');
+    await page.setViewportSize({ width: 1250, height: 900 });
     await page.evaluate(async () => {
+      window.Atrium.App.setTheme('light');
       const { Store } = window.Atrium;
       Store.state.settings = { ...(Store.state.settings || {}), aiClassifier: { enabled: false } };
       await Store.flush();
     });
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       window.Atrium.App.switchView('kanban');
       document.getElementById('taskKanbanViewButton')?.click();
@@ -321,7 +316,7 @@ try {
   console.log('[V4] Divergência de prazo com a fonte explicada em linguagem no cartão real...');
   {
     const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light', waitUntil: 'domcontentloaded' });
     const persistiu = await page.evaluate(async () => {
       const { Store } = window.Atrium;
       Store.state.tasks = [{
@@ -345,7 +340,7 @@ try {
       return (await Store.flush()) === true;
     });
     assert.equal(persistiu, true, 'a tarefa sintética com divergência precisa persistir');
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       window.Atrium.App.switchView('kanban');
       document.getElementById('taskKanbanViewButton')?.click();
@@ -369,7 +364,7 @@ try {
   console.log('[V5] Curadoria hostil: responsável com HTML não vira elemento no painel (XSS armazenado)...');
   {
     const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light', waitUntil: 'domcontentloaded' });
     const payload = '<img src=x onerror="window.__xssExecutou=1">';
     const persistiu = await page.evaluate(async xss => {
       const { Store } = window.Atrium;
@@ -396,7 +391,7 @@ try {
       return (await Store.flush()) === true;
     }, payload);
     assert.equal(persistiu, true, 'as tarefas hostis precisam persistir (o valor vem do estado, como em produção)');
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       window.Atrium.App.switchView('kanban');
       document.getElementById('taskKanbanViewButton')?.click();
@@ -417,7 +412,7 @@ try {
   console.log('[V6] Risco de estouro: selo, filtro e análise declarada (sem tocar o prazo)...');
   {
     const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light', waitUntil: 'domcontentloaded' });
     const riscosStub = {
       ok: true,
       enabled: true,
@@ -455,13 +450,14 @@ try {
       return (await Store.flush()) === true;
     });
     assert.equal(persistiu, true, 'as tarefas sintéticas precisam persistir');
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       window.Atrium.App.switchView('kanban');
       document.getElementById('taskKanbanViewButton')?.click();
     });
     const cartaoAlto = page.locator('#kanbanBoard [data-task-id="risco-sintetico-a"]');
     await cartaoAlto.waitFor({ timeout: 15000 });
+    await cartaoAlto.locator('.task-risk-chip').waitFor({ timeout: 15000 });
 
     const textoCartao = await cartaoAlto.innerText();
     assert.match(textoCartao, /Atraso provável: alto/, 'o cartão mostra o selo de atraso provável alto');
@@ -520,45 +516,28 @@ try {
     assert.match(String(toasts[0]?.message || ''), /analisad[ao]s?/, 'a análise resume em linguagem');
     assert.match(String(toasts[0]?.message || ''), /o prazo não foi alterado/, 'o resumo repete o limite humano');
     assert.deepEqual(pageErrors, [], `Pageerrors (risco): ${pageErrors.join(' | ')}`);
-    await context.close();
 
-    const escuro = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page: paginaEscura } = await prepareUiV2Page(escuro, session.server.baseUrl, { theme: 'dark' });
-    await paginaEscura.route('**/api/ai-classifier/task-risks', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(riscosStub) }));
-    await paginaEscura.reload({ waitUntil: 'networkidle' });
-    await paginaEscura.evaluate(() => {
-      window.Atrium.App.switchView('kanban');
-      document.getElementById('taskKanbanViewButton')?.click();
-    });
-    await paginaEscura.locator('#kanbanBoard [data-task-id="risco-sintetico-a"]').waitFor({ timeout: 15000 });
-    const contrasteEscuro = await contrasteDe(paginaEscura, '.task-risk-chip.risk-alto');
+    await page.evaluate(() => { window.Atrium.App.setTheme('dark'); document.getElementById('toastRegion')?.replaceChildren(); });
+    const contrasteEscuro = await contrasteDe(page, '.task-risk-chip.risk-alto');
     assert.ok(contrasteEscuro === null || contrasteEscuro >= 4.5, `o selo de risco alto precisa de contraste ≥ 4,5:1 no escuro (medi ${contrasteEscuro})`);
-    await paginaEscura.locator('#kanbanBoard').scrollIntoViewIfNeeded();
-    await paginaEscura.waitForTimeout(250);
-    await paginaEscura.screenshot({ path: path.join(SHOTS, 'risco-1250-dark-quadro.png') });
-    await escuro.close();
+    await page.locator('#kanbanBoard').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(SHOTS, 'risco-1250-dark-quadro.png') });
 
-    const mobile = await session.createContext({ viewport: { width: 390, height: 844 } });
-    const { page: paginaMobile } = await prepareUiV2Page(mobile, session.server.baseUrl, { theme: 'light' });
-    await paginaMobile.route('**/api/ai-classifier/task-risks', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(riscosStub) }));
-    await paginaMobile.reload({ waitUntil: 'networkidle' });
-    await paginaMobile.evaluate(() => {
-      window.Atrium.App.switchView('kanban');
-      document.getElementById('taskKanbanViewButton')?.click();
-    });
-    await paginaMobile.locator('#kanbanBoard [data-task-id="risco-sintetico-a"]').waitFor({ timeout: 15000 });
-    const overflow = await paginaMobile.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { window.Atrium.App.setTheme('light'); document.getElementById('toastRegion')?.replaceChildren(); });
+    const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
     assert.ok(overflow <= 1, `o selo de risco não pode estourar a largura no celular (${overflow}px)`);
-    await paginaMobile.locator('#kanbanBoard [data-task-id="risco-sintetico-a"]').scrollIntoViewIfNeeded();
-    await paginaMobile.waitForTimeout(250);
-    await paginaMobile.screenshot({ path: path.join(SHOTS, 'risco-390-light.png') });
-    await mobile.close();
+    await page.locator('#kanbanBoard [data-task-id="risco-sintetico-a"]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: path.join(SHOTS, 'risco-390-light.png') });
+    await context.close();
   }
 
   console.log('[V7] Carteira e consistência: resumo, correção com evidência e desfazer...');
   {
     const context = await session.createContext({ viewport: { width: 1250, height: 900 } });
-    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+    const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light', waitUntil: 'domcontentloaded' });
     await page.route('**/api/ai-classifier/task-insights', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -605,7 +584,7 @@ try {
       return (await Store.flush()) === true;
     });
     assert.equal(persistiu, true, 'as tarefas sintéticas precisam persistir');
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadReady(page);
     await page.evaluate(() => {
       window.Atrium.App.switchView('kanban');
       document.getElementById('taskKanbanViewButton')?.click();

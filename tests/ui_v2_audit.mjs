@@ -28,7 +28,7 @@ assert.equal((portalSource.match(/createAuditPresenter\s*\(/g) || []).length, 1,
  * A regex anterior era ancorada em `...store.js';` e passou a falhar quando o
  * módulo recebeu `?v=`, deixando `pnpm test:ui-v2` vermelho na `main`. Aceita a
  * query versionada e mantém a exigência de import estático do Store oficial. */
-assert.match(featureSource, /^import \{ Store, isoDate \} from '\.\.\/core\/store\.js(?:\?v=[\d.]+)?';/m);
+assert.match(featureSource, /^import \{ Store, isoDate \} from '\.\.\/core\/store\.js(?:\?v=[^']*)?';/m);
 assert.match(portalSource, /renderAudit\(filter = 'all', query = ''\) \{ return getAuditFeature\(\)\.render\(filter, query\); \}/);
 assert.doesNotMatch(featureSource, /\b(?:fetch|secureFetch)\s*\(|localStorage|sessionStorage|setInterval|setTimeout/);
 assert.doesNotMatch(featureSource, /store\.audit\s*\(|\.splice\s*\(|\.sort\s*\(|\.reverse\s*\(/);

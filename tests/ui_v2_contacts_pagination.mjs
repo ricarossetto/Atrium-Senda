@@ -72,15 +72,19 @@ try {
   assert.equal(await page.locator('[data-contact-page="prev"]').isDisabled(), true);
   assert.equal(await page.locator('[data-contact-page="next"]').isDisabled(), false);
 
-  // Navegação: 2, 3 e volta.
-  await page.locator('[data-contact-page="next"]').click();
-  assert.match(await page.locator('.contact-pagination-status').textContent(), /Página 2 de 3/);
-  assert.equal(await page.locator('#contactsV2Workspace [data-contact-id]').count(), 100);
-  const transitionEvidence = await page.evaluate(() => {
+  // Navegação: 2, 3 e volta (captura WAAPI atomicamente no mesmo evaluate do clique).
+  const transitionEvidence = await page.evaluate(async () => {
+    const nextButton = document.querySelector('[data-contact-page="next"]');
+    nextButton.focus();
+    nextButton.click();
+    await Promise.resolve();
+    await Promise.resolve();
     const list = document.querySelector('#contactsV2Workspace .contact-record-list');
     const animation = list.getAnimations().find(item => item.effect?.getKeyframes().some(frame => frame.transform?.includes('translateX')));
     const keyframes = animation?.effect?.getKeyframes() || [];
     return {
+      status: document.querySelector('.contact-pagination-status')?.textContent || '',
+      count: document.querySelectorAll('#contactsV2Workspace [data-contact-id]').length,
       duration: animation?.effect?.getTiming().duration,
       start: keyframes[0]?.transform,
       faded: keyframes[0]?.opacity,
@@ -88,6 +92,8 @@ try {
       overflow: document.documentElement.scrollWidth - innerWidth
     };
   });
+  assert.match(transitionEvidence.status, /Página 2 de 3/);
+  assert.equal(transitionEvidence.count, 100);
   assert.equal(transitionEvidence.duration, 200);
   assert.match(transitionEvidence.start, /translateX\(8px\)/);
   assert.ok(transitionEvidence.faded < 1);
@@ -99,11 +105,16 @@ try {
   assert.equal(await page.locator('[data-contact-page="next"]').isDisabled(), true);
   assert.equal(await page.locator('[data-contact-page="last"]').isDisabled(), true);
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.contactPage), 'prev');
-  await page.locator('[data-contact-page="prev"]').click();
-  assert.match(await page.locator('.contact-pagination-status').textContent(), /Página 2 de 3/);
-  const reverseFrames = await page.locator('#contactsV2Workspace .contact-record-list').evaluate(element =>
-    element.getAnimations().flatMap(animation => animation.effect?.getKeyframes() || []));
-  assert.ok(reverseFrames.some(frame => frame.transform === 'translateX(-8px)'));
+  const reverseEvidence = await page.evaluate(() => {
+    document.querySelector('[data-contact-page="prev"]').click();
+    const list = document.querySelector('#contactsV2Workspace .contact-record-list');
+    return {
+      status: document.querySelector('.contact-pagination-status')?.textContent || '',
+      transforms: list.getAnimations().flatMap(animation => animation.effect?.getKeyframes() || []).map(frame => frame.transform)
+    };
+  });
+  assert.match(reverseEvidence.status, /Página 2 de 3/);
+  assert.ok(reverseEvidence.transforms.some(transform => transform === 'translateX(-8px)'));
 
   // Tamanho 500: tudo em uma página.
   await page.locator('[data-contact-page-size="500"]').click();
@@ -123,7 +134,7 @@ try {
   await fillContactSearch(page, 'Contato Paginacao Sintetico 001', 1);
   assert.match(await page.locator('.contact-pagination-status').textContent(), /Página 1 de 1/);
   assert.equal(await page.locator('#contactsV2Workspace [data-contact-id]').count(), 1);
-  assert.equal(await page.locator('#contactCount').textContent(), '250 contatos', 'Count segue total geral.');
+  assert.equal(await page.locator('#contactCount').textContent(), '1 de 250 contatos', 'Count exibe recorte sobre total geral.');
   await fillContactSearch(page, '', 100);
 
   // Filtro de papel reseta para a primeira página.
