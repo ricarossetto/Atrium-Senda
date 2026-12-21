@@ -1401,6 +1401,7 @@ const handleLegalIntelligenceRequest = legalIntelligenceService
     assertAuthenticated,
     readJson,
     json,
+    applySecurityHeaders,
     loadRequestContext: loadLegalIntelligenceRequestContext,
     readApiKey: readAiApiKey,
     callModel: (_apiKey, systemInstruction, contents, options) => callActiveModel(systemInstruction, contents, { operation: options?.operation || 'inteligencia-juridica' }),
@@ -6694,9 +6695,11 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/api/system/diagnostic/export') {
         const payloadStr = JSON.stringify(diagnostic, null, 2);
         const fileName = `atrium-diagnostic-${new Date().toISOString().slice(0, 10)}.json`;
+        applySecurityHeaders(res);
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Content-Disposition': `attachment; filename="${fileName}"`,
+          'Cache-Control': 'no-store, private',
           'Content-Length': Buffer.byteLength(payloadStr)
         });
         return res.end(payloadStr);
@@ -8755,6 +8758,7 @@ Diretrizes essenciais:
       });
     }
     if (req.method === 'GET' && url.pathname === '/api/import/template') {
+      assertAuthenticated(req);
       const type = url.searchParams.get('type') || 'processes';
       let csvContent = '';
       let filename = 'modelo.csv';
@@ -8768,10 +8772,11 @@ Diretrizes essenciais:
         filename = 'modelo-processos-atrium-senda.csv';
         csvContent = 'Número do Processo;Nome do Cliente;Tribunal / Comarca;Tipo de Ação;Etapa;Tipo de Honorários;Percentual de Êxito;Valor Fixo\n5001234-56.2024.4.04.7100;Maria de Souza;TRF4 · 1ª Vara Federal;Previdenciário;Instrução;exito;30;\n5009876-54.2023.8.21.0001;João da Silva;TJRS · 2ª Vara Cível;Cobrança;Execução;misto;20;1500';
       }
+      applySecurityHeaders(res);
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${filename}"`,
-        'Cache-Control': 'no-store'
+        'Cache-Control': 'no-store, private'
       });
       return res.end('\uFEFF' + csvContent);
     }
