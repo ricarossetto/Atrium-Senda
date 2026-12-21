@@ -50,8 +50,8 @@ const ROUTES = [
 const EXPECTED = {
   "POST /api/integrations/judicial/sync": {
     "semSessao": 401,
-    "membro": 200,
-    "formatoMembro": "message,ok,portalCount,skipped"
+    "membro": 403,
+    "formatoMembro": "message"
   },
   "GET /api/state": {
     "semSessao": 401,

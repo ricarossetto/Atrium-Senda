@@ -64,7 +64,7 @@ import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_IN
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
-import { normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
+import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
 import { keepNewestSourceChecks, mergeSourceChecks, withoutRetiredSources } from './lib/office/source-status.mjs';
@@ -1396,10 +1396,35 @@ async function saveAgenticPlans(file) {
   }
 }
 
+function assertCanTreatPublications(session) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'publications.treat')) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para tratar ou unificar publicações.'),
+    { statusCode: 403 }
+  );
+}
+
+function assertCanUseAi(session) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'ai.use')) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para utilizar o Assistente de IA.'),
+    { statusCode: 403 }
+  );
+}
+
 const handleLegalIntelligenceRequest = legalIntelligenceService
   ? createLegalIntelligenceHttpHandler({
     service: legalIntelligenceService,
     assertAuthenticated,
+    assertCanUseAi,
     readJson,
     json,
     applySecurityHeaders,
@@ -2082,27 +2107,21 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
     const financeProcessIndex = buildProcessIndex(current.state?.processes);
-    if (Array.isArray(value.officeExpenses)) {
-      value.officeExpenses = normalizeFinanceEntries({
-        entries: value.officeExpenses,
-        previousEntries: current.state?.officeExpenses,
-        actorUserId,
-        processIndex: financeProcessIndex
-      });
+    for (const name of FINANCE_COLLECTIONS) {
+      if (Array.isArray(value[name])) {
+        value[name] = normalizeFinanceEntries({
+          entries: value[name],
+          previousEntries: current.state?.[name],
+          actorUserId,
+          processIndex: financeProcessIndex
+        });
+      }
     }
-    if (Array.isArray(value.financialEntries)) {
-      value.financialEntries = normalizeFinanceEntries({
-        entries: value.financialEntries,
-        previousEntries: current.state?.financialEntries,
-        actorUserId,
-        processIndex: financeProcessIndex
-      });
-    }
-    // Gravar lançamento exige `finance.write` (ou `office.manage`). Sem isso, a versão
-    // oficial das duas coleções prevalece por inteiro — ler não é gravar. Vale nos dois
-    // modos de acesso, porque é o servidor quem decide o que o flush pode alterar.
+    // Gravar lançamento ou regra financeira exige `finance.write` (ou `office.manage`).
+    // Sem isso, a versão oficial de todas as coleções financeiras prevalece por inteiro —
+    // ler não é gravar. Vale nos dois modos de acesso (shadow e enforced).
     if (!canWriteFinancial(session)) {
-      for (const name of ['officeExpenses', 'financialEntries']) {
+      for (const name of FINANCE_COLLECTIONS) {
         value[name] = Array.isArray(current.state?.[name]) ? structuredClone(current.state[name]) : [];
       }
       restoreProcessFinanceFields(value.processes, current.state?.processes);
@@ -6407,6 +6426,7 @@ const server = http.createServer(async (req, res) => {
     if (isIntegrationsRoute(url)) {
       const routeResult = await handleIntegrationsRoute({
         CLOUD_MODE,
+        COLLECTION_ADMIN_MESSAGE,
         JUDICIAL_ADMIN_FORBIDDEN_MESSAGE,
         appendServerAudit,
         assertAdmin,
@@ -7177,6 +7197,17 @@ const server = http.createServer(async (req, res) => {
             throw Object.assign(new Error('Já existe um PDF derivado com este nome para o proprietário selecionado.'), { statusCode: 409 });
           }
           const nowIso = new Date().toISOString();
+          const processIndex = buildProcessIndex(state.processes);
+          const contactIndex = buildContactIndex(state.contacts);
+          const sourcePrivate = privateOwnerForRecord(currentSource, {
+            termsById: monitoringTermsById(state.terms),
+            processIndex,
+            contactIndex
+          });
+          const sourceScopePrivate = currentSource?.scope === 'private' || Boolean(sourcePrivate);
+          const documentPrivateOwner = sourceScopePrivate
+            ? String(currentSource?.privateOwnerUserId || currentSource?.ownerUserId || sourcePrivate || session.id || session.userId || session.username || '').trim()
+            : '';
           const document = {
             id: `doc-${Date.now()}-${randomBytes(5).toString('hex')}`,
             name,
@@ -7188,6 +7219,7 @@ const server = http.createServer(async (req, res) => {
             documentDate: currentSource.documentDate,
             ownerType: currentSource.ownerType,
             ownerId: currentSource.ownerId,
+            ...(sourceScopePrivate && documentPrivateOwner ? { scope: 'private', privateOwnerUserId: documentPrivateOwner } : {}),
             documentType: 'PDF derivado',
             metadata: {
               origin: 'Derivação local supervisionada', tags: ['PDF derivado'], summary: '', context: '', entities: [],
@@ -7293,7 +7325,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/system/state-diagnostics') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
+      if (!isPrivilegedRole(session.role)
+        && !security.hasOfficePermission(session, 'office.manage')
+        && !security.hasOfficePermission(session, 'settings.manage')) {
+        throw Object.assign(new Error('Seu perfil não tem permissão para ver o diagnóstico do sistema.'), { statusCode: 403 });
+      }
       const profileCount = await (await judicialOrchestratorForCurrentWorkspace()).sessionManager.countProfiles();
       const stateFileExists = existsSync(appStateFile());
       const runtimeFileExists = existsSync(runtimeFile());
@@ -8085,6 +8122,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const body = await readJson(req, 20_000);
       const idA = String(body.publicationId || body.idA || '').trim();
       const idB = String(body.otherId || body.idB || body.relatedId || '').trim();
@@ -8238,6 +8276,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
 
       const body = await readJson(req, 100_000);
       let publicationId = '';
@@ -8523,7 +8562,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ...(await readJevKeyStatus()), ok: true });
     }
     if (req.method === 'POST' && url.pathname === '/api/ai/attachments') {
-      assertAuthenticated(req, true);
+      const session = assertAuthenticated(req, true);
+      assertCanUseAi(session);
       enforceAiAttachmentRateLimit(req);
       const body = await readJson(req, 28_000_000);
       if (body.name !== undefined && typeof body.name !== 'string') {
@@ -8536,6 +8576,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/ai/chat') {
       const session = assertAuthenticated(req, true);
+      assertCanUseAi(session);
       enforceAiChatRateLimit(req);
       const body = await readJson(req, 2_000_000);
       const message = String(body.message || '').trim();
@@ -8834,13 +8875,20 @@ Diretrizes essenciais:
       return json(res, 200, { ok: true, command: projected });
     }
     if (req.method === 'GET' && url.pathname === '/api/publications/funnel-weekly') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
       // Leitura pura: a semana corrente é calculada na hora e o histórico
       // durável é alimentado pelos ciclos de sincronização (nunca pelo GET).
       const history = await readPublicationFunnelHistory();
       const envelope = await readPublicAppStateEnvelope();
-      // O funil é um contador do escritório: publicações privadas não entram.
-      const officeIntimations = (envelope?.state?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
+      const teams = security.listTeams(session.workspaceId);
+      const accessMode = security.officeProfile(session.workspaceId).accessMode;
+      let visibleState = envelope?.state ? applyMonitoringScopes(envelope.state) : {};
+      if (accessMode === 'enforced') {
+        visibleState = filterOfficeState(visibleState, session, { teams });
+      }
+      visibleState = filterSecretaryRestrictedState(visibleState, session);
+      // O funil é um contador do escritório: publicações privadas e suprimidas não entram.
+      const officeIntimations = (visibleState?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
       const current = computePublicationFunnelSnapshot({ intimations: officeIntimations });
       const weeks = upsertPublicationFunnelSnapshot(history, current).weeks;
       return json(res, 200, { ok: true, current, weeks });
