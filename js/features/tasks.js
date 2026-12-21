@@ -646,7 +646,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ keeperId, loserIds })
+        body: JSON.stringify({ keeperId, loserIds, revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -675,7 +675,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate/undo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ absorbedId })
+        body: JSON.stringify({ absorbedId, revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -965,7 +965,7 @@ export function createTasksFeature({
       const response = await windowRef.KellerAuth.secureFetch('/api/tasks/consolidate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ keeperId: par.suggestedKeeperId, loserIds: [par.absorbedId] })
+        body: JSON.stringify({ keeperId: par.suggestedKeeperId, loserIds: [par.absorbedId], revision: store.revision || null })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {

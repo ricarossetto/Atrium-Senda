@@ -51,7 +51,7 @@ export function createMonitoringFeature({
       const openPrimaryTerm = () => feature.openTermModal(primaryTerm());
       primaryTermCard?.addEventListener('click', openPrimaryTerm);
       primaryTermCard?.addEventListener('keydown', event => {
-        if (documentRef.documentElement?.dataset?.ui !== 'v2' || !['Enter', ' '].includes(event.key)) return;
+        if (!['Enter', ' '].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
         openPrimaryTerm();
@@ -92,23 +92,23 @@ export function createMonitoringFeature({
       if (nameElement) nameElement.textContent = term.name || 'Dr(a). Advogado(a) Titular';
       if (registrationElement) registrationElement.textContent = `${!term.registration || /OAB\/UF 000000/.test(term.registration) ? 'Informe sua OAB para buscar publicações' : term.registration} · ${term.scope === 'private' ? 'OAB privada monitorada' : 'OAB do escritório monitorada'} principal`;
       if (avatarElement) avatarElement.textContent = initials(term.name || 'AD');
+      const registration = String(term.registration || '').trim();
+      const hasRealIdentity = Boolean((term.oabNumber || /OAB\s*\/?\s*[A-Z]{2}\s*\d{3,}/i.test(registration)) && !/000000/.test(registration));
       const statusChipElement = byId('primaryTermStatusChip');
       if (statusChipElement) {
-        const registration = String(term.registration || '').trim();
-        const hasRealIdentity = Boolean((term.oabNumber || /OAB\s*\/?\s*[A-Z]{2}\s*\d{3,}/i.test(registration)) && !/000000/.test(registration));
         statusChipElement.className = `status-chip ${hasRealIdentity ? 'monitoring' : 'warning'}`;
         statusChipElement.innerHTML = hasRealIdentity
           ? '<i></i> Monitorando'
           : 'OAB não informada';
       }
       const primaryTermCard = byId('primaryTermCard');
-      if (documentRef.documentElement?.dataset?.ui === 'v2') {
-        primaryTermCard?.setAttribute('role', 'button');
-        primaryTermCard?.setAttribute('aria-label', `Editar termo principal ${term.name || 'Dr(a). Advogado(a) Titular'}, ${term.registration || 'OAB/UF 000000'}`);
-      } else {
-        primaryTermCard?.removeAttribute('role');
-        primaryTermCard?.removeAttribute('aria-label');
-      }
+      primaryTermCard?.setAttribute('role', 'button');
+      primaryTermCard?.setAttribute(
+        'aria-label',
+        hasRealIdentity
+          ? `Editar termo principal ${term.name || 'Dr(a). Advogado(a) Titular'}, ${registration}`
+          : 'Configurar termo principal de monitoramento'
+      );
 
       const termList = byId('monitorTermList');
       if (termList) {

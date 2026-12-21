@@ -226,6 +226,11 @@ try {
   assert.equal(preLogoutStructure.pubMetricCards, 4, 'antes do logout: #publicationsMetrics deve ter 4 cartões');
   assert.equal(preLogoutStructure.eprocSteps, 5, 'antes do logout: #eprocSyncStepsList deve ter 5 passos');
 
+  await pageA.evaluate(() => window.Atrium.App.switchView('monitoring'));
+  await pageA.waitForSelector('#primaryTermCard', { timeout: 10_000 });
+  const preLogoutPrimaryAria = await pageA.evaluate(() => document.getElementById('primaryTermCard')?.getAttribute('aria-label') || '');
+  assert.equal(preLogoutPrimaryAria.includes('OAB/UF 000000'), false, 'antes do logout: #primaryTermCard[aria-label] não deve expor placeholder OAB/UF 000000');
+
   await pageA.evaluate(() => window.Atrium.App.switchView('processes'));
   await pageA.waitForFunction(s => document.getElementById('appShell')?.innerHTML.includes(s), SENTINEL, { timeout: 10_000 });
 
@@ -262,6 +267,7 @@ try {
         documentOwnerOptions: document.getElementById('documentOwnerId')?.options?.length ?? -1,
         miniCalendarChildren: document.getElementById('miniCalendar')?.children?.length ?? -1,
         v2AttentionAgendaDetail: document.getElementById('v2AttentionAgendaDetail')?.textContent?.trim() || '',
+        primaryTermAria: document.getElementById('primaryTermCard')?.getAttribute('aria-label') || '',
         sentinelInStore: storeJson.includes(sentinel) || storeJson.includes(docSentinel) || storeJson.includes(agendaSentinel)
       };
     }, {
@@ -282,6 +288,8 @@ try {
     assert.equal(scrub.documentOwnerOptions, 1, `${label}: #documentOwnerId deve conter apenas a opção placeholder`);
     assert.equal(scrub.miniCalendarChildren, 0, `${label}: #miniCalendar deve ser esvaziado no logout`);
     assert.equal(scrub.v2AttentionAgendaDetail, 'Nenhum compromisso imediato.', `${label}: #v2AttentionAgendaDetail deve voltar ao padrão neutro`);
+    assert.equal(scrub.primaryTermAria.includes(PROFILE_DISPLAY_NAME), false, `${label}: #primaryTermCard[aria-label] não pode vazar nome do perfil após logout`);
+    assert.equal(scrub.primaryTermAria.includes('OAB/UF 000000'), false, `${label}: #primaryTermCard[aria-label] não pode expor OAB/UF 000000 após logout`);
     assert.equal(scrub.sentinelInStore, false, `${label}: Store.state não pode reter sentinelas após logout`);
   }
 

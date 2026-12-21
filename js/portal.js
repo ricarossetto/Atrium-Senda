@@ -65,7 +65,7 @@ import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
 import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.2';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
 import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.4';
-import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.2';
+import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.3';
 import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
@@ -90,14 +90,14 @@ import { createJudicialIntegrationsFeature } from './features/judicial-integrati
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
 import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
-import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
+import { createMonitoringFeature } from './features/monitoring.js?v=3.5.1-ui.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.4';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.2';
+import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.3';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.5';
+import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.6';
 import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.3';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -1538,7 +1538,7 @@ function getAssistantContextSearchComponent() {
           getInpiIntegrationFeature().closeModal();
         }
         if (event.key === 'Enter') {
-          const interactive = event.target.closest('[data-view-link], [data-process-id], [data-contact-id], [data-agenda-id], [data-source-id], #primaryTermCard, .sidebar-office, .v2-attention-item');
+          const interactive = event.target.closest('[data-view-link], [data-process-id], [data-contact-id], [data-agenda-id], [data-source-id], .sidebar-office, .v2-attention-item');
           if (interactive && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(event.target.tagName)) { event.preventDefault(); interactive.click(); }
         }
       });
@@ -3313,6 +3313,10 @@ function getAssistantContextSearchComponent() {
       document.getElementById('notificationPanel')?.classList.add('hidden');
       document.getElementById('processInspectorBackdrop')?.classList.add('hidden');
       document.getElementById('publicationInspectorBackdrop')?.classList.add('hidden');
+    } catch {}
+    try {
+      const primaryTermCard = document.getElementById('primaryTermCard');
+      if (primaryTermCard) primaryTermCard.setAttribute('aria-label', 'Configurar termo principal de monitoramento');
     } catch {}
     try {
       const profileStrong = appShell.querySelector('.profile-copy strong');

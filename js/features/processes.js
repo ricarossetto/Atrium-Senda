@@ -2097,24 +2097,56 @@ function restoreProcessCollections(state, snapshot) {
   for (const key of ['processes', 'tasks', 'intimations', 'documents', 'settings', 'audit']) state[key] = snapshot[key];
 }
 
-function unlinkProcessReferences(state, item) {
+export function unlinkProcessReferences(state, item) {
+  if (!state || !item) return;
   const number = String(item.number || '').trim();
   const cnj = normalizeCnj(number);
-  for (const collection of ['tasks', 'intimations', 'documents']) {
+  const nowIso = new Date().toISOString();
+  for (const collection of ['tasks', 'intimations', 'documents', 'agenda', 'financialEntries']) {
     if (!Array.isArray(state[collection])) continue;
     state[collection] = state[collection].map(record => {
-      const directId = String(record?.processId || '') === String(item.id);
-      const owner = record?.ownerType === 'process' && String(record?.ownerId || '') === String(item.id);
-      const linkedNumber = cnj && normalizeCnj(record?.process || record?.processNumber) === cnj;
-      if (!directId && !owner && !linkedNumber) return record;
-      const next = { ...record, unlinkedProcessNumber: number, unlinkedAt: new Date().toISOString() };
+      if (!record || typeof record !== 'object') return record;
+      const directId = String(record.processId || '') === String(item.id);
+      const owner = record.ownerType === 'process' && String(record.ownerId || '') === String(item.id);
+      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj);
+      let workActionsChanged = false;
+      let nextWorkActions = record.linkedWorkActions;
+      if (collection === 'intimations' && Array.isArray(record.linkedWorkActions)) {
+        nextWorkActions = record.linkedWorkActions.map(action => {
+          if (!action || typeof action !== 'object') return action;
+          if (String(action.processId || '') === String(item.id)) {
+            workActionsChanged = true;
+            const copy = { ...action };
+            delete copy.processId;
+            return copy;
+          }
+          return action;
+        });
+      }
+      if (!directId && !owner && !linkedNumber && !workActionsChanged) return record;
+      const next = { ...record, unlinkedProcessNumber: number, unlinkedAt: nowIso };
       if (directId) delete next.processId;
       if (owner) { delete next.ownerType; delete next.ownerId; }
       if (linkedNumber) {
         if ('process' in next) next.process = '';
         if ('processNumber' in next) next.processNumber = '';
       }
+      if (workActionsChanged) next.linkedWorkActions = nextWorkActions;
       return next;
+    });
+  }
+  if (Array.isArray(state.contacts) && (cnj || number)) {
+    state.contacts = state.contacts.map(contact => {
+      if (!contact || !Array.isArray(contact.relatedProcessNumbers)) return contact;
+      const filtered = contact.relatedProcessNumbers.filter(entry => {
+        const entryText = String(entry || '').trim();
+        if (!entryText) return false;
+        if (cnj && normalizeCnj(entryText) === cnj) return false;
+        if (number && entryText === number) return false;
+        return true;
+      });
+      if (filtered.length === contact.relatedProcessNumbers.length) return contact;
+      return { ...contact, relatedProcessNumbers: filtered };
     });
   }
 }
