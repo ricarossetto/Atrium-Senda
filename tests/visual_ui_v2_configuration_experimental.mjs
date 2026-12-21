@@ -50,12 +50,12 @@ try {
           disabled: toggles.filter(input => input.disabled).length,
           masterChecked: panel.querySelector('[data-experimental-toggle]')?.checked,
           resetDisabled: panel.querySelector('[data-experimental-reset]')?.disabled,
-          stored: window.localStorage.getItem('atrium_dashboard_widgets'),
+          stored: window.Atrium?.Store?.state?.settings?.dashboardWidgets ?? null,
           overflow: document.documentElement.scrollWidth - innerWidth,
           clipped: [...panel.querySelectorAll('*')].filter(element => element.scrollWidth > element.clientWidth + 2).length
         };
       });
-      assert.equal(state.heading, 'Experimental'); assertions++;
+      assert.equal(state.heading, 'Preferências deste navegador'); assertions++;
       assert.equal(state.count, 'Preferência local'); assertions++;
       assert.equal(state.widgets, 6); assertions++;
       assert.ok(state.overflow <= 2, `${scenario.file}: overflow global ${state.overflow}px.`); assertions++;
@@ -66,8 +66,8 @@ try {
         assert.equal(state.checked, 5, 'Caixa de atividades desligada pelo usuário.'); assertions++;
         assert.equal(state.disabled, 0, 'Com a personalização ativa, os blocos ficam habilitados.'); assertions++;
         assert.equal(state.resetDisabled, false); assertions++;
-        assert.match(state.stored, /"enabled":true/); assertions++;
-        assert.match(state.stored, /"inbox"/); assertions++;
+        assert.equal(state.stored?.enabled, true); assertions++;
+        assert.ok(Array.isArray(state.stored?.hidden) && state.stored.hidden.includes('inbox')); assertions++;
       } else {
         assert.equal(state.masterChecked, false, 'Desligado por padrão.'); assertions++;
         assert.equal(state.checked, 6, 'Layout atual: todos os blocos marcados.'); assertions++;

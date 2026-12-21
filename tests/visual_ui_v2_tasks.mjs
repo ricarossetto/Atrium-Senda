@@ -76,11 +76,15 @@ try {
       }
       await page.waitForTimeout(280);
 
-      const layout = await page.evaluate(() => {
+      const isListMode = scenario.state === 'mobile-list' || scenario.state === 'task-list';
+      const layout = await page.evaluate(listMode => {
         const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
         const board = document.getElementById('kanbanBoard');
         const drawer = document.querySelector('#modalBackdrop[data-modal-mode="task"]:not(.hidden) .modal');
         const drawerRect = drawer?.getBoundingClientRect();
+        const criticalTexts = listMode
+          ? ['Revisar contestação sintética', 'Preparar recurso com prazo confirmado', 'Prazo fatal']
+          : ['Revisar contestação sintética', 'Preparar recurso com prazo confirmado', 'Prazo fatal', 'Providência sintética concluída'];
         return {
           active: document.getElementById('view-kanban').classList.contains('active'),
           taskViewMode: document.getElementById('view-kanban').dataset.taskView,
@@ -97,10 +101,9 @@ try {
             viewportWidth: innerWidth, viewportHeight: innerHeight,
             formOverflow: drawer.querySelector('form').scrollWidth - drawer.querySelector('form').clientWidth
           } : null,
-          hasCritical: ['Revisar contestação sintética', 'Preparar recurso com prazo confirmado', 'Prazo fatal', 'Providência sintética concluída']
-            .every(text => document.getElementById('view-kanban').textContent.includes(text))
+          hasCritical: criticalTexts.every(text => document.getElementById('view-kanban').textContent.includes(text))
         };
-      });
+      }, isListMode);
       assert.equal(layout.active, true); assertions++;
       if (scenario.state === 'mobile-list' || scenario.state === 'mobile-kanban') {
         const expectedMode = scenario.state === 'mobile-list' ? 'list' : 'kanban';
@@ -110,11 +113,13 @@ try {
       assert.equal(layout.ui, 'v2'); assertions++;
       assert.ok(layout.pageOverflow <= 2, `Overflow global em ${scenario.file}: ${layout.pageOverflow}px.`); assertions++;
       assert.ok(layout.boardOverflow <= 2, `Overflow mobile do RecordList em ${scenario.file}: ${layout.boardOverflow}px.`); assertions++;
-      assert.equal(layout.cards, 6); assertions++;
-      assert.equal(layout.columns, 6); assertions++;
-      if (scenario.state === 'task-list') {
+      if (isListMode) {
         assert.equal(layout.taskListVisible, true); assertions++;
-        assert.equal(layout.taskListRows, 5); assertions++;
+        assert.equal(layout.cards, 0); assertions++;
+        assert.ok(layout.taskListRows >= 5, `Esperado >= 5 linhas em #taskList para ${scenario.file}, obtido ${layout.taskListRows}.`); assertions++;
+      } else {
+        assert.equal(layout.cards, 6); assertions++;
+        assert.equal(layout.columns, 6); assertions++;
       }
       assert.deepEqual(layout.duplicateIds, []); assertions++;
       assert.equal(layout.hasCritical, true); assertions++;

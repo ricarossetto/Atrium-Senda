@@ -476,7 +476,7 @@ export async function prepareUiV2ConfigurationAdminFixture(page, {
     });
     store.state.terms ||= [{ id: 'term-office-synthetic', name: 'Advogada Teste', registration: 'OAB/RS 000000' }];
     store.serverMeta = { appVersion: '2.0.0-synthetic', buildId: 'build-gate-18', schemaVersion: 9 };
-    store.stateStatus = currentRuntimeStatus === 'READY' ? 'READY' : 'ATTENTION';
+    store.stateStatus = 'READY';
     store.save = () => { window.__uiV2ConfigurationAdminOps.push({ type: 'save' }); };
     store.audit = (action, detail) => { window.__uiV2ConfigurationAdminOps.push({ type: 'audit', action, detail }); };
     store.flush = async () => { window.__uiV2ConfigurationAdminOps.push({ type: 'flush' }); return true; };

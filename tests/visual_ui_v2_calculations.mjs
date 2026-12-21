@@ -223,7 +223,7 @@ try {
           descartadasCorrecao: document.querySelectorAll('[data-correcao-row].is-descartada').length,
           vinculosResultado: document.querySelectorAll('[data-vinculo-resultado]').length,
           temQualidade: document.body.textContent.includes('Qualidade de segurado'),
-          periodoGraca: document.body.textContent.includes('2027-06-30'),
+          periodoGraca: document.body.textContent.includes('30/06/2027'),
           moneyAlign: (() => {
             const input = document.querySelector('.calc-items .calc-money input');
             return input ? getComputedStyle(input).textAlign : null;
