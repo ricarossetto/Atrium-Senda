@@ -5314,6 +5314,19 @@ function invalidBackup(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
 
+const BACKUP_RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function stripReservedKeysDeep(value) {
+  if (Array.isArray(value)) return value.map(item => stripReservedKeysDeep(item));
+  if (!value || typeof value !== 'object') return value;
+  const clean = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (BACKUP_RESERVED_KEYS.has(key)) continue;
+    clean[key] = stripReservedKeysDeep(item);
+  }
+  return clean;
+}
+
 function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
     throw invalidBackup('Formato de arquivo de backup inválido.');
@@ -5342,12 +5355,18 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
     throw invalidBackup('Falha ao descriptografar o backup. Verifique se a chave do escritório é a mesma.');
   }
 
+  if (!restoredState || typeof restoredState !== 'object' || Array.isArray(restoredState)) {
+    throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
+  }
+
   if (backup.checksum) {
     const actualChecksum = createHash('sha256').update(JSON.stringify(restoredState)).digest('hex');
     if (actualChecksum !== backup.checksum) {
       throw invalidBackup('Falha de integridade: o checksum do backup não confere.');
     }
   }
+
+  restoredState = stripReservedKeysDeep(restoredState);
 
   const foundVersion = Number(restoredState.schemaVersion ?? restoredState.version ?? 1);
   if (foundVersion < CURRENT_SCHEMA_VERSION) {
