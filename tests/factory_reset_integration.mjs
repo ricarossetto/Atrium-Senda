@@ -12,8 +12,9 @@ try {
     workspaceName: 'Escritório Sintético', password
   });
   const setup = await setupResponse.json();
+  const stepNow = () => Math.floor(Date.now() / 30000);
   const verifyResponse = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
-    setupToken: setup.setupToken, code: generateTotp(setup.manualSecret)
+    setupToken: setup.setupToken, code: generateTotp(setup.manualSecret, stepNow() - 1)
   });
   assert.equal(verifyResponse.status, 200);
   const verified = await verifyResponse.json();
@@ -40,7 +41,7 @@ try {
   const resetResponse = await postJson(`${server.baseUrl}/api/admin/workspace/factory-reset`, {
     workspaceId: verified.user.workspaceId,
     password,
-    code: generateTotp(setup.manualSecret),
+    code: generateTotp(setup.manualSecret, stepNow()),
     confirmationToken: 'ZERAR_ESCRITORIO'
   }, headers);
   const reset = await resetResponse.json();

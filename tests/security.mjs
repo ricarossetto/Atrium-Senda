@@ -265,8 +265,8 @@ try {
     response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
     assert(response.status === 401, 'BUG-013: Desativação de MFA permitida sem segundo fator.');
 
-    // Desativação com senha + código TOTP válido
-    response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd, code: generateTotp(newSecret) }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
+    // Desativação com senha + código TOTP válido (passo monotônico distinto do enable)
+    response = await postJson(`${server.baseUrl}/api/auth/mfa/disable`, { password: optionalUserPwd, code: generateTotp(newSecret, Math.floor(Date.now() / 30000) + 1) }, { Cookie: userBCookie, 'X-CSRF-Token': userBLoginAfterRecovery.csrfToken });
     assert(response.ok, 'BUG-013: Desativação de MFA com senha e TOTP falhou.');
     
     // Agora usuário B consegue logar sem código

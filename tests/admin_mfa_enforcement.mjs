@@ -122,8 +122,10 @@ try {
   response = await postJson(`${base}/api/auth/login`, { username: USERNAME, password: PASSWORD, code: generateTotp(OTHER_SECRET, step()) });
   check(response.status === 401, `codigo de outro emissor deve ser rejeitado (status=${response.status})`);
 
-  // 7. Desativacao posterior: senha + codigo atual; login volta a aceitar so senha.
-  response = await postJson(`${base}/api/auth/mfa/disable`, { password: PASSWORD, code: generateTotp(enrollment.manualSecret, step() + 1) }, csrfHeaders(session, csrf));
+  // 7. Desativacao posterior: senha + codigo atual (monotonico; replay de login e rejeitado); login volta a aceitar so senha.
+  response = await postJson(`${base}/api/auth/mfa/disable`, { password: PASSWORD, code: codeValid }, csrfHeaders(session, csrf));
+  check(response.status === 401, `replay de codigo ja consumido no login deve ser rejeitado no disable (status=${response.status})`);
+  response = await postJson(`${base}/api/auth/mfa/disable`, { password: PASSWORD, code: await freshTotp(enrollment.manualSecret) }, csrfHeaders(session, csrf));
   check(response.status === 200, `disable com codigo atual deve desativar (status=${response.status})`);
   // Desativar revoga as sessoes do usuario: entrar de novo sem codigo e conferir o status.
   response = await postJson(`${base}/api/auth/login`, { username: USERNAME, password: PASSWORD });

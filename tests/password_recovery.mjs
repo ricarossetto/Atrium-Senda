@@ -334,7 +334,7 @@ try {
   const successfulChange = await postJson(`${server.baseUrl}/api/auth/password/change`, {
     currentPassword: COLLABORATOR_NEW_PASSWORD,
     newPassword: COLLABORATOR_PASSWORD,
-    code: generateTotp(collaboratorSecret)
+    code: await freshTotp(collaboratorSecret)
   }, { Cookie: collaboratorCookie, 'X-CSRF-Token': collaboratorCsrf });
   const changePayload = await successfulChange.json();
   check(successfulChange.status === 200 && Boolean(changePayload.csrfToken), 'alteração válida deve retornar novo CSRF');
@@ -524,7 +524,7 @@ try {
     workspaceId: afterExpiry.state.defaultWorkspaceId,
     currentPassword: 'Senha-Unit-Nova-2026!',
     newPassword: 'Senha-Unit-Terceira-2026!',
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   }, '203.0.113.10');
   check(changed.ok === true, 'unit: alteração com segundo fator deve concluir');
   const pendingBefore = await afterExpiry.requestPasswordReset({ identifier: 'mestre@example.test' }, '203.0.113.11');
@@ -534,7 +534,7 @@ try {
     workspaceId: afterExpiry.state.defaultWorkspaceId,
     currentPassword: 'Senha-Unit-Terceira-2026!',
     newPassword: 'Senha-Unit-Quarta-2026!',
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   }, '203.0.113.12');
   check((afterExpiry.state.passwordResetTokens || []).length === 0, 'unit: alteração de senha deve invalidar tokens de redefinição pendentes');
   await assert.rejects(

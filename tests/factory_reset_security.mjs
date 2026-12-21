@@ -15,13 +15,14 @@ try {
   await security.init();
   const password = 'Synthetic-Reset-Password-2026!';
   const pending = await security.beginSetup({ username: 'master.synthetic', displayName: 'Master Teste', email: 'master@example.test', workspaceName: 'Workspace Sintético', password }, '127.0.0.1');
-  const setup = await security.finishSetup({ setupToken: pending.setupToken, code: generateTotp(pending.manualSecret) });
+  const stepNow = () => Math.floor(Date.now() / 30000);
+  const setup = await security.finishSetup({ setupToken: pending.setupToken, code: generateTotp(pending.manualSecret, stepNow() - 1) });
   const workspaceId = setup.user.workspaceId;
   const actor = { username: setup.user.username, role: setup.user.role, workspaceId };
   const req = { headers: { cookie: `keller_session=${setup.token}` } };
 
-  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password, code: generateTotp(pending.manualSecret) }), true);
-  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password: 'wrong synthetic password', code: generateTotp(pending.manualSecret) }), false);
+  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password, code: generateTotp(pending.manualSecret, stepNow()) }), true);
+  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password: 'wrong synthetic password', code: generateTotp(pending.manualSecret, stepNow() + 1) }), false);
   assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password, code: '000000' }), false);
   assert.equal(security.authorizeFactoryReset(actor), true);
   assert.equal(security.authorizeFactoryReset({ ...actor, role: 'admin' }), false);
@@ -47,7 +48,7 @@ try {
   assert.equal(security.state.trustedDevices.some(device => device.workspaceId === workspaceId), false);
   assert.equal(security.state.trustedDevices.some(device => device.workspaceId === 'ws-other-synthetic'), true);
   assert.deepEqual(security.state.users.find(user => user.username === actor.username).encryptedTotp, loginMfaBefore);
-  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password, code: generateTotp(pending.manualSecret) }), true);
+  assert.equal(await security.verifyFactoryResetReauthentication({ username: actor.username, workspaceId, password, code: generateTotp(pending.manualSecret, stepNow() + 1) }), true);
   await security.restorePersistedFactoryResetIdentitySnapshot({ workspaceId, file: persistedSnapshotFile });
   console.log('factory reset security: MFA reauthentication, master/session preservation and tenant-scoped revocation passed');
 } finally {
