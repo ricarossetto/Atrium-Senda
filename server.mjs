@@ -3,6 +3,7 @@ import { plural } from './lib/plural.mjs';
 import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
+import { ensurePrivateDir, ensurePrivateFileMode } from './lib/core/private-fs.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -1763,7 +1764,7 @@ async function latestRuntimeRecoveryDetails() {
 }
 
 async function quarantineCorruptRuntime(reason) {
-  await mkdir(recoveryDirectory(), { recursive: true });
+  await ensurePrivateDir(recoveryDirectory());
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   let filename;
   let targetPath;
@@ -1848,7 +1849,7 @@ async function readRuntimeUnlocked() {
 async function readRuntime() { return readRuntimeUnlocked(); }
 
 async function saveRuntimeUnlocked(payload) {
-  await mkdir(workspaceDataDirectory(), { recursive: true });
+  await ensurePrivateDir(workspaceDataDirectory());
   const envelope = {
     version: 1,
     algorithm: 'aes-256-gcm',
@@ -1874,18 +1875,21 @@ async function mutateRuntime(mutator) {
   });
 }
 async function createPreMigrationBackup(rawEncryptedEnvelope) {
-  await mkdir(migrationsDirectory(), { recursive: true });
+  const dir = migrationsDirectory();
+  await ensurePrivateDir(dir, { ancestors: [path.dirname(dir)] });
   const filename = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
-  const targetPath = path.join(migrationsDirectory(), filename);
+  const targetPath = path.join(dir, filename);
   await writeFile(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await ensurePrivateFileMode(targetPath);
   return targetPath;
 }
 
 async function quarantineCorruptState(rawContent, reason) {
-  await mkdir(recoveryDirectory(), { recursive: true });
+  await ensurePrivateDir(recoveryDirectory());
   const filename = `app-state-corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   const targetPath = path.join(recoveryDirectory(), filename);
   await writeFile(targetPath, typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await ensurePrivateFileMode(targetPath);
   return path.posix.join('recovery', filename);
 }
 
@@ -2059,7 +2063,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   }
 
   const stateDirectory = workspaceDataDirectory();
-  await mkdir(stateDirectory, { recursive: true });
+  await ensurePrivateDir(stateDirectory);
   const envelope = {
     version: 1,
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -2074,6 +2078,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   const tmpFile = `${stateFile}.tmp-${randomBytes(6).toString('hex')}`;
   try {
     await writeFile(tmpFile, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await ensurePrivateFileMode(tmpFile);
     // Windows: antivírus/indexador podem segurar o destino por instantes (EPERM/EBUSY).
     await renameWithRetry(tmpFile, stateFile);
   } catch (error) {
@@ -5312,10 +5317,11 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
 }
 
 async function writePrivateJsonAtomically(targetPath, payload) {
-  await mkdir(path.dirname(targetPath), { recursive: true });
+  await ensurePrivateDir(path.dirname(targetPath));
   const tmpFile = `${targetPath}.tmp-${randomBytes(6).toString('hex')}`;
   try {
     await writeFile(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    await ensurePrivateFileMode(tmpFile);
     await rename(tmpFile, targetPath);
   } catch (error) {
     await unlink(tmpFile).catch(() => {});
@@ -6736,19 +6742,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/system/backup/create') {
       const session = assertMasterAdmin(req, true);
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode criar backups.'), { statusCode: 403 });
+      const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
+      await assertReauthentication(req, stepUpBody, session);
+
       const appEnv = await readAppStateEnvelope();
       const state = appEnv.state || canonicalEmptyBackupState();
       const backupDir = path.join(workspaceDataDirectory(), 'backups');
-      await mkdir(backupDir, { recursive: true });
+      await ensurePrivateDir(backupDir);
 
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
-      await assertReauthentication(req, stepUpBody, session);
+      const suffix = randomBytes(4).toString('hex');
       const backupPayload = createEncryptedBackupPayload(state, { createdBy: session.username });
 
-      const backupFileName = `atrium-backup-${timestamp}.atrium-backup`;
+      const backupFileName = `atrium-backup-${timestamp}-${suffix}.atrium-backup`;
       const backupFilePath = path.join(backupDir, backupFileName);
-      await writeFile(backupFilePath, JSON.stringify(backupPayload, null, 2), 'utf8');
+      await writePrivateJsonAtomically(backupFilePath, backupPayload);
 
       return json(res, 200, {
         ok: true,
@@ -7170,16 +7178,20 @@ const server = http.createServer(async (req, res) => {
           document.updatedAt = generatedAt;
           appendDocumentAudit(state, 'Extração documental supervisionada', `${document.name} · ${extraction.engine} · ${extraction.text.length} caracteres`, session);
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
+          if (previousChecksum && previousChecksum !== stored.checksum && !documentContentReferenceExists(state, previousChecksum)) {
+            await documentStorage.delete(previousChecksum);
+          }
           return { document, state, saved };
         });
-        if (previousChecksum && previousChecksum !== stored.checksum && !documentContentReferenceExists(result.state, previousChecksum)) {
-          await documentStorage.delete(previousChecksum);
-        }
         return json(res, 200, { ok: true, intelligence: result.document.intelligence, ...documentResponseState(result.state, result.saved, session) });
       } catch (error) {
         if (stored.created) {
-          const latest = await readAppStateEnvelope().catch(() => null);
-          if (!documentContentReferenceExists(latest?.state, stored.checksum)) await documentStorage.delete(stored.checksum).catch(() => {});
+          await enqueueAppStateMutation(async () => {
+            const latest = await readAppStateEnvelope().catch(() => null);
+            if (!documentContentReferenceExists(latest?.state, stored.checksum)) {
+              await documentStorage.delete(stored.checksum).catch(() => {});
+            }
+          }).catch(() => {});
         }
         throw error;
       }
@@ -7262,8 +7274,12 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { ok: true, document: sanitizeDocumentForClient(result.document), ...documentResponseState(result.state, result.saved, session) });
       } catch (error) {
         if (stored.created) {
-          const latest = await readAppStateEnvelope().catch(() => null);
-          if (!documentContentReferenceExists(latest?.state, stored.checksum)) await documentStorage.delete(stored.checksum).catch(() => {});
+          await enqueueAppStateMutation(async () => {
+            const latest = await readAppStateEnvelope().catch(() => null);
+            if (!documentContentReferenceExists(latest?.state, stored.checksum)) {
+              await documentStorage.delete(stored.checksum).catch(() => {});
+            }
+          }).catch(() => {});
         }
         throw error;
       }
@@ -7330,11 +7346,11 @@ const server = http.createServer(async (req, res) => {
         state.documents.splice(index, 1);
         appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
+        if (!documentContentReferenceExists(state, document.checksum)) await documentStorage.delete(document.checksum);
+        const extractedChecksum = document.intelligence?.ocr?.checksum;
+        if (extractedChecksum && !documentContentReferenceExists(state, extractedChecksum)) await documentStorage.delete(extractedChecksum);
         return { document, state, saved };
       });
-      if (!documentContentReferenceExists(result.state, result.document.checksum)) await documentStorage.delete(result.document.checksum);
-      const extractedChecksum = result.document.intelligence?.ocr?.checksum;
-      if (extractedChecksum && !documentContentReferenceExists(result.state, extractedChecksum)) await documentStorage.delete(extractedChecksum);
       return json(res, 200, { ok: true, permanentlyDeleted: true, ...documentResponseState(result.state, result.saved, session) });
     }
 
