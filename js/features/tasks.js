@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
@@ -1926,6 +1926,12 @@ export function createTasksFeature({
       const undoTreatment = status === 'concluida' ? onTaskCompleted?.(task, previous) : null;
       const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`);
       if (!await store.flush()) {
+        if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
+          onRenderAll?.();
+          showToast?.('Conflito de versão detectado. Resolva o conflito na barra de status para concluir.', 'warning');
+          if (isV2()) getPresenter().announce('Conflito de versão detectado ao salvar a movimentação.');
+          return null;
+        }
         undoTreatment?.();
         task.status = previous;
         if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;
@@ -2051,6 +2057,12 @@ export function createTasksFeature({
       const undoTreatment = onTaskCompleted?.(task, previousStatus) ?? null;
       const audit = store.audit('Tarefa concluída', task.title);
       if (!await store.flush()) {
+        if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
+          onRenderAll?.();
+          showToast?.('Conflito de versão detectado. Resolva o conflito na barra de status para concluir.', 'warning');
+          if (isV2()) getPresenter().announce('Conflito de versão detectado ao concluir a tarefa.');
+          return null;
+        }
         undoTreatment?.();
         task.status = previousStatus;
         if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;

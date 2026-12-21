@@ -304,6 +304,97 @@ try {
       await context.close();
     }
   }
+
+  // 5. Conflito 409 ao salvar no #modalBackdrop: fecha #modalBackdrop sem cobrir
+  //    "Resolver conflito", abre o diálogo de conflito e preserva o valor editado no Store.
+  {
+    const context = await session.createContext({ viewport: { width: 1280, height: 900 } });
+    let forceConflict = false;
+    let serverContactName = 'Contato Conflito Servidor';
+    let serverRevision = 'rev-modal-409-server';
+    await context.route('**/api/state', async route => {
+      const request = route.request();
+      if (!forceConflict) return route.continue();
+      if (request.method() === 'POST' || request.method() === 'PUT') {
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Conflict', currentRevision: serverRevision })
+        });
+      }
+      if (request.method() === 'GET') {
+        const upstream = await route.fetch();
+        const payload = await upstream.json();
+        const contacts = Array.isArray(payload.state?.contacts) ? payload.state.contacts : [];
+        const existing = contacts.find(item => item.id === 'contact-modal-409');
+        if (existing) existing.name = serverContactName;
+        else contacts.unshift({ id: 'contact-modal-409', name: serverContactName, role: 'cliente', type: 'cliente', email: 'conflito@example.test', updatedAt: '2026-12-20T12:00:00.000Z' });
+        payload.state = { ...(payload.state || {}), contacts };
+        payload.revision = serverRevision;
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(payload)
+        });
+      }
+      return route.continue();
+    });
+    try {
+      const { page, pageErrors } = await prepareUiV2Page(context, session.server.baseUrl, { theme: 'light' });
+      await dismissFirstSteps(page);
+      await page.evaluate(async () => {
+        window.Atrium.Store.upsert('contacts', {
+          id: 'contact-modal-409',
+          name: 'Contato Base 409',
+          role: 'cliente',
+          type: 'cliente',
+          email: 'conflito@example.test',
+          updatedAt: '2026-12-20T11:00:00.000Z'
+        });
+        window.Atrium.Store.save();
+        await window.Atrium.Store.flush();
+      });
+
+      forceConflict = true;
+      await page.evaluate(() => {
+        const contact = window.Atrium.Store.state.contacts.find(item => item.id === 'contact-modal-409');
+        window.Atrium.App.openContactModal(contact);
+      });
+      await page.locator('#modalBackdrop:not(.hidden)').waitFor();
+      await page.locator('#modalForm [name="name"]').fill('Contato Editado Contra 409');
+      await page.locator('#modalForm button[type="submit"]').click();
+
+      await page.locator('#modalBackdrop.hidden').waitFor({ state: 'attached', timeout: 10_000 });
+      await page.locator('#conflictResolutionModalBackdrop .v2-conflict-dialog').waitFor({ state: 'visible', timeout: 10_000 });
+      const duringConflict = await page.evaluate(() => ({
+        modalHidden: document.getElementById('modalBackdrop')?.classList.contains('hidden') === true,
+        storedName: window.Atrium.Store.state.contacts.find(item => item.id === 'contact-modal-409')?.name || null
+      }));
+      assert.equal(duringConflict.modalHidden, true, '#modalBackdrop deve fechar no 409 sem cobrir a resolução de conflito.');
+      assert.equal(duringConflict.storedName, 'Contato Editado Contra 409', 'A alteração digitada no modal deve permanecer preservada no Store.');
+
+      // Fechando o diálogo de conflito com Escape, o botão "Resolver conflito" na barra de status fica desobstruído.
+      await page.keyboard.press('Escape');
+      await page.locator('#conflictResolutionModalBackdrop').waitFor({ state: 'detached' });
+      await page.locator('#systemStatusAction').waitFor({ state: 'visible' });
+      const unobstructed = await page.evaluate(() => {
+        const action = document.getElementById('systemStatusAction');
+        const rect = action.getBoundingClientRect();
+        const hit = document.elementFromPoint(Math.round(rect.left + rect.width / 2), Math.round(rect.top + rect.height / 2));
+        return {
+          text: action.textContent.trim(),
+          clickable: Boolean(hit && (hit === action || action.contains(hit))),
+          storedName: window.Atrium.Store.state.contacts.find(item => item.id === 'contact-modal-409')?.name || null
+        };
+      });
+      assert.equal(unobstructed.text, 'Resolver conflito');
+      assert.equal(unobstructed.clickable, true, '"Resolver conflito" precisa ficar totalmente desobstruído.');
+      assert.equal(unobstructed.storedName, 'Contato Editado Contra 409', 'Fechar o diálogo com Escape preserva o draft local.');
+      assert.deepEqual(pageErrors, []);
+    } finally {
+      await context.close();
+    }
+  }
 } finally {
   await session.stop();
 }

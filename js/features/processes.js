@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
@@ -95,7 +95,7 @@ export function createProcessesFeature({
     const currentUser = globalThis.KellerAuth?.currentUser || {};
     return matchMemberByName(teamDirectory, currentUser.username)
       || matchMemberByName(teamDirectory, currentUser.displayName)
-      || { username: currentUser.username, displayName: currentUser.displayName, email: currentUser.email };
+      || { id: currentUser.id, username: currentUser.username, displayName: currentUser.displayName, email: currentUser.email };
   };
   // Diretório de integrantes para responsáveis do processo (espelho do de tarefas).
   let teamDirectory = [];
@@ -437,10 +437,11 @@ export function createProcessesFeature({
       const contactLookup = buildContactLookup(Array.isArray(store.state.contacts) ? store.state.contacts : []);
       const mineOnlyActive = isProcessMineOnlyActive();
       const me = mineOnlyActive ? resolveProcessMe() : null;
+      const currentUserId = String(me?.id || globalThis.KellerAuth?.currentUser?.id || '').trim();
       let records = allProcesses
         .map(item => ({ ...item, resolvedClient: resolveClientWithLookup(item, contactLookup) }))
         .filter(item => !needle || normalizeText(`${item.number} ${item.resolvedClient || item.client} ${item.court} ${item.county || ''} ${item.nb || ''} ${item.opposingParty || ''} ${item.registeredAt || item.createdAt || ''}`).includes(needle))
-        .filter(item => !mineOnlyActive || !me || userInvolvedInProcess(item, me, getOfficeDirectory().teams || store.state.teams || []));
+        .filter(item => !mineOnlyActive || !me || (currentUserId && String(item.privateOwnerUserId || '').trim() === currentUserId) || userInvolvedInProcess(item, me, getOfficeDirectory().teams || store.state.teams || []));
       records = sortRecords(records, sort);
       updateTableSortHeaders('processTable', sort);
       lastFilteredTotal = records.length;

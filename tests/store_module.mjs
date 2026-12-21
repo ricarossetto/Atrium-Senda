@@ -21,6 +21,11 @@ page.on('request', request => {
   if (pathname === '/api/state' && request.method() === 'GET') stateReads += 1;
   if (pathname === '/api/sync' && request.method() === 'POST') startupSyncs += 1;
 });
+await page.route('**/api/sync', route => route.fulfill({
+  status: 200,
+  contentType: 'application/json',
+  body: JSON.stringify({ ok: true, skipped: true, message: 'Sync sintético isolado de rede externa.' })
+}));
 
 await page.addInitScript(() => {
   const nativeSetTimeout = globalThis.setTimeout;

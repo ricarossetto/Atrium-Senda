@@ -11,6 +11,7 @@ import {
   resolveStoreConflictUseServer
 } from '../js/views/ui-v2/conflict-resolution.js';
 import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from '../js/views/ui-v2/state-screens.js';
+import { rebaseClientState } from '../js/core/state-rebase.js';
 import { Store } from '../js/core/store.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -344,6 +345,34 @@ try {
   assert.equal(keepRes.ok, true, 'Rebase automático sem conflito no mesmo registro deve salvar');
   assert.equal(serverState.tasks.some(t => t.id === 't2'), true, 'Tarefa t2 criada pelo colega NÃO pode desaparecer');
   assert.equal(serverState.tasks.find(t => t.id === 't1')?.title, 'Tarefa t1 editada localmente');
+
+  // 7b. Rebase de campos distintos no mesmo registro com updatedAt divergente: merge automático sem falso conflito.
+  {
+    const base = {
+      contacts: [{ id: 'c1', name: 'Contato Base', profession: 'Advogada', updatedAt: '2026-12-20T10:00:00.000Z' }]
+    };
+    const theirs = {
+      contacts: [{ id: 'c1', name: 'Contato Base', profession: 'Engenheira', updatedAt: '2026-12-20T10:01:00.000Z' }]
+    };
+    const mine = {
+      contacts: [{ id: 'c1', name: 'Contato Renomeado', profession: 'Advogada', updatedAt: '2026-12-20T10:02:00.000Z' }]
+    };
+    const merged = rebaseClientState({ base, mine, theirs });
+    assert.deepEqual(merged.conflicts, [], 'updatedAt em registro de coleção não pode causar falso conflito quando campos distintos mudam.');
+    assert.equal(merged.state.contacts[0].name, 'Contato Renomeado');
+    assert.equal(merged.state.contacts[0].profession, 'Engenheira');
+    assert.equal(merged.state.contacts[0].updatedAt, '2026-12-20T10:02:00.000Z');
+
+    // Quando o mesmo campo de dado muda em ambas as abas, o conflito real permanece bloqueado.
+    const sameField = rebaseClientState({
+      base,
+      mine,
+      theirs: {
+        contacts: [{ id: 'c1', name: 'Contato Alterado no Servidor', profession: 'Advogada', updatedAt: '2026-12-20T10:01:00.000Z' }]
+      }
+    });
+    assert.deepEqual(sameField.conflicts, ['/contacts/c1/name'], 'Alteração concorrente no mesmo campo de dado deve continuar gerando conflito.');
+  }
 
   // Conflito real no mesmo registro: nunca sobrescreve o servidor nem apaga t3.
   serverRevision = 'rev-4';

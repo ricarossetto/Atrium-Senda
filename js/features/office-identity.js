@@ -1,4 +1,4 @@
-import { Store } from '../core/store.js?v=3.5.1-ui.1';
+import { Store } from '../core/store.js?v=3.5.1-ui.2';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { describeLinkSafety, safeImageSource } from '../core/link-safety.js?v=3.5.0';
 import { MAX_SUSPENSIONS, describeSuspension, normalizeSuspension, normalizeSuspensions } from '../core/suspension-calendar.js?v=3.5.0';

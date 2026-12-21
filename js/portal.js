@@ -7,7 +7,7 @@ import {
   Store,
   isoDate,
   uid
-} from './core/store.js?v=3.5.1-ui.1';
+} from './core/store.js?v=3.5.1-ui.2';
 import { applyClientReconciliation } from './core/client-reconciliation.js?v=3.5.0';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.5.0';
@@ -19,7 +19,7 @@ import { searchContent } from './core/api.js?v=3.5.0';
 import { createReauthRunner } from './core/reauth.js?v=3.5.0';
 import { createGlobalSearch } from './components/global-search.js?v=3.5.0';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.0';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.1-ui.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -61,12 +61,12 @@ import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-prese
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.0';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
-import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.1';
+import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
 import { createAssistantFeature } from './features/assistant.js?v=3.5.0';
-import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.1';
+import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
 import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.2';
-import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.1';
-import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.1';
+import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.2';
+import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.2';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -82,23 +82,23 @@ import { createDocumentsFeature } from './features/documents.js?v=3.5.0';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.5.1-ui.1';
+import { createFinancialFeature } from './features/financial.js?v=3.5.1-ui.2';
 import { createCalculationsFeature } from './features/calculations.js?v=3.5.0';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.0';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.0';
-import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.1';
-import { createLinksFeature } from './features/links.js?v=3.5.1-ui.1';
+import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
+import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
-import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.2';
+import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.3';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.1';
+import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.2';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.1';
-import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.1';
+import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.2';
+import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.2';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -2755,7 +2755,16 @@ function getAssistantContextSearchComponent() {
       }
       Store.save();
       this.renderAll();
-      if (!await Store.flush()) throw new Error('Não foi possível persistir o registro. Tente novamente.');
+      if (!await Store.flush()) {
+        if (Store.lastFlush?.reason === 'conflict' || Store.canonicalRefreshPending) {
+          this.closeModal();
+          this.openConflictResolutionModal({
+            message: 'Não foi possível salvar: o mesmo dado mudou em outro lugar. Suas alterações continuam preservadas nesta tela.'
+          });
+          return;
+        }
+        throw new Error('Não foi possível persistir o registro. Tente novamente.');
+      }
       this.closeModal();
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {

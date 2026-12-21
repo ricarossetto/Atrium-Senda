@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { createAttemptKey } from '../core/attempt-key.js?v=3.5.0';
 import {
   activeIntimations,
@@ -20,7 +20,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { publicationReadableText } from '../core/html-text.js?v=3.5.0';
 import { buildPublicationBrief, isHumanDeadlineSource, publicationTodayReason } from '../core/publication-brief.js?v=3.5.0';
 import { sanitizeRichHtml } from '../core/html-safety.js?v=3.5.0';
-import { installModalComboboxes } from '../components/modal.js?v=3.5.0';
+import { installModalComboboxes } from '../components/modal.js?v=3.5.1-ui.1';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.0';
 import { publicationLawyersList } from '../core/publication-lawyers.js?v=3.5.0';
 import { officeOabKeys, officeSideLawyers } from '../core/publication-parties.js?v=3.5.0';
