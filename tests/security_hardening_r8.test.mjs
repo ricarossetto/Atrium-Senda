@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateTotp } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
+import { readLimitedResponseText } from '../lib/security/network-guard.mjs';
 import { isForbiddenHost } from '../lib/judicial-intelligence/core/http.mjs';
 import { isSafeLegalMcpBaseUrl } from '../lib/legal-intelligence/providers/provider-registry.mjs';
 import { createLegalMcpProvider } from '../lib/legal-intelligence/providers/legal-mcp-provider.mjs';
@@ -61,13 +63,14 @@ async function setupMaster(baseUrl) {
   };
 }
 
-async function createApprovedMember(baseUrl, master, { username, displayName, officeRoleId }) {
+async function createApprovedMember(baseUrl, master, { username, displayName, officeRoleId, memberKind }) {
   let response = await postJson(`${baseUrl}/api/auth/register`, {
     username,
     displayName,
     email: `${username}@example.test`,
     password: PASSWORD,
-    officeRoleId
+    officeRoleId,
+    ...(memberKind ? { memberKind } : {})
   }, master.headers);
   assert.equal(response.status, 200, `Falha ao registrar ${username}: ${await response.clone().text()}`);
   const registration = await response.json();
@@ -256,9 +259,71 @@ test('P1-5 e P2-7 (CSV): neutralização de fórmulas preservando números negat
   assert.ok(prodCsv.includes("' =1+1,"), 'buildProductivityCsv deve neutralizar espaço inicial + fórmula');
   assert.ok(prodCsv.includes("'-SUM(A1),"), 'buildProductivityCsv deve neutralizar fórmula com sinal negativo');
   assert.ok(prodCsv.includes(',-2,'), 'buildProductivityCsv deve preservar número negativo puro');
+
+  // P3: controle inicial (\t ou \r) antes de número negativo deve ser neutralizado com apóstrofo
+  const civelCtrlCsv = buildCivelCsv({
+    modalidade: 'planilha_judicial',
+    itens: [
+      { data: '10/01/2026', descricao: '\t-50', especie: 'debito', valorOriginal: '50.00', valorCorrigido: '50.00', juros: '0.00', subtotal: '50.00' },
+      { data: '11/01/2026', descricao: '\r-50', especie: 'debito', valorOriginal: '50.00', valorCorrigido: '50.00', juros: '0.00', subtotal: '50.00' }
+    ],
+    resumo: { principalOriginal: '100.00', principalCorrigido: '100.00', juros: '0.00', subtotal: '100.00', multa: '0.00', honorarios: '0.00', totalGeral: '100.00' }
+  });
+  assert.ok(civelCtrlCsv.includes("'\t-50"), 'buildCivelCsv deve neutralizar tabulação inicial antes de negativo');
+  assert.ok(civelCtrlCsv.includes("'\r-50"), 'buildCivelCsv deve neutralizar CR inicial antes de negativo');
+
+  const prodCtrlCsv = buildProductivityCsv({
+    rows: [
+      { responsible: '\t-50', completed: 1, points: 1, goal: null, reach: null, avgDurationMinutes: null, avgDelayDays: null, timeLoggedMinutes: 0, pending: 0, late: 0 },
+      { responsible: '\r-50', completed: 1, points: 1, goal: null, reach: null, avgDurationMinutes: null, avgDelayDays: null, timeLoggedMinutes: 0, pending: 0, late: 0 }
+    ],
+    byType: [],
+    completions: []
+  });
+  assert.ok(prodCtrlCsv.includes("'\t-50"), 'buildProductivityCsv deve neutralizar tabulação inicial antes de negativo');
+  assert.ok(prodCtrlCsv.includes("'\r-50"), 'buildProductivityCsv deve neutralizar CR inicial antes de negativo');
 });
 
-test('P2-6 (document-intelligence) e P2-7 (HTM): rejeição de XML+SVG ativo e higienização de repairedHtml', async () => {
+test('REV-P2-1: readLimitedResponseText cancela response.body e fecha conexão quando Content-Length > maxBytes', async t => {
+  let closedOnServer = false;
+  let resolveClosed;
+  const closedPromise = new Promise(resolve => { resolveClosed = resolve; });
+  let serverRes = null;
+
+  const srv = http.createServer((_req, res) => {
+    serverRes = res;
+    res.writeHead(200, {
+      'Content-Type': 'text/plain',
+      'Content-Length': '10000'
+    });
+    res.write('A'.repeat(32));
+    res.on('close', () => {
+      closedOnServer = true;
+      resolveClosed();
+    });
+  });
+
+  await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    try { serverRes?.destroy(); } catch {}
+    await new Promise(resolve => srv.close(resolve));
+  });
+
+  const { port } = srv.address();
+  const response = await fetch(`http://127.0.0.1:${port}/stream`);
+  await assert.rejects(
+    () => readLimitedResponseText(response, 64),
+    err => err?.code === 'RESPONSE_TOO_LARGE'
+  );
+
+  await Promise.race([
+    closedPromise,
+    new Promise(resolve => setTimeout(resolve, 1000))
+  ]);
+  assert.equal(closedOnServer, true, 'Socket HTTP deve ser fechado após cancelamento de response.body');
+});
+
+test('P2-6 (document-intelligence) e P2-7 / REV-P2-2 (HTM): rejeição de XML/XHTML ativo e higienização endurecida de repairedHtml', async () => {
   const intel = new DocumentIntelligenceService();
   const xmlSvg = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8');
   await assert.rejects(
@@ -272,18 +337,46 @@ test('P2-6 (document-intelligence) e P2-7 (HTM): rejeição de XML+SVG ativo e h
     err => err?.statusCode === 415
   );
 
+  const xhtmlNs = Buffer.from('<?xml version="1.0"?><xhtml:html xmlns:xhtml="http://www.w3.org/1999/xhtml"><xhtml:body>Teste</xhtml:body></xhtml:html>', 'utf8');
+  await assert.rejects(
+    () => intel.createPreview(xhtmlNs, { mime: 'text/plain', name: 'disfarcado-xhtml.txt' }),
+    err => err?.statusCode === 415
+  );
+
+  const xhtmlDirect = Buffer.from('<xhtml:html xmlns:xhtml="http://www.w3.org/1999/xhtml"><xhtml:body>Teste</xhtml:body></xhtml:html>', 'utf8');
+  await assert.rejects(
+    () => intel.createPreview(xhtmlDirect, { mime: 'text/plain', name: 'disfarcado-xhtml-direto.txt' }),
+    err => err?.statusCode === 415
+  );
+
   const htm = auditLegacyHtmSheet(
-    '<html><head><title>Planilha</title><link rel="stylesheet" href="http://exemplo.test/a.css"></head>'
+    '<html><head><title>Planilha</title>'
+    + '<base href="https://externo.test/">'
+    + '<meta http-equiv="refresh" content="0;url=https://externo.test/">'
+    + '<link rel="stylesheet" href="http://exemplo.test/a.css"></head>'
     + '<body onload="init()"><script>window.__flag = 1;</script>'
-    + '<a href="javascript:void(0)" onclick="run()">Link</a>'
+    + '<img/onerror=void(0) src="https://exemplo.test/logo.png">'
+    + '<a title="x"onclick=void(0)>Texto</a>'
+    + '<a href="javascript:void(0)" onclick="run()">Link1</a>'
+    + '<a href="&#106;avascript:void(0)">Link2</a>'
+    + '<a href="java&#x09;script:void(0)">Link3</a>'
+    + '<a href="java\tscript:void(0)">Link4</a>'
+    + '<a href="vbscript:void(0)">Link5</a>'
+    + '<a href="data:text/html,conteudo">Link6</a>'
+    + '<iframe srcdoc="&#x3c;script&#x3e;void(0)&#x3c;/script&#x3e;"></iframe>'
+    + '<object data="data:text/html,objeto"></object>'
+    + '<svg><a xlink:href="javascript:void(0)">Vetor</a></svg>'
     + '<table><tr><td>10/01/2026</td><td>Parcela Única</td><td>R$ 1.250,00</td></tr></table></body></html>'
   );
   assert.equal(htm.extractedItems.length, 1);
   assert.equal(htm.extractedItems[0].valor, '1250.00');
   assert.ok(htm.repairedHtml.includes('https://exemplo.test/a.css'));
-  assert.ok(!/<script\b/i.test(htm.repairedHtml), 'repairedHtml não pode conter <script>');
-  assert.ok(!/\son(?:load|click)\s*=/i.test(htm.repairedHtml), 'repairedHtml não pode conter manipuladores inline');
-  assert.ok(!/javascript:/i.test(htm.repairedHtml), 'repairedHtml não pode conter URL javascript:');
+  assert.ok(!/<(?:script|iframe|object|embed|svg|math|base)\b/i.test(htm.repairedHtml), 'repairedHtml não pode conter tags ativas');
+  assert.ok(!/http-equiv\s*=\s*["']?refresh/i.test(htm.repairedHtml), 'repairedHtml não pode conter meta refresh');
+  assert.ok(!/\bon(?:load|click|error)\s*=/i.test(htm.repairedHtml), 'repairedHtml não pode conter manipuladores inline (mesmo após / ou aspas)');
+  assert.ok(!/srcdoc\s*=/i.test(htm.repairedHtml), 'repairedHtml não pode conter srcdoc');
+  assert.ok(!/(?:javascript|vbscript|data):/i.test(htm.repairedHtml), 'repairedHtml não pode conter esquemas ativos');
+  assert.ok(!/&#106;avascript|java&#x09;script|java\tscript/i.test(htm.repairedHtml), 'repairedHtml não pode preservar esquemas ofuscados por entidades ou tabulação');
 });
 
 test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
@@ -314,6 +407,21 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     username: 'estagiario.r8',
     displayName: 'Estagiário Teste',
     officeRoleId: 'intern',
+    memberKind: 'staff'
+  });
+  const createSecretaryRoleRes = await postJson(`${server.baseUrl}/api/office/roles`, {
+    id: 'secretary',
+    name: 'secretary',
+    description: 'Apoio administrativo sem acesso a publicações.',
+    memberKinds: ['staff'],
+    permissions: []
+  }, master.headers);
+  assert.equal(createSecretaryRoleRes.status, 201, `Falha ao criar papel secretary: ${await createSecretaryRoleRes.clone().text()}`);
+  const secretaryRole = (await createSecretaryRoleRes.json()).role;
+  const secretary = await createApprovedMember(server.baseUrl, master, {
+    username: 'secretaria.r8',
+    displayName: 'Secretária Teste',
+    officeRoleId: secretaryRole.id,
     memberKind: 'staff'
   });
 
@@ -459,7 +567,7 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     assert.equal(syncRes.status, 403, `${actor.username} deve receber 403 em /api/integrations/judicial/sync`);
   }
 
-  // P1-4: /treatment e /merge exigem publications.treat
+  // P1-4 e REV-P1-1: /treatment, /merge, /task, /task/undo e /work-actions exigem publications.treat
   for (const actor of [intern, paralegal]) {
     const treatDenied = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/treatment`, {
       action: 'start_review',
@@ -472,16 +580,93 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
       otherId: 'pub-office-1'
     }, actor.headers);
     assert.equal(mergeDenied.status, 403, `${actor.username} sem publications.treat deve receber 403 em /merge`);
+
+    const taskDenied = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/task`, {
+      revision,
+      task: { title: 'Tarefa não autorizada' }
+    }, actor.headers);
+    assert.equal(taskDenied.status, 403, `${actor.username} sem publications.treat deve receber 403 em /task`);
+
+    const undoDenied = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/task/undo`, {
+      revision,
+      taskId: 'tsk-inexistente'
+    }, actor.headers);
+    assert.equal(undoDenied.status, 403, `${actor.username} sem publications.treat deve receber 403 em /task/undo`);
+
+    const workActionDenied = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/work-actions`, {
+      revision,
+      action: { type: 'note', title: 'Nota não autorizada' }
+    }, actor.headers);
+    assert.equal(workActionDenied.status, 403, `${actor.username} sem publications.treat deve receber 403 em /work-actions`);
   }
 
+  // REV-P1-1: associado cria tarefa vinculada (muda para in_review); intern conclui tarefa via POST /api/state
+  // e a tarefa é concluída, mas pub-shared-1.treatmentStatus NÃO deve transicionar para 'treated'
+  const assocTaskRes = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/task`, {
+    revision,
+    task: { title: 'Conferir intimação compartilhada' }
+  }, associate.headers);
+  assert.equal(assocTaskRes.status, 201, `associate com publications.treat deve conseguir criar tarefa: ${await assocTaskRes.clone().text()}`);
+  const assocTaskBody = await assocTaskRes.json();
+  revision = assocTaskBody.revision;
+  assert.equal(assocTaskBody.publication.treatmentStatus, 'in_review');
+
+  const internStateSnapshot = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: intern.cookie } })).json();
+  const internNextState = structuredClone(internStateSnapshot.state);
+  const linkedTask = internNextState.tasks.find(item => item.id === assocTaskBody.task.id);
+  assert.ok(linkedTask, 'Tarefa vinculada deve estar visível em shadow para intern');
+  linkedTask.status = 'concluida';
+  const internCompleteRes = await postJson(`${server.baseUrl}/api/state`, {
+    state: internNextState,
+    revision: internStateSnapshot.revision
+  }, intern.headers);
+  assert.equal(internCompleteRes.status, 200);
+  revision = (await internCompleteRes.json()).revision;
+
+  const afterInternComplete = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
+  const completedTask = afterInternComplete.state.tasks.find(item => item.id === assocTaskBody.task.id);
+  const sharedPubAfter = afterInternComplete.state.intimations.find(item => item.id === 'pub-shared-1');
+  assert.equal(completedTask?.status, 'concluida', 'Conclusão da tarefa pelo intern deve ser salva');
+  assert.equal(sharedPubAfter?.treatmentStatus, 'in_review', 'Intern sem publications.treat não pode transicionar publicação para treated ao concluir tarefa');
+
   const assocTreat = await postJson(`${server.baseUrl}/api/publications/pub-shared-1/treatment`, {
-    action: 'start_review',
+    action: 'mark_treated',
     revision
   }, associate.headers);
   assert.equal(assocTreat.status, 200, 'associate com publications.treat deve conseguir tratar publicação');
   revision = (await assocTreat.json()).revision;
 
-  // P2-3: rotas de IA exigem ai.use
+  // P2-3 e REV-P2-3: rotas de IA e POSTs do ai-classifier exigem ai.use (GET /status permanece aberto)
+  const enableAiClassifier = await fetch(`${server.baseUrl}/api/ai-classifier/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...master.headers },
+    body: JSON.stringify({ enabled: true, revision })
+  });
+  assert.equal(enableAiClassifier.status, 200, `Falha ao ativar ai-classifier: ${await enableAiClassifier.clone().text()}`);
+  revision = (await enableAiClassifier.json()).revision;
+
+  const internClassifierStatus = await fetch(`${server.baseUrl}/api/ai-classifier/status`, {
+    headers: { Cookie: intern.cookie }
+  });
+  assert.equal(internClassifierStatus.status, 200, 'GET /api/ai-classifier/status deve continuar acessível');
+
+  for (const [endpoint, payload] of [
+    ['/api/ai-classifier/suggest', { intimationId: 'pub-shared-1' }],
+    ['/api/ai-classifier/triage-backlog', { limit: 1 }],
+    ['/api/ai-classifier/triage-tasks', { limit: 1 }],
+    ['/api/ai-classifier/triage-processes', { limit: 1 }],
+    ['/api/ai-classifier/triage-financial', { limit: 1 }],
+    ['/api/ai-classifier/duplicate-check', { limit: 1 }],
+    ['/api/ai-classifier/triage-task-duplicates', { limit: 1 }],
+    ['/api/ai-classifier/triage-task-risks', { limit: 1 }],
+    ['/api/ai-classifier/suggest-publication-action', { intimationId: 'pub-shared-1' }],
+    ['/api/ai-classifier/correct', { questionKey: 'area', label: 'civel', intimationId: 'pub-shared-1' }],
+    ['/api/ai-classifier/duplicate-dismiss', { aId: 'pub-shared-1', bId: 'pub-office-1' }],
+    ['/api/ai-classifier/task-duplicate-dismiss', { aId: 't1', bId: 't2' }]
+  ]) {
+    const denied = await postJson(`${server.baseUrl}${endpoint}`, payload, intern.headers);
+    assert.equal(denied.status, 403, `intern sem ai.use deve receber 403 em POST ${endpoint}`);
+  }
   const sampleAttachment = { name: 'nota.txt', contentBase64: Buffer.from('Conteúdo sintético de teste.', 'utf8').toString('base64') };
   const internAttach = await postJson(`${server.baseUrl}/api/ai/attachments`, sampleAttachment, intern.headers);
   assert.equal(internAttach.status, 403, 'intern sem ai.use deve receber 403 em /api/ai/attachments');
@@ -566,7 +751,18 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
   });
   assert.equal(previewXmlSvg.status, 415, 'Preview de XML+SVG disfarçado de texto deve retornar 415');
 
-  // P2-4 parte 2: ativar modo enforced e validar projeção de escopo em GET /api/publications/funnel-weekly
+  // P2-4 parte 2 e REV-P2-4: ativar modo enforced e validar projeção de escopo e histórico weeks em GET /api/publications/funnel-weekly
+  await writeFile(
+    path.join(server.dataDirectory, 'publication-funnel-weekly.json'),
+    JSON.stringify({
+      version: 1,
+      weeks: [
+        { week: '2026-W37', weekStart: '2026-09-07', weekEnd: '2026-09-13', received: 42, treated: 30, discarded: 2, pending: 10, at: '2026-09-13T12:00:00.000Z' }
+      ]
+    }, null, 2),
+    'utf8'
+  );
+
   const enforceRes = await fetch(`${server.baseUrl}/api/office`, {
     method: 'PATCH',
     headers: {
@@ -587,6 +783,16 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
   const funnelAssoc = await (await fetch(`${server.baseUrl}/api/publications/funnel-weekly`, {
     headers: { Cookie: associate.cookie }
   })).json();
+  const funnelSecretary = await (await fetch(`${server.baseUrl}/api/publications/funnel-weekly`, {
+    headers: { Cookie: secretary.cookie }
+  })).json();
+
   assert.equal(funnelMaster.current.received, 2, 'Titular vê as 2 publicações de escritório (privada fora do funil)');
+  assert.equal(funnelMaster.weeks.some(w => w.week === '2026-W37' && w.received === 42), true, 'Titular preserva histórico global de semanas');
   assert.equal(funnelAssoc.current.received, 1, 'Em enforced, associado vê apenas a publicação do processo ao qual tem acesso');
+  assert.equal(funnelAssoc.weeks.length, 1, 'Em enforced, associado restrito não deve receber semanas globais anteriores');
+  assert.equal(funnelAssoc.weeks.some(w => w.week === '2026-W37'), false, 'Associado restrito não pode ver totais globais de 2026-W37');
+  assert.equal(funnelSecretary.current.received, 0, 'Papel administrativo restrito não vê publicações no funil');
+  assert.equal(funnelSecretary.weeks.some(w => w.week === '2026-W37'), false, 'Papel administrativo restrito não pode receber histórico global');
+  assert.ok(funnelSecretary.weeks.length <= 1, 'Papel administrativo restrito não recebe semanas anteriores globais');
 });
