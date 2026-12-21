@@ -15,6 +15,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
+import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
 import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
@@ -3903,26 +3904,6 @@ function invalidCalendarUrl(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
 }
 
-function isPrivateNetworkAddress(address = '') {
-  const normalized = String(address).toLowerCase().split('%')[0].replace(/^\[|\]$/g, '');
-  if (isIP(normalized) === 4) {
-    const [a, b, c] = normalized.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224
-      || (a === 100 && b >= 64 && b <= 127)
-      || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && (b === 0 || b === 168))
-      || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
-      || (a === 203 && b === 0 && c === 113);
-  }
-  if (isIP(normalized) === 6) {
-    if (normalized.startsWith('::ffff:')) return isPrivateNetworkAddress(normalized.slice(7));
-    return normalized === '::' || normalized === '::1' || /^f[cd]/.test(normalized)
-      || /^fe[89ab]/.test(normalized) || normalized.startsWith('2001:db8:');
-  }
-  return true;
-}
-
 async function validateCalendarUrl(value) {
   let url;
   try { url = new URL(String(value || '').trim().replace(/^webcal:/i, 'https:')); }
@@ -4604,6 +4585,9 @@ async function parseUploadedSpreadsheet(input) {
   };
 }
 
+const GEMINI_TIMEOUT_MS = 60_000;
+const GEMINI_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 async function callGeminiApi(apiKey, systemInstruction, contents) {
   const models = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-flash-8b', 'gemini-1.5-pro'];
   let lastError = null;
@@ -4627,10 +4611,18 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        redirect: 'error',
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
       });
 
-      const data = await response.json().catch(() => ({}));
+      const rawText = await readLimitedResponseText(response, GEMINI_MAX_RESPONSE_BYTES);
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!response.ok) {
         const errorMsg = data.error?.message || `HTTP ${response.status}: ${JSON.stringify(data)}`;
         if (response.status === 400 && (errorMsg.includes('API key') || errorMsg.includes('API_KEY_INVALID'))) {
