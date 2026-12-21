@@ -92,12 +92,12 @@ import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.3';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.4';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.2';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.2';
+import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.3';
 import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.2';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -1956,8 +1956,8 @@ function getAssistantContextSearchComponent() {
       if (!isMaster) return;
       const isPending = sessionStorage.getItem('atrium_pending_setup_wizard') === 'true';
       if (!isPending) return;
-      const a1Backdrop = document.getElementById('onboardingCertificateBackdrop');
-      if (a1Backdrop && !a1Backdrop.classList.contains('hidden')) return;
+      const activeOverlay = document.querySelector('.modal-backdrop:not(.hidden):not(#setupWizardBackdrop)');
+      if (activeOverlay) return;
       const wizard = getSetupWizardFeature();
       if (!wizard.isOpen()) wizard.open(Store.state.settings?.workspaceProfile || {});
     },
@@ -2012,6 +2012,8 @@ function getAssistantContextSearchComponent() {
       if (Store.state.settings?.hasA1Certificate !== undefined) return;
       const isPending = sessionStorage.getItem('atrium_pending_a1_onboarding') === 'true';
       if (!isPending) return;
+      const activeOverlay = document.querySelector('.modal-backdrop:not(.hidden):not(#onboardingCertificateBackdrop)');
+      if (activeOverlay) return;
       this.openA1OnboardingModal();
     },
     openA1OnboardingModal() {
