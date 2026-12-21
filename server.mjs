@@ -4,6 +4,7 @@ import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadshe
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode } from './lib/core/private-fs.mjs';
+import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -4319,75 +4320,8 @@ async function fetchCalendarSource(value) {
   throw invalidCalendarUrl('Não foi possível obter a agenda externa.');
 }
 
-function unfoldIcs(source) { return source.replace(/\r?\n[ \t]/g, '').split(/\r?\n/); }
-function unescapeIcs(value = '') { return value.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\').trim(); }
-function datePartsInTimeZone(date, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hourCycle: 'h23'
-  }).formatToParts(date);
-  return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-}
-
-function zonedLocalToUtc({ year, month, day, hour, minute, second = 0 }, timeZone) {
-  const targetUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-  let candidate = targetUtc;
-  for (let iteration = 0; iteration < 3; iteration += 1) {
-    const observed = datePartsInTimeZone(new Date(candidate), timeZone);
-    const observedUtc = Date.UTC(Number(observed.year), Number(observed.month) - 1, Number(observed.day), Number(observed.hour), Number(observed.minute), Number(observed.second));
-    candidate += targetUtc - observedUtc;
-  }
-  return new Date(candidate);
-}
-
-function parseIcsDate(raw = '', timeZone = '') {
-  const value = raw.trim();
-  if (/^\d{8}$/.test(value)) return { date: `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`, time: '' };
-  const match = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
-  if (!match) return { date: '', time: '' };
-  if (!match[7] && !timeZone) return { date: `${match[1]}-${match[2]}-${match[3]}`, time: `${match[4]}:${match[5]}` };
-  let instant;
-  try {
-    instant = match[7]
-      ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6] || 0)))
-      : zonedLocalToUtc({ year: Number(match[1]), month: Number(match[2]), day: Number(match[3]), hour: Number(match[4]), minute: Number(match[5]), second: Number(match[6] || 0) }, timeZone);
-    const brazil = datePartsInTimeZone(instant, 'America/Sao_Paulo');
-    return { date: `${brazil.year}-${brazil.month}-${brazil.day}`, time: `${brazil.hour}:${brazil.minute}` };
-  } catch {
-    return { date: '', time: '' };
-  }
-}
-function parseCalendar(source) {
-  const records = []; let current = null;
-  for (const line of unfoldIcs(source)) {
-    if (line === 'BEGIN:VEVENT') { current = {}; continue; }
-    if (line === 'END:VEVENT') { if (current) records.push(current); current = null; continue; }
-    if (!current) continue;
-    const separator = line.indexOf(':'); if (separator < 0) continue;
-    const [rawName, ...rawParams] = line.slice(0, separator).split(';');
-    const name = rawName.toUpperCase();
-    current[name] = unescapeIcs(line.slice(separator + 1));
-    if (rawParams.length) {
-      current[`${name}Params`] = Object.fromEntries(rawParams.map(param => {
-        const [key, ...value] = param.split('=');
-        return [String(key || '').toUpperCase(), value.join('=')];
-      }));
-    }
-  }
-  return records;
-}
 function calendarPayload(records) {
-  const now = new Date().toISOString();
-  const events = records.map((record, index) => {
-    const start = parseIcsDate(record.DTSTART, record.DTSTARTParams?.TZID || ''); const summary = record.SUMMARY || 'Compromisso externo'; const description = record.DESCRIPTION || '';
-    const process = `${summary} ${description}`.match(PROCESS_RE)?.[0] || '';
-    const externalId = `external-calendar:${record.UID || `${start.date}:${summary}:${index}`}`;
-    return { id: externalId, externalId, title: summary, date: start.date, time: start.time, source: 'Agenda externa', client: record.LOCATION || '', process, description, importedAt: now };
-  }).filter(event => event.date);
-  const tasks = [];
-  return { events, tasks };
+  return buildCalendarPayload(records, PROCESS_RE);
 }
 
 function excelSerialToIsoDate(serial) {
