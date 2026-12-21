@@ -827,13 +827,23 @@ test('R15B-P2-04, R15B-P2-05 & R15B-P3-01: sanitizeDocumentFilename, MIME sem CR
   assert.equal(safeName.includes('\u202e'), false);
   assert.equal(safeName.includes('\u007f'), false);
 
-  // R15B-P3-01 & REV15C-P1-02: looksLikeActiveText linear O(N), sem falso positivo em TXT jurídico, mantendo bloqueio de marcação ativa
-  const redosPayload = Buffer.from('<a '.repeat(21_000), 'utf8');
-  const redosStart = performance.now();
-  const redosResult = detectDocumentContent(redosPayload, { mime: 'text/plain', name: 'nota.txt' });
-  const redosElapsedMs = performance.now() - redosStart;
-  assert.equal(redosResult.kind, 'text');
-  assert.ok(redosElapsedMs < 30, `detectDocumentContent levou ${redosElapsedMs.toFixed(2)} ms em 63 KB hostil (limite < 30 ms)`);
+  // R15B-P3-01, REV15C-P1-02 & REV15C-R2-P1-01: looksLikeActiveText estritamente linear O(N), sem falso positivo em TXT jurídico, mantendo bloqueio de marcação ativa
+  const redosCases = [
+    ['<a '.repeat(21_000), '63 KB <a repetido'],
+    ['<a '.repeat(21_000) + '>', '63 KB <a repetido com > final'],
+    ['<' + 'a-'.repeat(32_000), '64 KB < + a- repetido'],
+    ['<' + 'a:'.repeat(32_000), '64 KB < + a: repetido'],
+    ['<' + 'a-'.repeat(16_000) + ' ' + 'b-'.repeat(16_000), '64 KB < + a- + espaço + b-'],
+    ['<' + 'a-'.repeat(32_000) + '>', '64 KB < + a- repetido com >']
+  ];
+  for (const [text, label] of redosCases) {
+    const payload = Buffer.from(text, 'utf8');
+    const startedAt = performance.now();
+    const detected = detectDocumentContent(payload, { mime: 'text/plain', name: 'nota.txt' });
+    const elapsedMs = performance.now() - startedAt;
+    assert.equal(detected.kind, 'text', `${label} deve ser aceito como text/plain`);
+    assert.ok(elapsedMs < 30, `detectDocumentContent levou ${elapsedMs.toFixed(2)} ms em ${label} (limite < 30 ms)`);
+  }
 
   const legalClauseTxt = Buffer.from('Cláusula 4: se valor <a taxa de referência, então onde = R$ 1.000,00.', 'utf8');
   assert.equal(detectDocumentContent(legalClauseTxt, { mime: 'text/plain', name: 'contrato.txt' }).kind, 'text');
@@ -846,6 +856,9 @@ test('R15B-P2-04, R15B-P2-05 & R15B-P3-01: sanitizeDocumentFilename, MIME sem CR
 
   const imgOnerror = Buffer.from('<img src="x" onerror="y()">', 'utf8');
   assert.throws(() => detectDocumentContent(imgOnerror, { mime: 'text/plain', name: 'nota.txt' }), err => err?.statusCode === 415);
+
+  const imgSlashOnerror = Buffer.from('<img/onerror="y()">', 'utf8');
+  assert.throws(() => detectDocumentContent(imgSlashOnerror, { mime: 'text/plain', name: 'nota.txt' }), err => err?.statusCode === 415);
 
   const plainLegalTxt = Buffer.from('Petição inicial de cobrança referente ao contrato firmado em 2026.', 'utf8');
   assert.equal(detectDocumentContent(plainLegalTxt, { mime: 'text/plain', name: 'peticao.txt' }).kind, 'text');
