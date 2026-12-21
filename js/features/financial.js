@@ -1,8 +1,9 @@
 import { Store } from '../core/store.js?v=3.5.1-ui.2';
 import { installModalComboboxes } from '../components/modal.js?v=3.5.1-ui.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.5.0';
+import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.5.1-ui.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
+const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
 export const FINANCIAL_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const FINANCIAL_DEFAULT_PAGE_SIZE = 25;
@@ -13,7 +14,7 @@ function financialTotalPages(total, size) {
 }
 
 // Coleções financeiras que o servidor devolveu à versão oficial no último flush.
-const FINANCE_WRITE_COLLECTIONS = ['officeExpenses', 'financialEntries'];
+const FINANCE_WRITE_COLLECTIONS = ['officeExpenses', 'financialEntries', 'officeRecurringExpenses', 'officeImportRules', 'processes', 'contacts'];
 
 function financeWriteDiscarded(flushed) {
   return Array.isArray(flushed?.discardedCollections)
@@ -321,8 +322,8 @@ export function createFinancialFeature({
           const gross = finiteAmount(proc.requisitionAmount ?? proc.rpvAmount ?? proc.economicValue ?? 0);
           const feePct = finiteAmount(proc.feePercentage ?? 30);
           const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
-          const feeAmount = hasFeeAmount ? finiteAmount(proc.feeAmount) : (gross * feePct / 100);
-          const netClient = Math.max(0, gross - feeAmount);
+          const feeAmount = hasFeeAmount ? roundCents(finiteAmount(proc.feeAmount)) : roundCents(gross * feePct / 100);
+          const netClient = Math.max(0, roundCents(gross - feeAmount));
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
           const statusInfo = FINANCIAL_STATUS_MAP[rawRequisitionStatus] || {
             // Estado não mapeado (legado ou digitado à mão): mostra em português legível, sem inventar etapa.
@@ -832,7 +833,7 @@ export function createFinancialFeature({
         }
         process.feeType = 'exito';
         process.feePercentage = feePercentage;
-        process.feeAmount = grossAmount * feePercentage / 100;
+        process.feeAmount = roundCents(grossAmount * feePercentage / 100);
         process.feeStatus = status;
       } else if (entryType === 'fixo') {
         process.feeType = 'fixo';
