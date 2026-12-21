@@ -1489,7 +1489,8 @@ const handleLegalIntelligenceRequest = legalIntelligenceService
     readApiKey: readAiApiKey,
     callModel: (_apiKey, systemInstruction, contents, options) => callActiveModel(systemInstruction, contents, { operation: options?.operation || 'inteligencia-juridica' }),
     recordCitationOverride,
-    planStore: { read: readAgenticPlans, write: saveAgenticPlans }
+    planStore: { read: readAgenticPlans, write: saveAgenticPlans },
+    security
   })
   : async () => false;
 const handleTaskRequest = createTaskHttpHandler({
@@ -6340,10 +6341,10 @@ const server = http.createServer(async (req, res) => {
       }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login') {
-      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '');
+      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '', req);
       const cookies = [security.sessionCookie(result.token)];
       if (result.trustedToken) cookies.push(security.trustedDeviceCookie(result.trustedToken));
-      return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken) }, { 'Set-Cookie': cookies });
+      return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken || result.trustedDevice) }, { 'Set-Cookie': cookies });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/forgot') {
       const body = await readJson(req);
@@ -6381,7 +6382,7 @@ const server = http.createServer(async (req, res) => {
         workspaceRequestContext.enterWith({ workspaceId: result.workspaceId });
         await appendServerAudit('Redefinição de senha concluída', `Usuário: ${result.username} · Sessões e dispositivos confiáveis revogados.`, result.username);
       } catch {}
-      return json(res, 200, { ok: true, message: 'Senha redefinida com sucesso. Entre com a nova senha.' }, { 'Set-Cookie': [security.clearCookie(), security.clearTrustedDeviceCookie()] });
+      return json(res, 200, { ok: true, message: 'Senha redefinida com sucesso. Entre com a nova senha.' }, { 'Set-Cookie': [...security.clearSessionCookies(), security.clearTrustedDeviceCookie()] });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/change') {
       const session = assertAuthenticated(req, true);
@@ -6395,7 +6396,7 @@ const server = http.createServer(async (req, res) => {
         recoveryCode: body?.recoveryCode
       }, recoveryClientAddress(req));
       await appendServerAudit('Senha alterada pelo usuário', `Usuário: ${session.username} · Sessões anteriores e dispositivos confiáveis revogados.`, session.username);
-      return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
+      return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
       const session = assertAuthenticated(req, true); await security.logout(req);
@@ -6519,7 +6520,9 @@ const server = http.createServer(async (req, res) => {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
       const result = await security.disableUserMfa(session.username, body, remoteAddress(req));
-      return json(res, 200, result);
+      return json(res, 200, { ok: true, mfaEnabled: false, csrfToken: result.csrfToken, user: result.user }, {
+        'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()]
+      });
     }
     if (isGoogleCalendarRoute(url)) {
       const outcome = await handleGoogleCalendarRoute({
@@ -6570,6 +6573,26 @@ const server = http.createServer(async (req, res) => {
         verifyTotp
       }, req, res, url);
       if (routeResult !== INTEGRATIONS_ROUTE_MISS) return routeResult;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/auth/trusted-devices') {
+      const session = assertAuthenticated(req, false);
+      return json(res, 200, { ok: true, devices: security.listTrustedDevices(session.username, session.workspaceId, req) });
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/auth/trusted-devices') {
+      const session = assertAuthenticated(req, true);
+      const result = await security.revokeAllTrustedDevicesForUser(session.username, session.workspaceId);
+      return json(res, 200, result, { 'Set-Cookie': security.clearTrustedDeviceCookie() });
+    }
+    const trustedDeviceDeleteMatch = req.method === 'DELETE' && url.pathname.match(/^\/api\/auth\/trusted-devices\/([^/]+)$/);
+    if (trustedDeviceDeleteMatch) {
+      const session = assertAuthenticated(req, true);
+      const deviceId = decodeURIComponent(trustedDeviceDeleteMatch[1]);
+      const currentTrusted = security.findTrustedDevice(req);
+      const result = await security.revokeTrustedDeviceById(session.username, session.workspaceId, deviceId);
+      const headers = currentTrusted && currentTrusted.id === deviceId
+        ? { 'Set-Cookie': security.clearTrustedDeviceCookie() }
+        : {};
+      return json(res, 200, result, headers);
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/trusted-device/revoke') {
       assertAuthenticated(req, true); const revoked = await security.revokeTrustedDevice(req);

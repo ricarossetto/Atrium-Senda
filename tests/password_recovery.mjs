@@ -256,7 +256,8 @@ try {
   const trustedLogin = await response.json();
   const trustedCookie = sessionCookie(response, 'keller_trusted');
   check(response.status === 200 && Boolean(trustedCookie), 'login com dispositivo confiável deve emitir cookie de confiança');
-  check((await statusFor(server.baseUrl, trustedCookie)).authenticated === true, 'dispositivo confiável deve autenticar antes da redefinição');
+  check((await statusFor(server.baseUrl, trustedCookie)).trustedDevice === true, 'dispositivo confiável deve ser reconhecido antes da redefinição');
+  check((await login(server.baseUrl, { username: 'titular.teste', password: MASTER_PASSWORD }, { Cookie: trustedCookie })).status === 200, 'dispositivo confiável deve dispensar MFA no login antes da redefinição');
 
   const hashBeforeReset = findUser(readSecurityState(server.dataDirectory), 'titular.teste').passwordHash;
   const saltBeforeReset = findUser(readSecurityState(server.dataDirectory), 'titular.teste').salt;
@@ -270,7 +271,8 @@ try {
   check(masterAfterReset.mfaEnabled === true && (masterAfterReset.recoveryHashes || []).length === 8, 'MFA e códigos de recuperação devem permanecer intactos');
   check((stateAfterReset.passwordResetTokens || []).length === 0, 'token utilizado deve ser consumido');
   check((stateAfterReset.trustedDevices || []).length === 0, 'trusted devices devem ser revogados');
-  check((await statusFor(server.baseUrl, trustedCookie)).authenticated === false, 'cookie de trusted device deve perder acesso');
+  check((await statusFor(server.baseUrl, trustedCookie)).trustedDevice === false, 'cookie de trusted device deve perder confiança após a redefinição');
+  check((await login(server.baseUrl, { username: 'titular.teste', password: MASTER_NEW_PASSWORD }, { Cookie: trustedCookie })).status === 401, 'cookie de trusted device não deve mais dispensar MFA após a redefinição');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: masterCookie } })).status === 401, 'sessão anterior deve ser invalidada');
   masterCookie = '';
   check(!server.output().includes(firstToken), 'token não pode aparecer nos logs após a redefinição');
@@ -311,7 +313,8 @@ try {
   const collaboratorTrustedCookie = sessionCookie(response, 'keller_trusted');
   let collaboratorCsrf = (await response.json()).csrfToken;
   check(Boolean(collaboratorCookie), 'colaboradora deve autenticar com a senha redefinida');
-  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).authenticated === true, 'dispositivo confiável da colaboradora deve autenticar antes da alteração');
+  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).trustedDevice === true, 'dispositivo confiável da colaboradora deve ser reconhecido antes da alteração');
+  check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_NEW_PASSWORD }, { Cookie: collaboratorTrustedCookie })).status === 200, 'dispositivo confiável da colaboradora deve dispensar MFA antes da alteração');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: collaboratorCookie } })).status === 200, 'sessão da colaboradora deve estar ativa antes da alteração');
 
   const changeBase = { currentPassword: COLLABORATOR_NEW_PASSWORD, newPassword: 'Senha-Invalida-Sem-Grupos' };
@@ -342,7 +345,8 @@ try {
   check(Boolean(rotatedCookie) && rotatedCookie !== collaboratorCookie, 'a sessão deve ser rotacionada na alteração de senha');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: collaboratorCookie } })).status === 401, 'sessão anterior à alteração deve ser invalidada');
   check((await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: rotatedCookie } })).status === 200, 'sessão rotacionada deve continuar autorizada');
-  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).authenticated === false, 'trusted device da colaboradora deve ser revogado na alteração');
+  check((await statusFor(server.baseUrl, collaboratorTrustedCookie)).trustedDevice === false, 'trusted device da colaboradora deve ser revogado na alteração');
+  check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_PASSWORD }, { Cookie: collaboratorTrustedCookie })).status === 401, 'trusted device revogado da colaboradora não deve dispensar MFA');
   check((readSecurityState(server.dataDirectory).trustedDevices || []).filter(device => device.username === 'colaboradora.teste').length === 0, 'nenhum trusted device da colaboradora deve permanecer');
   check(!server.output().includes(firstToken), 'token não pode aparecer nos logs após a alteração de senha');
   check((await login(server.baseUrl, { username: 'colaboradora.teste', password: COLLABORATOR_NEW_PASSWORD, code: generateTotp(collaboratorSecret) })).status === 401, 'senha anterior não deve autenticar após a alteração');

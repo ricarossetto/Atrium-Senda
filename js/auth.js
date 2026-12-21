@@ -684,6 +684,7 @@
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(payload.message || 'Não foi possível concluir agora.');
+        if (payload.csrfToken) state.csrfToken = payload.csrfToken;
         if (enabling && Array.isArray(payload.recoveryCodes)) {
           const list = byId('mfaRecoveryList');
           if (list) {

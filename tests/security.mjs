@@ -105,7 +105,10 @@ try {
   assert(response.status === 403, 'Colaborador conseguiu configurar a chave compartilhada de IA.');
   response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: collaboratorTrustedCookie } });
   const collaboratorTrustedStatus = await response.json();
-  assert(response.ok && collaboratorTrustedStatus.user.username === 'colaborador' && collaboratorTrustedStatus.user.role === 'collaborator', 'Navegador confiável trocou a identidade ou a função do colaborador.');
+  assert(response.ok && !collaboratorTrustedStatus.authenticated && collaboratorTrustedStatus.trustedDevice, 'Cookie keller_trusted isolado não deve auto-autenticar sem senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'colaborador', password: collaboratorPassword }, { Cookie: collaboratorTrustedCookie });
+  const collaboratorTrustedLogin = await response.json();
+  assert(response.ok && collaboratorTrustedLogin.trustedDevice && collaboratorTrustedLogin.user.username === 'colaborador' && collaboratorTrustedLogin.user.role === 'collaborator', 'Navegador confiável não dispensou o TOTP preservando identidade e função do colaborador.');
 
   // Backup criptografado: criação é exclusiva do administrador principal.
   response = await postJson(`${server.baseUrl}/api/system/backup/create`, {}, { Cookie: collaboratorSessionCookie, 'X-CSRF-Token': collaboratorLogin.csrfToken });
@@ -128,7 +131,7 @@ try {
     if (response.status === 429) { chatLimited = true; break; }
   }
   assert(chatLimited, 'Chat do assistente aceitou mais de 30 requisições no mesmo minuto.');
-  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: collaboratorTrustedCookie, 'X-CSRF-Token': collaboratorTrustedStatus.csrfToken });
+  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: `${collaboratorSessionCookie}; ${collaboratorTrustedCookie}`, 'X-CSRF-Token': collaboratorLogin.csrfToken });
   assert(response.ok, 'Colaborador não conseguiu revogar seu navegador confiável.');
   response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: collaborator.id, role: 'master_admin', password, code: generateTotp(payload.manualSecret) }, { Cookie: cookie, 'X-CSRF-Token': csrf });
   assert(response.status === 400, 'Administrador conseguiu criar outro master_admin por payload arbitrário.');
@@ -213,11 +216,14 @@ try {
   assert(response.ok && trustedLogin.trustedDevice && trustedCookie, 'A opção de confiar no navegador não criou um dispositivo confiável.');
   response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: trustedCookie } });
   const trustedStatus = await response.json();
-  assert(trustedStatus.authenticated && trustedStatus.trustedDevice && trustedStatus.csrfToken, 'O navegador confiável não restaurou a sessão sem novo TOTP.');
-  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: trustedCookie, 'X-CSRF-Token': trustedStatus.csrfToken });
+  assert(!trustedStatus.authenticated && trustedStatus.trustedDevice, 'Cookie keller_trusted isolado não deve restaurar sessão autenticada sem senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password }, { Cookie: trustedCookie });
+  const trustedBypassLogin = await response.json();
+  assert(response.ok && trustedBypassLogin.authenticated && trustedBypassLogin.trustedDevice && trustedBypassLogin.csrfToken, 'O navegador confiável não dispensou o TOTP após validação da senha.');
+  response = await postJson(`${server.baseUrl}/api/auth/trusted-device/revoke`, {}, { Cookie: `${trustedSessionCookie}; ${trustedCookie}`, 'X-CSRF-Token': trustedLogin.csrfToken });
   assert(response.ok, 'A confiança do navegador não pôde ser revogada.');
-  response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: trustedCookie } });
-  assert(!(await response.json()).authenticated, 'O navegador continuou confiável após a revogação.');
+  response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'admin', password }, { Cookie: trustedCookie });
+  assert(response.status === 401, 'O navegador continuou dispensando TOTP após a revogação.');
 
   // Teste de MFA Opcional: usuário registrado com skipMfa consegue logar apenas com senha
   const optionalUserPwd = 'Advogado-SemMfa-2026!';
