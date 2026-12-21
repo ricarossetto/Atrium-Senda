@@ -39,6 +39,31 @@
     }
   }
 
+  const AUTH_MODAL_BACKDROP_IDS = [
+    'profileSettingsBackdrop',
+    'mfaEnrollBackdrop',
+    'workspaceFactoryResetBackdrop'
+  ];
+
+  function syncAppShellInert() {
+    const shell = byId('appShell');
+    if (!shell) return;
+    const shellVisible = !shell.classList.contains('hidden');
+    const hasOpenModal = AUTH_MODAL_BACKDROP_IDS.some(id => {
+      const el = byId(id);
+      return Boolean(el && !el.classList.contains('hidden'));
+    });
+    if (shellVisible && hasOpenModal) shell.setAttribute('inert', '');
+    else shell.removeAttribute('inert');
+  }
+
+  function closeAllAuthModals() {
+    try { Auth.closeMfaModal({ force: true }); } catch { /* modal já fechado */ }
+    try { Auth.closeWorkspaceFactoryReset(); } catch { /* modal já fechado */ }
+    try { Auth.closeProfile({ force: true }); } catch { /* modal já fechado */ }
+    byId('appShell')?.removeAttribute('inert');
+  }
+
   function handleRemoteAuthEvent(payload) {
     if (!payload || payload.type !== 'logout') return;
     if (payload.source && payload.source === authTabId) return;
@@ -49,9 +74,7 @@
     clearSessionIdentity();
     try { sessionStorage.clear(); } catch { /* storage indisponível */ }
     if (!wasActive) return;
-    try { Auth.closeProfile({ force: true }); } catch { /* modal já fechado */ }
-    try { Auth.closeMfaModal(); } catch { /* modal já fechado */ }
-    try { Auth.closeWorkspaceFactoryReset(); } catch { /* modal já fechado */ }
+    closeAllAuthModals();
     try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
     Auth.show('authLoginForm');
     window.dispatchEvent(new CustomEvent('keller:logged-out'));
@@ -611,6 +634,7 @@
         if (qr && payload.qrCode) qr.src = payload.qrCode;
         if (secret) secret.textContent = payload.manualSecret || '';
         byId('mfaEnrollBackdrop')?.classList.remove('hidden');
+        syncAppShellInert();
         byId('mfaEnrollPassword')?.focus();
       } catch (error) {
         this.mfaFeedback(error.message, 'error');
@@ -626,6 +650,7 @@
       const confirm = byId('mfaEnrollConfirm');
       if (confirm) confirm.textContent = 'Confirmar e desativar';
       byId('mfaEnrollBackdrop')?.classList.remove('hidden');
+      syncAppShellInert();
       byId('mfaEnrollPassword')?.focus();
     },
     closeMfaModal({ force = false } = {}) {
@@ -635,6 +660,7 @@
         const input = byId(id);
         if (input) input.value = '';
       });
+      syncAppShellInert();
     },
     async confirmMfaModal() {
       if (this.mfaMode === 'done') {
@@ -876,6 +902,8 @@
       const landing = byId('landingPage');
       if (landing) landing.classList.add('hidden');
       byId('appShell').classList.remove('hidden');
+      byId('appShell').removeAttribute('inert');
+      syncAppShellInert();
       this.feedback('');
       this.applyProfile(user);
       window.dispatchEvent(new CustomEvent('keller:authenticated', { detail: user }));
@@ -962,23 +990,25 @@
       state.profileSnapshot = this.profileFormSnapshot();
       byId('profileSettingsFeedback')?.classList.add('hidden');
       byId('profileSettingsBackdrop')?.classList.remove('hidden');
-      byId('appShell')?.setAttribute('inert', '');
+      syncAppShellInert();
       document.body.classList.add('profile-settings-open');
       queueMicrotask(() => byId('profileDisplayName')?.focus());
     },
     openWorkspaceFactoryReset() {
       if (state.user?.role !== 'master_admin') return;
-      this.closeProfile({ force: true });
       byId('workspaceFactoryResetForm')?.reset();
       byId('workspaceFactoryResetFeedback')?.classList.add('hidden');
       this.updateWorkspaceFactoryResetSubmit();
       byId('workspaceFactoryResetBackdrop')?.classList.remove('hidden');
+      this.closeProfile({ force: true });
+      syncAppShellInert();
       queueMicrotask(() => byId('workspaceFactoryResetPassword')?.focus());
     },
     closeWorkspaceFactoryReset() {
       byId('workspaceFactoryResetBackdrop')?.classList.add('hidden');
       byId('workspaceFactoryResetForm')?.reset();
       this.updateWorkspaceFactoryResetSubmit();
+      syncAppShellInert();
     },
     updateWorkspaceFactoryResetSubmit() {
       const confirmed = byId('workspaceFactoryResetToken')?.value === 'ZERAR_ESCRITORIO';
@@ -1034,11 +1064,7 @@
         && !window.confirm('Há alterações não salvas no perfil. Deseja realmente fechar?')) return false;
       backdrop.classList.add('hidden');
       document.body.classList.remove('profile-settings-open');
-      const mfaStillOpen = Boolean(byId('mfaEnrollBackdrop') && !byId('mfaEnrollBackdrop').classList.contains('hidden'));
-      const factoryResetStillOpen = Boolean(byId('workspaceFactoryResetBackdrop') && !byId('workspaceFactoryResetBackdrop').classList.contains('hidden'));
-      if (!mfaStillOpen && !factoryResetStillOpen) {
-        byId('appShell')?.removeAttribute('inert');
-      }
+      syncAppShellInert();
       const trigger = state.profileTrigger?.isConnected ? state.profileTrigger : byId('profileButton');
       state.profileTrigger = null;
       trigger?.focus?.();
@@ -1204,9 +1230,9 @@
         clearSessionIdentity();
         sessionStorage.clear();
         broadcastAuthEvent('logout');
+        closeAllAuthModals();
         try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
         window.dispatchEvent(new CustomEvent('keller:logged-out'));
-        this.closeProfile({ force: true });
         this.show('authLoginForm');
         this.feedback('Perfil excluído com sucesso.', 'success');
       } catch (error) {
@@ -1226,6 +1252,7 @@
       try { await this.secureFetch('/api/auth/logout', { method: 'POST' }); } catch { /* a sessão será encerrada localmente mesmo assim */ }
       state.authenticated = false; state.csrfToken = null; state.trustedDevice = false; state.workspace = null; state.user = null; state.pendingUser = null; sessionStorage.clear();
       broadcastAuthEvent('logout');
+      closeAllAuthModals();
       // A tela de login tem URL oficial em /login; mantém o endereço coerente ao sair.
       try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
       this.show('authLoginForm');
@@ -1262,6 +1289,7 @@
         clearSessionIdentity();
         if (wasAuthenticated && !registrationInFlight) {
           broadcastAuthEvent('logout');
+          closeAllAuthModals();
           this.show('authLoginForm');
           window.dispatchEvent(new CustomEvent('keller:auth-expired'));
         }

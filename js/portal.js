@@ -3164,6 +3164,8 @@ function getAssistantContextSearchComponent() {
   const APP_SHELL_SCRUB_CONTAINER_IDS = [
     'searchPaletteResults',
     'notificationPanelBody',
+    'v2PerformancePanel',
+    'v2FirstSteps',
     'dashboardHearingsList',
     'dashboardTaskList',
     'dashboardRemindersList',
@@ -3180,7 +3182,6 @@ function getAssistantContextSearchComponent() {
     'documentIntelligenceBody',
     'processDocumentsBody',
     'processDocumentPreviewBody',
-    'publicationsMetrics',
     'inboxList',
     'intimationDetail',
     'taskListSummary',
@@ -3189,12 +3190,11 @@ function getAssistantContextSearchComponent() {
     'kanbanColumnsList',
     'processTableBody',
     'processInspectorContent',
-    'eprocSyncStepsList',
     'contactTableBody',
     'contactsV2Workspace',
     'agendaDayBadges',
     'agendaList',
-    'agendaCalendar',
+    'miniCalendar',
     'monitorTermList',
     'monitorSourceList',
     'djenCaptureErrorsList',
@@ -3211,10 +3211,46 @@ function getAssistantContextSearchComponent() {
     'configurationList',
     'auditList',
     'assistantContextSearchResults',
-    'aiChatMessages',
     'aiChatAttachments',
     'promptsGrid',
     'customLinksGrid'
+  ];
+  const APP_SHELL_SCRUB_TEXT_DEFAULTS = [
+    ['pubMetricUntreated', '0'],
+    ['pubMetricInReview', '0'],
+    ['pubMetricTreatedToday', '0'],
+    ['pubMetricDiscardedToday', '0'],
+    ['pubTodayCount', '0'],
+    ['metricInbox', '0'],
+    ['metricDeadlines', '0'],
+    ['metricTasks', '0'],
+    ['metricSources', '0'],
+    ['v2AttentionAgendaDetail', 'Nenhum compromisso imediato.'],
+    ['v2AttentionAgenda', 'Livre'],
+    ['v2AttentionLate', '0'],
+    ['v2AttentionPublications', '0'],
+    ['v2AttentionDeadlines', '0'],
+    ['agendaDayTitle', 'Agenda jurídica'],
+    ['agendaDayEyebrow', 'Atividades do dia'],
+    ['primaryTermName', 'Dr(a). Advogado(a) Titular'],
+    ['primaryTermRegistration', 'OAB/UF 000000 · Advogado(a) monitorado(a) principal'],
+    ['processInspectorTitle', 'Detalhes do processo'],
+    ['processDocumentsTitle', '0000000-00.0000.8.21.0000'],
+    ['processDocumentsSubtitle', 'Documentos e autos oficiais'],
+    ['processDocumentPreviewTitle', 'Preview do documento'],
+    ['processDocumentPreviewMeta', 'Leitura local preservada'],
+    ['documentIntelligenceTitle', 'Prévia do documento'],
+    ['documentIntelligenceMeta', 'O original permanece preservado.']
+  ];
+  const APP_SHELL_SCRUB_SELECT_DEFAULTS = [
+    ['documentOwnerId', '', 'Selecione'],
+    ['taskBulkAssignSelect', null, null],
+    ['docGenContactSelect', '', 'Selecione o contato'],
+    ['docGenProcessSelect', '', 'Geral / Sem processo'],
+    ['finProcessSelect', '', 'Selecione o processo...'],
+    ['receiverUserSelect', '', 'Carregando usuários...'],
+    ['inpiMonitorFilter', 'all', 'Todos os advogados'],
+    ['portalTotpAccountSelect', '', 'Selecione a conta']
   ];
   const scrubAppShellDom = () => {
     const appShell = document.getElementById('appShell');
@@ -3227,6 +3263,40 @@ function getAssistantContextSearchComponent() {
     try {
       appShell.querySelectorAll('tbody').forEach(tbody => tbody.replaceChildren());
     } catch {}
+    for (const [id, defaultText] of APP_SHELL_SCRUB_TEXT_DEFAULTS) {
+      try {
+        const element = document.getElementById(id);
+        if (element) element.textContent = defaultText;
+      } catch {}
+    }
+    try {
+      document.querySelectorAll('#publicationsMetrics .pub-metric-card').forEach(card => {
+        const isDefault = card.dataset.filter === 'untreated';
+        card.classList.toggle('active', isDefault);
+        card.setAttribute('aria-pressed', String(isDefault));
+      });
+    } catch {}
+    try {
+      document.querySelectorAll('#eprocSyncStepsList .eproc-sync-step-item').forEach((step, index) => {
+        step.setAttribute('data-status', index === 0 ? 'active' : 'waiting');
+      });
+    } catch {}
+    for (const [id, value, label] of APP_SHELL_SCRUB_SELECT_DEFAULTS) {
+      try {
+        const select = document.getElementById(id);
+        if (!select) continue;
+        select.replaceChildren();
+        if (value !== null) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label || '';
+          select.appendChild(option);
+          select.value = value;
+        } else {
+          select.value = '';
+        }
+      } catch {}
+    }
     try {
       appShell.querySelectorAll('input[type="search"], input[type="text"], textarea').forEach(field => {
         field.value = '';
@@ -3245,10 +3315,39 @@ function getAssistantContextSearchComponent() {
       document.getElementById('publicationInspectorBackdrop')?.classList.add('hidden');
     } catch {}
     try {
+      const profileStrong = appShell.querySelector('.profile-copy strong');
+      if (profileStrong) profileStrong.textContent = '';
+      const profileSmall = appShell.querySelector('.profile-copy small');
+      if (profileSmall) profileSmall.textContent = '';
+      const profileInitials = appShell.querySelector('.profile-initials');
+      if (profileInitials) {
+        profileInitials.textContent = '';
+        profileInitials.hidden = false;
+      }
+      const profileButton = document.getElementById('profileButton');
+      if (profileButton) profileButton.removeAttribute('title');
+      const profileAvatar = document.getElementById('profileAvatarImage');
+      if (profileAvatar) {
+        profileAvatar.removeAttribute('src');
+        profileAvatar.hidden = true;
+      }
       const officeName = document.getElementById('sidebarOfficeName');
-      if (officeName) officeName.textContent = 'Atrium';
+      if (officeName) {
+        officeName.textContent = 'Atrium';
+        officeName.removeAttribute('title');
+      }
       const officeLabel = document.getElementById('sidebarOfficeLabel');
       if (officeLabel) officeLabel.textContent = 'Gestão Jurídica';
+      const officePlan = document.getElementById('sidebarOfficePlan');
+      if (officePlan) {
+        officePlan.textContent = '';
+        officePlan.hidden = true;
+      }
+      const officeAvatar = appShell.querySelector('.sidebar-office .office-avatar-icon');
+      if (officeAvatar) {
+        officeAvatar.replaceChildren();
+        officeAvatar.removeAttribute('style');
+      }
     } catch {}
   };
   const clearClientSession = () => {
