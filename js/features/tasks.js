@@ -1018,12 +1018,19 @@ export function createTasksFeature({
     taskRiskLoaded = true;
     try {
       const data = await fetchTaskRisks();
+      const previousEnabled = taskRisk.enabled;
+      const previousSuggestions = taskRisk.suggestions || {};
+      const nextSuggestions = data?.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {};
       taskRisk = {
         enabled: data?.enabled === true,
         pending: Number(data?.pending) || 0,
-        suggestions: data?.suggestions && typeof data.suggestions === 'object' ? data.suggestions : {}
+        suggestions: nextSuggestions
       };
       renderTaskAiPanelSafely();
+      const hasSuggestions = Object.keys(nextSuggestions).length > 0 || Object.keys(previousSuggestions).length > 0;
+      if ((taskRisk.enabled !== previousEnabled || hasSuggestions) && (byId('kanbanBoard') || byId('taskList'))) {
+        feature.renderKanban();
+      }
     } finally {
       taskRiskLoading = false;
     }
