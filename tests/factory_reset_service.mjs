@@ -73,8 +73,8 @@ assert.deepEqual((await readdir(wsA)).sort(), ['app-state.json', 'onboarding-req
 assert.deepEqual(JSON.parse(await readFile(path.join(wsA, 'app-state.json'), 'utf8')), { processes: [], contacts: [], tasks: [], intimations: [], financial: [], documents: [], settings: { guidedTourSeen: false } });
 assert.equal(await readFile(path.join(wsB, 'app-state.json'), 'utf8'), 'other-workspace-state');
 assert.equal(await readFile(path.join(wsB, 'app-state.json'), 'utf8'), 'other-workspace-state', 'bytes do outro tenant permanecem intactos');
-const manifest = JSON.parse(await readFile(path.join(root, '.factory-reset', 'ws-a', result.operationId, 'manifest.json'), 'utf8'));
-assert.equal(manifest.status, 'completed');
+assert.equal(result.manifest.status, 'completed');
+assert.equal(await readFile(path.join(root, '.factory-reset', 'ws-a', result.operationId, 'manifest.json'), 'utf8').then(() => true).catch(() => false), false, 'quarentena deve ser purgada após reset concluído');
 
 await assert.rejects(() => service.execute({ actor, confirmationToken: 'ZERAR_ESCRITORIO', reauthenticationProof: 'wrong-proof' }), error => error.code === 'REAUTH_REQUIRED');
 await assert.rejects(() => service.execute({ actor, confirmationToken: 'WRONG', reauthenticationProof: 'synthetic-reauth-proof' }), error => error.code === 'CONFIRMATION_REQUIRED');
@@ -124,7 +124,8 @@ assert.equal(await readFile(path.join(defaultRoot, 'workspaces', 'ws-other', 'ap
 assert.equal(await readFile(path.join(defaultRoot, 'system', 'platform.sqlite'), 'utf8'), 'synthetic-platform-db', 'control-plane platform.sqlite preservado no reset padrão');
 assert.equal(await readFile(path.join(defaultRoot, 'system', 'audit_anchor.json'), 'utf8'), '{"chain":"synthetic"}', 'control-plane audit_anchor.json preservado no reset padrão');
 assert.equal(await readFile(path.join(defaultRoot, 'tenants', 'escritorio-sintetico', 'tenant.json'), 'utf8'), '{"slug":"escritorio-sintetico"}', 'control-plane tenants/ preservado no reset padrão');
-assert.equal(JSON.parse(await readFile(path.join(defaultRoot, '.factory-reset', 'ws-default', defaultResult.operationId, 'manifest.json'), 'utf8')).status, 'completed');
+assert.equal(defaultResult.manifest.status, 'completed');
+assert.equal(await readFile(path.join(defaultRoot, '.factory-reset', 'ws-default', defaultResult.operationId, 'manifest.json'), 'utf8').then(() => true).catch(() => false), false, 'quarentena do workspace padrão deve ser purgada após reset concluído');
 assert.throws(() => new FactoryResetService({ dataDirectory: defaultRoot, workspaceDirectory: defaultRoot, workspaceId: 'ws-default' }), /corresponde ao resolvedor/);
 
 const incompleteRoot = await mkdtemp(path.join(os.tmpdir(), 'atrium-factory-reset-incomplete-'));

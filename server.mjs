@@ -253,7 +253,18 @@ const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.js
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
 const PUBLIC_WORKSPACE_REGISTRATION = !CLOUD_MODE || envFlag(process.env.ATRIUM_PUBLIC_SIGNUP);
-const PORT = Number(process.env.PORT || 4173);
+const RAW_PORT = process.env.PORT;
+let PORT = 4173;
+if (RAW_PORT !== undefined && String(RAW_PORT).trim() !== '') {
+  const trimmedPort = String(RAW_PORT).trim();
+  const parsedPort = /^\d+$/.test(trimmedPort) ? Number(trimmedPort) : Number.NaN;
+  const validPort = Number.isInteger(parsedPort) && (trimmedPort === '0' || (parsedPort >= 1 && parsedPort <= 65535));
+  if (!validPort) {
+    console.error(`[ATRIUM] Variável PORT inválida ("${trimmedPort}"). Informe um número inteiro entre 1 e 65535 (ou 0 para porta efêmera).`);
+    process.exit(1);
+  }
+  PORT = parsedPort;
+}
 const HOST = process.env.HOST || '127.0.0.1';
 const SYNC_TIME_ZONE = process.env.ATRIUM_TIME_ZONE || 'America/Sao_Paulo';
 const PROCESS_RE = /\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b/;
@@ -271,7 +282,9 @@ const PUBLIC_ERROR_CODES = new Set([
   'TEAM_IN_USE',
   'LAST_MANAGER',
   'REVISION_CONFLICT',
-  'PRINCIPAL_TRANSFER_REQUIRED'
+  'PRINCIPAL_TRANSFER_REQUIRED',
+  'MERGE_REFUSED',
+  'CONSOLIDATION_REFUSED'
 ]);
 
 // Serialização global da automação legada, com ownership explícito por workspace.
@@ -381,7 +394,16 @@ const security = new SecurityManager({
   secureCookies: envFlag(process.env.COOKIE_SECURE),
   allowWorkspaceRegistration: PUBLIC_WORKSPACE_REGISTRATION,
 });
-await security.init();
+try {
+  await security.init();
+} catch (error) {
+  if (error?.code === 'SECURITY_STATE_CORRUPT') {
+    console.error(`[ATRIUM Segurança] ${error.message}`);
+    releaseInstanceLock();
+    process.exit(1);
+  }
+  throw error;
+}
 const restoredSessions = await security.restoreSessionsSnapshot();
 if (restoredSessions) console.log(`[ATRIUM Segurança]: ${restoredSessions} ${plural(restoredSessions, 'sessão mantida', 'sessões mantidas')} após o reinício.`);
 await recoverInterruptedFactoryResets({ dataDirectory: DATA_DIR, securityAdapter: security });
@@ -4740,7 +4762,7 @@ function buildCanonicalPublicationTask(input, publicationId, actorName, nowIso) 
     time: publicationTaskText(input.time, 40, 'Horário da atividade'),
     responsible,
     responsibles,
-    status: publicationTaskText(input.status, 100, 'Status da tarefa'),
+    status: publicationTaskText(input.status, 100, 'Status da tarefa').trim() || 'triagem',
     priority: publicationTaskText(input.priority, 100, 'Prioridade da tarefa'),
     points: Number.isFinite(rawPoints) ? rawPoints : 0,
     timeLogs,
@@ -7905,9 +7927,11 @@ const server = http.createServer(async (req, res) => {
         if (record.createdBy && record.createdBy !== actorId && !isPrivilegedRole(session.role)) {
           throw Object.assign(new Error('Apenas quem criou a tarefa ou um administrador pode desfazer.'), { statusCode: 403 });
         }
-        const linkedToPublication = [task.intimationId, task.sourceIntimationId, item.id, item.externalId]
-          .map(value => String(value || ''))
-          .includes(String(publicationId));
+        const pubKeys = new Set([item.id, item.externalId, publicationId].map(v => String(v || '').trim()).filter(Boolean));
+        const taskPubKeys = [task.intimationId, task.sourceIntimationId].map(v => String(v || '').trim()).filter(Boolean);
+        const recordPubKey = String(record.publicationId || '').trim();
+        const linkedToPublication = taskPubKeys.some(key => pubKeys.has(key))
+          && (!recordPubKey || pubKeys.has(recordPubKey));
         if (!linkedToPublication) throw Object.assign(new Error('A tarefa não pertence a esta publicação.'), { statusCode: 409 });
 
         const hashOf = hashTaskText;
@@ -8103,6 +8127,14 @@ const server = http.createServer(async (req, res) => {
         if (mergePair.some(publication => !publication || !canSessionAccessPublication(session, envelope.state, publication))) {
           throw Object.assign(new Error('Publicação não localizada no acervo acessível ao seu perfil.'), { statusCode: 404 });
         }
+        if (envelope.revision !== undefined && envelope.revision !== null) {
+          if (body.revision === undefined || body.revision === null || body.revision === '') {
+            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+          if (body.revision !== envelope.revision) {
+            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+        }
         const result = mergeIntimationPairIntoState(envelope.state, idA, idB, {
           actor: session.displayName || session.username,
           nowIso: new Date().toISOString()
@@ -8170,6 +8202,14 @@ const server = http.createServer(async (req, res) => {
             throw Object.assign(new Error('Tarefa não localizada no acervo acessível ao seu perfil.'), { statusCode: 404 });
           }
         }
+        if (envelope.revision !== undefined && envelope.revision !== null) {
+          if (body.revision === undefined || body.revision === null || body.revision === '') {
+            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+          if (body.revision !== envelope.revision) {
+            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+        }
         const result = applyTaskGroupConsolidation(envelope.state, {
           keeperId,
           loserIds,
@@ -8218,6 +8258,14 @@ const server = http.createServer(async (req, res) => {
         const absorbedTask = (envelope.state?.tasks || []).find(task => String(task?.id) === absorbedId);
         if (!absorbedTask || !canSessionAccessTask(session, envelope.state, absorbedTask)) {
           throw Object.assign(new Error('Tarefa unificada não encontrada.'), { statusCode: 404 });
+        }
+        if (envelope.revision !== undefined && envelope.revision !== null) {
+          if (body.revision === undefined || body.revision === null || body.revision === '') {
+            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
+          if (body.revision !== envelope.revision) {
+            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
+          }
         }
         const result = undoTaskGroupConsolidation(envelope.state, {
           absorbedId,
@@ -9472,7 +9520,15 @@ Diretrizes essenciais:
           : 'Falha interna da central.';
     if (!error.statusCode && !isSyntax && !isUri) console.error('[ATRIUM] Falha interna na requisição:', error?.message || error);
     const payload = { message };
-    if (typeof error.code === 'string' && (PUBLIC_ERROR_CODES.has(error.code) || (error.reauthRequired && !String(req?.url || '').includes('/factory-reset')))) payload.code = error.code;
+    if (typeof error.code === 'string' && (PUBLIC_ERROR_CODES.has(error.code) || (error.reauthRequired && !String(req?.url || '').includes('/factory-reset')))) {
+      payload.code = error.code;
+      if ((error.code === 'MERGE_REFUSED' || error.code === 'CONSOLIDATION_REFUSED') && typeof error.reason === 'string' && /^[a-z0-9_-]{1,64}$/i.test(error.reason)) {
+        payload.reason = error.reason;
+      }
+      if (error.code === 'REVISION_CONFLICT' && typeof error.currentRevision === 'string' && error.currentRevision) {
+        payload.currentRevision = error.currentRevision;
+      }
+    }
     json(res, statusCode, payload, headers);
   }
 });
