@@ -1,4 +1,3 @@
-import { chromium } from 'playwright';
 import { readFile, mkdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -17,6 +16,15 @@ import { readDomicilioSession } from '../lib/judicial/domicilio/domicilio-sessio
 import { authStateRequiresHumanAction, classifyJudicialAuthState, findAuthenticatedJudicialPage, JUDICIAL_AUTH_STATES } from './auth-state.mjs';
 import { resolveAgentWorkspace } from '../lib/collectors/collector-context.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
+
+let cachedChromium = null;
+async function loadChromium() {
+  if (!cachedChromium) {
+    const pw = await import('playwright');
+    cachedChromium = pw.chromium;
+  }
+  return cachedChromium;
+}
 
 const COLLECTOR_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(COLLECTOR_DIR);
@@ -183,6 +191,7 @@ try {
         }
       }
 
+  const chromium = await loadChromium();
   context = await chromium.launchPersistentContext(profileDir, {
     headless,
     viewport: { width: 1440, height: 960 },

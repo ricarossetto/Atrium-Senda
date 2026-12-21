@@ -1921,6 +1921,9 @@ async function initServerState() {
   try {
     if (!envelope || !envelope.encrypted) throw new Error('Envelope criptografado inválido ou sem payload.');
     decryptedState = JSON.parse(security.decrypt(envelope.encrypted));
+    if (!decryptedState || typeof decryptedState !== 'object' || Array.isArray(decryptedState)) {
+      throw new Error('Estado descriptografado inválido: esperado objeto JSON não nulo.');
+    }
   } catch (err) {
     const corruptFile = await quarantineCorruptState(rawText, 'DECRYPTION_ERROR');
     stateHealth().status = 'RECOVERY_REQUIRED';
