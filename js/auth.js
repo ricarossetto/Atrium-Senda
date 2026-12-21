@@ -17,6 +17,66 @@
     return base ? `${base}${url}` : url;
   };
 
+  const AUTH_SYNC_STORAGE_KEY = 'atrium:auth-event';
+  const AUTH_SYNC_CHANNEL = 'atrium-auth';
+  const authTabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let authBroadcastChannel = null;
+  let authSyncBound = false;
+  let lastHandledAuthEventNonce = '';
+
+  function broadcastAuthEvent(type) {
+    const payload = {
+      type,
+      ts: Date.now(),
+      nonce: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+      source: authTabId
+    };
+    try {
+      globalThis.localStorage?.setItem(AUTH_SYNC_STORAGE_KEY, JSON.stringify(payload));
+    } catch { /* storage restrito ou indisponível */ }
+    if (authBroadcastChannel) {
+      try { authBroadcastChannel.postMessage(payload); } catch { /* canal fechado ou indisponível */ }
+    }
+  }
+
+  function handleRemoteAuthEvent(payload) {
+    if (!payload || payload.type !== 'logout') return;
+    if (payload.source && payload.source === authTabId) return;
+    if (payload.nonce && payload.nonce === lastHandledAuthEventNonce) return;
+    if (payload.nonce) lastHandledAuthEventNonce = payload.nonce;
+    const shellVisible = Boolean(byId('appShell') && !byId('appShell').classList.contains('hidden'));
+    const wasActive = state.authenticated || shellVisible;
+    clearSessionIdentity();
+    try { sessionStorage.clear(); } catch { /* storage indisponível */ }
+    if (!wasActive) return;
+    try { Auth.closeProfile({ force: true }); } catch { /* modal já fechado */ }
+    try { Auth.closeMfaModal(); } catch { /* modal já fechado */ }
+    try { Auth.closeWorkspaceFactoryReset(); } catch { /* modal já fechado */ }
+    try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
+    Auth.show('authLoginForm');
+    window.dispatchEvent(new CustomEvent('keller:logged-out'));
+    Auth.feedback('Sessão encerrada em outra aba.', 'info');
+  }
+
+  function bindCrossTabAuthSync() {
+    if (authSyncBound) return;
+    authSyncBound = true;
+    window.addEventListener('storage', event => {
+      if (event.key !== AUTH_SYNC_STORAGE_KEY || !event.newValue) return;
+      try {
+        handleRemoteAuthEvent(JSON.parse(event.newValue));
+      } catch { /* payload inválido */ }
+    });
+    if (typeof globalThis.BroadcastChannel === 'function') {
+      try {
+        authBroadcastChannel = new globalThis.BroadcastChannel(AUTH_SYNC_CHANNEL);
+        authBroadcastChannel.addEventListener('message', event => handleRemoteAuthEvent(event.data));
+      } catch {
+        authBroadcastChannel = null;
+      }
+    }
+  }
+
   const Auth = {
     get authenticated() { return state.authenticated; },
     get csrfToken() { return state.csrfToken; },
@@ -77,6 +137,7 @@
       }
     },
     bind() {
+      bindCrossTabAuthSync();
       byId('authSetupForm').addEventListener('submit', event => this.setup(event));
       const setupOab = byId('authSetupForm')?.elements?.oab;
       const setupOabUf = byId('authSetupForm')?.elements?.oabUf;
@@ -1112,6 +1173,7 @@
         }
         clearSessionIdentity();
         sessionStorage.clear();
+        broadcastAuthEvent('logout');
         try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
         window.dispatchEvent(new CustomEvent('keller:logged-out'));
         this.closeProfile({ force: true });
@@ -1133,6 +1195,7 @@
       if (window.KellerCentral?.Store?.flush) await window.KellerCentral.Store.flush();
       try { await this.secureFetch('/api/auth/logout', { method: 'POST' }); } catch { /* a sessão será encerrada localmente mesmo assim */ }
       state.authenticated = false; state.csrfToken = null; state.trustedDevice = false; state.workspace = null; state.user = null; state.pendingUser = null; sessionStorage.clear();
+      broadcastAuthEvent('logout');
       // A tela de login tem URL oficial em /login; mantém o endereço coerente ao sair.
       try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
       this.show('authLoginForm');
@@ -1168,6 +1231,7 @@
         const wasAuthenticated = state.authenticated;
         clearSessionIdentity();
         if (wasAuthenticated && !registrationInFlight) {
+          broadcastAuthEvent('logout');
           this.show('authLoginForm');
           window.dispatchEvent(new CustomEvent('keller:auth-expired'));
         }

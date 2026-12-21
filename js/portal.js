@@ -3157,6 +3157,96 @@ function getAssistantContextSearchComponent() {
 
   let initialized = false;
   let sessionCleared = false;
+  const APP_SHELL_SCRUB_CONTAINER_IDS = [
+    'searchPaletteResults',
+    'notificationPanelBody',
+    'dashboardHearingsList',
+    'dashboardTaskList',
+    'dashboardRemindersList',
+    'activityInboxList',
+    'dashboardActionableInsights',
+    'leadTableBody',
+    'leadsV2Workspace',
+    'financialChart',
+    'financialTableBody',
+    'financialV2Workspace',
+    'calculationsWorkspace',
+    'reportsWorkspace',
+    'documentArchiveList',
+    'documentIntelligenceBody',
+    'processDocumentsBody',
+    'processDocumentPreviewBody',
+    'publicationsMetrics',
+    'inboxList',
+    'intimationDetail',
+    'taskListSummary',
+    'taskList',
+    'kanbanBoard',
+    'kanbanColumnsList',
+    'processTableBody',
+    'processInspectorContent',
+    'eprocSyncStepsList',
+    'contactTableBody',
+    'contactsV2Workspace',
+    'agendaDayBadges',
+    'agendaList',
+    'agendaCalendar',
+    'monitorTermList',
+    'monitorSourceList',
+    'djenCaptureErrorsList',
+    'emailReceiversList',
+    'inpiMonitorsList',
+    'inpiResultsList',
+    'pjeCommunicationsList',
+    'emailPreviewContainer',
+    'jcoDrawerBody',
+    'importerBadges',
+    'importerFileList',
+    'importerPreviewBody',
+    'configurationMetrics',
+    'configurationList',
+    'auditList',
+    'assistantContextSearchResults',
+    'aiChatMessages',
+    'aiChatAttachments',
+    'promptsGrid',
+    'customLinksGrid'
+  ];
+  const scrubAppShellDom = () => {
+    const appShell = document.getElementById('appShell');
+    if (!appShell) return;
+    for (const id of APP_SHELL_SCRUB_CONTAINER_IDS) {
+      try {
+        document.getElementById(id)?.replaceChildren();
+      } catch {}
+    }
+    try {
+      appShell.querySelectorAll('tbody').forEach(tbody => tbody.replaceChildren());
+    } catch {}
+    try {
+      appShell.querySelectorAll('input[type="search"], input[type="text"], textarea').forEach(field => {
+        field.value = '';
+      });
+    } catch {}
+    try {
+      const globalSearch = document.getElementById('globalSearch');
+      if (globalSearch) {
+        globalSearch.value = '';
+        globalSearch.setAttribute('aria-expanded', 'false');
+        globalSearch.removeAttribute('aria-activedescendant');
+      }
+      document.getElementById('globalSearchPalette')?.classList.add('hidden');
+      document.getElementById('notificationPanel')?.classList.add('hidden');
+      document.getElementById('processInspectorBackdrop')?.classList.add('hidden');
+      document.getElementById('publicationInspectorBackdrop')?.classList.add('hidden');
+    } catch {}
+    try {
+      const officeName = document.getElementById('sidebarOfficeName');
+      if (officeName) officeName.textContent = 'Atrium';
+      const officeLabel = document.getElementById('sidebarOfficeLabel');
+      if (officeLabel) officeLabel.textContent = 'Gestão Jurídica';
+    } catch {}
+  };
   const clearClientSession = () => {
     sessionCleared = true;
     try { App.stopSyncProgressPolling(); } catch {}
@@ -3170,6 +3260,7 @@ function getAssistantContextSearchComponent() {
     try { assistantFeature?.clearConversation?.({ silent: true }); } catch {}
     try { App.closeModal(); } catch {}
     try { getOfficeIdentityFeature().close(); } catch {}
+    scrubAppShellDom();
   };
   window.addEventListener('keller:logged-out', clearClientSession);
   window.addEventListener('keller:auth-expired', () => {
