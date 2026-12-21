@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { plural } from './lib/plural.mjs';
+import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import https from 'node:https';
@@ -4430,52 +4431,14 @@ function findHeaderRow(matrix) {
   return bestRow;
 }
 
-const SPREADSHEET_LIMITS = Object.freeze({
-  fileBytes: 15 * 1024 * 1024,
-  uncompressedBytes: 256 * 1024 * 1024,
-  rows: 50_000,
-  cells: 500_000
-});
-
-/**
- * Soma o tamanho descomprimido declarado no diretório central do XLSX (ZIP).
- * Serve para recusar planilha com compressão abusiva antes de entregar o buffer
- * ao parser, que carregaria tudo em memória no processo único do servidor.
- * Devolve null quando o arquivo não é um ZIP legível; nesse caso o parser decide.
- */
-function xlsxDeclaredUncompressedBytes(buffer) {
-  const EOCD_SIGNATURE = 0x06054b50;
-  const CENTRAL_SIGNATURE = 0x02014b50;
-  let eocd = -1;
-  const floor = Math.max(0, buffer.length - 65_557);
-  for (let i = buffer.length - 22; i >= floor; i -= 1) {
-    if (buffer.readUInt32LE(i) === EOCD_SIGNATURE) { eocd = i; break; }
-  }
-  if (eocd < 0) return null;
-  const entryCount = buffer.readUInt16LE(eocd + 10);
-  const centralOffset = buffer.readUInt32LE(eocd + 16);
-  if (!entryCount || entryCount === 0xffff || centralOffset === 0xffffffff || centralOffset >= buffer.length) return null;
-  let cursor = centralOffset;
-  let total = 0;
-  for (let index = 0; index < entryCount; index += 1) {
-    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== CENTRAL_SIGNATURE) return null;
-    const entrySize = buffer.readUInt32LE(cursor + 24);
-    if (entrySize === 0xffffffff) return null;
-    total += entrySize;
-    if (total > SPREADSHEET_LIMITS.uncompressedBytes) return total;
-    cursor += 46
-      + buffer.readUInt16LE(cursor + 28)
-      + buffer.readUInt16LE(cursor + 30)
-      + buffer.readUInt16LE(cursor + 32);
-  }
-  return total;
-}
-
 async function parseUploadedSpreadsheet(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw Object.assign(new Error('Dados de planilha inválidos.'), { statusCode: 400 });
   }
-  const { filename = '', base64 = '', content = '' } = input;
+  const { filename: rawFilename = '', base64 = '', content = '' } = input;
+  const filename = typeof rawFilename === 'string' && rawFilename.trim()
+    ? sanitizeDocumentFilename(rawFilename, 'planilha')
+    : '';
   if (base64 !== undefined && base64 !== null && base64 !== '' && typeof base64 !== 'string') {
     throw Object.assign(new Error('O campo base64 da planilha deve ser uma string.'), { statusCode: 400 });
   }
@@ -4484,16 +4447,10 @@ async function parseUploadedSpreadsheet(input) {
   }
   let matrix = [];
   if (base64) {
-    const buffer = Buffer.from(base64, 'base64');
-    if (buffer.length > SPREADSHEET_LIMITS.fileBytes) {
-      throw Object.assign(new Error('A planilha excede o limite de 15 MB.'), { statusCode: 413 });
-    }
-    const isZipContainer = buffer.length >= 2 && buffer[0] === 0x50 && buffer[1] === 0x4b;
-    const declaredUncompressed = xlsxDeclaredUncompressedBytes(buffer);
-    if ((isZipContainer && declaredUncompressed === null)
-      || (declaredUncompressed !== null && declaredUncompressed > SPREADSHEET_LIMITS.uncompressedBytes)) {
-      throw Object.assign(new Error('A planilha expande além do limite seguro ou tem estrutura ZIP inválida e não foi processada.'), { statusCode: 400 });
-    }
+    const buffer = assertSafeSpreadsheetBuffer(Buffer.from(base64, 'base64'), {
+      filename,
+      requireZipForXlsx: true
+    });
     try {
       const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
       const sheetName = wb.SheetNames[0];
