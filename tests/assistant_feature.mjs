@@ -12,7 +12,7 @@ assert.match(assistantSource, /export function createAssistantFeature\(/);
 assert.doesNotMatch(assistantSource, /^\s*import\s/m, 'assistant.js deve permanecer sem imports de portal ou features');
 assert.doesNotMatch(assistantSource, /\bfetch\s*\(/, 'assistant.js deve usar apenas secureFetch injetado');
 assert.doesNotMatch(assistantSource, /localStorage|sessionStorage|Store\.|store\.state/);
-assert.match(portalSource, /checkAiStatus\(\) \{ return getAssistantFeature\(\)\.checkStatus\(\); \}/);
+assert.match(portalSource, /checkAiStatus\(\)\s*\{\s*if\s*\(!this\.isStateReadyForRender\(\)\)\s*return false;\s*return getAssistantFeature\(\)\.checkStatus\(\);\s*\}/);
 assert.doesNotMatch(portalSource, /aiChatHistory:\s*\[\]|aiConfigured:\s*false|isAiTyping:\s*false/);
 assert.doesNotMatch(assistantSource, /<datalist/);
 assert.doesNotMatch(assistantSource, /['"]aiProviderModelList['"]/);
@@ -88,7 +88,7 @@ linha dois
 
 <script>alert(1)</script>`;
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 
 try {
