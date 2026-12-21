@@ -677,12 +677,12 @@ test('R15B-P1-06 & REV15C-P1-01: papel secretary bloqueado em projectStateForSes
   assert.equal(responses[0].status, 200);
   assert.deepEqual(responses[0].payload.suggestions, {});
 
-  // GET /api/ai-classifier/financial-suggestions -> HTTP 200 com suggestions: {} vazio (sem fin-secret-1)
+  // GET /api/ai-classifier/financial-suggestions -> HTTP 403 (R16B-P2-02: exige canManageFinance)
   responses.length = 0;
-  await handler({ method: 'GET' }, {}, new URL('http://127.0.0.1/api/ai-classifier/financial-suggestions'));
-  assert.equal(responses.length, 1);
-  assert.equal(responses[0].status, 200);
-  assert.deepEqual(responses[0].payload.suggestions, {});
+  await assert.rejects(
+    () => handler({ method: 'GET' }, {}, new URL('http://127.0.0.1/api/ai-classifier/financial-suggestions')),
+    err => err?.statusCode === 403
+  );
 });
 
 test('R15B-P2-01: Factory Reset com sync ativo retorna 409 sem resíduo em .factory-reset/ e rollback limpa quarentena', async (t) => {
