@@ -102,9 +102,14 @@ const state = {
   leads: [{ id: 'lead-teste', client: 'Cliente Teste', process: officeProcess.number }],
   agenda: [{ id: 'compromisso-teste', processId: officeProcess.id, title: 'Pauta sintética' }],
   documents: [{ id: 'documento-teste', ownerType: 'process', ownerId: officeProcess.id, name: 'laudo-teste.pdf' }],
+  audit: [
+    { id: 'registro-auditoria', scope: 'office', action: 'AUDIT_OFFICE_TEST' },
+    { id: 'registro-auditoria-privado', scope: 'private', privateOwnerUserId: 'u-teste', action: 'AUDIT_PRIVATE_TEST' }
+  ],
   terms: []
 };
 const associate = { id: 'u-teste', username: 'advogada-teste', permissions: ['processes.create'] };
+const financeAssociate = { id: 'u-teste', username: 'advogada-teste', permissions: ['processes.create', 'finance.read'] };
 const auditor = { id: 'u-auditor', username: 'auditor-teste', permissions: ['audit.read'] };
 
 const visibleResults = [
@@ -116,8 +121,7 @@ const visibleResults = [
   { entityType: 'lead', id: 'lead-teste' },
   { entityType: 'appointment', id: 'compromisso-teste' },
   { entityType: 'document', id: 'documento-teste' },
-  { entityType: 'movement', id: officeProcess.id },
-  { entityType: 'financial', id: officeProcess.id }
+  { entityType: 'movement', id: officeProcess.id }
 ];
 
 test('visibilidade positiva por perfil sintético conserva a regra de cada tipo', () => {
@@ -128,10 +132,18 @@ test('visibilidade positiva por perfil sintético conserva a regra de cada tipo'
   }
   assert.equal(filterPrivateSearchResults(associate, visibleResults, state).length, visibleResults.length);
 
+  const financialResult = { entityType: 'financial', id: officeProcess.id };
+  assert.equal(canInclude(financialResult), false, 'associado sem finance.read não deve ver financial em enforced');
+  assert.equal(canAccessSearchResult(associate, financialResult, state, []), false, 'acesso enforced deve negar financial sem finance.read');
+
+  const financeFilter = createSearchAccessFilter(financeAssociate, state, { teams: [], enforced: true });
+  assert.equal(financeFilter(financialResult), true, 'perfil com finance.read deve ver financial do processo acessível');
+  assert.equal(canAccessSearchResult(financeAssociate, financialResult, state, []), true, 'acesso enforced deve permitir financial com finance.read');
+
   const auditorFilter = createSearchAccessFilter(auditor, state, { enforced: true });
-  for (const entityType of ['prompt', 'audit']) {
-    assert.equal(auditorFilter({ entityType, id: 'registro-auditoria' }), true);
-  }
+  assert.equal(auditorFilter({ entityType: 'prompt', id: 'registro-prompt' }), true);
+  assert.equal(auditorFilter({ entityType: 'audit', id: 'registro-auditoria' }), true, 'auditor com audit.read deve ver audit de escopo office');
+  assert.equal(auditorFilter({ entityType: 'audit', id: 'registro-auditoria-privado' }), false, 'auditor não deve ver audit privado de outro usuário');
 });
 
 test('o dono sintético vê o próprio registro privado na busca', () => {

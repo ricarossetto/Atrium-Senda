@@ -13,6 +13,7 @@ import { parseEprocDocuments } from '../lib/judicial/eproc/parsers/document-pars
 import { sanitizeDocumentFilename } from '../lib/documents/document-service.mjs';
 import { detectDocumentContent } from '../lib/documents/document-intelligence.mjs';
 import { handleDocumentsRoute } from '../lib/http/documents-routes.mjs';
+import { createAiClassifierHttpHandler } from '../lib/http/ai-classifier-routes.mjs';
 import { FactoryResetService, recoverInterruptedFactoryResets } from '../lib/workspaces/factory-reset-service.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
@@ -58,6 +59,8 @@ async function setupServerWithUsers(t, { accessMode = 'shadow', env = {} } = {})
     username: 'master.r15',
     displayName: 'Advogada Master R15',
     email: 'master-r15@example.test',
+    oab: '000000',
+    oabUf: 'RS',
     workspaceName: 'Escritório Sintético R15',
     password: SYNTH_PASSWORD
   });
@@ -148,9 +151,11 @@ async function setupServerWithUsers(t, { accessMode = 'shadow', env = {} } = {})
   };
 }
 
-test('R15A-REG-P1-01: parseEprocDocuments rejeita javascript: e listagens sem doc=, mantendo O(N) em 2 MB', () => {
+test('R15A-REG-P1-01 & REV15C-P3-01: parseEprocDocuments rejeita javascript: (inclusive ofuscado por entidades/controles) e listagens sem doc=, mantendo O(N) em 2 MB', () => {
   const html = `
     <a href="javascript:exibirSubFrm('controlador.php?acao=processo_documento_listar_orgao_julgador&num_processo=50000010020264047100&hash=abc');">Listar</a>
+    <a href="&#106;avascript:exibirSubFrm('controlador.php?acao=acessar_documento&doc=777')">BypassDec</a>
+    <a href="java&#x09;script:exibirSubFrm('controlador.php?acao=acessar_documento&doc=778')">BypassHexTab</a>
     <a href="controlador.php?acao=processo_documento_listar&num_processo=50000010020264047100">Listagem Geral</a>
     <a href="controlador.php?acao=arvore_documento_listar&num_processo=50000010020264047100">Árvore</a>
     <a href="controlador.php?acao=acessar_documento&doc=123456&evento=1">ATOORD1</a>
@@ -302,7 +307,7 @@ test('R15B-P1-02: exclusão de processo via POST /api/state em enforced desvincu
 });
 
 test('R15B-P1-03, R15B-P2-03 & R15B-P3-02: Busca Global bloqueia audit privado, exige finance.read em financial e libera prompt em enforced', async (t) => {
-  const { server, masterHeaders, setAccessMode, createAndLoginUser } = await setupServerWithUsers(t, { accessMode: 'shadow' });
+  const { server, masterHeaders, masterUser, setAccessMode, createAndLoginUser } = await setupServerWithUsers(t, { accessMode: 'shadow' });
   const assoc1 = await createAndLoginUser({
     username: 'assoc1.search',
     displayName: 'Associada Search Um',
@@ -398,6 +403,54 @@ test('R15B-P1-03, R15B-P2-03 & R15B-P3-02: Busca Global bloqueia audit privado, 
   }, assoc1.headers);
   assert.equal(upPriv.status, 201);
 
+  // REV15C-P2-01 setup: master cria processo privado próprio, entrada de auditoria office e faz upload privado
+  const mStateRes = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: masterHeaders.Cookie } });
+  const mSt = await mStateRes.json();
+  const masterPrivProcId = 'proc-priv-master-r15';
+  const mSave = await postJson(`${server.baseUrl}/api/state`, {
+    state: {
+      ...mSt.state,
+      processes: [
+        ...(mSt.state.processes || []),
+        {
+          id: masterPrivProcId,
+          number: '0009915-04.2026.8.21.0001',
+          client: 'Cliente Privado Master R15',
+          court: 'TJRS',
+          status: 'Ativo',
+          scope: 'private',
+          privateOwnerUserId: masterUser.id,
+          createdAt: new Date().toISOString()
+        }
+      ],
+      audit: [
+        ...(mSt.state.audit || []),
+        {
+          id: 'audit-office-r15',
+          timestamp: new Date().toISOString(),
+          user: 'master.r15',
+          action: 'OFFICE_AUDIT_R15_SENTINEL',
+          module: 'Sistema',
+          detail: 'Evento de escopo office R15',
+          scope: 'office'
+        }
+      ]
+    },
+    revision: mSt.revision
+  }, masterHeaders);
+  assert.equal(mSave.status, 200);
+  const mSaved = await mSave.json();
+
+  const upMasterPriv = await postJson(`${server.baseUrl}/api/documents`, {
+    ownerType: 'process',
+    ownerId: masterPrivProcId,
+    originalName: 'DOC_PRIV_MASTER_R15_SENTINEL.txt',
+    mime: 'text/plain',
+    contentBase64: Buffer.from('Documento privado do próprio master.', 'utf8').toString('base64'),
+    revision: mSaved.revision
+  }, masterHeaders);
+  assert.equal(upMasterPriv.status, 201);
+
   // Em shadow: assoc2 NÃO vê o nome do documento privado via /api/search nem via /api/state
   const searchShadow = await fetch(`${server.baseUrl}/api/search?q=DOC_PRIV_R15_SENTINEL`, { headers: { Cookie: assoc2.headers.Cookie } });
   assert.equal(searchShadow.status, 200);
@@ -436,6 +489,16 @@ test('R15B-P1-03, R15B-P2-03 & R15B-P3-02: Busca Global bloqueia audit privado, 
   assert.equal(promptAssoc2.status, 200);
   const promptHits = ((await promptAssoc2.json()).results || []).filter(r => r.entityType === 'prompt');
   assert.ok(promptHits.length >= 1, 'associado deve encontrar prompts na busca global em enforced');
+
+  // REV15C-P2-01: GET /api/admin/audit não vaza audit privado de assoc1 para master,
+  // mas exibe entradas de escopo office e entradas privadas do próprio master.
+  const adminAuditRes = await fetch(`${server.baseUrl}/api/admin/audit?limit=200`, { headers: { Cookie: masterHeaders.Cookie } });
+  assert.equal(adminAuditRes.status, 200);
+  const adminAuditJson = await adminAuditRes.json();
+  const serializedAdminAudit = JSON.stringify(adminAuditJson.events || []);
+  assert.equal(serializedAdminAudit.includes('DOC_PRIV_R15_SENTINEL'), false, 'GET /api/admin/audit não pode vazar entrada privada de assoc1 para master');
+  assert.equal(serializedAdminAudit.includes('OFFICE_AUDIT_R15_SENTINEL'), true, 'GET /api/admin/audit deve exibir entradas de escopo office');
+  assert.equal(serializedAdminAudit.includes('DOC_PRIV_MASTER_R15_SENTINEL'), true, 'GET /api/admin/audit deve exibir entradas privadas do próprio master');
 });
 
 test('R15B-P1-05: Backup/Restore rejeita null e coleções não-array com 400 e remove chaves reservadas', async (t) => {
@@ -505,67 +568,25 @@ test('R15B-P1-05: Backup/Restore rejeita null e coleções não-array com 400 e 
   assert.equal(settingsObj.officeName, 'Limpo R15');
 });
 
-test('R15B-P1-06: papel secretary bloqueado em projectStateForSession e rotas /api/ai-classifier/*', async (t) => {
-  const { server, masterHeaders, createAndLoginUser } = await setupServerWithUsers(t, { accessMode: 'shadow' });
-
-  const stRes = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: masterHeaders.Cookie } });
-  const st = await stRes.json();
-  const baseState = st.state || emptyState();
-  const pubId = 'int-r15-secret';
-  const seedSave = await postJson(`${server.baseUrl}/api/state`, {
-    state: {
-      ...baseState,
-      intimations: [
-        ...(baseState.intimations || []),
-        {
-          id: pubId,
-          process: '0009915-09.2026.8.21.0001',
-          court: 'TJRS',
-          text: 'INTIMACAO_SIGILOSA_SECRETARY_R15',
-          date: '2026-12-21',
-          treatmentStatus: 'untreated'
-        }
-      ],
-      financialEntries: [
-        ...(baseState.financialEntries || []),
-        {
-          id: 'fin-r15-sec',
-          description: 'LANCAMENTO_FIN_SECRETARY_R15',
-          amount: 2500,
-          type: 'income',
-          status: 'pendente'
-        }
-      ]
-    },
-    revision: st.revision
-  }, masterHeaders);
-  assert.equal(seedSave.status, 200);
-
-  const createSecRole = await postJson(`${server.baseUrl}/api/office/roles`, {
-    id: 'secretary',
-    name: 'secretary',
-    description: 'Secretaria teste R15',
-    memberKinds: ['staff'],
-    permissions: ['ai.use']
-  }, masterHeaders);
-  assert.equal(createSecRole.status, 201);
-  const secRoleId = (await createSecRole.json()).role.id;
-  const secUser = await createAndLoginUser({
+test('R15B-P1-06 & REV15C-P1-01: papel secretary bloqueado em projectStateForSession e rotas /api/ai-classifier/*', async () => {
+  const pubId = 'int-secret-1';
+  const finId = 'fin-secret-1';
+  const secSession = {
+    id: 'u-sec-r15',
     username: 'sec.r15',
-    displayName: 'Secretaria R15',
-    email: 'sec-r15@example.test',
-    officeRoleId: secRoleId,
-    memberKind: 'staff'
-  });
+    role: 'user',
+    officeRoleId: 'secretary',
+    workspaceId: 'default',
+    permissions: ['ai.use']
+  };
 
-  // Garante também teste direto com officeRoleId === 'secretary' em filterSecretaryRestrictedState / isSecretaryWorkspaceRestricted
+  // 1) Contrato direto dos predicados de restrição de secretary
   const { filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted } = await import('../lib/office/access-control.mjs');
-  const secSession = { id: secUser.user.id, role: 'user', officeRoleId: 'secretary', permissions: ['ai.use'] };
   assert.equal(isSecretaryWorkspaceRestricted(secSession), true);
   const filteredSec = filterSecretaryRestrictedState({
     intimations: [{ id: pubId, text: 'INTIMACAO_SIGILOSA_SECRETARY_R15' }],
     communications: [{ id: 'c1' }],
-    financialEntries: [{ id: 'fin-r15-sec' }],
+    financialEntries: [{ id: finId }],
     processes: [{ id: 'p1', feeAmount: 999 }]
   }, secSession);
   assert.equal(filteredSec.intimations.length, 0);
@@ -573,15 +594,95 @@ test('R15B-P1-06: papel secretary bloqueado em projectStateForSession e rotas /a
   assert.equal(filteredSec.financialEntries.length, 0);
   assert.equal(filteredSec.processes[0].feeAmount, undefined);
 
-  // Rotas ai-classifier não vazam publicação nem financeiro para secretary
-  const playbookRes = await fetch(`${server.baseUrl}/api/ai-classifier/publication-playbook?publicationId=${pubId}`, {
-    headers: { Cookie: secUser.headers.Cookie }
+  // 2) Contrato rigoroso via createAiClassifierHttpHandler com officeRoleId: 'secretary' em accessMode: 'shadow'
+  const seededState = {
+    ...emptyState(),
+    settings: { aiClassifier: { enabled: true } },
+    intimations: [
+      {
+        id: pubId,
+        process: '0009915-09.2026.8.21.0001',
+        court: 'TJRS',
+        title: 'Intimação para contrarrazões',
+        text: 'INTIMACAO_SIGILOSA_SECRETARY_R15 Intime-se para contrarrazões de apelação.',
+        date: '2026-12-21',
+        treatmentStatus: 'untreated'
+      }
+    ],
+    financialEntries: [
+      {
+        id: finId,
+        description: 'LANCAMENTO_FIN_SECRETARY_R15',
+        amount: 2500,
+        type: 'income',
+        status: 'pendente'
+      }
+    ]
+  };
+  let triageData = {
+    version: 1,
+    generatedAt: '2026-12-21T00:00:00.000Z',
+    entries: {
+      [pubId]: { area: 'Cível', priority: 'alta', action: 'suggest', payloadHash: 'h-sec-1', at: '2026-12-21T00:00:00.000Z' }
+    }
+  };
+  let finTriageData = {
+    version: 1,
+    generatedAt: '2026-12-21T00:00:00.000Z',
+    entries: {
+      [finId]: { bucket: 'honorarios', bucketConfidence: 0.95, action: 'suggest', payloadHash: 'h-fin-1', at: '2026-12-21T00:00:00.000Z' }
+    }
+  };
+
+  const responses = [];
+  const handler = createAiClassifierHttpHandler({
+    assertAuthenticated: () => secSession,
+    assertAdmin: () => { throw Object.assign(new Error('Forbidden'), { statusCode: 403 }); },
+    assertCanUseAi: () => {},
+    readJson: async () => ({}),
+    json: (_res, status, payload) => { responses.push({ status, payload }); },
+    readAppStateEnvelope: async () => ({ revision: 'rev-sec-1', state: seededState }),
+    saveAppStateDirectUnlocked: async () => {},
+    enqueueAppStateMutation: async fn => fn(),
+    assertRevision: () => {},
+    resolveIntimationAlias: (list, id) => (list || []).find(item => String(item?.id || '') === String(id || '')) || null,
+    security: {
+      listTeams: () => [],
+      officeProfile: () => ({ accessMode: 'shadow' })
+    },
+    triageStore: {
+      read: async () => triageData,
+      write: async next => { triageData = next; }
+    },
+    financialTriageStore: {
+      read: async () => finTriageData,
+      write: async next => { finTriageData = next; }
+    }
   });
-  assert.ok([200, 403, 404].includes(playbookRes.status));
-  const finSugRes = await fetch(`${server.baseUrl}/api/ai-classifier/financial-suggestions`, {
-    headers: { Cookie: secUser.headers.Cookie }
-  });
-  assert.ok([200, 403].includes(finSugRes.status));
+
+  // GET /api/ai-classifier/publication-playbook?publicationId=int-secret-1 -> HTTP 404
+  await assert.rejects(
+    () => handler(
+      { method: 'GET' },
+      {},
+      new URL(`http://127.0.0.1/api/ai-classifier/publication-playbook?publicationId=${pubId}`)
+    ),
+    err => err?.statusCode === 404
+  );
+
+  // GET /api/ai-classifier/suggestions -> HTTP 200 com suggestions: {} vazio (sem int-secret-1)
+  responses.length = 0;
+  await handler({ method: 'GET' }, {}, new URL('http://127.0.0.1/api/ai-classifier/suggestions'));
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].status, 200);
+  assert.deepEqual(responses[0].payload.suggestions, {});
+
+  // GET /api/ai-classifier/financial-suggestions -> HTTP 200 com suggestions: {} vazio (sem fin-secret-1)
+  responses.length = 0;
+  await handler({ method: 'GET' }, {}, new URL('http://127.0.0.1/api/ai-classifier/financial-suggestions'));
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].status, 200);
+  assert.deepEqual(responses[0].payload.suggestions, {});
 });
 
 test('R15B-P2-01: Factory Reset com sync ativo retorna 409 sem resíduo em .factory-reset/ e rollback limpa quarentena', async (t) => {
@@ -688,6 +789,36 @@ test('R15B-P2-02: POST /api/ai/chat e /api/legal-intelligence/plans validam hist
     message: 'P'.repeat(32_001)
   }, masterHeaders);
   assert.equal(hugePlanMsg.status, 413);
+
+  // REV15C-P2-02: POST /api/ai/draft aplica exatamente o mesmo contrato de message e history
+  const draftNullHistory = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Elabore minuta sintética',
+    history: [null]
+  }, masterHeaders);
+  assert.equal(draftNullHistory.status, 400);
+
+  const draftBadHistoryType = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Elabore minuta sintética',
+    history: 'nao-e-array'
+  }, masterHeaders);
+  assert.equal(draftBadHistoryType.status, 400);
+
+  const draftTooManyHistory = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Elabore minuta sintética',
+    history: Array.from({ length: 51 }, (_, i) => ({ role: 'user', text: `msg ${i}` }))
+  }, masterHeaders);
+  assert.equal(draftTooManyHistory.status, 400);
+
+  const draftHugeMsg = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'D'.repeat(32_001)
+  }, masterHeaders);
+  assert.equal(draftHugeMsg.status, 413);
+
+  const draftHugeHistoryItem = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Elabore minuta sintética',
+    history: [{ role: 'user', text: 'H'.repeat(16_001) }]
+  }, masterHeaders);
+  assert.equal(draftHugeHistoryItem.status, 413);
 });
 
 test('R15B-P2-04, R15B-P2-05 & R15B-P3-01: sanitizeDocumentFilename, MIME sem CRLF, looksLikeActiveText e rollback de blob', async () => {
@@ -696,12 +827,25 @@ test('R15B-P2-04, R15B-P2-05 & R15B-P3-01: sanitizeDocumentFilename, MIME sem CR
   assert.equal(safeName.includes('\u202e'), false);
   assert.equal(safeName.includes('\u007f'), false);
 
-  // R15B-P3-01: looksLikeActiveText detecta HTML/script após 2.100 bytes e <body onload=...>
+  // R15B-P3-01 & REV15C-P1-02: looksLikeActiveText linear O(N), sem falso positivo em TXT jurídico, mantendo bloqueio de marcação ativa
+  const redosPayload = Buffer.from('<a '.repeat(21_000), 'utf8');
+  const redosStart = performance.now();
+  const redosResult = detectDocumentContent(redosPayload, { mime: 'text/plain', name: 'nota.txt' });
+  const redosElapsedMs = performance.now() - redosStart;
+  assert.equal(redosResult.kind, 'text');
+  assert.ok(redosElapsedMs < 30, `detectDocumentContent levou ${redosElapsedMs.toFixed(2)} ms em 63 KB hostil (limite < 30 ms)`);
+
+  const legalClauseTxt = Buffer.from('Cláusula 4: se valor <a taxa de referência, então onde = R$ 1.000,00.', 'utf8');
+  assert.equal(detectDocumentContent(legalClauseTxt, { mime: 'text/plain', name: 'contrato.txt' }).kind, 'text');
+
   const paddedHtml = Buffer.from(`<!-- ${'x'.repeat(2100)} --><html><script>alert(1)</script></html>`, 'utf8');
   assert.throws(() => detectDocumentContent(paddedHtml, { mime: 'text/plain', name: 'nota.txt' }), err => err?.statusCode === 415);
 
-  const bodyOnload = Buffer.from('<body onload="alert(1)">Texto</body>', 'utf8');
+  const bodyOnload = Buffer.from('<body onload="x()">Texto</body>', 'utf8');
   assert.throws(() => detectDocumentContent(bodyOnload, { mime: 'text/plain', name: 'nota.txt' }), err => err?.statusCode === 415);
+
+  const imgOnerror = Buffer.from('<img src="x" onerror="y()">', 'utf8');
+  assert.throws(() => detectDocumentContent(imgOnerror, { mime: 'text/plain', name: 'nota.txt' }), err => err?.statusCode === 415);
 
   const plainLegalTxt = Buffer.from('Petição inicial de cobrança referente ao contrato firmado em 2026.', 'utf8');
   assert.equal(detectDocumentContent(plainLegalTxt, { mime: 'text/plain', name: 'peticao.txt' }).kind, 'text');
