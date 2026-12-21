@@ -70,7 +70,7 @@ import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollectio
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
 import { keepNewestSourceChecks, mergeSourceChecks, withoutRetiredSources } from './lib/office/source-status.mjs';
-import { officeStats, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
+import { officeStats, restoreContactFinanceFields, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
 import { handleProcessAccessRoute, handleProcessAccessRevoke, isProcessAccessRoute, processAccessMatch } from './lib/http/process-access-routes.mjs';
 import { TjrsSidecarClient } from './lib/judicial/tjrs-sidecar-client.mjs';
 import { createTjrsSidecarHttpHandler } from './lib/http/tjrs-sidecar-routes.mjs';
@@ -2190,6 +2190,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         value[name] = Array.isArray(current.state?.[name]) ? structuredClone(current.state[name]) : [];
       }
       restoreProcessFinanceFields(value.processes, current.state?.processes);
+      restoreContactFinanceFields(value.contacts, current.state?.contacts);
     }
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
     // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
@@ -2361,7 +2362,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     try {
       const wsId = session?.workspaceId || currentWorkspaceId();
       if (Array.isArray(value.tasks) && value.tasks.length > 0) {
-        notificationServiceForWorkspace(wsId).checkDeadlines(wsId, value.tasks).catch(err => console.warn('[NotificationEngine] Erro ao verificar prazos:', err.message));
+        notificationServiceForWorkspace(wsId).checkDeadlines(wsId, value.tasks, { processes: value.processes }).catch(err => console.warn('[NotificationEngine] Erro ao verificar prazos:', err.message));
       }
       if (completionTransitions.length > 0) {
         const members = typeof security?.listUsers === 'function' ? security.listUsers(wsId) : [];
@@ -8938,7 +8939,7 @@ Diretrizes essenciais:
             digestId: `ingest-${next.updatedAt || Date.now()}`
           }).catch(err => console.warn('[NotificationEngine] Erro no digest após ingestão:', err.message));
           if (collections.tasks && collections.tasks.length > 0) {
-            notificationServiceForWorkspace(wsId).checkDeadlines(wsId, collections.tasks).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL na ingestão:', err.message));
+            notificationServiceForWorkspace(wsId).checkDeadlines(wsId, collections.tasks, { processes: [...(appState?.processes || []), ...(next.processes || [])] }).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL na ingestão:', err.message));
           }
         } catch (notifErr) {
           console.warn('[NotificationEngine] Erro ao disparar notificações de ingest:', notifErr.message);
@@ -9547,7 +9548,7 @@ Diretrizes essenciais:
       digestId: `sync-${updatedRuntime.updatedAt || Date.now()}`
     }).catch(err => console.warn('[NotificationEngine] Erro no digest após sync:', err.message));
         if (updatedRuntime.tasks && updatedRuntime.tasks.length > 0) {
-          notificationServiceForWorkspace(wsId).checkDeadlines(wsId, updatedRuntime.tasks).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL após sync:', err.message));
+          notificationServiceForWorkspace(wsId).checkDeadlines(wsId, updatedRuntime.tasks, { processes: [...(appState?.processes || []), ...(updatedRuntime.processes || [])] }).catch(err => console.warn('[NotificationEngine] Erro em DEADLINE_CRITICAL após sync:', err.message));
         }
       } catch (syncNotifErr) {
         console.warn('[NotificationEngine] Aviso ao processar eventos de sync:', syncNotifErr.message);
