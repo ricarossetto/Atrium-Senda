@@ -6,7 +6,7 @@
 [![Página Oficial Senda](https://img.shields.io/badge/Página_Oficial-senda.atrium.adv.br%2Fdiscover-2f7d5b?style=for-the-badge&labelColor=0B0D0E)](https://senda.atrium.adv.br/discover/)
 
 [![Licença](https://img.shields.io/badge/licença-FSL--1.1_(Uso_Local_Não--Concorrente)-blue)](LICENSE)
-[![Versão](https://img.shields.io/badge/versão-3.5.0_(Escopo_Basic)-9b7a3c)](docs/RELEASE_NOTES_3.5.0.md)
+[![Versão](https://img.shields.io/badge/versão-3.5.1_(Escopo_Basic)-9b7a3c)](docs/RELEASE_NOTES_3.5.1.md)
 [![Node.js](https://img.shields.io/badge/Node.js-24+-3c873a)](#instalação)
 
 ---

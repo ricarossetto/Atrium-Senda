@@ -1,11 +1,11 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title ATRIUM 2.1 DEV — Instalador e Preparador Completo
+title ATRIUM — Instalador e Preparador Completo
 
 cls
 echo ===============================================================
-echo   ATRIUM 2.1 DEV — INSTALAÇÃO COMPLETA DO SISTEMA
+echo   ATRIUM — INSTALAÇÃO COMPLETA DO SISTEMA
 echo ===============================================================
 echo.
 echo Este assistente irá preparar todo o ambiente do escritório:

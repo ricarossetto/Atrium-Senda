@@ -9,7 +9,7 @@ import { SecurityManager } from '../lib/security.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 await loadEnv(path.join(ROOT, '.env'));
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
 const STATE_FILE = path.join(DATA_DIR, 'app-state.json');
 const security = new SecurityManager({
   dataDirectory: DATA_DIR,

@@ -81,6 +81,7 @@ async function main() {
       ...process.env,
       PORT: String(new URL(baseUrl).port),
       HOST: '127.0.0.1',
+      ATRIUM_DATA_DIR: dataDirectory,
       KELLER_DATA_DIR: dataDirectory,
       JURISFLOW_DATA_DIR: dataDirectory,
       KELLER_SKIP_COLLECTOR_ENV: 'true',
