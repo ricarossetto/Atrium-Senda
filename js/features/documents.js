@@ -688,7 +688,10 @@ ${id.lawyerOab} - ${id.officeName}`;
     const status = byId('documentArchiveStatus');
     if (status) {
       const clearBtn = ownerFilterLabel ? ` <button type="button" class="button ghost text-xs" data-clear-owner-filter style="padding:2px 8px; font-size:11px; margin-left:8px;">Limpar filtro (${escapeHtml(ownerFilterLabel)})</button>` : '';
-      status.innerHTML = `<span>${documents.length} ${documents.length === 1 ? 'documento' : 'documentos'} ${archiveFilter === 'deleted' ? 'na lixeira' : 'ativos'}${ownerFilterLabel ? ` · Filtrado por ${escapeHtml(ownerFilterLabel)} (ordem de eventos 0 a N)` : ''}</span>${clearBtn}`;
+      const statusLabel = archiveFilter === 'deleted'
+        ? 'na lixeira'
+        : (documents.length === 1 ? 'ativo' : 'ativos');
+      status.innerHTML = `<span>${plural(documents.length, 'documento', 'documentos')} ${statusLabel}${ownerFilterLabel ? ` · Filtrado por ${escapeHtml(ownerFilterLabel)} (ordem de eventos 0 a N)` : ''}</span>${clearBtn}`;
     }
     if (!list) return;
     list.innerHTML = pageRecords.length ? pageRecords.map(document => {
@@ -1331,6 +1334,13 @@ ${id.lawyerOab} - ${id.officeName}`;
         documentRef.execCommand('copy');
         showToast('Minuta copiada!', 'success');
       }
+    },
+
+    clearSessionState() {
+      selectedOwner = null;
+      archiveFilter = 'active';
+      archivePage = 1;
+      lastArchiveTotal = 0;
     },
 
     download() {

@@ -78,7 +78,7 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.5.0';
+import { createDocumentsFeature } from './features/documents.js?v=3.5.1-ui.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
@@ -3178,6 +3178,8 @@ function getAssistantContextSearchComponent() {
     'financialV2Workspace',
     'calculationsWorkspace',
     'reportsWorkspace',
+    'documentArchiveStatus',
+    'documentNamingPreview',
     'documentArchiveList',
     'documentIntelligenceBody',
     'processDocumentsBody',
@@ -3298,9 +3300,11 @@ function getAssistantContextSearchComponent() {
       } catch {}
     }
     try {
-      appShell.querySelectorAll('input[type="search"], input[type="text"], textarea').forEach(field => {
+      appShell.querySelectorAll('input[type="search"], input[type="text"], input:not([type]), textarea').forEach(field => {
         field.value = '';
       });
+      const namingTemplate = document.getElementById('documentNamingTemplate');
+      if (namingTemplate) namingTemplate.value = '';
     } catch {}
     try {
       const globalSearch = document.getElementById('globalSearch');
@@ -3364,6 +3368,7 @@ function getAssistantContextSearchComponent() {
     resetProcessTriageForTests();
     fieldTeamMembersAt = 0;
     try { getTasksFeature().stopTimeSheet(); } catch {}
+    try { documentsFeature?.clearSessionState?.(); } catch {}
     try { assistantFeature?.clearConversation?.({ silent: true }); } catch {}
     try { App.closeModal(); } catch {}
     try { getOfficeIdentityFeature().close(); } catch {}
