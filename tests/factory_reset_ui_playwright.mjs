@@ -23,21 +23,32 @@ try {
     username: 'master.ui', displayName: 'Master UI Teste', email: 'master-ui@example.test', workspaceName: 'Workspace UI', password
   });
   const setup = await setupResponse.json();
-  const setupStep = currentStep();
+  const setupStep = currentStep() - 1;
   await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret, setupStep) });
   lastUsedStep = Math.max(lastUsedStep, setupStep);
 
+  let sessionCookies = null;
   for (const theme of ['light', 'dark']) {
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       const context = await browser.newContext({ viewport });
+      await context.addInitScript(() => {
+        localStorage.setItem('atrium_tour_seen', 'true');
+        localStorage.setItem('jurisflow_tour_seen', 'true');
+      });
+      if (sessionCookies) await context.addCookies(sessionCookies);
       const page = await context.newPage();
       await page.goto(server.baseUrl);
-      await page.locator('#authLoginForm.active').waitFor({ state: 'visible' });
-      await page.locator('#authLoginForm [name="username"]').fill('master.ui');
-      await page.locator('#authLoginForm [name="password"]').fill(password);
-      await page.locator('#authLoginForm [name="code"]').fill(await loginTotp(setup.manualSecret));
-      await page.locator('#authLoginForm button[type="submit"]').click();
-      await page.locator('#appShell').waitFor({ state: 'visible' });
+      if (!sessionCookies) {
+        await page.locator('#authLoginForm.active').waitFor({ state: 'visible' });
+        await page.locator('#authLoginForm [name="username"]').fill('master.ui');
+        await page.locator('#authLoginForm [name="password"]').fill(password);
+        await page.locator('#authLoginForm [name="code"]').fill(await loginTotp(setup.manualSecret));
+        await page.locator('#authLoginForm button[type="submit"]').click();
+        await page.locator('#appShell').waitFor({ state: 'visible' });
+        sessionCookies = await context.cookies(server.baseUrl);
+      } else {
+        await page.locator('#appShell').waitFor({ state: 'visible' });
+      }
       await page.evaluate(selected => document.documentElement.setAttribute('data-theme', selected), theme);
       await page.evaluate(() => window.KellerAuth.openProfile());
       const trigger = page.locator('#btnWorkspaceFactoryReset');

@@ -20,7 +20,7 @@ try {
         const box = element => element.getBoundingClientRect();
         return {
           chrome: document.documentElement.dataset.v2MobileChrome,
-          scrollTop: document.body.scrollTop,
+          scrollTop: window.scrollY,
           windowScroll: window.scrollY,
           headerHeight: box(header).height,
           headerTop: box(header).top,
@@ -41,14 +41,16 @@ try {
         };
       });
       const scroll = async top => {
-        await page.evaluate(value => document.body.scrollTo({ top: value, behavior: 'instant' }), top);
-        await page.waitForFunction(value => Math.abs(document.body.scrollTop - value) < 2, Math.min(top, await page.evaluate(() => document.body.scrollHeight - document.body.clientHeight)));
+        const maxTop = await page.evaluate(() => Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
+        const clamped = Math.min(top, maxTop);
+        await page.evaluate(value => window.scrollTo({ top: value, behavior: 'instant' }), clamped);
+        await page.waitForFunction(value => Math.abs(window.scrollY - value) < 2, clamped);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       };
       const chrome = expected => page.waitForFunction(value => document.documentElement.dataset.v2MobileChrome === value, expected);
       const initial = await state();
       check(initial.chrome === 'expanded' && initial.navVisible && initial.searchVisible && initial.utilitiesVisible, `${width}: inicia expandido`);
-      check(initial.windowScroll === 0 && await page.evaluate(() => getComputedStyle(document.body).overflowY === 'auto'), `${width}: body é o scroll root`);
+      check(initial.windowScroll === 0 && await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight), `${width}: janela é o scroll root`);
       check(initial.structuralVisible && initial.overflow <= 1, `${width}: estrutura legível sem overflow`);
       await page.screenshot({ path: `artifacts/mobile-review/chrome-${width}-${theme}-expanded.png` });
       await scroll(15);

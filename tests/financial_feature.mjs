@@ -44,7 +44,7 @@ for (const forbiddenCollection of [
 }
 assert.match(financialSource, /^import \{ Store \} from '\.\.\/core\/store\.js(\?v=[^']*)?';/);
 assert.equal((financialSource.match(/^import /gm) || []).length, 4, 'Financeiro importa Store oficial, combobox compartilhado, a transição de página e o gráfico — sem transporte paralelo.');
-assert.match(financialSource, /import \{ installModalComboboxes \} from '\.\.\/components\/modal\.js(\?v=[\d.]+)?';/);
+assert.match(financialSource, /import \{ installModalComboboxes \} from '\.\.\/components\/modal\.js(?:\?v=[^']*)?';/);
 assert.match(portalSource, /import \{ createFinancialFeature \} from '\.\/features\/financial\.js(\?v=[^']*)?';/);
 assert.equal((portalSource.match(/createFinancialFeature\(/g) || []).length, 1, 'Portal deve instanciar Financeiro uma única vez.');
 assert.equal(portalSource.includes('this.financialFilter'), false, 'Portal não pode manter shadow state do filtro financeiro.');
@@ -187,7 +187,7 @@ assert.equal(unitElements.financialTableBody.innerHTML.includes('HON-FIXO'), fal
 listeners.financialSearch[0].listener({ target: { value: 'busca sem resultado' } });
 assert.match(unitElements.financialTableBody.innerHTML, /Nenhum lançamento financeiro ou requisição RPV localizada/);
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 
 try {

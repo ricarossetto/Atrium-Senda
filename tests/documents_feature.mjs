@@ -186,7 +186,7 @@ assert.equal(unit.anchors[0].clicks, 1);
 assert.deepEqual(unit.revokedUrls, ['blob:documents-test-1'], 'URL do Blob deve ser revogada após o clique.');
 assert.equal(JSON.stringify(unit.store.state), downloadStateBefore, 'Download não pode mutar Store.state.');
 
-const server = await startTestServer();
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 
 try {
