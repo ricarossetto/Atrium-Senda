@@ -134,6 +134,21 @@ test('Rodada 7B — regressão integral dos 7 achados de resiliência e seguran�
       assert.equal(response.status, 400, `${route} não pode retornar 500: status=${response.status} body=${JSON.stringify(body)}`);
       assert.ok(typeof body.message === 'string' && body.message.length > 0);
     }
+
+    // R2: .xlsx sem assinatura PK (CSV disfarçado ou bytes aleatórios) deve falhar em assertSafeSpreadsheetBuffer (400) antes de XLSX.read
+    const csvDisguisedBase64 = Buffer.from('Competencia;Remuneracao\n01/2020;2500,00\n02/2020;2600,00\n', 'utf8').toString('base64');
+    const randomNonZipBase64 = Buffer.from('0123456789abcdef'.repeat(8), 'utf8').toString('base64');
+    for (const route of ['/api/calc/cnis/parse', '/api/calc/cnis/importar']) {
+      for (const payloadBase64 of [csvDisguisedBase64, randomNonZipBase64]) {
+        const response = await postJson(`${server.baseUrl}${route}`, {
+          filename: 'disfarce.xlsx',
+          base64: payloadBase64
+        }, master.headers);
+        const body = await response.json().catch(() => ({}));
+        assert.equal(response.status, 400, `${route} com disfarce.xlsx sem assinatura PK deve retornar 400: ${JSON.stringify(body)}`);
+        assert.match(String(body.message || ''), /ZIP/i, `${route} deve rejeitar ausência de assinatura ZIP antes de XLSX.read: ${JSON.stringify(body)}`);
+      }
+    }
   });
 
   await t.test('R7B-07: /api/import/spreadsheet exige assinatura ZIP em .xlsx e sanitiza filename', async () => {
@@ -259,13 +274,8 @@ test('Rodada 7B — regressão integral dos 7 achados de resiliência e seguran�
     }
     assert.deepEqual(statuses, [401, 401, 401, 401, 401, 429]);
 
-    const pendingValid = await registerPendingMember(server, master, {
-      username: 'pendente_ok_r7b',
-      email: 'pendente.ok@example.test'
-    });
-    // Nova sessão ou mesmo IP após 429: testar contra outra instância ou limpar bucket?
-    // Como addressBucketKey usa o IP local, vamos validar o fluxo de senha correta (403)
-    // em um servidor secundário rápido para não depender do bucket do IP anterior.
+    // Como addressBucketKey usa o IP local, validamos o fluxo de senha correta (403)
+    // em um servidor secundário para não depender do bucket do IP anterior.
     const server2 = await startTestServer({});
     try {
       const master2 = await setupMaster(server2, `master2_r7b_${randomBytes(3).toString('hex')}`);
@@ -387,5 +397,187 @@ test('Rodada 7B — regressão integral dos 7 achados de resiliência e seguran�
       permissions: ['settings.manage', 'ai.use']
     }, master.headers);
     assert.equal(res.status, 201, JSON.stringify(await res.json()));
+  });
+
+  await t.test('R7B-03 (R2): transições de status, overrides sensíveis (members.manage e revogação) e DELETE de papel sensível exigem step-up MFA', async () => {
+    const serverR2 = await startTestServer({
+      env: {
+        ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+        ATRIUM_MOCK_SMTP: 'true'
+      }
+    });
+    try {
+      const baseStep = totpStep();
+      const username = `master_r7b_r2_${randomBytes(3).toString('hex')}`;
+      let res = await postJson(`${serverR2.baseUrl}/api/auth/setup`, {
+        username,
+        displayName: 'Advogada Teste R7B R2',
+        email: `${username}@example.test`,
+        password: MASTER_PASSWORD
+      });
+      const setup = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(setup));
+
+      res = await postJson(`${serverR2.baseUrl}/api/auth/setup/verify`, {
+        setupToken: setup.setupToken,
+        code: generateTotp(setup.manualSecret, baseStep - 1)
+      });
+      const verified = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(verified));
+      const masterR2 = {
+        username,
+        password: MASTER_PASSWORD,
+        manualSecret: setup.manualSecret,
+        cookie: extractSessionCookie(res),
+        csrf: verified.csrfToken,
+        headers: authHeaders(extractSessionCookie(res), verified.csrfToken)
+      };
+
+      const pendingManager = await registerPendingMember(serverR2, masterR2, {
+        username: 'gestor_pendente_r2',
+        email: 'gestor.pendente.r2@example.test',
+        officeRoleId: 'office_manager'
+      });
+      const associate = await registerPendingMember(serverR2, masterR2, {
+        username: 'assoc_override_r2',
+        email: 'assoc.override.r2@example.test',
+        officeRoleId: 'associate'
+      });
+
+      // 1. Aprovação (pending_approval -> active) de office_manager sem step-up -> 403 REAUTH_REQUIRED
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(pendingManager.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ status: 'active' })
+      });
+      let body = await res.json();
+      assert.equal(res.status, 403, `aprovação sem step-up deve retornar 403: ${JSON.stringify(body)}`);
+      assert.equal(body.code, 'REAUTH_REQUIRED');
+      assert.equal(res.headers.get('x-atrium-reauth'), 'required');
+
+      // 2. Concessão de permissionOverrides: ['members.manage'] sem step-up -> 403 REAUTH_REQUIRED
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(associate.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ permissionOverrides: ['members.manage'] })
+      });
+      body = await res.json();
+      assert.equal(res.status, 403, `concessão de members.manage sem step-up deve retornar 403: ${JSON.stringify(body)}`);
+      assert.equal(body.code, 'REAUTH_REQUIRED');
+
+      // Com step-up: aprovação de office_manager -> 200
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(pendingManager.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({
+          status: 'active',
+          password: masterR2.password,
+          code: generateTotp(masterR2.manualSecret, baseStep)
+        })
+      });
+      body = await res.json();
+      assert.equal(res.status, 200, `aprovação com step-up deve retornar 200: ${JSON.stringify(body)}`);
+      assert.equal(body.member?.status, 'active');
+
+      // Prepara cenário para sessão limpa: desativa gestor (active -> inactive), concede override sensível e cria papel sensível
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(pendingManager.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ status: 'inactive' })
+      });
+      assert.equal(res.status, 200, JSON.stringify(await res.json()));
+
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(associate.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ permissionOverrides: ['settings.manage'] })
+      });
+      assert.equal(res.status, 200, JSON.stringify(await res.json()));
+
+      res = await postJson(`${serverR2.baseUrl}/api/office/roles`, {
+        name: 'Papel Sensível Delete R2',
+        permissions: ['settings.manage', 'ai.use']
+      }, masterR2.headers);
+      const sensitiveRole = await res.json();
+      assert.equal(res.status, 201, JSON.stringify(sensitiveRole));
+      const sensitiveRoleId = sensitiveRole.role.id;
+
+      // Abre nova sessão do titular sem janela de step-up ativa
+      res = await postJson(`${serverR2.baseUrl}/api/auth/login`, {
+        username: masterR2.username,
+        password: masterR2.password,
+        code: generateTotp(masterR2.manualSecret, baseStep + 1)
+      });
+      const freshLogin = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(freshLogin));
+      const freshHeaders = authHeaders(extractSessionCookie(res), freshLogin.csrfToken);
+
+      // 3. Reativação (inactive -> active) sem step-up -> 403 REAUTH_REQUIRED
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(pendingManager.id)}`, {
+        method: 'PATCH',
+        headers: freshHeaders,
+        body: JSON.stringify({ status: 'active' })
+      });
+      body = await res.json();
+      assert.equal(res.status, 403, `reativação sem step-up deve retornar 403: ${JSON.stringify(body)}`);
+      assert.equal(body.code, 'REAUTH_REQUIRED');
+
+      // 4. Revogação de override sensível (['settings.manage'] -> []) sem step-up -> 403 REAUTH_REQUIRED
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(associate.id)}`, {
+        method: 'PATCH',
+        headers: freshHeaders,
+        body: JSON.stringify({ permissionOverrides: [] })
+      });
+      body = await res.json();
+      assert.equal(res.status, 403, `revogação de override sensível sem step-up deve retornar 403: ${JSON.stringify(body)}`);
+      assert.equal(body.code, 'REAUTH_REQUIRED');
+
+      // 5. DELETE /api/office/roles/:roleId em papel sensível sem step-up -> 403 REAUTH_REQUIRED
+      res = await fetch(`${serverR2.baseUrl}/api/office/roles/${encodeURIComponent(sensitiveRoleId)}`, {
+        method: 'DELETE',
+        headers: {
+          Cookie: freshHeaders.Cookie,
+          Accept: 'application/json',
+          'X-CSRF-Token': freshHeaders['X-CSRF-Token']
+        }
+      });
+      body = await res.json();
+      assert.equal(res.status, 403, `DELETE de papel sensível sem step-up deve retornar 403: ${JSON.stringify(body)}`);
+      assert.equal(body.code, 'REAUTH_REQUIRED');
+      assert.equal(res.headers.get('x-atrium-reauth'), 'required');
+
+      // Com janela de step-up ativa (sessão masterR2): reativação, revogação e DELETE retornam 200
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(pendingManager.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ status: 'active' })
+      });
+      body = await res.json();
+      assert.equal(res.status, 200, `reativação com step-up deve retornar 200: ${JSON.stringify(body)}`);
+      assert.equal(body.member?.status, 'active');
+
+      res = await fetch(`${serverR2.baseUrl}/api/office/members/${encodeURIComponent(associate.id)}`, {
+        method: 'PATCH',
+        headers: masterR2.headers,
+        body: JSON.stringify({ permissionOverrides: [] })
+      });
+      body = await res.json();
+      assert.equal(res.status, 200, `revogação com step-up deve retornar 200: ${JSON.stringify(body)}`);
+      assert.deepEqual(body.member?.permissionOverrides || [], []);
+
+      res = await fetch(`${serverR2.baseUrl}/api/office/roles/${encodeURIComponent(sensitiveRoleId)}`, {
+        method: 'DELETE',
+        headers: {
+          Cookie: masterR2.cookie,
+          Accept: 'application/json',
+          'X-CSRF-Token': masterR2.csrf
+        }
+      });
+      body = await res.json();
+      assert.equal(res.status, 200, `DELETE de papel sensível com step-up deve retornar 200: ${JSON.stringify(body)}`);
+      assert.equal(body.ok, true);
+    } finally {
+      await serverR2.stop();
+    }
   });
 });
