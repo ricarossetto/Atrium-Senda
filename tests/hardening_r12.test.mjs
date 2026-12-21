@@ -14,6 +14,7 @@ import { OmniStorage } from '../lib/judicial/omni/storage.mjs';
 import { EprocSyncScheduler } from '../lib/judicial/eproc/scheduler/sync-scheduler.mjs';
 import { NotificationDatabase } from '../lib/notifications/db.mjs';
 import { NotificationService } from '../lib/notifications/notification-service.mjs';
+import { InpiService } from '../lib/inpi/inpi-service.mjs';
 import { ResendProvider } from '../lib/notifications/providers/resend-provider.mjs';
 import { EmailService } from '../lib/email/email-service.mjs';
 import {
@@ -111,9 +112,13 @@ test('R12A-P1-01 & R12A-P1-02: diretórios (0700) e arquivos sensíveis (0600) e
   const notifDb = new NotificationDatabase({ dbPath: path.join(dir, 'notifications.sqlite'), securityManager: security });
   notifDb.close();
 
+  const inpiService = new InpiService({ dataDir: dir });
+  await inpiService.persistScanMetadata({ status: 'IDLE' });
+
   if (IS_POSIX) {
     const entries = await walkEntries(dir);
     assert.ok(entries.length >= 12, 'deve auditar diretórios e arquivos criados');
+    assert.ok(entries.some((entry) => entry.relative === 'inpi' && entry.isDirectory), 'diretório inpi/ deve existir');
     for (const entry of entries) {
       assert.equal(
         entry.mode & 0o077,

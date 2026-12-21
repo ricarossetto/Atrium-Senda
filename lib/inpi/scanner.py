@@ -47,11 +47,25 @@ def read_json(path: Path, fallback: Any) -> Any:
         return fallback
 
 
+def ensure_private_dir(dir_path: Path) -> None:
+    dir_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name == "posix":
+        try:
+            os.chmod(dir_path, 0o700)
+        except OSError:
+            pass
+
+
 def write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(path.parent)
     with path.open("w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 def clean(value: Any) -> str:
@@ -103,7 +117,7 @@ def fetch_json_post(url: str, payload: dict[str, str]) -> Any:
 
 
 def download_file(url: str, destination: Path, retries: int = 5, pause: float = 3.0) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(destination.parent)
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
