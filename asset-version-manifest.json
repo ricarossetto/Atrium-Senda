@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-21T02:38:09.790Z",
+  "generatedAt": "2026-12-21T03:32:06.959Z",
   "assets": {
     "assets/icons/atrium-logo-light.svg|3.5.0": "8ca4879d91c16b93",
     "assets/icons/atrium-logo.svg|3.5.0": "57aefeb535bb88fe",
@@ -15,7 +15,7 @@
     "css/views/ui-v2/calculations.css|3.5.1-ui.1": "09ec68c552f8740f",
     "css/views/ui-v2/configuration.css|3.5.0": "8bc7c15924e4b555",
     "css/views/ui-v2/contacts.css|3.5.0": "580f713b2a1e3b49",
-    "css/views/ui-v2/dashboard.css|3.5.0": "99c2ff26e9900ac5",
+    "css/views/ui-v2/dashboard.css|3.5.1-ui.1": "d80996993a9aebf9",
     "css/views/ui-v2/documents.css|3.5.0": "57a8c3118c6303ef",
     "css/views/ui-v2/environment-badge.css|3.5.0": "f45746134a87d51d",
     "css/views/ui-v2/error-report.css|3.5.0": "e399497447dca0a6",
@@ -26,7 +26,7 @@
     "css/views/ui-v2/inpi-panel.css|3.5.0": "5b514563b5a6f828",
     "css/views/ui-v2/integrations.css|3.5.0": "75ef06f3b2a982d8",
     "css/views/ui-v2/landing.css|3.5.0": "70003c6050d68f2a",
-    "css/views/ui-v2/leads.css|3.5.0": "5784d66a1f0f320e",
+    "css/views/ui-v2/leads.css|3.5.1-ui.1": "753618a99e446995",
     "css/views/ui-v2/links.css|3.5.0": "7d20919a13fa4ce0",
     "css/views/ui-v2/monitoring.css|3.5.0": "e9e2abc36c00e946",
     "css/views/ui-v2/motion-transitions.css|3.5.0": "c4620ac62f874bf4",
