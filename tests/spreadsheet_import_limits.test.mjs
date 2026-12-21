@@ -48,6 +48,23 @@ try {
   assert.equal(small.status, 200, `planilha pequena deveria ser aceita: ${JSON.stringify(smallBody)}`);
   assert.equal(smallBody.ok, true);
 
+  console.log('[C3] Extensão .xlsx sem assinatura ZIP é recusada com 400...');
+  const fakeXlsx = await postJson(`${server.baseUrl}/api/import/spreadsheet`, {
+    filename: 'invalido.xlsx',
+    base64: Buffer.from('conteudo-nao-zip-sintetico', 'utf8').toString('base64')
+  }, headers);
+  assert.equal(fakeXlsx.status, 400, 'extensão .xlsx sem assinatura ZIP deve retornar 400');
+
+  console.log('[C4] Nome de arquivo com caracteres de controle e separadores é sanitizado...');
+  const sanitized = await postJson(`${server.baseUrl}/api/import/spreadsheet`, {
+    filename: `../../pasta\u0000\u0007/${'x'.repeat(240)}.csv`,
+    content: smallCsv
+  }, headers);
+  const sanitizedBody = await sanitized.json().catch(() => ({}));
+  assert.equal(sanitized.status, 200, JSON.stringify(sanitizedBody));
+  assert.ok(sanitizedBody.filename.length <= 180);
+  assert.equal(/[/\\]|[\u0000-\u001f]|\.\./.test(sanitizedBody.filename), false);
+
   console.log('\nOK — tetos da importação de planilha ativos.\n');
 } finally {
   await server.stop();
