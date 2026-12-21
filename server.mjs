@@ -1252,6 +1252,7 @@ function projectStateForSession(state, session) {
   const accessMode = security.officeProfile(session.workspaceId).accessMode;
   let projected = filterPrivateScopeState(state, session, { teams });
   if (accessMode === 'enforced') projected = filterOfficeState(projected, session, { teams });
+  projected = filterSecretaryRestrictedState(projected, session);
   return projected;
 }
 
@@ -1278,6 +1279,7 @@ function projectRuntimeForSession(runtime, session, state) {
     return true;
   };
   const result = { ...runtime };
+  const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
   const filters = {
     processes: record => canAccessProcess(session, record, teams),
     intimations: record => canAccessPublication(session, record, processIndex, teams),
@@ -1288,6 +1290,11 @@ function projectRuntimeForSession(runtime, session, state) {
   };
   for (const [key, predicate] of Object.entries(filters)) {
     if (Array.isArray(runtime[key])) result[key] = runtime[key].filter(record => keep(record, predicate));
+  }
+  if (secretaryRestricted) {
+    if (Array.isArray(result.intimations)) result.intimations = [];
+    if (Array.isArray(result.communications)) result.communications = [];
+    if (Array.isArray(result.publications)) result.publications = [];
   }
   return result;
 }
@@ -1335,6 +1342,13 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
   const contactIndex = buildContactIndex(state.contacts);
   const termsById = monitoringTermsById(state.terms);
   const sessionId = String(session.id || session.userId || session.username || '');
+  const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+  if (secretaryRestricted) {
+    delete requested.intimation;
+    delete requested.publication;
+    delete requested.financial;
+    delete requested.calculation;
+  }
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
   const privateAllowed = record => {
     const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
@@ -1343,7 +1357,7 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
   const predicates = {
     process: enforcedOnly(record => canAccessProcess(session, record, teams)),
-    intimation: enforcedOnly(record => canAccessPublication(session, record, processIndex, teams)),
+    intimation: secretaryRestricted ? () => false : enforcedOnly(record => canAccessPublication(session, record, processIndex, teams)),
     document: enforcedOnly(record => canAccessDocument(session, record, processIndex, teams, contactIndex)),
     contact: enforcedOnly(record => canAccessContact(session, record, processIndex, teams))
   };
@@ -5189,14 +5203,31 @@ function assertDocumentRevision(envelope, revision) {
   }
 }
 
-function appendDocumentAudit(state, action, detail, session) {
+function appendDocumentAudit(state, action, detail, session, target = null) {
   if (!Array.isArray(state.audit)) state.audit = [];
+  let privateScope = {};
+  if (target && typeof target === 'object') {
+    const processIndex = buildProcessIndex(state?.processes);
+    const contactIndex = buildContactIndex(state?.contacts);
+    const owner = privateOwnerForRecord(target, {
+      termsById: monitoringTermsById(state?.terms),
+      processIndex,
+      contactIndex
+    });
+    if (target.scope === 'private' || owner) {
+      const privateOwnerUserId = String(
+        target.privateOwnerUserId || target.ownerUserId || owner || session?.id || session?.userId || session?.username || ''
+      ).trim();
+      if (privateOwnerUserId) privateScope = { scope: 'private', privateOwnerUserId };
+    }
+  }
   state.audit.unshift({
     id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
     at: new Date().toISOString(),
     action: String(action).slice(0, 160),
     detail: String(detail || '').slice(0, 500),
-    actor: documentActor(session)
+    actor: documentActor(session),
+    ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
 }
@@ -7079,7 +7110,7 @@ const server = http.createServer(async (req, res) => {
           reviewedBy: documentActor(session)
         };
         document.updatedAt = nowIso;
-        appendDocumentAudit(state, 'Metadados documentais revisados', document.name, session);
+        appendDocumentAudit(state, 'Metadados documentais revisados', document.name, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
       });
@@ -7207,7 +7238,7 @@ const server = http.createServer(async (req, res) => {
             }
           };
           document.updatedAt = generatedAt;
-          appendDocumentAudit(state, 'Extração documental supervisionada', `${document.name} · ${extraction.engine} · ${extraction.text.length} caracteres`, session);
+          appendDocumentAudit(state, 'Extração documental supervisionada', `${document.name} · ${extraction.engine} · ${extraction.text.length} caracteres`, session, document);
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           if (previousChecksum && previousChecksum !== stored.checksum && !documentContentReferenceExists(state, previousChecksum)) {
             await documentStorage.delete(previousChecksum);
@@ -7298,7 +7329,7 @@ const server = http.createServer(async (req, res) => {
             }
           };
           state.documents.unshift(document);
-          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session);
+          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document);
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           return { document, state, saved };
         });
@@ -7333,7 +7364,7 @@ const server = http.createServer(async (req, res) => {
           if (document.deletedAt) throw Object.assign(new Error('O documento já está na lixeira.'), { statusCode: 409 });
           document.deletedAt = nowIso;
           document.deletedBy = documentActor(session);
-          appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session);
+          appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session, document);
         } else {
           if (!document.deletedAt) throw Object.assign(new Error('O documento não está na lixeira.'), { statusCode: 409 });
           // A restauração revalida as invariantes de unicidade da criação: sem isso
@@ -7351,7 +7382,7 @@ const server = http.createServer(async (req, res) => {
           document.deletedAt = null;
           document.deletedBy = null;
           document.updatedAt = nowIso;
-          appendDocumentAudit(state, 'Documento restaurado', document.name, session);
+          appendDocumentAudit(state, 'Documento restaurado', document.name, session, document);
         }
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         return { document, state, saved };
@@ -7375,7 +7406,7 @@ const server = http.createServer(async (req, res) => {
         const document = state.documents[index];
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
-        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session);
+        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         if (!documentContentReferenceExists(state, document.checksum)) await documentStorage.delete(document.checksum);
         const extractedChecksum = document.intelligence?.ocr?.checksum;
