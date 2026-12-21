@@ -4,6 +4,12 @@ import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
 
 export const KANBAN_COLUMN_LIMIT = 200;
 const TERMINAL_TASK_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada']);
+const COLUMN_COLOR_PATTERN = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|var\(--[a-zA-Z0-9-]+\))$/;
+
+export function safeColumnColor(value, fallback = '#c9a84c') {
+  const color = String(value ?? '').trim();
+  return COLUMN_COLOR_PATTERN.test(color) ? color : fallback;
+}
 
 // Índice por render para resolver vínculos sem varredura por cartão.
 // Mesma semântica dos finds originais (first-match; String() em ids de
@@ -202,7 +208,7 @@ export function createTasksV2Presenter({
       const hiddenCount = columnTasks.length - shownTasks.length;
       return `<section class="kanban-column" data-column="${escapeHtml(column.id)}" aria-labelledby="task-column-${escapeHtml(column.id)}">
         <header class="column-header">
-          <div class="column-title" id="task-column-${escapeHtml(column.id)}"><i class="column-dot" style="--task-column-color:${escapeHtml(column.color)}" aria-hidden="true"></i><span>${escapeHtml(column.title)}</span><span class="column-count">${columnTasks.length}</span></div>
+          <div class="column-title" id="task-column-${escapeHtml(column.id)}"><i class="column-dot" style="--task-column-color:${escapeHtml(safeColumnColor(column.color))}" aria-hidden="true"></i><span>${escapeHtml(column.title)}</span><span class="column-count">${columnTasks.length}</span></div>
         </header>
         <div class="column-cards" role="list">${shownTasks.length
           ? shownTasks.map(task => renderTaskCard({
@@ -536,7 +542,7 @@ export function renderTaskListRow({
       </div>
 
       <div class="task-list-tags-line">
-        <span class="task-tag stage-tag" style="--stage-color:${escapeHtml(stageColumn?.color || '#DFBE6A')}">${escapeHtml(stageColumn?.title || 'Triagem')}</span>
+        <span class="task-tag stage-tag" style="--stage-color:${escapeHtml(safeColumnColor(stageColumn?.color, '#DFBE6A'))}">${escapeHtml(stageColumn?.title || 'Triagem')}</span>
         <span class="task-tag type-tag ${typeBadge}">${typeLabel}</span>
         <span class="task-tag priority-tag priority-${escapeHtml(task.priority || 'normal')}">${escapeHtml(priority)}</span>
         ${task.responsible ? `<span class="task-tag owner-tag" data-task-owner-tag="${escapeHtml(task.id)}">${memberAvatarHtml(memberFor(task) || { displayName: task.responsible }, escapeHtml)} ${escapeHtml(task.responsible)}</span>` : ''}

@@ -7,7 +7,7 @@ import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.5.0';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.5.0';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.5.1-ui.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
@@ -224,7 +224,7 @@ export function createTasksFeature({
     const normalized = saved.filter(column => column && column.id && String(column.title || '').trim()).map((column, index) => ({
       id: String(column.id),
       title: String(column.title).trim().slice(0, 48),
-      color: String(column.color || TASK_COLUMNS[index % TASK_COLUMNS.length].color)
+      color: safeColumnColor(column.color || TASK_COLUMNS[index % TASK_COLUMNS.length].color)
     }));
     return normalized.some(column => column.id === 'triagem') && normalized.some(column => column.id === 'concluida')
       ? normalized
@@ -1395,7 +1395,7 @@ export function createTasksFeature({
         const structural = column.id === 'triagem' || column.id === 'concluida';
         const removable = !structural && taskCount === 0 && kanbanColumnsDraft.length > 2;
         const reason = structural ? 'Etapa estrutural' : taskCount ? `${taskCount} tarefa${taskCount === 1 ? '' : 's'} nesta coluna` : 'Remover coluna';
-        return `<div class="kanban-column-editor-row" data-column-editor-id="${escapeHtml(column.id)}"><span class="kanban-column-editor-index">${index + 1}</span><i style="--column-editor-color:${escapeHtml(column.color)}"></i><label><span>Nome da coluna</span><input data-kanban-column-title="${escapeHtml(column.id)}" maxlength="48" required value="${escapeHtml(column.title)}"></label><span class="kanban-column-editor-count">${taskCount} tarefa${taskCount === 1 ? '' : 's'}</span><button class="icon-button" type="button" data-remove-kanban-column="${escapeHtml(column.id)}" aria-label="${escapeHtml(reason)}" title="${escapeHtml(reason)}" ${removable ? '' : 'disabled'}>${iconSvg('close')}</button></div>`;
+        return `<div class="kanban-column-editor-row" data-column-editor-id="${escapeHtml(column.id)}"><span class="kanban-column-editor-index">${index + 1}</span><i style="--column-editor-color:${escapeHtml(safeColumnColor(column.color))}"></i><label><span>Nome da coluna</span><input data-kanban-column-title="${escapeHtml(column.id)}" maxlength="48" required value="${escapeHtml(column.title)}"></label><span class="kanban-column-editor-count">${taskCount} tarefa${taskCount === 1 ? '' : 's'}</span><button class="icon-button" type="button" data-remove-kanban-column="${escapeHtml(column.id)}" aria-label="${escapeHtml(reason)}" title="${escapeHtml(reason)}" ${removable ? '' : 'disabled'}>${iconSvg('close')}</button></div>`;
       }).join('');
     },
 

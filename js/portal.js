@@ -62,9 +62,9 @@ import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-p
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
-import { createAssistantFeature } from './features/assistant.js?v=3.5.0';
+import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.2';
+import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.3';
 import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -86,8 +86,8 @@ import { createFinancialFeature } from './features/financial.js?v=3.5.1-ui.2';
 import { createCalculationsFeature } from './features/calculations.js?v=3.5.1-ui.3';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
-import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.0';
-import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.0';
+import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.1-ui.1';
+import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
 import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.5.0';
@@ -97,7 +97,7 @@ import { activeIntimations, publicationsInRecentScope, resolveIntimationId } fro
 import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.2';
 import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.4';
+import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.5';
 import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.3';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 

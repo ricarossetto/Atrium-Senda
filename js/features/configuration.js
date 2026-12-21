@@ -1,4 +1,5 @@
 import { memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
+import { safeImageSource } from '../core/link-safety.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => (Math.abs(Number(count)) === 1 ? singular : pluralForm);
 
 const CONFIGURATION_ICON_NAMES = new Set(['check', 'delete']);
@@ -252,7 +253,10 @@ export function createConfigurationFeature({
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
-  const newMemberResult = result => `${result.qrCode ? `<img class="office-new-member-qr" src="${escapeHtml(result.qrCode)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
+  const newMemberResult = result => {
+    const qrSrc = safeImageSource(result?.qrCode);
+    return `${qrSrc ? `<img class="office-new-member-qr" src="${escapeHtml(qrSrc)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
+  };
 
   const feature = {
     get section() { return configurationSection; },
@@ -629,8 +633,9 @@ export function createConfigurationFeature({
           await feature.loadOfficeData(true);
           feature.render();
         } catch (error) {
-          officeNewMemberFeedback = error.message;
-          if (feedback) feedback.textContent = officeNewMemberFeedback;
+          const safeMessage = String(error?.message || 'Não foi possível criar o membro.');
+          officeNewMemberFeedback = escapeHtml(safeMessage);
+          if (feedback) feedback.textContent = safeMessage;
         }
       });
       documentRef.querySelectorAll('[data-office-team-delete]').forEach(button => button.addEventListener('click', async () => {
@@ -1375,18 +1380,18 @@ export function createConfigurationFeature({
         if (item.monthlyClosings == null && 'monthlyClosings' in item) {
           meta = '<small>Meta não definida</small>';
         } else {
-          const closings = item.monthlyClosings != null ? `${item.monthlyClosings} fechamentos` : '';
-          const fin = item.financialGoal ? ` · R$ ${Number(item.financialGoal).toLocaleString('pt-BR')}` : '';
+          const closings = item.monthlyClosings != null ? `${escapeHtml(item.monthlyClosings)} fechamentos` : '';
+          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR'))}` : '';
           meta = `<span class="config-points">${closings}${fin}</span>`;
         }
       } else if (effectiveSection === 'actionTypes') {
         const procedure = item.procedure === 'sumarissimo' ? 'Sumaríssimo' : item.procedure === 'execucao' ? 'Execução' : item.procedure === 'especial' ? 'Especial' : item.procedure ? 'Comum' : '';
         const parts = [item.group || 'Geral', procedure ? `Rito ${procedure}` : '', item.defaultCourt || 'TJRS'].filter(Boolean);
         secondary = parts.join(' · ');
-        meta = `<small>${item.estimatedDuration ? item.estimatedDuration + ' meses' : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
+        meta = `<small>${item.estimatedDuration ? `${escapeHtml(item.estimatedDuration)} meses` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'stages') {
         secondary = `${item.phase || 'Judicial'} · ${item.classification || 'Geral'}`;
-        meta = `<small>${item.slaMaxDays ? 'Alerta: ' + item.slaMaxDays + 'd' : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
+        meta = `<small>${item.slaMaxDays ? `Alerta: ${escapeHtml(item.slaMaxDays)}d` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'origins') {
         const commission = item.partnerCommission ? ` · ${item.partnerCommission}%` : '';
         secondary = `${item.channelType || 'Geral'}${commission}`;
