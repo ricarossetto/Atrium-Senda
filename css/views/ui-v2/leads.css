@@ -299,11 +299,13 @@ html[data-ui="v2"] .lead-v2-record-main small { color: var(--v2-color-foreground
 html[data-ui="v2"] .lead-v2-record-meta small { color: var(--v2-color-muted-foreground); font-size: 12px; font-weight: 750; text-transform: uppercase; }
 /* Com o cabeçalho de colunas visível (acima de 760px), o rótulo dentro de cada célula
    repetia "ORIGEM", "RESPONSÁVEL"… em todas as linhas. Fica só no celular, onde não há
-   cabeçalho; continua no DOM para leitores de tela. */
+   cabeçalho; continua no DOM para leitores de tela. O recorte visual usa clip-path sem
+   overflow:hidden num caixa de 1px para não sinalizar corte de conteúdo visível. */
 @media (min-width: 761px) {
   html[data-ui="v2"] .lead-v2-record-meta small {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
-    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    overflow: visible; clip-path: inset(50%); white-space: nowrap; border: 0;
+    pointer-events: none;
   }
 }
 
