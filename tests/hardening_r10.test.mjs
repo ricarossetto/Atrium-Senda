@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
-import { buildSingleAmortization, AmortizacaoCivelError } from '../lib/calc/civel-amortizacao.mjs';
+import {
+  buildAmortizacaoCalculation,
+  buildSingleAmortization,
+  AmortizacaoCivelError
+} from '../lib/calc/civel-amortizacao.mjs';
 import {
   buildJurosTvmCalculation,
   convertEquivalentRates,
@@ -27,6 +31,7 @@ import {
 } from '../lib/state-migrations.mjs';
 import { applyMonitoringScopes } from '../lib/office/monitoring-scope.mjs';
 import { filterPrivateScopeState } from '../lib/office/access-control.mjs';
+import { buildSearchEntries } from '../lib/search-index.mjs';
 import { createConfigurationFeature } from '../js/features/configuration.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { createTasksV2Presenter, safeColumnColor } from '../js/views/ui-v2/tasks-presenter.js';
@@ -128,21 +133,81 @@ function createFakeDocument(elementsById = {}) {
 // =========================================================================
 
 test('R10B-01/02/08/09/10/13 — validações unitárias dos motores de cálculo', () => {
-  // R10B-01: carenciaMeses fora de 0..120
+  // R10B-01 & REV-R10B-05: carenciaMeses fora de 0..120, booleanos e strings vazias
   const baseAmort = { sistema: 'PRICE', valorBem: '100000', prazoMeses: 24, taxaJuros: '1.00' };
   assert.throws(() => buildSingleAmortization({ ...baseAmort, carenciaMeses: 100000 }), AmortizacaoCivelError);
   assert.throws(() => buildSingleAmortization({ ...baseAmort, carenciaMeses: 121 }), AmortizacaoCivelError);
   assert.throws(() => buildSingleAmortization({ ...baseAmort, carenciaMeses: -5 }), AmortizacaoCivelError);
   assert.throws(() => buildSingleAmortization({ ...baseAmort, carenciaMeses: Number.NaN }), AmortizacaoCivelError);
+  for (const invalidCarencia of [true, false, '', '   ']) {
+    assert.throws(() => buildSingleAmortization({ ...baseAmort, carenciaMeses: invalidCarencia }), AmortizacaoCivelError);
+  }
+  assert.equal(buildSingleAmortization({ ...baseAmort, carenciaMeses: undefined }).cronograma.length, 24);
+  assert.equal(buildSingleAmortization({ ...baseAmort, carenciaMeses: null }).cronograma.length, 24);
   const validAmort = buildSingleAmortization({ ...baseAmort, carenciaMeses: 6 });
   assert.equal(validAmort.cronograma.length, 30);
 
-  // R10B-02 & R10B-10: teto seguro de ratePct e rejeição de corpo nulo/não-objeto
+  // REV-R10B-02: teto superior de taxaJuros em amortização e latência do pior caso permitido
+  for (const badRate of ['100000000000000000000', '9'.repeat(40), '50.01']) {
+    const tRej = performance.now();
+    assert.throws(() => buildAmortizacaoCalculation({
+      sistema: 'COMPARATIVO',
+      valorBem: '100000',
+      prazoMeses: 600,
+      taxaJuros: badRate,
+      carenciaMeses: 120,
+      modoCarencia: 'juros_capitalizados'
+    }), AmortizacaoCivelError);
+    assert.ok(performance.now() - tRej < 50, `Rejeição de taxaJuros=${badRate.slice(0, 12)} excedeu 50ms`);
+  }
+  assert.throws(() => buildSingleAmortization({
+    ...baseAmort,
+    periodicidadeTaxa: 'anual',
+    taxaJuros: '1001'
+  }), AmortizacaoCivelError);
+  const tAmortWorst = performance.now();
+  const worstAmort = buildAmortizacaoCalculation({
+    sistema: 'COMPARATIVO',
+    valorBem: '100000',
+    prazoMeses: 600,
+    taxaJuros: '50',
+    carenciaMeses: 120,
+    modoCarencia: 'juros_capitalizados'
+  });
+  const elapsedAmortWorst = performance.now() - tAmortWorst;
+  assert.ok(elapsedAmortWorst < 200, `Pior caso permitido de amortização excedeu 200ms (${elapsedAmortWorst.toFixed(1)}ms)`);
+  for (const val of Object.values(worstAmort.resumo)) {
+    assert.doesNotMatch(String(val), /NaN|Infinity/);
+  }
+
+  // R10B-02, R10B-10 & REV-R10B-01: teto seguro de ratePct, nper em solveTvm(rate) e corpo nulo
   assert.throws(() => buildJurosTvmCalculation(null), JurosTvmCivelError);
   assert.throws(() => buildJurosTvmCalculation([]), JurosTvmCivelError);
   assert.throws(() => convertEquivalentRates({ ratePct: '1000000', basis: 'dia_365' }), JurosTvmCivelError);
   assert.throws(() => convertEquivalentRates({ ratePct: '1500', basis: 'dia_360' }), JurosTvmCivelError);
   assert.throws(() => solveTvm({ solveFor: 'fv', pv: '1000', ratePct: '5000', nper: '12' }), JurosTvmCivelError);
+  for (const badNper of ['100000', '1000000', '0', '-5', '0.5']) {
+    const tRejTvm = performance.now();
+    assert.throws(() => solveTvm({
+      solveFor: 'rate',
+      pv: '1',
+      fv: '1000000000000',
+      pmt: '0',
+      nper: badNper
+    }), JurosTvmCivelError);
+    assert.ok(performance.now() - tRejTvm < 50, `Rejeição de solveTvm nper=${badNper} excedeu 50ms`);
+  }
+  const tTvmWorst = performance.now();
+  const worstTvm = solveTvm({
+    solveFor: 'rate',
+    pv: '1',
+    fv: '1000000000000',
+    pmt: '0',
+    nper: '1200'
+  });
+  const elapsedTvmWorst = performance.now() - tTvmWorst;
+  assert.ok(elapsedTvmWorst < 200, `Pior caso permitido de TVM rate (nper=1200) excedeu 200ms (${elapsedTvmWorst.toFixed(1)}ms)`);
+  assert.doesNotMatch(String(worstTvm.ratePct), /NaN|Infinity/);
   const t0 = performance.now();
   const maxDaily = convertEquivalentRates({ ratePct: '25', basis: 'dia_365', capitalizacao: 'composto' });
   const elapsedDaily = performance.now() - t0;
@@ -155,12 +220,17 @@ test('R10B-01/02/08/09/10/13 — validações unitárias dos motores de cálculo
   const leapPensao = acumularPensoes({ referenceDate: '2024-02-29', incomes: ['3000', '2000'], referenceBase: '1518' });
   assert.equal(leapPensao.referenceDate, '2024-02-29');
 
-  // R10B-09: rejeição de taxas negativas/absurdas em SFH
+  // R10B-09 & REV-R10B-04: rejeição de taxas negativas/absurdas e cicloRecalculoMeses inválido em SFH
   const baseSfh = { valorImovel: '300000', valorFinanciado: '200000', taxaJurosAnualNominalPct: '9', prazoAnos: 10 };
   assert.throws(() => buildSingleSfh({ ...baseSfh, mipPctMensal: '-10' }), SfhCivelError);
   assert.throws(() => buildSingleSfh({ ...baseSfh, dfiPctMensal: '-10' }), SfhCivelError);
   assert.throws(() => buildSingleSfh({ ...baseSfh, taxaAdministracaoMensal: '-500' }), SfhCivelError);
   assert.throws(() => buildSingleSfh({ ...baseSfh, mipPctMensal: '150' }), SfhCivelError);
+  for (const badCiclo of ['abc', Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5, 601, true, false, '', '   ']) {
+    assert.throws(() => buildSingleSfh({ ...baseSfh, cicloRecalculoMeses: badCiclo }), SfhCivelError);
+  }
+  assert.equal(buildSingleSfh({ ...baseSfh, cicloRecalculoMeses: undefined }).prazoMeses, 120);
+  assert.equal(buildSingleSfh({ ...baseSfh, cicloRecalculoMeses: null }).prazoMeses, 120);
 
   // R10B-13: rejeição imediata quando dataReferencia < dataNascimento
   const tProj0 = performance.now();
@@ -200,7 +270,39 @@ test('R10B-01/02/08/09/10/13 — validação HTTP sem travamento de event loop',
   });
   assert.equal(amortNeg.status, 400);
 
-  // R10B-02 & R10B-10 HTTP
+  // REV-R10B-05 HTTP: carenciaMeses booleano e string vazia
+  for (const invalidCarencia of [true, false, '', '   ']) {
+    const resCarencia = await timedPost('/api/calc/civel/amortizacao', {
+      sistema: 'PRICE', valorBem: '100000', prazoMeses: 24, taxaJuros: '1.00', carenciaMeses: invalidCarencia
+    });
+    assert.equal(resCarencia.status, 400);
+  }
+
+  // REV-R10B-02 HTTP: teto superior de taxaJuros e pior caso permitido < 200ms
+  for (const hugeRate of ['100000000000000000000', '9'.repeat(40)]) {
+    const resHuge = await timedPost('/api/calc/civel/amortizacao', {
+      sistema: 'COMPARATIVO',
+      valorBem: '100000',
+      prazoMeses: 600,
+      taxaJuros: hugeRate,
+      carenciaMeses: 120,
+      modoCarencia: 'juros_capitalizados'
+    });
+    assert.equal(resHuge.status, 400);
+    assert.ok(resHuge.elapsedMs < 50, `amortizacao taxa gigante demorou ${resHuge.elapsedMs.toFixed(1)}ms`);
+  }
+  const amortWorstHttp = await timedPost('/api/calc/civel/amortizacao', {
+    sistema: 'COMPARATIVO',
+    valorBem: '100000',
+    prazoMeses: 600,
+    taxaJuros: '50',
+    carenciaMeses: 120,
+    modoCarencia: 'juros_capitalizados'
+  });
+  assert.equal(amortWorstHttp.status, 200);
+  assert.ok(amortWorstHttp.elapsedMs < 200, `amortizacao pior caso permitido demorou ${amortWorstHttp.elapsedMs.toFixed(1)}ms`);
+
+  // R10B-02, R10B-10 & REV-R10B-01 HTTP
   const tvmBig = await timedPost('/api/calc/civel/tvm', { ratePct: '1000000', basis: 'dia_365' });
   assert.equal(tvmBig.status, 400);
   assert.ok(tvmBig.elapsedMs < 200, `tvm dia_365 1000000 demorou ${tvmBig.elapsedMs.toFixed(1)}ms`);
@@ -208,6 +310,19 @@ test('R10B-01/02/08/09/10/13 — validação HTTP sem travamento de event loop',
   const tvm1500 = await timedPost('/api/calc/civel/tvm', { ratePct: '1500', basis: 'dia_360' });
   assert.equal(tvm1500.status, 400);
   assert.ok(tvm1500.elapsedMs < 200, `tvm dia_360 1500 demorou ${tvm1500.elapsedMs.toFixed(1)}ms`);
+
+  for (const hugeNper of ['100000', '1000000']) {
+    const tvmHugeNper = await timedPost('/api/calc/civel/tvm', {
+      solveFor: 'rate', pv: '1', fv: '1000000000000', pmt: '0', nper: hugeNper
+    });
+    assert.equal(tvmHugeNper.status, 400);
+    assert.ok(tvmHugeNper.elapsedMs < 50, `tvm rate nper=${hugeNper} demorou ${tvmHugeNper.elapsedMs.toFixed(1)}ms`);
+  }
+  const tvmWorstHttp = await timedPost('/api/calc/civel/tvm', {
+    solveFor: 'rate', pv: '1', fv: '1000000000000', pmt: '0', nper: '1200'
+  });
+  assert.equal(tvmWorstHttp.status, 200);
+  assert.ok(tvmWorstHttp.elapsedMs < 200, `tvm rate nper=1200 demorou ${tvmWorstHttp.elapsedMs.toFixed(1)}ms`);
 
   const tvmNull = await timedPost('/api/calc/civel/tvm', 'null');
   assert.equal(tvmNull.status, 400);
@@ -223,11 +338,17 @@ test('R10B-01/02/08/09/10/13 — validação HTTP sem travamento de event loop',
     referenceDate: '2024-02-29', incomes: ['3000', '2000'], referenceBase: '1518'
   })).status, 200);
 
-  // R10B-09 HTTP
+  // R10B-09 & REV-R10B-04 HTTP
   assert.equal((await timedPost('/api/calc/civel/sfh', {
     valorImovel: '300000', valorFinanciado: '200000', taxaJurosAnualNominalPct: '9',
     prazoAnos: 10, mipPctMensal: '-10', dfiPctMensal: '-10', taxaAdministracaoMensal: '-500'
   })).status, 400);
+  for (const badCiclo of ['abc', 0, -2, 1.5, 601, true, '']) {
+    assert.equal((await timedPost('/api/calc/civel/sfh', {
+      valorImovel: '300000', valorFinanciado: '200000', taxaJurosAnualNominalPct: '9',
+      prazoAnos: 10, cicloRecalculoMeses: badCiclo
+    })).status, 400);
+  }
 
   // R10B-13 HTTP
   const projInv = await timedPost('/api/calc/previdenciario/projecao', {
@@ -305,6 +426,31 @@ test('R10B-04/07 — saneamento de coleções, escopos e normalização de setti
   assert.equal(filtered.contacts.length, 1);
   assert.equal(filtered.documents.length, 1);
   assert.equal(filtered.agenda.length, 1);
+});
+
+test('REV-R10B-03 — buildSearchEntries tolera null e primitivos em subcoleções aninhadas', async () => {
+  const entries = await buildSearchEntries({
+    processes: [{
+      id: 'proc-sub-1',
+      number: '0000004-00.2026.8.21.0001',
+      client: 'Cliente Teste',
+      movements: [null, 'invalido', { id: 'mov-1', description: 'Despacho Teste' }],
+      expenses: [null, 123, { id: 'exp-1', description: 'Custas Teste', amount: '100' }],
+      feeInstallments: [null, { id: 'inst-1', description: 'Parcela 1', amount: '500' }],
+      receipts: [null, { id: 'rec-1', description: 'Recibo 1', amount: '500' }]
+    }],
+    intimations: [{
+      id: 'int-sub-1',
+      title: 'Publicação Teste',
+      process: '0000004-00.2026.8.21.0001',
+      workNotes: [null, 'texto-solto', { id: 'note-1', text: 'Nota interna válida' }]
+    }]
+  });
+  assert.ok(entries.some(e => e.entityType === 'movement' && e.key.includes('mov-1')));
+  assert.ok(entries.some(e => e.entityType === 'financial' && e.key.includes('exp-1')));
+  assert.ok(entries.some(e => e.entityType === 'financial' && e.key.includes('inst-1')));
+  assert.ok(entries.some(e => e.entityType === 'financial' && e.key.includes('rec-1')));
+  assert.ok(entries.some(e => e.entityType === 'note' && e.key.includes('note-1')));
 });
 
 test('R10B-03 — boot com app-state.json descriptografando para null entra em RECOVERY_REQUIRED sem crash', async t => {
