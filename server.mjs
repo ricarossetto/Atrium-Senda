@@ -2179,7 +2179,30 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     }
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
     // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
-    value.documents = Array.isArray(current.state?.documents) ? structuredClone(current.state.documents) : [];
+    // Porém, quando um processo ou contato é removido do estado, desvinculamos no servidor
+    // os documentos associados para evitar órfãos inacessíveis em modo enforced.
+    const nextProcessIds = new Set((Array.isArray(value.processes) ? value.processes : []).map(item => String(item?.id || '')).filter(Boolean));
+    const nextContactIds = new Set((Array.isArray(value.contacts) ? value.contacts : []).map(item => String(item?.id || '')).filter(Boolean));
+    const unlinkAt = new Date().toISOString();
+    value.documents = (Array.isArray(current.state?.documents) ? structuredClone(current.state.documents) : []).map(doc => {
+      if (!doc || typeof doc !== 'object') return doc;
+      const ownerType = String(doc.ownerType || '').trim();
+      const ownerId = String(doc.ownerId || '').trim();
+      if (!ownerId) return doc;
+      if (ownerType === 'process' && !nextProcessIds.has(ownerId)) {
+        const nextDoc = { ...doc, unlinkedFromOwnerType: 'process', unlinkedAt: unlinkAt, updatedAt: unlinkAt };
+        delete nextDoc.ownerType;
+        delete nextDoc.ownerId;
+        return nextDoc;
+      }
+      if (ownerType === 'contact' && !nextContactIds.has(ownerId)) {
+        const nextDoc = { ...doc, unlinkedFromOwnerType: 'contact', unlinkedAt: unlinkAt, updatedAt: unlinkAt };
+        delete nextDoc.ownerType;
+        delete nextDoc.ownerId;
+        return nextDoc;
+      }
+      return doc;
+    });
     // Comunicações judiciais (PJe) também são server-authoritative: o flush do cliente não
     // pode forjar nem apagar registros produzidos pela sincronização.
     value.communications = Array.isArray(current.state?.communications) ? structuredClone(current.state.communications) : [];
@@ -6996,6 +7019,7 @@ const server = http.createServer(async (req, res) => {
         createHash,
         decodeDocumentPayload,
         documentActor,
+        documentContentReferenceExists,
         documentNamingValues,
         documentResponseState,
         documentStorage,
