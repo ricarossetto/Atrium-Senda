@@ -214,6 +214,10 @@ try {
 
   await pageA.evaluate(() => window.Atrium.App.switchView('documents'));
   await pageA.waitForFunction(s => document.getElementById('documentOwnerId')?.innerHTML.includes(s), DOC_SENTINEL, { timeout: 10_000 });
+  await pageA.selectOption('#documentOwnerType', 'process');
+  await pageA.selectOption('#documentOwnerId', 'proc-r13c-sentinel');
+  await pageA.waitForFunction(() => document.getElementById('documentArchiveStatus')?.textContent?.includes('0009913-22.2026.8.21.0001'), null, { timeout: 10_000 });
+  await pageA.fill('#documentNamingTemplate', '{processo} - {tipo}');
 
   await pageA.evaluate(() => window.Atrium.App.switchView('agenda'));
   await pageA.waitForFunction(() => (document.getElementById('miniCalendar')?.children?.length || 0) > 0, null, { timeout: 10_000 });
@@ -265,6 +269,10 @@ try {
         officeNameInDom: html.includes(officeName) || Boolean(document.getElementById('sidebarOfficeName')?.getAttribute('title')),
         profileButtonHasTitle: Boolean(document.getElementById('profileButton')?.hasAttribute('title')),
         documentOwnerOptions: document.getElementById('documentOwnerId')?.options?.length ?? -1,
+        documentArchiveStatusText: document.getElementById('documentArchiveStatus')?.textContent?.trim() || '',
+        documentArchiveStatusChildren: document.getElementById('documentArchiveStatus')?.children?.length ?? -1,
+        documentNamingPreviewText: document.getElementById('documentNamingPreview')?.textContent?.trim() || '',
+        documentNamingTemplateValue: document.getElementById('documentNamingTemplate')?.value || '',
         miniCalendarChildren: document.getElementById('miniCalendar')?.children?.length ?? -1,
         v2AttentionAgendaDetail: document.getElementById('v2AttentionAgendaDetail')?.textContent?.trim() || '',
         primaryTermAria: document.getElementById('primaryTermCard')?.getAttribute('aria-label') || '',
@@ -286,6 +294,10 @@ try {
     assert.equal(scrub.officeNameInDom, false, `${label}: nome/title do escritório não pode permanecer em #appShell`);
     assert.equal(scrub.profileButtonHasTitle, false, `${label}: #profileButton não deve manter atributo title após logout`);
     assert.equal(scrub.documentOwnerOptions, 1, `${label}: #documentOwnerId deve conter apenas a opção placeholder`);
+    assert.equal(scrub.documentArchiveStatusText, '', `${label}: #documentArchiveStatus deve ser limpo no logout (sem CNJ residual)`);
+    assert.equal(scrub.documentArchiveStatusChildren, 0, `${label}: #documentArchiveStatus não pode reter filhos/botões após logout`);
+    assert.equal(scrub.documentNamingPreviewText, '', `${label}: #documentNamingPreview deve ser limpo no logout`);
+    assert.equal(scrub.documentNamingTemplateValue, '', `${label}: #documentNamingTemplate deve ser limpo no logout`);
     assert.equal(scrub.miniCalendarChildren, 0, `${label}: #miniCalendar deve ser esvaziado no logout`);
     assert.equal(scrub.v2AttentionAgendaDetail, 'Nenhum compromisso imediato.', `${label}: #v2AttentionAgendaDetail deve voltar ao padrão neutro`);
     assert.equal(scrub.primaryTermAria.includes(PROFILE_DISPLAY_NAME), false, `${label}: #primaryTermCard[aria-label] não pode vazar nome do perfil após logout`);
@@ -300,6 +312,10 @@ try {
   await pageA.waitForFunction(s => document.getElementById('v2AttentionAgendaDetail')?.textContent?.includes(s), AGENDA_SENTINEL, { timeout: 10_000 });
   await pageA.evaluate(() => window.Atrium.App.switchView('documents'));
   await pageA.waitForFunction(s => document.getElementById('documentOwnerId')?.innerHTML.includes(s), DOC_SENTINEL, { timeout: 10_000 });
+  await pageA.selectOption('#documentOwnerType', 'process');
+  await pageA.selectOption('#documentOwnerId', 'proc-r13c-sentinel');
+  await pageA.waitForFunction(() => document.getElementById('documentArchiveStatus')?.textContent?.includes('0009913-22.2026.8.21.0001'), null, { timeout: 10_000 });
+  await pageA.fill('#documentNamingTemplate', '{processo} - {tipo}');
   await pageA.evaluate(() => window.Atrium.App.switchView('processes'));
   await pageA.waitForFunction(s => document.getElementById('appShell')?.innerHTML.includes(s), SENTINEL, { timeout: 10_000 });
 
