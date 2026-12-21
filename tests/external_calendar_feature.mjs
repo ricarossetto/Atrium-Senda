@@ -15,10 +15,12 @@ assert.doesNotMatch(moduleSource, new RegExp(LEGACY_EXTERNAL_CALENDAR_SOURCE_ID,
 assert.match(portalSource, /openCalendarConfigModal\(\) \{ return getExternalCalendarFeature\(\)\.open\(\); \}/);
 assert.match(portalSource, /handleCalendarConfigSubmit\(event\) \{ return getExternalCalendarFeature\(\)\.submit\(event\); \}/);
 assert.doesNotMatch(portalSource, /secureFetch\('\/api\/calendar\/configure'/);
-const calendarFetchSource = serverSource.slice(
-  serverSource.indexOf('async function resolvePublicCalendarAddress'),
-  serverSource.indexOf('function unfoldIcs')
-);
+const icsParserSource = readFileSync(new URL('../lib/core/ics-parser.mjs', import.meta.url), 'utf8');
+assert.match(icsParserSource, /export function unfoldIcs\b/, 'unfoldIcs deve estar exportado em lib/core/ics-parser.mjs.');
+const calendarFetchStart = serverSource.indexOf('async function resolvePublicCalendarAddress');
+const calendarFetchEnd = serverSource.indexOf('function calendarPayload');
+assert.ok(calendarFetchStart >= 0 && calendarFetchEnd > calendarFetchStart, 'resolvePublicCalendarAddress e calendarPayload devem existir em server.mjs.');
+const calendarFetchSource = serverSource.slice(calendarFetchStart, calendarFetchEnd);
 assert.match(calendarFetchSource, /https\.request\(/, 'A conexão deve usar o endereço validado, não uma nova resolução implícita.');
 assert.match(calendarFetchSource, /lookup:\s*\(_hostname, _options, callback\).*address\.address/s, 'O socket deve permanecer fixado ao IP público validado.');
 assert.match(calendarFetchSource, /servername:\s*url\.hostname/, 'TLS deve validar o hostname original da agenda.');
