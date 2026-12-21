@@ -16,7 +16,7 @@ try {
   await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   const listedUsers = await (await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: adminCookie } })).json());
   const memberUser = listedUsers.users.find(user => user.username === 'membro_coleta');
-  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PASSWORD, code: generateTotp(setup.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
+  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PASSWORD, code: await freshTotp(setup.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
   const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_coleta', password: PASSWORD, code: await freshTotp(registered.manualSecret) });
   assert.equal(login.status, 200);
 
@@ -24,6 +24,12 @@ try {
     const [name, value] = cookieHeader.split(/=(.*)/s);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     await context.addCookies([{ name, value, url: server.baseUrl }]);
+    await context.addInitScript(() => {
+      localStorage.setItem('atrium:ui:mode', 'v2');
+      localStorage.setItem('atrium_tour_seen', 'true');
+      localStorage.setItem('jurisflow_tour_seen', 'true');
+      localStorage.setItem('jurisflow_tour_completed', 'true');
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
