@@ -1,5 +1,16 @@
 import { memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
-import { safeImageSource } from '../core/link-safety.js?v=3.5.0';
+const SAFE_QR_IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const safeImageSource = value => {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  if (SAFE_QR_IMAGE_DATA_URL.test(raw)) return raw;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
+  } catch {
+    return '';
+  }
+};
 const plural = (count, singular, pluralForm) => (Math.abs(Number(count)) === 1 ? singular : pluralForm);
 
 const CONFIGURATION_ICON_NAMES = new Set(['check', 'delete']);

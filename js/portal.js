@@ -62,9 +62,9 @@ import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-p
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
-import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.1';
+import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.2';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.3';
+import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.4';
 import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';

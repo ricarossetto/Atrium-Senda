@@ -1,4 +1,11 @@
-import { normalizeExternalUrl } from '../core/link-safety.js?v=3.5.0';
+const normalizeExternalUrl = value => {
+  try {
+    const url = new URL(String(value ?? '').trim());
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
+  } catch {
+    return '';
+  }
+};
 
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const escapeCssSelectorValue = value => {
