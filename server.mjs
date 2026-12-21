@@ -2923,11 +2923,38 @@ function aiAttachmentPaths(id) {
   }
   const directory = path.resolve(aiAttachmentsDirectory());
   const jsonPath = path.resolve(directory, `${safe}.json`);
-  const binaryPath = path.resolve(directory, `${safe}.pdf`);
-  if (!jsonPath.startsWith(directory + path.sep) || !binaryPath.startsWith(directory + path.sep)) {
+  if (!jsonPath.startsWith(directory + path.sep)) {
     throw Object.assign(new Error('Caminho de anexo inválido.'), { statusCode: 400 });
   }
-  return { jsonPath, binaryPath };
+  return { jsonPath };
+}
+
+async function pruneExpiredAiAttachments() {
+  const directory = aiAttachmentsDirectory();
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const maxAge = Math.min(AI_ATTACHMENT_TTL_MS, 24 * 60 * 60 * 1000);
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const filePath = path.join(directory, entry.name);
+    if (entry.name.toLowerCase().endsWith('.pdf')) {
+      await rm(filePath, { force: true }).catch(() => {});
+      continue;
+    }
+    try {
+      const info = await stat(filePath);
+      if (now - info.mtimeMs > maxAge) {
+        await rm(filePath, { force: true }).catch(() => {});
+      }
+    } catch {
+      // Arquivo já removido ou inacessível.
+    }
+  }
 }
 
 function aiAttachmentKind(binary) {
@@ -2937,7 +2964,7 @@ function aiAttachmentKind(binary) {
   return 'text';
 }
 
-async function saveAiAttachment({ binary, name }) {
+async function saveAiAttachment({ binary, name, session }) {
   if (!binary?.length) throw Object.assign(new Error('Anexo vazio.'), { statusCode: 400 });
   if (binary.length > AI_ATTACHMENT_MAX_BYTES) throw Object.assign(new Error('Anexo excede o limite de 20 MB.'), { statusCode: 413 });
   const kind = aiAttachmentKind(binary);
@@ -2967,14 +2994,18 @@ async function saveAiAttachment({ binary, name }) {
 
   const id = `att-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   const directory = aiAttachmentsDirectory();
-  await mkdir(directory, { recursive: true });
-  const { jsonPath, binaryPath } = aiAttachmentPaths(id);
-  if (kind === 'pdf') await writeFile(binaryPath, binary, { mode: 0o600 });
+  await ensurePrivateDir(directory);
+  await pruneExpiredAiAttachments().catch(() => {});
+  const { jsonPath } = aiAttachmentPaths(id);
+  const ownerUserId = String(session?.id || session?.userId || session?.username || '').trim();
+  const workspaceId = String(session?.workspaceId || currentWorkspaceId() || '').trim();
   const envelope = {
     version: 1,
     algorithm: 'aes-256-gcm',
     encrypted: security.encrypt(JSON.stringify({
       id,
+      ownerUserId,
+      workspaceId,
       name: safeName,
       kind,
       chars: text.length,
@@ -2989,7 +3020,7 @@ async function saveAiAttachment({ binary, name }) {
   return { id, name: safeName, chars: text.length, pageCount: Number(extraction.pageCount) || 1, engine: extraction.engine || 'atrium-document-intelligence' };
 }
 
-async function readAiAttachment(id) {
+async function readAiAttachment(id, session = null) {
   const { jsonPath } = aiAttachmentPaths(id);
   let envelope;
   try {
@@ -3008,14 +3039,21 @@ async function readAiAttachment(id) {
     await removeAiAttachment(id);
     return null;
   }
+  if (!session) return null;
+  const expectedWorkspaceId = String(session?.workspaceId || currentWorkspaceId() || '').trim();
+  if (payload?.workspaceId && expectedWorkspaceId && payload.workspaceId !== expectedWorkspaceId) {
+    return null;
+  }
+  if (!payload?.ownerUserId || !ownerMatchesUser(payload.ownerUserId, session)) {
+    return null;
+  }
   return payload;
 }
 
 async function removeAiAttachment(id) {
   try {
-    const { jsonPath, binaryPath } = aiAttachmentPaths(id);
+    const { jsonPath } = aiAttachmentPaths(id);
     await rm(jsonPath, { force: true });
-    await rm(binaryPath, { force: true });
   } catch {
     // Anexo já removido ou inacessível: a limpeza é best-effort.
   }
@@ -8595,7 +8633,7 @@ const server = http.createServer(async (req, res) => {
         throw Object.assign(new Error('Nome do anexo inválido.'), { statusCode: 400 });
       }
       const binary = decodeDocumentPayload(body.contentBase64);
-      const attachment = await saveAiAttachment({ binary, name: body.name });
+      const attachment = await saveAiAttachment({ binary, name: body.name, session });
       return json(res, 200, { ok: true, ...attachment });
     }
 
@@ -8606,24 +8644,39 @@ const server = http.createServer(async (req, res) => {
       const body = await readJson(req, 2_000_000);
       const message = String(body.message || '').trim();
       if (!message) throw Object.assign(new Error('Mensagem vazia.'), { statusCode: 400 });
+      if (message.length > 32_000) {
+        throw Object.assign(new Error('Mensagem excede o limite de 32.000 caracteres.'), { statusCode: 413 });
+      }
+      if (body.history !== undefined && !Array.isArray(body.history)) {
+        throw Object.assign(new Error('Histórico da conversa inválido.'), { statusCode: 400 });
+      }
+      const rawHistory = Array.isArray(body.history) ? body.history : [];
+      if (rawHistory.length > 50) {
+        throw Object.assign(new Error('O histórico excede o limite de 50 mensagens.'), { statusCode: 400 });
+      }
+      const history = [];
+      for (const item of rawHistory) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw Object.assign(new Error('Item inválido no histórico da conversa.'), { statusCode: 400 });
+        }
+        const itemText = item.text === undefined || item.text === null ? '' : String(item.text);
+        if (itemText.length > 16_000) {
+          throw Object.assign(new Error('Mensagem no histórico excede o limite de 16.000 caracteres.'), { statusCode: 413 });
+        }
+        history.push({ role: item.role, text: itemText });
+      }
 
       const requestedAttachments = Array.isArray(body.attachments)
         ? body.attachments.map(item => String(item?.id || item || '').trim()).filter(Boolean).slice(0, AI_ATTACHMENT_MAX_ITEMS)
         : [];
       const attachments = [];
       for (const attachmentId of requestedAttachments) {
-        const attachment = await readAiAttachment(attachmentId).catch(() => null);
+        const attachment = await readAiAttachment(attachmentId, session).catch(() => null);
         if (attachment) attachments.push(attachment);
       }
       if (requestedAttachments.length && !attachments.length) {
         throw Object.assign(new Error('Anexo não encontrado ou expirado. Envie o arquivo novamente.'), { statusCode: 400 });
       }
-      const attachmentDocuments = attachments.map(attachment => ({
-        name: attachment.name,
-        documentType: 'Anexo do Assistente',
-        text: attachment.text
-      }));
-      await Promise.all(attachments.map(attachment => removeAiAttachment(attachment.id)));
 
       const envelope = await readAppStateEnvelope().catch(() => ({ state: {} }));
       const rawState = envelope?.state || {};
@@ -8635,13 +8688,19 @@ const server = http.createServer(async (req, res) => {
         throw Object.assign(new Error('Nenhum provedor de IA configurado. Configure uma chave em Assistente IA.'), { statusCode: 400 });
       }
 
+      const attachmentDocuments = attachments.map(attachment => ({
+        name: attachment.name,
+        documentType: 'Anexo do Assistente',
+        text: attachment.text
+      }));
+      await Promise.all(attachments.map(attachment => removeAiAttachment(attachment.id)));
+
       const office = state.settings || {};
       const runtime = projectRuntimeForSession(await readRuntime().catch(() => ({})), session, rawState);
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
       const relevantOfficeContext = buildRelevantOfficeContext(state, runtime, message, selectedContext);
-      const history = Array.isArray(body.history) ? body.history : [];
 
       if (legalIntelligenceService) {
         try {
