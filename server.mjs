@@ -2502,6 +2502,10 @@ async function classifierProviderDecision({ state, schemaId, sourceText = null }
 
 let lastJevFailure = null;
 
+const HEADLESS_PROBE_CACHE_TTL_MS = 60_000;
+const HEADLESS_PROBE_TIMEOUT_MS = 2_000;
+const headlessProbeCache = new Map();
+
 async function classifierAvailability() {
   const jevKey = await readJevApiKey().catch(() => '');
   if (jevKey) {
@@ -2522,8 +2526,19 @@ async function classifierAvailability() {
         : `provedor de IA do escritório (${provider.id}) — modo degradado, sem o modelo de decisão JEV`
     };
   }
+  const allowHeadless = process.env.ATRIUM_ALLOW_HEADLESS_CLASSIFIER === '1'
+    || Boolean(String(process.env.JEV_CMD_BIN || '').trim());
+  if (!allowHeadless) {
+    return { ok: false, reason: 'nenhum provedor de IA configurado no escritório' };
+  }
   const bin = String(process.env.JEV_CMD_BIN || 'commandcode').trim() || 'commandcode';
-  const ok = await probeHeadlessBin(bin, { timeoutMs: 15000 }).catch(() => false);
+  const now = Date.now();
+  const cached = headlessProbeCache.get(bin);
+  if (cached && now - cached.at < HEADLESS_PROBE_CACHE_TTL_MS) {
+    return { ok: cached.ok, reason: cached.ok ? 'classificador local do servidor (CLI headless)' : 'nenhum provedor de IA configurado no escritório' };
+  }
+  const ok = await probeHeadlessBin(bin, { timeoutMs: HEADLESS_PROBE_TIMEOUT_MS }).catch(() => false);
+  headlessProbeCache.set(bin, { ok, at: Date.now() });
   return { ok, reason: ok ? 'classificador local do servidor (CLI headless)' : 'nenhum provedor de IA configurado no escritório' };
 }
 
@@ -6577,7 +6592,7 @@ const server = http.createServer(async (req, res) => {
       assertAuthenticated(req); const runtime = await readRuntime();
       let hasCalendar = Boolean(currentWorkspaceId() === security.state.defaultWorkspaceId && process.env.EXTERNAL_CALENDAR_URL);
       try {
-        const env = await readAppStateEnvelope();
+        const env = await readPublicAppStateEnvelope();
         if (env?.state?.settings?.calendarUrl) hasCalendar = true;
       } catch {}
       return json(res, 200, {
@@ -6931,7 +6946,7 @@ const server = http.createServer(async (req, res) => {
       const query = String(url.searchParams.get('q') || '').trim();
       if (query.length < 2) return json(res, 200, { ok: true, query, results: [], index: currentSearchIndex().status });
       if (query.length > 160) throw Object.assign(new Error('A busca global aceita no máximo 160 caracteres.'), { statusCode: 400 });
-      const envelope = await readAppStateEnvelope();
+      const envelope = await readPublicAppStateEnvelope();
       const synchronization = await currentSearchIndex().ensure({ state: envelope.state || {}, revision: envelope.revision || null });
       const teams = security.listTeams(session.workspaceId);
       const scopedState = applyMonitoringScopes(envelope.state || {});
