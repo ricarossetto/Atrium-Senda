@@ -238,6 +238,136 @@ test('Hardening HTTP: corpo JSON não-objeto, validação ATRIUM Mail/SQLite, au
       headers
     );
     assert.equal(secretPolicyRes.status, 422, `validar-hipotese com credencial na politica deve responder 422 (recebido ${secretPolicyRes.status})`);
+
+    // 7. POST /api/state com state não-objeto (número, array, string, null) → 400 (nunca 500)
+    for (const badState of [12345, [], 'texto', null, true]) {
+      const res = await rawRequest(
+        server.baseUrl,
+        'POST',
+        '/api/state',
+        JSON.stringify({ state: badState }),
+        headers
+      );
+      assert.equal(res.status, 400, `POST /api/state com state=${JSON.stringify(badState)} deve responder 400 (recebido ${res.status})`);
+    }
+
+    // 8. POST /api/integrations/judicial/totp/sandbox com portalId/secret não-string → 400
+    for (const badTotpSandbox of [
+      { portalId: 123 },
+      { portalId: { id: 'tjrs-eproc-1g' } },
+      { portalId: '' },
+      { secret: 12345 },
+      { secret: { raw: 'ABC' } }
+    ]) {
+      const res = await rawRequest(
+        server.baseUrl,
+        'POST',
+        '/api/integrations/judicial/totp/sandbox',
+        JSON.stringify(badTotpSandbox),
+        headers
+      );
+      assert.equal(res.status, 400, `totp/sandbox com ${JSON.stringify(badTotpSandbox)} deve responder 400 (recebido ${res.status})`);
+    }
+
+    // 9. POST /api/integrations/judicial/totp/parse com qrData inválido ou não-string → 400
+    for (const badTotpParse of [
+      { qrData: 123 },
+      { qrData: { raw: 'otpauth://totp/x' } },
+      { qrData: 'texto-invalido-nao-base32!' },
+      { qrData: 'otpauth://totp/sem-segredo' }
+    ]) {
+      const res = await rawRequest(
+        server.baseUrl,
+        'POST',
+        '/api/integrations/judicial/totp/parse',
+        JSON.stringify(badTotpParse),
+        headers
+      );
+      assert.equal(res.status, 400, `totp/parse com ${JSON.stringify(badTotpParse)} deve responder 400 (recebido ${res.status})`);
+    }
+
+    // 10. POST /api/integrations/judicial/certificate com .pfx sintético corrompido → 400 (nunca 500)
+    const badCertRes = await rawRequest(
+      server.baseUrl,
+      'POST',
+      '/api/integrations/judicial/certificate',
+      JSON.stringify({
+        fileName: 'certificado-sintetico-invalido.pfx',
+        pfxBase64: Buffer.from('conteudo-sintetico-nao-asn1').toString('base64'),
+        passphrase: 'senha-sintetica-invalida'
+      }),
+      headers
+    );
+    assert.equal(badCertRes.status, 400, `certificate com .pfx inválido deve responder 400 (recebido ${badCertRes.status}: ${JSON.stringify(badCertRes.body)})`);
+
+    // 11. POST /api/ai-classifier/correct com schemaId desconhecido ou não-string → 400 (nunca 500)
+    for (const badCorrect of [
+      { schemaId: 'schema_inexistente_teste', questionKey: 'area', label: 'civel' },
+      { schemaId: { bad: true }, questionKey: 'area', label: 'civel' },
+      { schemaId: 999, questionKey: 'area', label: 'civel' }
+    ]) {
+      const res = await rawRequest(
+        server.baseUrl,
+        'POST',
+        '/api/ai-classifier/correct',
+        JSON.stringify(badCorrect),
+        headers
+      );
+      assert.equal(res.status, 400, `ai-classifier/correct com ${JSON.stringify(badCorrect)} deve responder 400 (recebido ${res.status})`);
+    }
+
+    // 12. POST /api/ai/attachments com name não-string → 400 (evita "[object Object]")
+    for (const badName of [{ label: 'doc.txt' }, 12345, ['doc.txt']]) {
+      const res = await rawRequest(
+        server.baseUrl,
+        'POST',
+        '/api/ai/attachments',
+        JSON.stringify({
+          name: badName,
+          contentBase64: Buffer.from('Texto sintético de teste').toString('base64')
+        }),
+        headers
+      );
+      assert.equal(res.status, 400, `ai/attachments com name=${JSON.stringify(badName)} deve responder 400 (recebido ${res.status})`);
+    }
+
+    // 13. Rotas que antes engoliam erro de readJson com .catch(() => ({})) agora rejeitam JSON malformado/null com 400
+    for (const [method, pathname] of [
+      ['POST', '/api/integrations/eproc/sync'],
+      ['POST', '/api/integrations/judicial/pje/sync'],
+      ['POST', '/api/integrations/tjrs-sidecar/processes/access-key/status'],
+      ['POST', '/api/ai-classifier/triage-backlog'],
+      ['POST', '/api/ai-classifier/triage-tasks']
+    ]) {
+      const nullRes = await rawRequest(server.baseUrl, method, pathname, 'null', headers);
+      assert.equal(nullRes.status, 400, `${method} ${pathname} com body null deve responder 400 (recebido ${nullRes.status})`);
+      const malformedRes = await rawRequest(server.baseUrl, method, pathname, '{malformed', headers);
+      assert.equal(malformedRes.status, 400, `${method} ${pathname} com JSON malformado deve responder 400 (recebido ${malformedRes.status})`);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test('Hardening HTTP: POST /api/state/import-legacy rejeita legacyState array com 400 em NEW_INSTALL', async () => {
+  const server = await startTestServer({
+    env: {
+      ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+      ATRIUM_MOCK_RESEND: '1',
+      ATRIUM_MOCK_SMTP: 'true',
+      JEV_CMD_BIN: process.execPath
+    }
+  });
+  try {
+    const { headers } = await bootstrapAdmin(server);
+    const res = await rawRequest(
+      server.baseUrl,
+      'POST',
+      '/api/state/import-legacy',
+      JSON.stringify({ legacyState: [{ id: 'proc-1' }] }),
+      headers
+    );
+    assert.equal(res.status, 400, `import-legacy com array deve responder 400 (recebido ${res.status}: ${JSON.stringify(res.body)})`);
   } finally {
     await server.stop();
   }

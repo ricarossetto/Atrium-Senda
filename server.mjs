@@ -8559,6 +8559,9 @@ const server = http.createServer(async (req, res) => {
       assertAuthenticated(req, true);
       enforceAiAttachmentRateLimit(req);
       const body = await readJson(req, 28_000_000);
+      if (body.name !== undefined && typeof body.name !== 'string') {
+        throw Object.assign(new Error('Nome do anexo inválido.'), { statusCode: 400 });
+      }
       const binary = decodeDocumentPayload(body.contentBase64);
       const attachment = await saveAiAttachment({ binary, name: body.name });
       return json(res, 200, { ok: true, ...attachment });
