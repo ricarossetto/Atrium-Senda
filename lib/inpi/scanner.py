@@ -31,6 +31,9 @@ from xml.etree import ElementTree as ET
 BASE_RPI_URL = "https://revistas.inpi.gov.br/rpi/"
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 SECTION = "Secao V - Marcas"
+MAX_HTTP_TEXT_BYTES = 10 * 1024 * 1024
+MAX_ZIP_DOWNLOAD_BYTES = 250 * 1024 * 1024
+MAX_ZIP_XML_BYTES = 512 * 1024 * 1024
 
 
 def now_iso() -> str:
@@ -58,14 +61,35 @@ def ensure_private_dir(dir_path: Path) -> None:
 
 def write_json(path: Path, payload: Any) -> None:
     ensure_private_dir(path.parent)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
-    if os.name == "posix":
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+        if os.name == "posix":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+        if os.name == "posix":
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def clean(value: Any) -> str:
@@ -90,17 +114,38 @@ def truncate(value: str, limit: int = 650) -> str:
     return value[: limit - 1].rstrip() + "…"
 
 
-def fetch_text(url: str) -> str:
+def _read_limited(response: Any, max_bytes: int, label: str = "resposta HTTP") -> bytes:
+    declared = response.headers.get("Content-Length") if getattr(response, "headers", None) else None
+    if declared is not None:
+        try:
+            if int(declared) > max_bytes:
+                raise RuntimeError(f"Tamanho da {label} excedeu o limite permitido ({max_bytes} bytes)")
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = response.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise RuntimeError(f"Tamanho da {label} excedeu o limite permitido ({max_bytes} bytes)")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def fetch_text(url: str, max_bytes: int = MAX_HTTP_TEXT_BYTES) -> str:
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*"}
     )
     with urllib.request.urlopen(request, timeout=90) as response:
-        raw = response.read()
+        raw = _read_limited(response, max_bytes, "pagina HTML do INPI")
     return raw.decode("utf-8", errors="replace")
 
 
-def fetch_json_post(url: str, payload: dict[str, str]) -> Any:
+def fetch_json_post(url: str, payload: dict[str, str], max_bytes: int = MAX_HTTP_TEXT_BYTES) -> Any:
     encoded = urllib.parse.urlencode(payload).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -112,11 +157,11 @@ def fetch_json_post(url: str, payload: dict[str, str]) -> Any:
         },
     )
     with urllib.request.urlopen(request, timeout=90) as response:
-        raw = response.read()
+        raw = _read_limited(response, max_bytes, "resposta JSON do INPI")
     return json.loads(raw.decode("utf-8", errors="replace"))
 
 
-def download_file(url: str, destination: Path, retries: int = 5, pause: float = 3.0) -> None:
+def download_file(url: str, destination: Path, retries: int = 5, pause: float = 3.0, max_bytes: int = MAX_ZIP_DOWNLOAD_BYTES) -> None:
     ensure_private_dir(destination.parent)
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
@@ -132,7 +177,21 @@ def download_file(url: str, destination: Path, retries: int = 5, pause: float = 
             expected_length = None
             with urllib.request.urlopen(request, timeout=180) as response, destination.open("wb") as handle:
                 expected_length = response.headers.get("Content-Length")
-                shutil.copyfileobj(response, handle)
+                if expected_length is not None:
+                    try:
+                        if int(expected_length) > max_bytes:
+                            raise RuntimeError(f"ZIP do INPI excedeu o limite permitido ({max_bytes} bytes)")
+                    except ValueError:
+                        pass
+                downloaded = 0
+                while True:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > max_bytes:
+                        raise RuntimeError(f"ZIP do INPI excedeu o limite permitido ({max_bytes} bytes)")
+                    handle.write(chunk)
 
             signature = destination.read_bytes()[:4]
             if not signature.startswith(b"PK"):
@@ -183,11 +242,19 @@ def parse_revistas(page_html: str) -> list[dict[str, str]]:
 
 def inpi_date_to_iso(value: str) -> str:
     value = clean(value)
-    match = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", value)
-    if not match:
-        return value
-    day, month, year = match.groups()
-    return f"{year}-{month}-{day}"
+    if not value:
+        return ""
+    if re.match(r"^\d{2}/\d{2}/\d{4}$", value):
+        try:
+            return datetime.strptime(value, "%d/%m/%Y").strftime("%Y-%m-%d")
+        except ValueError:
+            return ""
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", value):
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d")
+        except ValueError:
+            return ""
+    return value
 
 
 def fetch_revista_by_number(number: int) -> dict[str, str] | None:
@@ -475,13 +542,31 @@ def strip_private_fields(record: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in record.items() if key != "fields"}
 
 
-def scan_zip(zip_path: Path, revista: dict[str, str], monitors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+class _LimitedZipStream:
+    def __init__(self, stream: Any, max_bytes: int) -> None:
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._stream.read(size)
+        self._read += len(data)
+        if self._read > self._max_bytes:
+            raise RuntimeError(f"XML descomprimido excedeu o limite permitido ({self._max_bytes} bytes)")
+        return data
+
+
+def scan_zip(zip_path: Path, revista: dict[str, str], monitors: list[dict[str, Any]], max_xml_bytes: int = MAX_ZIP_XML_BYTES) -> list[dict[str, Any]]:
     matches = []
     with zipfile.ZipFile(zip_path, "r") as archive:
         members = [name for name in archive.namelist() if name.lower().endswith(".xml")]
         if not members:
             raise RuntimeError(f"XML nao encontrado em {zip_path.name}")
-        with archive.open(members[0]) as stream:
+        info = archive.getinfo(members[0])
+        if info.file_size > max_xml_bytes:
+            raise RuntimeError(f"XML em {zip_path.name} excede o limite de seguranca ({info.file_size} > {max_xml_bytes} bytes)")
+        with archive.open(info) as raw_stream:
+            stream = _LimitedZipStream(raw_stream, max_xml_bytes)
             for _event, element in ET.iterparse(stream, events=("end",)):
                 if tag_name(element.tag) != "processo":
                     continue

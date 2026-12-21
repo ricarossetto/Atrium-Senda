@@ -1,6 +1,8 @@
 import { mergeExternalContacts, mergeExternalProcesses } from './datajud.mjs';
 import { derivePublicationDate } from '../../lib/core/business-days.mjs';
 
+import { readResponseJsonWithLimit, DEFAULT_MAX_HTTP_BODY_BYTES } from '../../lib/core/http-body-limit.mjs';
+
 const DEFAULT_ENDPOINT = 'https://comunicaapi.pje.jus.br/api/v1/comunicacao';
 
 export async function collectDjen(portal, config, target, options = {}) {
@@ -127,7 +129,11 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     }
 
     if (!response.ok) throw new Error(`DJEN respondeu HTTP ${response.status} para ${processQuery ? `o processo ${processQuery}` : `OAB ${variant}/${uf}`}.`);
-    const payload = await response.json();
+    const maxResponseBytes = Number(portal.maxResponseBytes || DEFAULT_MAX_HTTP_BODY_BYTES);
+    const payload = await readResponseJsonWithLimit(response, { maxBytes: maxResponseBytes, label: 'resposta do DJEN' });
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      break;
+    }
     if (count === null) count = Number(payload.count || 0);
     const pageItems = Array.isArray(payload.items) ? payload.items.filter(validDjenItem) : [];
 
@@ -505,10 +511,13 @@ export function djenProcessDigits(item) {
 }
 
 export function validDjenItem(item) {
+  const digits = djenProcessDigits(item);
   return Boolean(
     item
+    && typeof item === 'object'
     && item.id !== undefined
-    && /^\d{20}$/.test(djenProcessDigits(item))
+    && /^\d{20}$/.test(digits)
+    && !/^0{20}$/.test(digits)
   );
 }
 

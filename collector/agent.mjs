@@ -111,6 +111,23 @@ const browserPortals = portals.filter(portal => !['djen', 'datajud'].includes(po
 const payload = { events: [], tasks: [], intimations: [], processes: [], contacts: [], sources: [], documents: [] };
 const existingProcessNumbers = await loadExistingProcessNumbers();
 
+const activeCleanupTasks = new Set();
+let signalShuttingDown = false;
+async function runSignalCleanup(signal) {
+  if (signalShuttingDown) return;
+  signalShuttingDown = true;
+  for (const cleanup of [...activeCleanupTasks].reverse()) {
+    try { await cleanup(); } catch {}
+  }
+  activeCleanupTasks.clear();
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    runSignalCleanup(sig).catch(() => process.exit(1));
+  });
+}
+
 try {
   for (const portal of preBrowserPortals) await collectPublicPortal(portal, payload);
 
@@ -126,6 +143,18 @@ try {
     let modernCertCleanup = null;
     let context = null;
     let removeProfileOnExit = true;
+    let cleanedUp = false;
+    const cleanupPortalResources = async () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (context) { try { await context.close(); } catch {} context = null; }
+      if (modernCertCleanup) { try { await modernCertCleanup(); } catch {} modernCertCleanup = null; }
+      if (removeProfileOnExit && !KEEP_BROWSER_PROFILE) {
+        try { await rm(profileDir, { recursive: true, force: true }); } catch {}
+      }
+      if (releaseLock) { try { releaseLock(); } catch {} releaseLock = null; }
+    };
+    activeCleanupTasks.add(cleanupPortalResources);
 
     try {
       releaseLock = await sessionManager.acquireLock('agent-local', portal.id, judicialIdentityId);
@@ -242,15 +271,8 @@ try {
         humanAction: null
       }, judicialIdentityId);
     } finally {
-      if (context) { try { await context.close(); } catch {} }
-      if (modernCertCleanup) { try { await modernCertCleanup(); } catch {} }
-      // O perfil do Chromium guarda cookies de sessão judicial em claro. Como o login
-      // é automatizado, ele é removido ao fim do ciclo; ATRIUM_KEEP_BROWSER_PROFILE=1
-      // preserva o perfil para diagnóstico ou portal que exija sessão persistente.
-      if (removeProfileOnExit && !KEEP_BROWSER_PROFILE) {
-        try { await rm(profileDir, { recursive: true, force: true }); } catch {}
-      }
-      if (releaseLock) releaseLock();
+      await cleanupPortalResources();
+      activeCleanupTasks.delete(cleanupPortalResources);
     }
   }
 
@@ -967,13 +989,13 @@ async function loadExistingProcessNumbers() {
   const runtimeFile = path.join(DATA_DIR, 'runtime.json');
   if (!existsSync(runtimeFile) || !process.env.AUTH_SESSION_SECRET || !process.env.AUTH_ENCRYPTION_KEY) return [];
   try {
+    // Usa SecurityManager apenas para decrypt() sem chamar init()/save() concorrente ao server.mjs.
     const security = new SecurityManager({
       dataDirectory: DATA_DIR,
       sessionSecret: process.env.AUTH_SESSION_SECRET,
       encryptionKey: process.env.AUTH_ENCRYPTION_KEY,
       secureCookies: false
     });
-    await security.init();
     const envelope = JSON.parse(await readFile(runtimeFile, 'utf8'));
     const state = JSON.parse(security.decrypt(envelope.encrypted));
     return [...new Set((state.processes || []).map(record => record.number).filter(Boolean))];
@@ -985,13 +1007,13 @@ async function loadExistingProcessNumbers() {
 async function loadJudicialSecrets() {
   if (!existsSync(JUDICIAL_INTEGRATIONS_FILE) || !process.env.AUTH_SESSION_SECRET || !process.env.AUTH_ENCRYPTION_KEY) return { certificate: null, totpSecrets: {}, allowAutomatedTotp: false };
   try {
+    // Usa SecurityManager apenas para decrypt() sem chamar init()/save() concorrente ao server.mjs.
     const security = new SecurityManager({
       dataDirectory: DATA_DIR,
       sessionSecret: process.env.AUTH_SESSION_SECRET,
       encryptionKey: process.env.AUTH_ENCRYPTION_KEY,
       secureCookies: false
     });
-    await security.init();
     const envelope = JSON.parse(await readFile(JUDICIAL_INTEGRATIONS_FILE, 'utf8'));
     return { certificate: null, totpSecrets: {}, allowAutomatedTotp: false, ...JSON.parse(security.decrypt(envelope.encrypted)) };
   } catch {
