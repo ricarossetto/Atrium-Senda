@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.5.1-ui.2';
-import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.5.0';
+import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.5.1-sec.1';
 import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.5.0';
 import { officeScopeItems } from '../core/office-scope.js?v=3.5.0';
 

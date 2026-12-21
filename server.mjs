@@ -7050,7 +7050,10 @@ const server = http.createServer(async (req, res) => {
         'Content-Type': 'application/octet-stream',
         'Content-Length': String(binary.length),
         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
-        'Cache-Control': 'no-store, private'
+        'Cache-Control': 'no-store, private',
+        'Content-Security-Policy': "sandbox; default-src 'none'; script-src 'none'; object-src 'none'",
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'X-Content-Type-Options': 'nosniff'
       });
       return res.end(binary);
     }

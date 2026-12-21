@@ -1,7 +1,7 @@
 import {
   buildCivelSummaryText,
   buildCivelCsv
-} from '../views/ui-v2/calculations-civel-suite.js?v=3.5.0';
+} from '../views/ui-v2/calculations-civel-suite.js?v=3.5.1-sec.1';
 import { plural } from '../core/plural.js?v=3.5.0';
 
 function addMonthsIso(iso, delta) {
