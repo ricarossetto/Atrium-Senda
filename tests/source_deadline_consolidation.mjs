@@ -372,7 +372,10 @@ console.log('\n[PASS] Consolidação de tarefas duplicadas de prazo validada.');
 // ---------------------------------------------------------------------------
 {
   const server = serverSourceText;
-  const rota = server.slice(server.indexOf("url.pathname === '/api/tasks/consolidate'"), server.indexOf("url.pathname === '/api/tasks/consolidate'") + 2_200);
+  const rota = server.slice(
+    server.indexOf("url.pathname === '/api/tasks/consolidate'"),
+    server.indexOf("url.pathname === '/api/tasks/consolidate/undo'")
+  );
   assert.match(rota, /assertAuthenticated\(req, true\)/, 'consolidação exige sessão e CSRF');
   assert.match(rota, /reason: result\.reason \|\| 'sem-mudanca'/, 'recusa carrega o motivo de máquina para o painel explicar');
   assert.doesNotMatch(rota, /Nada foi consolidado agora \(/, 'a recusa não mostra o código interno para quem opera');

@@ -287,6 +287,19 @@ const PUBLIC_ERROR_CODES = new Set([
   'CONSOLIDATION_REFUSED'
 ]);
 
+const PUBLIC_ERROR_REASONS = new Set([
+  'ja-fundido',
+  'treatment-conflict',
+  'scope-conflict',
+  'registro-ausente',
+  'mesmo-registro',
+  'keeper-indisponivel',
+  'estado-ausente',
+  'nao-funde',
+  'nada-a-absorver',
+  'sem-mudanca'
+]);
+
 // Serialização global da automação legada, com ownership explícito por workspace.
 // busy global != owner: ver lib/judicial/eproc/legacy-operation-state.mjs.
 // O lease não expira por tempo: release exige o token do dono corrente.
@@ -7927,7 +7940,12 @@ const server = http.createServer(async (req, res) => {
         if (record.createdBy && record.createdBy !== actorId && !isPrivilegedRole(session.role)) {
           throw Object.assign(new Error('Apenas quem criou a tarefa ou um administrador pode desfazer.'), { statusCode: 403 });
         }
-        const pubKeys = new Set([item.id, item.externalId, publicationId].map(v => String(v || '').trim()).filter(Boolean));
+        const pubKeys = new Set([
+          item.id,
+          item.externalId,
+          publicationId,
+          ...(Array.isArray(item.sourceAliases) ? item.sourceAliases : [])
+        ].map(v => String(v || '').trim()).filter(Boolean));
         const taskPubKeys = [task.intimationId, task.sourceIntimationId].map(v => String(v || '').trim()).filter(Boolean);
         const recordPubKey = String(record.publicationId || '').trim();
         const linkedToPublication = taskPubKeys.some(key => pubKeys.has(key))
@@ -8126,14 +8144,6 @@ const server = http.createServer(async (req, res) => {
         const mergePair = [idA, idB].map(id => resolveIntimationAlias(envelope.state.intimations || [], id));
         if (mergePair.some(publication => !publication || !canSessionAccessPublication(session, envelope.state, publication))) {
           throw Object.assign(new Error('Publicação não localizada no acervo acessível ao seu perfil.'), { statusCode: 404 });
-        }
-        if (envelope.revision !== undefined && envelope.revision !== null) {
-          if (body.revision === undefined || body.revision === null || body.revision === '') {
-            throw Object.assign(new Error('Revisão de estado obrigatória.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
-          }
-          if (body.revision !== envelope.revision) {
-            throw Object.assign(new Error('O acervo foi atualizado por outro usuário. Recarregue os dados.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: envelope.revision });
-          }
         }
         const result = mergeIntimationPairIntoState(envelope.state, idA, idB, {
           actor: session.displayName || session.username,
@@ -9522,7 +9532,7 @@ Diretrizes essenciais:
     const payload = { message };
     if (typeof error.code === 'string' && (PUBLIC_ERROR_CODES.has(error.code) || (error.reauthRequired && !String(req?.url || '').includes('/factory-reset')))) {
       payload.code = error.code;
-      if ((error.code === 'MERGE_REFUSED' || error.code === 'CONSOLIDATION_REFUSED') && typeof error.reason === 'string' && /^[a-z0-9_-]{1,64}$/i.test(error.reason)) {
+      if ((error.code === 'MERGE_REFUSED' || error.code === 'CONSOLIDATION_REFUSED') && typeof error.reason === 'string' && PUBLIC_ERROR_REASONS.has(error.reason)) {
         payload.reason = error.reason;
       }
       if (error.code === 'REVISION_CONFLICT' && typeof error.currentRevision === 'string' && error.currentRevision) {

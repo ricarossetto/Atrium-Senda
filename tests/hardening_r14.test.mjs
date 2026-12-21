@@ -25,6 +25,7 @@ import { TjdftAdapter } from '../lib/judicial/omni/adapters/tjdft-adapter.mjs';
 import { TjspAdapter } from '../lib/judicial/omni/adapters/tjsp-adapter.mjs';
 import { DjenAdapter } from '../lib/judicial/omni/adapters/djen-adapter.mjs';
 import { BaseAdapter } from '../lib/judicial/omni/adapters/base-adapter.mjs';
+import { wrapResponseWithBodyLimit } from '../lib/core/http-body-limit.mjs';
 import { CHALLENGE_STATUS } from '../lib/judicial/omni/contracts.mjs';
 import { CanonicalNormalizer } from '../lib/judicial/omni/normalizer.mjs';
 import { mergeExternalIntimations } from '../lib/publications/intimation-merge.mjs';
@@ -145,19 +146,19 @@ test('R14B-P0-02: parsers HTML do eproc executam em tempo linear (< 100 ms) em e
   assert.equal(validDocs[0].id, '991');
   assert.equal(validDocs[0].type, 'PDF');
 
-  const movPayload = `<table><tr><td>1</td><td>10/03/2025 14:30:00</td><td>Desc</td><td>${'<a href="documento&id=1" '.repeat(600)}</td></tr></table>`;
+  const movPayload = `<table><tr><td>1</td><td>10/03/2025 14:30:00</td><td>Desc</td><td>${'<a href="documento&id=1" '.repeat(50_000)}</td></tr></table>`;
   const t1 = performance.now();
   const movs = parseEprocMovements(movPayload);
-  assert.ok(performance.now() - t1 < 100, 'parseEprocMovements deve ser linear');
+  assert.ok(performance.now() - t1 < 150, 'parseEprocMovements (N=50_000, ~1,25 MB) deve ser linear (< 150 ms)');
   assert.equal(movs.length, 1);
 
-  const partyPayload = `<table id="tblPartesERepresentantes"><tr><td>${'A '.repeat(15_000)}XX99999999</td><td>Réu Teste</td></tr></table>`;
+  const partyPayload = `<table id="tblPartesERepresentantes"><tr><td>${'A '.repeat(1_000_000)}XX99999999</td><td>Réu Teste</td></tr></table>`;
   const t2 = performance.now();
   parseEprocParties(partyPayload);
-  assert.ok(performance.now() - t2 < 100, 'parseEprocParties deve ser linear');
+  assert.ok(performance.now() - t2 < 100, 'parseEprocParties (2 MB) deve ser linear (< 100 ms)');
 
-  const validParties = parseEprocParties('<table id="tblPartesERepresentantes"><tr><td>AUTOR TESTE (000.000.000-00) MARIA SILVA RS12345 Tipo de Usuário: ADVOGADO</td><td>REU TESTE</td></tr></table>');
-  assert.ok(validParties.some(p => p.role === 'ADVOGADO' && p.oab === 'RS12345' && /MARIA SILVA/i.test(p.name)));
+  const validParties = parseEprocParties("<table id=\"tblPartesERepresentantes\"><tr><td>AUTOR TESTE (000.000.000-00) CARLOS D'AVILA RS12345 Tipo de Usuário: ADVOGADO</td><td>REU TESTE</td></tr></table>");
+  assert.ok(validParties.some(p => p.role === 'ADVOGADO' && p.oab === 'RS12345' && p.name === "CARLOS D'AVILA"));
 
   const keyPayload109k = '<input id="x" '.repeat(8_000);
   const t3 = performance.now();
@@ -170,6 +171,8 @@ test('R14B-P0-02: parsers HTML do eproc executam em tempo linear (< 100 ms) em e
   assert.ok(performance.now() - t4 < 100, 'extractEprocAccessKey (2 MB) deve ser linear');
 
   assert.equal(extractEprocAccessKey('<input value="CHAVE998877" name="txtChaveProcesso">'), 'CHAVE998877');
+  assert.equal(extractEprocAccessKey('<input id="campo1" name="txtChaveProcesso" value="ABC123XYZ">'), 'ABC123XYZ');
+  assert.equal(extractEprocAccessKey('<span class="badge" id="spnChaveProcesso">987654321012</span>'), '987654321012');
 });
 
 test('R14B-P1-01, R14B-P1-02 & R14B-P3-03: undo cruzado bloqueado, status default triagem, merge/consolidate com revision + MERGE_REFUSED', async (t) => {
@@ -228,6 +231,32 @@ test('R14B-P1-01, R14B-P1-02 & R14B-P3-03: undo cruzado bloqueado, status defaul
       treatmentStatus: 'untreated',
       unread: true,
       createdAt: nowIso
+    },
+    {
+      id: 'djen:alias-pub',
+      externalId: 'djen:alias-pub',
+      source: 'DJEN',
+      process: '0000104-44.2026.8.21.0001',
+      title: 'Publicação Alias DJEN',
+      text: 'Teor sintético publicado no DJEN para testar undo pós-fusão.',
+      publishedAt: '2026-03-12',
+      treatmentStatus: 'untreated',
+      unread: true,
+      createdAt: nowIso
+    },
+    {
+      id: 'eproc:keeper-pub',
+      externalId: 'eproc:keeper-pub',
+      source: 'eproc',
+      portalId: 'tjrs-eproc-1g',
+      process: '0000104-44.2026.8.21.0001',
+      title: 'Intimação Keeper eproc',
+      sourceText: 'Teor oficial coletado no Painel do Advogado para testar undo pós-fusão.',
+      sourceReportedAt: '2026-03-12',
+      publishedAt: '2026-03-12',
+      treatmentStatus: 'untreated',
+      unread: true,
+      createdAt: nowIso
     }
   ];
   state.tasks = [
@@ -264,6 +293,31 @@ test('R14B-P1-01, R14B-P1-02 & R14B-P3-03: undo cruzado bloqueado, status defaul
   assert.equal(validUndoRes.status, 200);
   rev = (await validUndoRes.json()).revision;
 
+  // R14C-REV-P1-01: undo legítimo via keeper após fusão (sourceAliases preservados)
+  const createAliasTaskRes = await postJson(`${server.baseUrl}/api/publications/djen:alias-pub/task`, {
+    revision: rev,
+    task: { id: 'task-alias-r14', title: 'Conferir intimação alias', aiSuggestion: { piece: 'Manifestação' } }
+  }, headers);
+  assert.equal(createAliasTaskRes.status, 201);
+  rev = (await createAliasTaskRes.json()).revision;
+
+  const mergeAliasRes = await postJson(`${server.baseUrl}/api/publications/merge`, {
+    publicationId: 'djen:alias-pub',
+    otherId: 'eproc:keeper-pub'
+  }, headers);
+  assert.equal(mergeAliasRes.status, 200);
+  const mergeAliasBody = await mergeAliasRes.json();
+  assert.equal(mergeAliasBody.keeperId, 'eproc:keeper-pub');
+  assert.equal(mergeAliasBody.loserId, 'djen:alias-pub');
+  rev = mergeAliasBody.revision;
+
+  const undoViaKeeperRes = await postJson(`${server.baseUrl}/api/publications/eproc:keeper-pub/task/undo`, {
+    revision: rev,
+    taskId: 'task-alias-r14'
+  }, headers);
+  assert.equal(undoViaKeeperRes.status, 200);
+  rev = (await undoViaKeeperRes.json()).revision;
+
   // Transicionar pub-treated -> treated e pub-discarded -> discarded pelas rotas oficiais de tratamento
   const treatRes = await postJson(`${server.baseUrl}/api/publications/djen:pub-treated/treatment`, {
     action: 'mark_treated',
@@ -279,22 +333,11 @@ test('R14B-P1-01, R14B-P1-02 & R14B-P3-03: undo cruzado bloqueado, status defaul
   assert.equal(discardRes.status, 200);
   rev = (await discardRes.json()).revision;
 
-  // R14B-P1-02: /api/publications/merge com revisão obsoleta -> 409 REVISION_CONFLICT
-  const staleMergeRes = await postJson(`${server.baseUrl}/api/publications/merge`, {
-    publicationId: 'djen:pub-treated',
-    otherId: 'eproc:pub-discarded',
-    revision: 'revisao-obsoleta-r14'
-  }, headers);
-  assert.equal(staleMergeRes.status, 409);
-  const staleMergeBody = await staleMergeRes.json();
-  assert.equal(staleMergeBody.code, 'REVISION_CONFLICT');
-  assert.equal(staleMergeBody.currentRevision, rev);
-
-  // R14B-P1-02: /api/publications/merge com revisão válida em conflito treated x discarded -> 409 MERGE_REFUSED + reason
+  // R14B-P1-02 + R14C-REV-P1-04: /api/publications/merge preserva contrato de produto (sem 409 por revisão da tela)
+  // e devolve recusa de domínio 409 MERGE_REFUSED + reason em conflito treated x discarded
   const refusedMergeRes = await postJson(`${server.baseUrl}/api/publications/merge`, {
     publicationId: 'djen:pub-treated',
-    otherId: 'eproc:pub-discarded',
-    revision: rev
+    otherId: 'eproc:pub-discarded'
   }, headers);
   assert.equal(refusedMergeRes.status, 409);
   const refusedMergeBody = await refusedMergeRes.json();
@@ -550,6 +593,11 @@ test('R14B-P2-02 & R14B-P2-03: teto de bytes HTTP, escrita atômica/guarda ZIP e
   const baseAdapter = new BaseAdapter({ customFetch: globalThis.fetch, maxResponseBytes: 4096 });
   const baseRes = await baseAdapter.fetch(bigServerUrl);
   await assert.rejects(() => baseRes.text(), err => err?.code === 'RESPONSE_TOO_LARGE');
+
+  // R14C-REV-P3-02: Proxy não inventa text/json quando o objeto original não possui esses métodos
+  const plainWrapped = wrapResponseWithBodyLimit({ status: 200 });
+  assert.equal(typeof plainWrapped.text, 'undefined');
+  assert.equal(typeof plainWrapped.json, 'undefined');
 
   await assert.rejects(
     () => collectDjen(

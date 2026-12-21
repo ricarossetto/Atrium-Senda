@@ -2082,19 +2082,26 @@ function addProcessSuppression(state, item) {
   }];
 }
 
+const PROCESS_ROLLBACK_COLLECTIONS = [
+  'processes',
+  'tasks',
+  'intimations',
+  'documents',
+  'agenda',
+  'financialEntries',
+  'contacts',
+  'settings',
+  'audit'
+];
+
 function snapshotProcessCollections(state) {
-  return structuredClone({
-    processes: state.processes,
-    tasks: state.tasks,
-    intimations: state.intimations,
-    documents: state.documents,
-    settings: state.settings,
-    audit: state.audit
-  });
+  const snapshot = {};
+  for (const key of PROCESS_ROLLBACK_COLLECTIONS) snapshot[key] = state[key];
+  return structuredClone(snapshot);
 }
 
 function restoreProcessCollections(state, snapshot) {
-  for (const key of ['processes', 'tasks', 'intimations', 'documents', 'settings', 'audit']) state[key] = snapshot[key];
+  for (const key of PROCESS_ROLLBACK_COLLECTIONS) state[key] = snapshot[key];
 }
 
 export function unlinkProcessReferences(state, item) {
