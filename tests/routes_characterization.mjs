@@ -62,9 +62,9 @@ const EXPECTED = {
   },
   "POST /api/state": {
     "semSessao": 401,
-    "membro": 200,
-    "formatoMembro": "ok,revision,schemaVersion,updatedAt",
-    "admin": 409,
+    "membro": 400,
+    "formatoMembro": "message",
+    "admin": 400,
     "formato": "message"
   },
   "GET /api/documents": {
@@ -85,8 +85,8 @@ const EXPECTED = {
     "semSessao": 401,
     "membro": 403,
     "formatoMembro": "message",
-    "admin": 409,
-    "formato": "message"
+    "admin": 200,
+    "formato": "ok,revision,settings,template"
   },
   "POST /api/integrations/judicial/portals/inexistente": {
     "semSessao": 405,

@@ -300,9 +300,12 @@ test('Hardening HTTP: corpo JSON não-objeto, validação ATRIUM Mail/SQLite, au
     );
     assert.equal(badCertRes.status, 400, `certificate com .pfx inválido deve responder 400 (recebido ${badCertRes.status}: ${JSON.stringify(badCertRes.body)})`);
 
-    // 11. POST /api/ai-classifier/correct com schemaId desconhecido ou não-string → 400 (nunca 500)
+    // 11. POST /api/ai-classifier/correct com schemaId desconhecido, chave de protótipo ou não-string → 400 (nunca 500)
     for (const badCorrect of [
       { schemaId: 'schema_inexistente_teste', questionKey: 'area', label: 'civel' },
+      { schemaId: 'constructor', questionKey: 'area', label: 'civel' },
+      { schemaId: 'toString', questionKey: 'area', label: 'civel' },
+      { schemaId: '__proto__', questionKey: 'area', label: 'civel' },
       { schemaId: { bad: true }, questionKey: 'area', label: 'civel' },
       { schemaId: 999, questionKey: 'area', label: 'civel' }
     ]) {
