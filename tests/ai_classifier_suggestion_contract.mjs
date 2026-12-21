@@ -77,8 +77,8 @@ function makeHarness() {
     }
   });
   const deps = {
-    assertAuthenticated: () => ({ userId: 'u-ana', username: 'ana', role: 'admin', mfaVerified: true, workspaceId: 'ws-teste' }),
-    assertAdmin: () => ({ userId: 'u-ana', username: 'ana', role: 'admin', mfaVerified: true, workspaceId: 'ws-teste' }),
+    assertAuthenticated: () => ({ userId: 'u-ana', username: 'ana', role: 'admin', permissions: ['office.manage', 'finance.read', 'finance.write'], mfaVerified: true, workspaceId: 'ws-teste' }),
+    assertAdmin: () => ({ userId: 'u-ana', username: 'ana', role: 'admin', permissions: ['office.manage', 'finance.read', 'finance.write'], mfaVerified: true, workspaceId: 'ws-teste' }),
     readJson: async () => ({}),
     json: (_res, status, payload) => {
       seen.lastJson = { status, payload };
