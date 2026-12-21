@@ -331,7 +331,7 @@ export function computeProductivityReport(tasks = [], { configuration = {}, now 
   });
 }
 
-const PURE_NEGATIVE_NUMBER_RE = /^\s*-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)?\s*$/;
+const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
 
 function csvCell(value) {
   let text = String(value ?? '');

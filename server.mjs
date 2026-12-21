@@ -63,7 +63,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -1396,10 +1396,16 @@ async function saveAgenticPlans(file) {
   }
 }
 
-function assertCanTreatPublications(session) {
-  if (isPrivilegedRole(session?.role)
+function canTreatPublications(session) {
+  return Boolean(
+    isPrivilegedRole(session?.role)
     || security.hasOfficePermission(session, 'office.manage')
-    || security.hasOfficePermission(session, 'publications.treat')) {
+    || security.hasOfficePermission(session, 'publications.treat')
+  );
+}
+
+function assertCanTreatPublications(session) {
+  if (canTreatPublications(session)) {
     return;
   }
   throw Object.assign(
@@ -1453,6 +1459,7 @@ const handleTaskRequest = createTaskHttpHandler({
 const handleAiClassifierRequest = createAiClassifierHttpHandler({
   assertAuthenticated,
   assertAdmin,
+  assertCanUseAi,
   readJson,
   json,
   readAppStateEnvelope,
@@ -6877,6 +6884,7 @@ const server = http.createServer(async (req, res) => {
         buildContactIndex,
         buildProcessIndex,
         canSessionAccessPublication,
+        canTreatPublications,
         canWriteFinancial,
         discardedFinanceCollections,
         enqueueAppStateMutation,
@@ -7619,6 +7627,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
 
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 5 ? decodeURIComponent(parts[3] || '').trim() : '';
@@ -7872,6 +7881,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 6 ? decodeURIComponent(parts[3] || '').trim() : '';
       if (!publicationId) throw Object.assign(new Error('ID da publicação não informado.'), { statusCode: 400 });
@@ -8067,6 +8077,7 @@ const server = http.createServer(async (req, res) => {
       if (session.status === 'pending' || session.status === 'inactive') {
         throw Object.assign(new Error('Usuário inativo ou com cadastro pendente.'), { statusCode: 403 });
       }
+      assertCanTreatPublications(session);
       const parts = url.pathname.split('/');
       const publicationId = parts.length === 5 ? decodeURIComponent(parts[3] || '').trim() : '';
       if (!publicationId) throw Object.assign(new Error('ID da publicação não informado.'), { statusCode: 400 });
@@ -8881,10 +8892,17 @@ Diretrizes essenciais:
       const session = assertAuthenticated(req);
       // Leitura pura: a semana corrente é calculada na hora e o histórico
       // durável é alimentado pelos ciclos de sincronização (nunca pelo GET).
-      const history = await readPublicationFunnelHistory();
       const envelope = await readPublicAppStateEnvelope();
       const teams = security.listTeams(session.workspaceId);
       const accessMode = security.officeProfile(session.workspaceId).accessMode;
+      const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+      const hasGlobalFunnelView = !secretaryRestricted && (
+        accessMode !== 'enforced'
+        || isPrivilegedRole(session?.role)
+        || security.hasOfficePermission(session, 'office.manage')
+        || security.hasOfficePermission(session, 'publications.read_all')
+        || security.hasOfficePermission(session, 'reports.read_all')
+      );
       let visibleState = envelope?.state ? applyMonitoringScopes(envelope.state) : {};
       if (accessMode === 'enforced') {
         visibleState = filterOfficeState(visibleState, session, { teams });
@@ -8893,7 +8911,15 @@ Diretrizes essenciais:
       // O funil é um contador do escritório: publicações privadas e suprimidas não entram.
       const officeIntimations = (visibleState?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
       const current = computePublicationFunnelSnapshot({ intimations: officeIntimations });
-      const weeks = upsertPublicationFunnelSnapshot(history, current).weeks;
+      let weeks;
+      if (secretaryRestricted) {
+        weeks = [];
+      } else if (!hasGlobalFunnelView) {
+        weeks = [current];
+      } else {
+        const history = await readPublicationFunnelHistory();
+        weeks = upsertPublicationFunnelSnapshot(history, current).weeks;
+      }
       return json(res, 200, { ok: true, current, weeks });
     }
     if (req.method === 'POST' && url.pathname === '/api/sync') {
