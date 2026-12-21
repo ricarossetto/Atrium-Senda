@@ -3305,6 +3305,8 @@ function getAssistantContextSearchComponent() {
       });
       const namingTemplate = document.getElementById('documentNamingTemplate');
       if (namingTemplate) namingTemplate.value = '';
+      const documentOwnerType = document.getElementById('documentOwnerType');
+      if (documentOwnerType) documentOwnerType.value = 'contact';
     } catch {}
     try {
       const globalSearch = document.getElementById('globalSearch');
