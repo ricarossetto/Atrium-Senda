@@ -1639,6 +1639,7 @@ function getAssistantContextSearchComponent() {
       reauthRunner?.cancelPrompt();
       if (this.currentView === 'processes' && view !== 'processes') getProcessesFeature().closeInspector({ restoreFocus: false });
       if (this.currentView === 'contacts' && view !== 'contacts') getContactsFeature().closeInspector({ restoreFocus: false });
+      if (this.currentView === 'prompts' && view !== 'prompts') promptsFeature?.unmount?.();
       this.currentView = view;
       document.querySelectorAll('.view').forEach(element => element.classList.toggle('active', element.id === `view-${view}`));
       const hubSubviewParent = ({ monitoring: 'integrations', importer: 'integrations', audit: 'configuration', prompts: 'assistant' })[view] || view;

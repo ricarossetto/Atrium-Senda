@@ -197,6 +197,12 @@ export function createPromptsFeature({
       return wasOpen;
     },
 
+    unmount() {
+      this.closePreview({ restoreFocus: false });
+      const grid = byId('promptsGrid');
+      if (grid) grid.innerHTML = '';
+    },
+
     copy(promptText, buttonElement) {
       if (!navigatorRef.clipboard) {
         showToast('Área de transferência indisponível neste navegador.', 'error');

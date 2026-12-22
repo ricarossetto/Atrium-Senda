@@ -5512,7 +5512,15 @@ async function serveStatic(req, res) {
   try {
     const info = await stat(target); if (!info.isFile()) throw new Error('not-file');
     const body = await readFile(target); applySecurityHeaders(res);
-    const cacheControl = 'no-store, private';
+    const rawQuery = queryIndex >= 0 ? requestTarget.slice(queryIndex + 1) : '';
+    const hasVersionParam = /(?:^|&)v=[0-9][0-9A-Za-z.\-]*(?:&|$)/.test(rawQuery);
+    const isIconSpriteAsset = !isSpaRoute && targetRelative.startsWith('assets/icons/');
+    const isVersionedStaticUiAsset = !isSpaRoute
+      && hasVersionParam
+      && (targetRelative.startsWith('assets/icons/') || targetRelative.startsWith('css/') || targetRelative.startsWith('js/'));
+    const cacheControl = isVersionedStaticUiAsset
+      ? 'public, max-age=31536000, immutable'
+      : (isIconSpriteAsset ? 'public, max-age=86400' : 'no-store, private');
     res.writeHead(200, { 'Content-Type': mimeTypes[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': cacheControl });
     if (req.method !== 'HEAD') res.end(body); else res.end();
   } catch { json(res, 404, { message: 'Arquivo não encontrado.' }); }
