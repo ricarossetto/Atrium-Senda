@@ -159,10 +159,31 @@ fn server_record_path() -> PathBuf {
     config_root().join("server.pid")
 }
 
+const SERVER_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+fn rotate_log_if_oversized(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() >= SERVER_LOG_MAX_BYTES {
+            let rotated = path.with_extension("log.1");
+            let _ = fs::remove_file(&rotated);
+            let _ = fs::rename(path, &rotated);
+        }
+    }
+}
+
 fn try_open_log() -> Option<fs::File> {
     let _ = ensure_private_dir(&config_root());
     let _ = ensure_private_dir(&logs_dir());
-    OpenOptions::new().create(true).append(true).open(server_log_path()).ok()
+    let path = server_log_path();
+    rotate_log_if_oversized(&path);
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path).ok()
 }
 
 /// Abre o `server.log` com novas tentativas curtas (arquivo preso por antivírus
@@ -186,6 +207,8 @@ fn shell_log(message: &str) {
 }
 
 /// Verificação mínima de /api/health sem depender de cliente HTTP.
+/// Confere status 200 e identidade `"service":"atrium-api"` para não navegar
+/// para outro serviço local que tenha ocupado a porta na corrida pós-bind.
 fn http_health_ok(port: u16) -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
@@ -197,12 +220,19 @@ fn http_health_ok(port: u16) -> bool {
     if stream.write_all(request).is_err() {
         return false;
     }
-    let mut buf = [0u8; 512];
-    let Ok(n) = stream.read(&mut buf) else {
-        return false;
-    };
-    let head = String::from_utf8_lossy(&buf[..n]);
-    head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200")
+    let mut response = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    while response.len() < 4096 {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => response.extend_from_slice(&chunk[..n]),
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
+    let status_ok = text.starts_with("HTTP/1.0 200") || text.starts_with("HTTP/1.1 200");
+    let identity_ok = text.contains("\"service\":\"atrium-api\"") || text.contains("\"service\": \"atrium-api\"");
+    status_ok && identity_ok
 }
 
 /// Copia a saída do servidor para o `server.log` e guarda as últimas linhas para
@@ -272,6 +302,7 @@ fn spawn_server(paths: &BundledServer, port: u16, tail: OutputTail) -> Result<Ch
         .env("HOST", "127.0.0.1")
         .env("PORT", port.to_string())
         .env("ATRIUM_DATA_DIR", data_dir())
+        .env("ATRIUM_ENV_FILE", config_root().join(".env"))
         // O servidor lê primeiro os nomes legados: um valor herdado do sistema
         // levaria os dados para outra pasta.
         .env_remove("JURISFLOW_DATA_DIR")
@@ -693,7 +724,11 @@ fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
-const SECRET_KEYS: [&str; 2] = ["AUTH_SESSION_SECRET", "AUTH_ENCRYPTION_KEY"];
+const SECRET_KEYS: [&str; 3] = [
+    "AUTH_SESSION_SECRET",
+    "AUTH_ENCRYPTION_KEY",
+    "COLLECTOR_INGEST_TOKEN",
+];
 
 /// Preenche o buffer com o gerador criptográfico do sistema. Sem ele não há
 /// alternativa: um segredo previsível seria pior do que não abrir.

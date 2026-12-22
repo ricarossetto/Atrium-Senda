@@ -179,7 +179,7 @@ case "$FORCE" in
 Type=Application
 Name=ATRIUM
 Comment=Gestão jurídica local e privada
-Exec=$APP_DIR/ATRIUM.AppImage %U
+Exec="$APP_DIR/ATRIUM.AppImage" %U
 Icon=atrium-senda
 Terminal=false
 Categories=Office;Finance;
