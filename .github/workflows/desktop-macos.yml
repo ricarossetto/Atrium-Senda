@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag do release (ex.: v3.1.0)"
+        description: "Tag do release (ex.: v3.6.0)"
         required: true
-        default: v3.1.0
+        type: string
 
 permissions:
   contents: write
@@ -35,6 +35,15 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
+      - name: Validar tag do release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag de release inválida: '${RELEASE_TAG}'. Use o formato vX.Y.Z (ex.: v3.6.0)." >&2
+            exit 1
+          fi
+
       - name: Obter o código
         uses: actions/checkout@v4
         with:
@@ -105,3 +114,36 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: --bundles dmg,app
+
+  refresh-checksums:
+    name: Atualizar SHA256SUMS.txt do release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Validar tag do release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag de release inválida: '${RELEASE_TAG}'. Use o formato vX.Y.Z (ex.: v3.6.0)." >&2
+            exit 1
+          fi
+
+      - name: Regenerar e publicar SHA256SUMS.txt a partir dos ativos do release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && LC_ALL=C sha256sum -- *) | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if ! grep -Eq '^[0-9a-f]{64}  .*\.dmg$' SHA256SUMS.txt; then
+            echo "Nenhum ativo .dmg encontrado em SHA256SUMS.txt; release incompleta." >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
