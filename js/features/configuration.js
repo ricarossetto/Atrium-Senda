@@ -1,5 +1,8 @@
 import { memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
-import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
+const isSendaBasicPlan = view => {
+  const auth = view?.AtriumAuth || view?.KellerAuth;
+  return String(auth?.currentWorkspace?.plan || '').trim().toLowerCase() === 'basic';
+};
 const SAFE_QR_IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 const safeImageSource = value => {
   const raw = String(value ?? '').trim();
@@ -474,7 +477,7 @@ export function createConfigurationFeature({
       }
       // A carteira só existe para quem lê o financeiro e possui plano com módulo financeiro; o servidor continua sendo quem decide.
       officePortfolio = null;
-      if ((currentPermissions.includes('office.manage') || currentPermissions.includes('finance.read')) && isProFeatureIncluded('finance', documentRef?.defaultView || globalThis.window)) {
+      if ((currentPermissions.includes('office.manage') || currentPermissions.includes('finance.read')) && !isSendaBasicPlan(documentRef?.defaultView || globalThis.window)) {
         const portfolioResponse = await secureFetch('/api/office/finance/portfolio', { headers: { Accept: 'application/json' } }).catch(() => null);
         if (portfolioResponse?.ok) officePortfolio = await portfolioResponse.json().catch(() => null);
       }
