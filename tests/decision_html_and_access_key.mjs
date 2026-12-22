@@ -74,7 +74,8 @@ const client = new TjrsSidecarClient({
   }
 });
 await client.getProcess(FORMATTED_CNJ, { accessKey: 'CHAVE SINTÉTICA / 123' });
-assert.equal(clientRequests[0].url.searchParams.get('chaveAcesso'), 'CHAVE SINTÉTICA / 123');
+assert.equal(clientRequests[0].url.searchParams.get('chaveAcesso'), null, 'Chave de acesso não deve trafegar na query string');
+assert.equal(clientRequests[0].options.headers['X-Atrium-Access-Key'], 'CHAVE SINTÉTICA / 123');
 await client.collectProcess(FORMATTED_CNJ, { accessKey: 'CHAVE SINTÉTICA / 123', forceLive: true });
 const collectionBody = JSON.parse(clientRequests[1].options.body);
 assert.equal(clientRequests[1].url.pathname, '/v1/processes/collect');

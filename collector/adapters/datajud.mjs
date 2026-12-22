@@ -1,4 +1,9 @@
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../../js/core/contact-identity.js';
+import {
+  readResponseJsonWithLimit,
+  readResponseTextWithLimit,
+  DEFAULT_MAX_HTTP_BODY_BYTES
+} from '../../lib/core/http-body-limit.mjs';
 
 const API_BASE = 'https://api-publica.datajud.cnj.jus.br';
 export const OFFICIAL_DEFAULT_KEY = 'cDZHYzlZa0JadVREZDJCendQbXY6SkJlTzNjLV9TRENyQk1RdnFKZGRQdw==';
@@ -259,11 +264,18 @@ async function executeDatajudSearch({ alias, body, apiKey, portal, fetchImpl, sl
       redirect: 'error'
     }, Number(portal.timeoutMs || 45_000));
     if (response.status === 401 || response.status === 403) return { ok: false, status: response.status };
+    const maxResponseBytes = Number(portal.maxResponseBytes || DEFAULT_MAX_HTTP_BODY_BYTES);
     const isBusy = response.status === 429 || response.status >= 500;
     if (!isBusy) {
-      return { ok: response.ok, status: response.status, payload: response.ok ? await response.json() : null };
+      return {
+        ok: response.ok,
+        status: response.status,
+        payload: response.ok
+          ? await readResponseJsonWithLimit(response, { maxBytes: maxResponseBytes, label: 'resposta do DataJud' })
+          : null
+      };
     }
-    const errText = await response.text().catch(() => '');
+    const errText = await readResponseTextWithLimit(response, { maxBytes: Math.min(maxResponseBytes, 256 * 1024), label: 'erro do DataJud' }).catch(() => '');
     const esRejected = /es_rejected_execution_exception/i.test(errText);
     if (attempt === maxAttempts) return { ok: false, status: response.status, esRejected };
     const headerWait = Number(response.headers?.get?.('retry-after') || 0) * 1000;
@@ -319,7 +331,7 @@ async function fetchCurrentPublicKey(fetchImpl, portal) {
   if (requested.protocol !== 'https:' || requested.hostname !== 'datajud-wiki.cnj.jus.br') throw new Error('A atualização da chave DataJud aceita somente a página oficial do CNJ.');
   const response = await fetchWithTimeout(fetchImpl, requested, { headers: { Accept: 'text/html', 'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)' }, redirect: 'error' }, 20_000);
   if (!response.ok) throw new Error(`A página oficial da chave DataJud respondeu HTTP ${response.status}.`);
-  const html = await response.text();
+  const html = await readResponseTextWithLimit(response, { maxBytes: 2 * 1024 * 1024, label: 'página oficial da chave DataJud' });
   const key = extractPublicKeyFromWikiHtml(html);
   if (!key) throw new Error('A chave pública não foi localizada na página oficial do DataJud.');
   return key;
