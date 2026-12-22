@@ -33,8 +33,9 @@ assert.doesNotMatch(calendarFetchSource, /request\.setTimeout\(/, 'Timeout apena
 assert.doesNotMatch(calendarFetchSource, /await fetch\(url/, 'Fetch genérico reabriria uma janela de DNS rebinding após a validação.');
 assert.doesNotMatch(calendarFetchSource, /Atrium-Senda/, 'Novo transporte não pode introduzir branding legado.');
 const calendarRouteSource = serverSource.slice(serverSource.indexOf("url.pathname === '/api/calendar/configure'"));
-assert.ok(calendarRouteSource.indexOf('fetchCalendarSource(calendarUrl)') < calendarRouteSource.indexOf('saveAppState(state, expectedRevision)'), 'A agenda deve ser buscada antes da persistência oficial.');
-assert.ok(calendarRouteSource.indexOf('saveAppState(state, expectedRevision)') < calendarRouteSource.indexOf('mutateRuntime(runtime =>'), 'O runtime não pode ser alterado antes de a revisão oficial ser aceita.');
+assert.ok(calendarRouteSource.indexOf('fetchCalendarSource(calendarUrl)') < calendarRouteSource.indexOf('enqueueAppStateMutation('), 'A agenda deve ser buscada antes do lock de persistência oficial.');
+assert.ok(calendarRouteSource.indexOf('fetchCalendarSource(calendarUrl)') < calendarRouteSource.indexOf('saveAppStateDirectUnlocked(state, expectedRevision)'), 'A agenda deve ser buscada antes da persistência oficial.');
+assert.ok(calendarRouteSource.indexOf('saveAppStateDirectUnlocked(state, expectedRevision)') < calendarRouteSource.indexOf('mutateRuntime(runtime =>'), 'O runtime não pode ser alterado antes de a revisão oficial ser aceita.');
 assert.ok(calendarRouteSource.indexOf('mutateRuntime(runtime =>') < calendarRouteSource.indexOf('return json(res, 200, {'), 'A resposta deve ser montada somente depois da nova revision e da atualização do runtime.');
 
 function makeClassList(initial = []) {
