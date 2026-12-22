@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { generateTotp } from '../lib/security.mjs';
 import { handleOfficeRoute } from '../lib/http/office-routes.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
@@ -55,7 +54,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: principal.cookie } });
   const memberUser = (await usersResponse.json()).users.find(user => user.username === username);
   assert.ok(memberUser, 'membro não encontrado para aprovação');
-  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: principal.password, code: generateTotp(principal.manualSecret) }, actorHeaders);
+  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: principal.password, code: await freshTotp(principal.manualSecret) }, actorHeaders);
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   return loginWithTotp({ username, password, manualSecret: registered.manualSecret, setupToken: registered.setupToken });
 }
@@ -65,7 +64,7 @@ const readTeams = async headers => (await (await fetch(`${server.baseUrl}/api/of
 const readMembers = async headers => (await (await fetch(`${server.baseUrl}/api/office`, { headers: auth(headers.cookie, headers.csrf) })).json()).members || [];
 const offboard = async (actor, memberId, body) => {
   const stepUp = actor?.password && actor?.manualSecret
-    ? { password: actor.password, code: generateTotp(actor.manualSecret) }
+    ? { password: actor.password, code: await freshTotp(actor.manualSecret) }
     : {};
   const response = await fetch(`${server.baseUrl}/api/office/members/${encodeURIComponent(memberId)}/offboard`, {
     method: 'POST',
@@ -96,7 +95,7 @@ try {
   });
   const setup = await response.json();
   assert.equal(response.status, 200, JSON.stringify(setup));
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const verified = await response.json();
   assert.equal(response.status, 200, JSON.stringify(verified));
   const principal = {
