@@ -355,6 +355,7 @@ test('P2-6 (document-intelligence) e P2-7 / REV-P2-2 (HTM): rejeição de XML/XH
     + '<meta http-equiv="refresh" content="0;url=https://externo.test/">'
     + '<link rel="stylesheet" href="http://exemplo.test/a.css"></head>'
     + '<body onload="init()"><script>window.__flag = 1;</script>'
+    + '<a href="http://exemplo.test/ref">Ref</a>'
     + '<img/onerror=void(0) src="https://exemplo.test/logo.png">'
     + '<a title="x"onclick=void(0)>Texto</a>'
     + '<a href="javascript:void(0)" onclick="run()">Link1</a>'
@@ -370,7 +371,8 @@ test('P2-6 (document-intelligence) e P2-7 / REV-P2-2 (HTM): rejeição de XML/XH
   );
   assert.equal(htm.extractedItems.length, 1);
   assert.equal(htm.extractedItems[0].valor, '1250.00');
-  assert.ok(htm.repairedHtml.includes('https://exemplo.test/a.css'));
+  assert.ok(htm.repairedHtml.includes('https://exemplo.test/ref'), 'repairedHtml deve promover links âncora http:// seguros para https://');
+  assert.ok(!/<link\b/i.test(htm.repairedHtml), 'repairedHtml não pode preservar tags <link> externas');
   assert.ok(!/<(?:script|iframe|object|embed|svg|math|base)\b/i.test(htm.repairedHtml), 'repairedHtml não pode conter tags ativas');
   assert.ok(!/http-equiv\s*=\s*["']?refresh/i.test(htm.repairedHtml), 'repairedHtml não pode conter meta refresh');
   assert.ok(!/\bon(?:load|click|error)\s*=/i.test(htm.repairedHtml), 'repairedHtml não pode conter manipuladores inline (mesmo após / ou aspas)');

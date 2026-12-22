@@ -2,7 +2,7 @@ import {
   renderCivelSubNav,
   renderCivelSuiteForm,
   renderCivelSuiteResult
-} from './calculations-civel-suite.js?v=3.5.1-ui.3';
+} from './calculations-civel-suite.js?v=3.6.1';
 import { plural } from '../../core/plural.js?v=3.5.0';
 
 const SPECIES_LABELS = Object.freeze({

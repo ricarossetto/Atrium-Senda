@@ -628,7 +628,7 @@ export function buildCivelCsv(result) {
   } else if (result.modalidade === 'financiamento_sfh') {
     rows.push(['Mes', 'AnoContrato', 'PrestacaoTotal', 'Amortizacao', 'Juros', 'CorrecaoTR', 'SeguroMIP', 'SeguroDFI', 'TCA', 'SaldoDevedorFinal']);
     for (const row of result.cronograma || []) {
-      rows.push([row.mes, row.anoContrato, decBr(row.prestacaoTotal), decBr(row.amortizacao), decBr(row.juros), decBr(row.correcaoTr), decBr(row.seguroMip), decBr(row.seguroDfi), decBr(row.taxaAdministracao), decBr(row.saldoDevedorFinal)]);
+      rows.push([row.mes, row.anoContrato, decBr(row.prestacaoTotal), decBr(row.amortizacao), decBr(row.juros), decBr(row.correcaoTr), decBr(row.seguroMip), decBr(row.seguroDfi), decBr(row.taxaAdm ?? row.taxaAdministracao ?? '0.00'), decBr(row.saldoDevedorFinal)]);
     }
   } else if (result.modalidade === 'juros_tvm') {
     rows.push(['BaseTemporal', 'Rotulo', 'TaxaCompostaPct', 'TaxaSimplesPct']);

@@ -1143,7 +1143,12 @@ const calcSource = createCalcSource();
 const fabricaCalculos = createFabricaClient({ apiKey: () => process.env.FC_API_KEY || '' });
 const sendCalcBinary = (res, status, bytes, headers = {}) => {
   applySecurityHeaders(res);
-  res.writeHead(status, { ...apiContractHeaders(), ...headers, 'Content-Length': bytes.length });
+  res.writeHead(status, {
+    ...apiContractHeaders(),
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    ...headers,
+    'Content-Length': bytes.length
+  });
   res.end(bytes);
 };
 const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary });
