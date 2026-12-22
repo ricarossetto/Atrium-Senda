@@ -280,25 +280,25 @@ console.log('[V3] Tarefas repetidas: painel com grupo real, alerta de risco ante
   const DUPLICATE_SEED = {
     tasks: [
       {
-        id: 'dup-v2-a1', externalId: 'dup-v2-a1', title: 'Protocolar contestação (prazo do eproc)', process: '5313106-50.2026.8.21.7000',
+        id: 'dup-v2-a1', externalId: 'dup-v2-a1', title: 'Protocolar contestação (prazo do eproc)', process: '5000101-34.2026.8.21.7000',
         client: 'Cliente Sintético A', responsible: 'Advogada Teste UI V2', status: 'prioridade', priority: 'importante',
         deadline: '2026-10-08', deadlineSource: 'eproc', sourceReportedDeadlineAt: '2026-10-08',
         intimationId: 'src-dup-a', sourceIntimationId: 'src-dup-a', createdAt: '2026-09-20T10:00:00.000Z', history: [], timeLogs: []
       },
       {
-        id: 'dup-v2-a2', externalId: 'dup-v2-a2', title: 'Protocolar contestação (suspensão comunicada)', process: '5313106-50.2026.8.21.7000',
+        id: 'dup-v2-a2', externalId: 'dup-v2-a2', title: 'Protocolar contestação (suspensão comunicada)', process: '5000101-34.2026.8.21.7000',
         client: 'Cliente Sintético A', responsible: 'Advogada Teste UI V2', status: 'triagem', priority: 'normal',
         deadline: '2026-10-15', intimationId: 'src-dup-a', sourceIntimationId: 'src-dup-a',
         createdAt: '2026-09-22T10:00:00.000Z', history: [], timeLogs: []
       },
       {
-        id: 'dup-v2-b1', externalId: 'dup-v2-b1', title: 'Acompanhar intimação de despacho', process: '5008438-17.2023.8.21.0016',
+        id: 'dup-v2-b1', externalId: 'dup-v2-b1', title: 'Acompanhar intimação de despacho', process: '5000201-39.2023.8.21.0001',
         client: 'Cliente Sintético B', responsible: 'Advogado Teste UI V2 Dois', status: 'andamento', priority: 'normal',
         deadline: '', intimationId: 'src-dup-b', sourceIntimationId: 'src-dup-b',
         createdAt: '2026-09-18T10:00:00.000Z', history: [], timeLogs: []
       },
       {
-        id: 'dup-v2-b2', externalId: 'dup-v2-b2', title: 'Cumprir despacho e juntar procuração', process: '5008438-17.2023.8.21.0016',
+        id: 'dup-v2-b2', externalId: 'dup-v2-b2', title: 'Cumprir despacho e juntar procuração', process: '5000201-39.2023.8.21.0001',
         client: 'Cliente Sintético B', responsible: 'Advogado Teste UI V2 Dois', status: 'triagem', priority: 'normal',
         deadline: '2026-10-02', intimationId: 'src-dup-b', sourceIntimationId: 'src-dup-b',
         createdAt: '2026-09-19T10:00:00.000Z', history: [], timeLogs: []
@@ -306,11 +306,11 @@ console.log('[V3] Tarefas repetidas: painel com grupo real, alerta de risco ante
     ],
     intimations: [
       {
-        id: 'src-dup-a', externalId: 'src-dup-a', title: 'Intimação eproc — contestação', process: '5313106-50.2026.8.21.7000',
+        id: 'src-dup-a', externalId: 'src-dup-a', title: 'Intimação eproc — contestação', process: '5000101-34.2026.8.21.7000',
         source: 'eproc', treatmentStatus: 'in_review', sourceReportedDeadlineAt: '2026-10-08', linkedTaskIds: ['dup-v2-a1', 'dup-v2-a2']
       },
       {
-        id: 'src-dup-b', externalId: 'src-dup-b', title: 'Despacho djen — juntada', process: '5008438-17.2023.8.21.0016',
+        id: 'src-dup-b', externalId: 'src-dup-b', title: 'Despacho djen — juntada', process: '5000201-39.2023.8.21.0001',
         source: 'DJEN', treatmentStatus: 'in_review', linkedTaskIds: ['dup-v2-b1', 'dup-v2-b2']
       }
     ]
@@ -340,8 +340,8 @@ console.log('[V3] Tarefas repetidas: painel com grupo real, alerta de risco ante
     await page.locator('#taskDuplicatePanel:not([hidden])').waitFor({ timeout: 10000 });
     const painel = await page.locator('#taskDuplicatePanel').innerText();
     assert.match(painel, /Tarefas repetidas \(2\)/, 'o painel precisa listar os dois grupos de tarefas repetidas');
-    assert.match(painel, /5313106-50\.2026\.8\.21\.7000/, 'o grupo mostra o CNJ formatado');
-    assert.match(painel, /5008438-17\.2023\.8\.21\.0016/, 'o segundo grupo também é visível');
+    assert.match(painel, /5000101-34\.2026\.8\.21\.7000/, 'o grupo mostra o CNJ formatado');
+    assert.match(painel, /5000201-39\.2023\.8\.21\.0001/, 'o segundo grupo também é visível');
     assert.match(painel, /MESMA PUBLICAÇÃO/, 'a origem comum (mesma publicação) é declarada');
     const membroSemPrazo = await page.locator('.task-duplicate-member', { hasText: 'Acompanhar intimação' }).innerText();
     assert.match(membroSemPrazo, /sem prazo/, 'tarefa sem prazo é declarada como tal');
@@ -389,8 +389,8 @@ console.log('[V3] Tarefas repetidas: painel com grupo real, alerta de risco ante
     await page.locator('.risk-confirm-modal').waitFor({ state: 'detached' });
     await page.locator('#taskDuplicatePanel', { hasText: 'Tarefas repetidas (1)' }).waitFor({ timeout: 10000 });
     const painelDepois = await page.locator('#taskDuplicatePanel').innerText();
-    assert.doesNotMatch(painelDepois, /5313106-50\.2026\.8\.21\.7000/, 'o grupo absorvido sai da conferência sozinho');
-    assert.match(painelDepois, /5008438-17\.2023\.8\.21\.0016/, 'o outro grupo permanece para decisão');
+    assert.doesNotMatch(painelDepois, /5000101-34\.2026\.8\.21\.7000/, 'o grupo absorvido sai da conferência sozinho');
+    assert.match(painelDepois, /5000201-39\.2023\.8\.21\.0001/, 'o outro grupo permanece para decisão');
     const absorvidas = await page.evaluate(() => window.Atrium.Store.state.tasks.filter(task => task.absorbedInto).length);
     assert.equal(absorvidas, 1, 'a consolidação absorve exatamente uma tarefa do grupo escolhido');
     assert.match(await page.locator('#taskDuplicatePanel').innerText(), /Unificada por engano|unificada por engano/, 'a absorção oferece o desfazer');

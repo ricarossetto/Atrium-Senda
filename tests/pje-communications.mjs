@@ -24,7 +24,7 @@ function makeJtInventory(overrides = {}) {
       groups: [],
       expedientes: [
         {
-          expedienteIdentity: 'id:53180112',
+          expedienteIdentity: 'id:900000001',
           processNumber: CNJ,
           orgaoJulgador: 'Colegiado IJU601',
           createdAt: '11/09/2026',
@@ -33,7 +33,7 @@ function makeJtInventory(overrides = {}) {
           summary: 'Detalhes do Processo ATSum pendente de manifestação'
         },
         {
-          expedienteIdentity: 'id:53180115',
+          expedienteIdentity: 'id:900000002',
           processNumber: CNJ,
           orgaoJulgador: 'Colegiado IJU601',
           createdAt: '12/09/2026',
@@ -54,7 +54,7 @@ console.log('[T1] Dois expedientes do mesmo CNJ coexistem como comunicações di
 const built = buildPjeCommunications(makeJtInventory(), { workspaceId: 'ws-alfa', now: '2026-09-17T20:00:00.000Z' });
 assert.equal(built.length, 2);
 assert.notEqual(built[0].id, built[1].id);
-assert.equal(built[0].sourceCommunicationId, 'id:53180112');
+assert.equal(built[0].sourceCommunicationId, 'id:900000001');
 assert.equal(built[0].processNumber, CNJ);
 assert.equal(built[0].sourceReportedScienceAt, '2026-09-15');
 assert.equal(built[0].sourceReportedDeadlineAt, '2026-09-25');
@@ -92,7 +92,7 @@ const changed = makeJtInventory();
 changed.expedientes.expedientes[0].cienciaAt = '17/09/2026';
 const third = mergePjeCommunicationsIntoState(humanState, changed, { workspaceId: 'ws-alfa', now: '2026-09-17T22:00:00.000Z' });
 assert.equal(third.counters.communicationsUpdated, 1);
-const updated = third.state.communications.find(item => item.sourceCommunicationId === 'id:53180112');
+const updated = third.state.communications.find(item => item.sourceCommunicationId === 'id:900000001');
 assert.equal(updated.version, 2);
 assert.equal(updated.sourceReportedScienceAt, '2026-09-17');
 assert.equal(updated.status, 'in_review', 'Status definido por humano não pode ser sobrescrito pela coleta.');
@@ -103,7 +103,7 @@ const reduced = makeJtInventory();
 reduced.expedientes.expedientes = [reduced.expedientes.expedientes[0]];
 const fourth = mergePjeCommunicationsIntoState(third.state, reduced, { workspaceId: 'ws-alfa', now: '2026-09-17T23:00:00.000Z', authoritativeExpedientes: true });
 assert.equal(fourth.counters.communicationsRemoved, 1);
-const deleted = fourth.state.communications.find(item => item.sourceCommunicationId === 'id:53180115');
+const deleted = fourth.state.communications.find(item => item.sourceCommunicationId === 'id:900000002');
 assert.equal(deleted.deletedAt, '2026-09-17T23:00:00.000Z');
 assert.equal(listPjeCommunications(fourth.state, { workspaceId: 'ws-alfa' }).length, 1);
 assert.equal(listPjeCommunications(fourth.state, { workspaceId: 'ws-alfa', includeDeleted: true }).length, 2);
@@ -112,7 +112,7 @@ console.log('  ✓ Remoção é associação histórica (deletedAt), nunca exclu
 console.log('[T5] Coleta não confiável NUNCA remove comunicação existente...');
 const unreliablePartial = mergePjeCommunicationsIntoState(first.state, { ...reduced, expedientes: { ...reduced.expedientes, state: 'partial' } }, { workspaceId: 'ws-alfa', now: '2026-09-18T00:00:00.000Z' });
 assert.equal(unreliablePartial.counters.communicationsRemoved, 0);
-assert.equal(unreliablePartial.state.communications.find(item => item.sourceCommunicationId === 'id:53180115').deletedAt, null);
+assert.equal(unreliablePartial.state.communications.find(item => item.sourceCommunicationId === 'id:900000002').deletedAt, null);
 const unreliableTimeout = mergePjeCommunicationsIntoState(first.state, { ...reduced, expedientes: { ...reduced.expedientes, state: 'load_timeout' } }, { workspaceId: 'ws-alfa', now: '2026-09-18T00:00:00.000Z' });
 assert.equal(unreliableTimeout.counters.communicationsRemoved, 0);
 const reliableMissing = mergePjeCommunicationsIntoState(first.state, { ...reduced, expedientes: { ...reduced.expedientes, state: 'loaded' } }, { workspaceId: 'ws-alfa', now: '2026-09-18T00:00:00.000Z', authoritativeExpedientes: true });
@@ -125,8 +125,8 @@ const otherWorkspace = mergePjeCommunicationsIntoState({ processes: [], tasks: [
 assert.equal(otherWorkspace.counters.communicationsCreated, 2);
 assert.notEqual(otherWorkspace.state.communications[0].id, fourth.state.communications[0].id);
 assert.equal(
-  communicationIdFor({ workspaceId: 'ws-alfa', portalId: 'pje-trt4-1g', sourceCommunicationId: 'id:53180112' }),
-  communicationIdFor({ workspaceId: 'ws-alfa', portalId: 'pje-trt4-1g', sourceCommunicationId: 'id:53180112' })
+  communicationIdFor({ workspaceId: 'ws-alfa', portalId: 'pje-trt4-1g', sourceCommunicationId: 'id:900000001' }),
+  communicationIdFor({ workspaceId: 'ws-alfa', portalId: 'pje-trt4-1g', sourceCommunicationId: 'id:900000001' })
 );
 console.log('  ✓ Cofre semântico isolado por workspace; ID determinístico.');
 
@@ -137,7 +137,7 @@ const standardInventory = {
   expedientes: {
     situations: [],
     expedientes: [
-      { identity: 'id:53180112', processNumber: CNJ, situation: 'Pendentes de ciência ou de resposta', summary: 'x', dates: ['15/09/2026'] }
+      { identity: 'id:900000001', processNumber: CNJ, situation: 'Pendentes de ciência ou de resposta', summary: 'x', dates: ['15/09/2026'] }
     ],
     state: 'loaded'
   },
@@ -221,7 +221,7 @@ console.log('  ✓ Mesma comunicação acumula memberships; sem versão nova qua
 console.log('[T10] IDs externos estáveis distintos coexistem mesmo com conteúdo idêntico...');
 const stableDuplicated = mergePjeCommunicationsIntoState(
   { processes: [], tasks: [], communications: [] },
-  makeDuplicatedInventory(['id:53180112', 'id:53180115'], [undefined, undefined]),
+  makeDuplicatedInventory(['id:900000001', 'id:900000002'], [undefined, undefined]),
   { workspaceId: 'ws-alfa', now: '2026-09-18T10:00:00.000Z' }
 );
 assert.equal(stableDuplicated.counters.communicationsCreated, 2, 'Dois expedientes distintos do mesmo CNJ não podem ser colapsados.');

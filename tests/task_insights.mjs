@@ -12,7 +12,7 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — CARTEIRA E CONSISTÊNCIA DAS TAREFAS (DETERMINÍSTICO)');
 console.log('===============================================================\n');
 
-const CNJ = '5313106-50.2026.8.21.7000';
+const CNJ = '5000101-34.2026.8.21.7000';
 const HOJE = '2026-09-30';
 
 function tarefa(overrides = {}) {

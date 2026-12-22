@@ -160,7 +160,7 @@ console.log('--- Iniciando Testes Unitários: Identidade de Intimações (duplic
   const manualPrefixed = computeIntimationIdentity({ id: 'manual:abc', process: CNJ_A, publishedAt: '2026-09-10', title: 'Ato', text: 'Texto.' });
   assert.equal(manualPrefixed.eligible, false);
 
-  const pjeSource = computeIntimationIdentity({ id: 'pje:pje-tjmt-2g:id:53180112', process: CNJ_A, sourceReportedAt: '2026-09-10', event: 'Ato', text: 'Texto.' });
+  const pjeSource = computeIntimationIdentity({ id: 'pje:pje-tjmt-2g:id:900000001', process: CNJ_A, sourceReportedAt: '2026-09-10', event: 'Ato', text: 'Texto.' });
   assert.equal(pjeSource.eligible, true, 'pje: é fonte elegível: a projeção PJe entra no acervo de Publicações.');
   assert.equal(pjeSource.source, 'pje');
   assert.equal(pjeSource.dataISO, '2026-09-10', 'A data de identidade do PJe é a informada na fonte, não a da coleta.');
@@ -168,7 +168,7 @@ console.log('--- Iniciando Testes Unitários: Identidade de Intimações (duplic
   const otherSource = computeIntimationIdentity({ id: 'inpi:123', process: CNJ_A, publishedAt: '2026-09-10', title: 'Ato', text: 'Texto.' });
   assert.equal(otherSource.eligible, false, 'Fontes fora do escopo continuam inelegíveis.');
 
-  const legacyEproc = computeIntimationIdentity({ id: 'intimation:eproc:50084381720238210', process: CNJ_A, publishedAt: '2026-09-10', event: 'Ato', text: 'Texto.' });
+  const legacyEproc = computeIntimationIdentity({ id: 'intimation:eproc:50002013920238210', process: CNJ_A, publishedAt: '2026-09-10', event: 'Ato', text: 'Texto.' });
   assert.equal(legacyEproc.eligible, true, 'legado intimation:eproc: é elegível como eproc');
   assert.equal(legacyEproc.source, 'eproc');
 
@@ -226,7 +226,7 @@ console.log('--- Iniciando Testes Unitários: Identidade de Intimações (duplic
 {
   const records = [
     { externalId: 'eproc:tjrs-eproc-1g:abc123', processNumber: CNJ_A, publishedAt: '2026-09-07', event: 'Ato ordinatório', sourceText: 'Linha do painel eproc.' },
-    { externalId: 'intimation:eproc:50084381720238210', process: CNJ_A, publishedAt: '2026-09-07', event: 'Ato ordinatório', text: 'Linha do painel eproc.' }
+    { externalId: 'intimation:eproc:50002013920238210', process: CNJ_A, publishedAt: '2026-09-07', event: 'Ato ordinatório', text: 'Linha do painel eproc.' }
   ];
   const result = groupDuplicateCandidates(records);
   assert.equal(result.groups.length, 1, 'legado e oficial devem formar um grupo');

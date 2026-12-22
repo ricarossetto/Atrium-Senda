@@ -19,7 +19,7 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — DO PRAZO À PROVIDÊNCIA (SCHEMA, MAPEADOR E PAR DE AÇÕES)');
 console.log('===============================================================\n');
 
-const CNJ = '5313106-50.2026.8.21.7000';
+const CNJ = '5000101-34.2026.8.21.7000';
 const PUB_ID = 'eproc:tjrs-eproc-1g:publicacao-sintetica-1';
 
 const CATALOGO = Object.freeze([

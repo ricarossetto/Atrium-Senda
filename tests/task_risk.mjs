@@ -20,7 +20,7 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — RISCO DE ESTOURO DAS TAREFAS (SCHEMA, STORE E ROTAS)');
 console.log('===============================================================\n');
 
-const CNJ = '5313106-50.2026.8.21.7000';
+const CNJ = '5000101-34.2026.8.21.7000';
 
 function tarefa(overrides = {}) {
   return {

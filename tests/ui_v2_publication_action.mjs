@@ -9,7 +9,7 @@ console.log('  ATRIUM — UI V2: DO PRAZO À PROVIDÊNCIA NO DETALHE DA PUBLICA�
 console.log('===============================================================\n');
 
 const SHOTS = path.resolve(process.cwd(), 'artifacts', 'publication-action');
-const CNJ = '5313106-50.2026.8.21.7000';
+const CNJ = '5000101-34.2026.8.21.7000';
 const PUB_ID = 'eproc:tjrs-eproc-1g:publicacao-sintetica-1';
 const CONF_ID = 'task:eproc-panel:sintetica-1';
 

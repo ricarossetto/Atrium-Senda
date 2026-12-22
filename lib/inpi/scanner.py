@@ -447,7 +447,7 @@ def process_to_record(element: ET.Element, revista: dict[str, str]) -> dict[str,
 
 
 def contains_prepared_field(field: dict[str, Any], prepared_term: dict[str, str]) -> bool:
-    """O termo precisa começar e terminar em limite de palavra: 135294 não casa com 829135294."""
+    """O termo precisa começar e terminar em limite de palavra: 000001 não casa com 829000001."""
     compact_term = prepared_term["compact"]
     if not compact_term or compact_term not in field["compact"]:
         return False

@@ -29,8 +29,8 @@ const lawyer = {
   id: 'adv-1',
   type: 'advogado',
   label: 'Maria de Souza Lima',
-  oab: 'OAB/RS 135294',
-  terms: ['Maria de Souza Lima', 'OAB/RS 135294', '135294', 'OAB RS 135294']
+  oab: 'OAB/RS 000001',
+  terms: ['Maria de Souza Lima', 'OAB/RS 000001', '000001', 'OAB RS 000001']
 };
 const record = (overrides = {}) => ({
   processo: '945491352',
@@ -46,9 +46,9 @@ test('número solto da OAB não captura processo alheio', () => {
   const { hits } = runScanner({
     monitors: [lawyer],
     records: [
-      record({ processo: '829135294', texto: '829135294 MARCA TESTE' }),
-      record({ texto: '945491352 94 MARCA' }),
-      record({ texto: '135294 MARCA' })
+      record({ processo: '829000001', texto: '829000001 MARCA TESTE' }),
+      record({ texto: '945490000 01 MARCA' }),
+      record({ texto: '000001 MARCA' })
     ]
   });
   assert.deepEqual(hits, [[], [], []]);
@@ -59,13 +59,13 @@ test('nome e OAB com seccional continuam capturando', () => {
     monitors: [lawyer],
     records: [
       record({ procurador: 'Maria De Souza Lima', texto: '945491352 Maria De Souza Lima' }),
-      record({ texto: '945491352 procuradora OAB/RS 135.294' }),
+      record({ texto: '945491352 procuradora OAB/RS 000.001' }),
       record({ procurador: 'María de Souza-Lima', texto: '945491352 María de Souza-Lima' })
     ]
   });
   assert.equal(hits[0][0].matchedTerms[0], 'Maria de Souza Lima');
   assert.deepEqual(hits[0][0].fields, ['procurador']);
-  assert.ok(hits[1][0].matchedTerms.includes('OAB/RS 135294'));
+  assert.ok(hits[1][0].matchedTerms.includes('OAB/RS 000001'));
   assert.equal(hits[2].length, 1);
 });
 
@@ -95,8 +95,8 @@ test('ocorrência antiga achada só pelo número solto sai na próxima leitura',
     monitors: [],
     records: [],
     old: [
-      { id: 'a', monitores: [{ type: 'advogado', matchedTerms: ['135294'] }] },
-      { id: 'b', monitores: [{ type: 'advogado', matchedTerms: ['135294', 'Maria de Souza Lima'] }] },
+      { id: 'a', monitores: [{ type: 'advogado', matchedTerms: ['000001'] }] },
+      { id: 'b', monitores: [{ type: 'advogado', matchedTerms: ['000001', 'Maria de Souza Lima'] }] },
       { id: 'c', monitores: [{ type: 'marca', matchedTerms: ['12345'] }] }
     ]
   });

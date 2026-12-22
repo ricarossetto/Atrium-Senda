@@ -14,7 +14,7 @@ import { serverSourceText } from './server-source.mjs';
 
 console.log('--- Iniciando Testes Unitários: Consolidação de tarefas duplicadas de prazo ---');
 
-const CNJ = '5313106-50.2026.8.21.7000';
+const CNJ = '5000101-34.2026.8.21.7000';
 const ACT = 'Prazo em aberto';
 
 function intimation({ id, deadline, changedAt, collectedAt, event = ACT, source = 'eproc' }) {
@@ -316,7 +316,7 @@ console.log('\n[PASS] Consolidação de tarefas duplicadas de prazo validada.');
   const { planRepeatedTaskGroups, applyTaskGroupConsolidation, undoTaskGroupConsolidation, planSourceDeadlineTaskConsolidation } =
     await import('../lib/publications/source-deadline-consolidation.mjs');
 
-  const CNJ = '5313106-50.2026.8.21.7000';
+  const CNJ = '5000101-34.2026.8.21.7000';
   const publicacao = { id: 'intimacao-suspensao', externalId: 'eproc:tjrs-eproc-1g:abc123', process: CNJ, sourceReportedDeadlineAt: '2026-10-01', sourceActLabel: 'Suspensão' };
   const tasks = [
     { id: 'tarefa-prazo-original', title: 'Prazo eproc — manifestação', process: CNJ, intimationId: publicacao.id, deadline: '2026-09-29', sourceReportedDeadlineAt: '2026-09-29', deadlineSource: 'eproc', status: 'triagem', active: true, updatedAt: '2026-09-20T10:00:00.000Z' },

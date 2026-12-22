@@ -17,7 +17,7 @@ test('INPI Service - Extração dinâmica de advogados do estado do ATRIUM', asy
     settings: {
       officeName: 'Rossetto & Associados',
       lawyerName: 'Advogado Teste',
-      lawyerOab: 'OAB/RS 135.294'
+      lawyerOab: 'OAB/RS 000.001'
     },
     terms: [
       { id: 'term-1', name: 'Luiz Fernando Soares Costa', registration: 'OAB/RS 66.379', active: true },
@@ -48,8 +48,8 @@ test('INPI Service - Extração dinâmica de advogados do estado do ATRIUM', asy
   const ricardoMonitor = monitors.find(m => m.label === 'Advogado Teste');
   assert.ok(ricardoMonitor, 'Monitor do Ricardo encontrado');
   assert.ok(ricardoMonitor.terms.includes('Advogado Teste'));
-  assert.ok(!ricardoMonitor.terms.includes('135294'), 'Número solto da OAB não identifica ninguém: fica fora dos termos');
-  assert.ok(ricardoMonitor.terms.includes('OAB/RS 135294'), 'Termos devem conter variação OAB/RS');
+  assert.ok(!ricardoMonitor.terms.includes('000001'), 'Número solto da OAB não identifica ninguém: fica fora dos termos');
+  assert.ok(ricardoMonitor.terms.includes('OAB/RS 000001'), 'Termos devem conter variação OAB/RS');
 });
 
 test('INPI Service - Regras de agendamento da RPI (Terças no final da tarde vs 1ª verificação)', async () => {
