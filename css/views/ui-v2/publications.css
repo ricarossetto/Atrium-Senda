@@ -450,6 +450,7 @@ html[data-ui="v2"] #inboxList {
 
 html[data-ui="v2"] #inboxList .v2-publication-record {
   width: 100%;
+  min-width: 0;
   min-height: 126px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -461,9 +462,8 @@ html[data-ui="v2"] #inboxList .v2-publication-record {
   gap: var(--v2-space-1) var(--v2-space-3);
   padding: var(--v2-space-3) var(--v2-space-4);
   color: var(--v2-color-foreground);
-  background: var(--v2-color-surface-elevated);
+  background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--v2-color-border-subtle);
   border-radius: 0;
   font-family: var(--v2-font-interface);
   text-align: left;
@@ -472,7 +472,15 @@ html[data-ui="v2"] #inboxList .v2-publication-record {
 
 html[data-ui="v2"] #inboxList .publication-record-shell {
   position: relative;
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  background: var(--v2-color-surface-elevated);
+  border-bottom: 1px solid var(--v2-color-border-subtle);
+}
+
+html[data-ui="v2"] #inboxList .publication-record-shell:has(.v2-publication-record.active) {
+  background: var(--v2-color-surface-hover);
 }
 
 html[data-ui="v2"] #inboxList .v2-publication-record:is(:hover, :focus-visible) {
@@ -482,16 +490,15 @@ html[data-ui="v2"] #inboxList .v2-publication-record:is(:hover, :focus-visible) 
 }
 
 html[data-ui="v2"] #inboxList .publication-record-aside {
-  position: absolute;
-  top: var(--v2-space-3);
-  right: var(--v2-space-4);
+  position: static;
   z-index: 1;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--v2-space-2);
-  max-width: min(560px, 70%);
+  padding: var(--v2-space-3) var(--v2-space-4) var(--v2-space-3) var(--v2-space-2);
+  max-width: 100%;
 }
 
 html[data-ui="v2"] #inboxList .publication-row-quick {
@@ -743,8 +750,12 @@ html[data-ui="v2"] #inboxList .publication-record-aside .office-involved {
 }
 
 @media (max-width: 600px) {
+  html[data-ui="v2"] #inboxList .publication-record-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
   html[data-ui="v2"] #inboxList .publication-record-aside {
-    max-width: calc(100% - 28px);
+    max-width: 100%;
+    padding: 0 var(--v2-space-3) var(--v2-space-3);
   }
   html[data-ui="v2"] #inboxList .publication-record-aside .office-involved-names {
     display: none;
@@ -1662,7 +1673,6 @@ html[data-ui="v2"] #discardPublicationSubmitBtn {
   }
 
   html[data-ui="v2"] #inboxList .publication-record-aside {
-    right: var(--v2-space-3);
     flex-wrap: nowrap;
     gap: 6px;
   }

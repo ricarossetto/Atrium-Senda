@@ -222,7 +222,9 @@ function renderBarChart({ series, escapeHtml, formatCurrency, hideValues = false
     </div>
     <details class="financial-chart-details">
       <summary>Ver dados em tabela</summary>
-      <table><caption>Receitas e despesas por vencimento</caption><thead><tr><th scope="col">Mês</th><th scope="col">Receitas</th><th scope="col">Despesas</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="financial-chart-table-wrap">
+        <table><caption>Receitas e despesas por vencimento</caption><thead><tr><th scope="col">Mês</th><th scope="col">Receitas</th><th scope="col">Despesas</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>
     </details>`;
 }
 
@@ -267,7 +269,9 @@ function renderDonut({ categories, escapeHtml, formatCurrency, hideValues = fals
     </div>
     <details class="financial-chart-details">
       <summary>Ver dados em tabela</summary>
-      <table><caption>Distribuição por categoria</caption><thead><tr><th scope="col">Categoria</th><th scope="col">Valor</th><th scope="col">Participação</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="financial-chart-table-wrap">
+        <table><caption>Distribuição por categoria</caption><thead><tr><th scope="col">Categoria</th><th scope="col">Valor</th><th scope="col">Participação</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>
     </details>`;
 }
 
