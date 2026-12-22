@@ -192,14 +192,15 @@ jobs:
             --version "$VERSION" \
             --output dist/PKGBUILD
 
-      - name: Gerar SHA256SUMS único
+      - name: Gerar o pacote .zip da distribuição
+        shell: bash
         run: |
           set -euo pipefail
-          cd dist
-          find . -maxdepth 2 -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.deb' \
-            -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \) -print0 \
-            | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          # Pacote consumido por install.ps1. O .zip automático do GitHub em
+          # /archive/ não tem bytes estáveis; este é um ativo da própria release.
+          VERSION="${GITHUB_REF_NAME#v}"
+          git archive --format=zip --prefix="Atrium-Senda-${VERSION}/" \
+            --output "dist/Atrium-Senda-${VERSION}.zip" HEAD
 
       - name: Preparar notas da versão
         run: |
@@ -212,14 +213,55 @@ jobs:
             printf '# ATRIUM Senda %s\n\nConsulte o CHANGELOG do repositório.\n' "$VERSION" > dist/RELEASE_NOTES.md
           fi
 
-      - name: Publicar somas e scripts no release
+      - name: Publicar pacote .zip, notas e scripts no release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: ATRIUM Senda ${{ github.ref_name }}
           draft: true
+          fail_on_unmatched_files: true
           files: |
-            dist/SHA256SUMS.txt
+            dist/Atrium-Senda-*.zip
             dist/RELEASE_NOTES.md
             packaging/linux/install.sh
             dist/PKGBUILD
+
+      # As somas saem dos arquivos que a release de fato oferece para download
+      # (instaladores, .zip, .sig, latest.json, pacote de atualização do macOS e
+      # scripts), e não de uma lista de extensões mantida à mão.
+      - name: Gerar SHA256SUMS único a partir dos ativos publicados
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p release-assets
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir release-assets
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum -- *) > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+          for pattern in "Atrium-Senda-${VERSION}\.zip" '.*\.exe' '.*\.msi' '.*\.deb' '.*\.rpm' '.*\.AppImage' '.*\.dmg'; do
+            if ! grep -Eq "^[0-9a-f]{64}  ${pattern}\$" dist/SHA256SUMS.txt; then
+              echo "Nenhum ativo publicado corresponde a ${pattern}; release incompleta." >&2
+              exit 1
+            fi
+          done
+
+          # Os pacotes publicados precisam ser os mesmos que os jobs de build geraram.
+          while IFS= read -r -d '' file; do
+            sum="$(sha256sum "$file" | cut -d' ' -f1)"
+            if ! grep -q "^${sum}  " dist/SHA256SUMS.txt; then
+              echo "$(basename "$file") publicado difere do pacote compilado." >&2
+              exit 1
+            fi
+          done < <(find dist -maxdepth 2 -type f -name "*${VERSION}*" \
+            \( -name '*.exe' -o -name '*.msi' -o -name '*.deb' -o -name '*.rpm' \
+               -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.zip' \) -print0)
+
+      - name: Publicar SHA256SUMS.txt no release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

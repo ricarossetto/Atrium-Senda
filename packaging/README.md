@@ -62,7 +62,8 @@ O workflow `.github/workflows/desktop-release.yml` compila Apple Silicon em `mac
 O workflow roda em tag `v*`, publica um rascunho de release e envia:
 
 - instaladores de cada plataforma;
-- `SHA256SUMS.txt` único;
+- `Atrium-Senda-<versão>.zip`, o pacote baixado pelo `install.ps1`;
+- `SHA256SUMS.txt` único, calculado a partir de todos os ativos publicados na release;
 - `RELEASE_NOTES.md` da versão;
 - `install.sh` e `PKGBUILD`.
 

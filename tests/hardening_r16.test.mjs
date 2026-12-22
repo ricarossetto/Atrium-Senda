@@ -243,8 +243,11 @@ test('R16B-P1-01, P1-02, P1-03, P1-04, P2-01..P2-06, P3-03: suíte HTTP integrad
   });
 
   // Seed inicial pelo master
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const tomorrowIso = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+  // Dia civil de Brasília, como o servidor lê os prazos. Em UTC, entre 21h e 0h o
+  // "amanhã" cairia dois dias à frente e fora da janela de 48 horas do alerta.
+  const brasiliaDay = offsetMs => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(Date.now() + offsetMs);
+  const todayIso = brasiliaDay(0);
+  const tomorrowIso = brasiliaDay(24 * 3600 * 1000);
   const initialEnv = await readState(master);
   const seedState = {
     ...emptyState(),

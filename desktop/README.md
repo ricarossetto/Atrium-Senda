@@ -1,18 +1,21 @@
 # ATRIUM Senda — Aplicativo desktop (Windows)
 
-Empacotamento **Tauri 2** (Rust + WebView2) do ATRIUM Senda. O instalador é auto-suficiente: ele carrega o Node.js oficial e o servidor local do ATRIUM, abre uma janela nativa e aplica atualizações pelo mecanismo interno do Tauri.
+Empacotamento **Tauri 2** (Rust + WebView2) do ATRIUM Senda. O instalador é auto-suficiente: ele carrega o Node.js oficial e o servidor local do ATRIUM, abre uma janela nativa e avisa quando há versão nova.
 
 ## Como funciona
 
 ```text
 ATRIUM_Setup_3.0.2_x64.exe
-  └─ ATRIUM.exe            (shell Rust: janela, atualização, ciclo de vida)
+  └─ ATRIUM.exe            (shell Rust: janela, aviso de atualização, ciclo de vida)
       └─ node.exe          (Node.js 24 win-x64, empacotado em resources/node)
           └─ server.mjs    (o servidor local do ATRIUM Senda, em resources/app)
 ```
 
 - Na primeira abertura, o servidor sobe em `127.0.0.1:<porta dinâmica>` e os dados ficam em `%APPDATA%\ATRIUM\data`. Nada sai da máquina.
 - O `ATRIUM.exe` espera o `/api/health` responder antes de navegar a janela; o processo Node é encerrado (árvore) junto com o aplicativo.
+- A janela só navega para a tela local e para o servidor na porta ativa; qualquer outro endereço é bloqueado e fica registrado no `server.log` (`src/navigation.rs`).
+- Uma vez por dia o aplicativo consulta se há versão nova. Ele só avisa — no título da janela, no `server.log` e pelo evento `atrium:update-available` — e nunca baixa, instala ou reinicia sozinho. Para atualizar, instale o pacote da versão nova por cima.
+- Os segredos locais ficam em `.env`, na raiz de dados. No Linux e no macOS, as pastas usam `0700` e o arquivo, `0600`. Se o gerador aleatório do sistema falhar, o servidor não abre e a tela de erro mostra o motivo.
 - Logs: `%APPDATA%\ATRIUM\logs\server.log` (+ `startup-error.log` e `update-check.log` quando houver).
 
 ## Pré-requisitos de build
@@ -52,7 +55,7 @@ Sem `TAURI_SIGNING_PRIVATE_KEY`/`..._PASSWORD` a compilação falha de propósit
 
 ## Release (CI)
 
-O workflow `.github/workflows/desktop-release.yml` roda em tags `v*` (ou via `workflow_dispatch`): instala as dependências, monta os recursos, compila e publica o release com instaladores, `.sig`, `latest.json` e `SHA256SUMS.txt`. Cadastre estes secrets no repositório:
+O workflow `.github/workflows/desktop-release.yml` roda em tags `v*` (ou via `workflow_dispatch`): instala as dependências, monta os recursos, compila e publica o release com instaladores, `.sig`, `latest.json`, o pacote `Atrium-Senda-<versão>.zip` e `SHA256SUMS.txt`, que cobre todos os ativos publicados. Cadastre estes secrets no repositório:
 
 - `TAURI_SIGNING_PRIVATE_KEY` — conteúdo literal do arquivo `.key` **ou** o caminho no runner;
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — senha da chave (string vazia se não houver).

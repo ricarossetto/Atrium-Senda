@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE_META = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
-const APP_VERSION = String(PACKAGE_META?.version || '3.5.1');
+const APP_VERSION = String(PACKAGE_META?.version || '3.6.0');
 const DATA_DIR = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
 const APP_STATE_FILE = path.join(DATA_DIR, 'app-state.json');
 const MIGRATIONS_DIR = path.join(DATA_DIR, 'migrations', 'pre-migration');

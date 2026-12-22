@@ -2,6 +2,42 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
+## 3.6.0 — 2026-12-22
+
+### Segurança
+
+- **Sessões e dispositivos confiáveis**: encerrar o acesso de alguém fecha na hora as telas que recebem atualizações em tempo real. Isso vale para desativação, exclusão, rebaixamento, troca de senha, transferência de titularidade, redefinição e bloqueio do escritório. O navegador confiável dispensa só o código da verificação em duas etapas: a senha volta a ser pedida quando a sessão expira. Cada conta guarda até 5 dispositivos confiáveis.
+- **Verificação em duas etapas**: um código já usado não é aceito de novo, inclusive ao desativar a proteção, trocar a senha ou redefinir o escritório.
+- **Permissões do escritório**: valores financeiros, leads, prazos e registros privados respeitam o papel de cada membro também na busca, na auditoria, no assistente e nas exportações.
+- **Aplicativo desktop**: a janela só abre a tela local e o servidor do próprio ATRIUM. Se o gerador aleatório do sistema falhar, o aplicativo não cria chaves e mostra o motivo.
+- **Instaladores**: `install.ps1`, `install.sh` e a montagem do aplicativo conferem o SHA-256 e param se o arquivo não constar da lista ou não conferir. `SHA256SUMS.txt` cobre todos os arquivos da release, inclusive o `.zip` usado pelo `install.ps1`.
+
+### Privacidade
+
+- **Arquivos restritos ao seu usuário**: no Linux e no macOS, dados, cópias de segurança, registros e chaves ficam acessíveis só à sua conta do sistema.
+- **Saída limpa**: ao sair, o conteúdo da tela é apagado em todas as abas abertas.
+- **Anexos do assistente**: ficam isolados por usuário e são apagados ao fim do prazo de guarda.
+
+### Interface
+
+- **UI V2**: telas próprias para carga, falha e recuperação dos dados; resolução de conflito com escolha explícita entre as versões; barra de situação com o próximo passo; ajustes de foco, teclado, contraste e alvos de toque no celular.
+
+### Desempenho
+
+- **Abertura e uso**: o servidor carrega o navegador de automação só quando ele é necessário, evita reenviar dados que não mudaram e guarda em memória as consultas mais frequentes.
+- **Documentos e portais longos**: a leitura de páginas do eproc e de arquivos grandes não trava mais o servidor.
+
+### Cálculos e importação
+
+- **Cálculos**: valores ausentes, datas impossíveis e deduções negativas são recusados com mensagem clara, e os arredondamentos de centavos foram corrigidos.
+- **Importação**: planilhas, extratos do CNIS, calendários e respostas de tribunais passam por limites de tamanho e validação de formato. As exportações CSV neutralizam fórmulas.
+
+### Alterado
+
+- **Atualização do aplicativo desktop**: o ATRIUM avisa quando há versão nova e não baixa, instala nem reinicia sozinho.
+- **Pasta de dados do servidor local**: o aplicativo desktop passa `ATRIUM_DATA_DIR` ao servidor, no lugar do nome antigo. A pasta é a mesma.
+- **Versão 3.6.0 e cache do frontend**: pacote, aplicativo desktop (Tauri e Cargo), instaladores, `PKGBUILD`, entrada `index.html` → `bootstrap.js` → `portal.js` e manifesto de versões de ativos alinhados para `3.6.0`.
+
 ## 3.5.1 — 2026-12-11
 
 ### Corrigido

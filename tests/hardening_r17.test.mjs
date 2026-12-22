@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { createLegalIntelligenceHttpHandler } from '../lib/http/legal-intelligence-routes.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { TenantManager } from '../lib/tenant/tenant-manager.mjs';
 import { PROCESS_FINANCE_FIELDS } from '../lib/office/office-insights.mjs';
@@ -299,6 +300,163 @@ test('R17B-P1-01: revogação imediata de streams SSE ao desativar, excluir, reb
   assert.equal(streamDemote.events.length, initialCounts.demote, '0 frames após rebaixamento');
   assert.equal(streamLogout.events.length, initialCounts.logout, '0 frames após logout');
   assert.equal(streamPwChange.events.length, initialCounts.pwchange, '0 frames após troca de senha');
+});
+
+test('REV17C-OBS-02: excluir a própria conta fecha o stream SSE na hora', async t => {
+  const { server, masterHeaders, createActiveMember } = await setupWorkspace(t);
+  const planRes = await postJson(`${server.baseUrl}/api/legal-intelligence/plans`, {
+    message: 'Elaborar manifestação sintética sobre contrato de honorários.'
+  }, masterHeaders);
+  assert.equal(planRes.status, 200);
+  const planId = (await planRes.json()).plan.id;
+  const eventsPath = `/api/legal-intelligence/plans/${encodeURIComponent(planId)}/events`;
+
+  const member = await createActiveMember({
+    username: 'sse.selfdelete',
+    displayName: 'Gestora SSE Autoexclusão',
+    email: 'sse-selfdelete@example.test'
+  });
+  const memberStream = await openSseStream(server.baseUrl, eventsPath, member.cookie);
+  const masterStream = await openSseStream(server.baseUrl, eventsPath, masterHeaders.Cookie);
+  t.after(() => { memberStream.close(); masterStream.close(); });
+
+  const deleteRes = await postJson(`${server.baseUrl}/api/auth/profile/delete`, {
+    password: member.password,
+    code: member.recoveryCodes.shift()
+  }, member.headers);
+  assert.equal(deleteRes.status, 200, await deleteRes.clone().text());
+  assert.equal(await memberStream.waitForClosed(1500), true, 'SSE deve fechar imediatamente ao excluir a própria conta');
+  assert.equal(masterStream.isClosed(), false, 'SSE de outro membro continua aberto');
+});
+
+test('REV17C-OBS-02: bloqueio, redefinição, titularidade e exclusão do último usuário revogam streams SSE', async t => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r17-sse-'));
+  t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+  const security = new SecurityManager({
+    dataDirectory,
+    sessionSecret: randomBytes(48).toString('base64url'),
+    encryptionKey: randomBytes(32).toString('base64')
+  });
+  await security.init();
+  const mainWorkspace = security.state.defaultWorkspaceId;
+  const otherWorkspace = 'ws-r17-sintetico';
+  security.state.workspaces = [
+    ...(security.state.workspaces || []).filter(item => item.id !== otherWorkspace),
+    { id: otherWorkspace, name: 'Escritório Sintético B', status: 'active' }
+  ];
+  const account = (username, workspaceId, role) => ({
+    id: `usr-${username}`,
+    username,
+    displayName: `Advogada ${username}`,
+    email: `${username}@example.test`,
+    workspaceId,
+    role,
+    officeRoleId: role === 'master_admin' ? 'office_principal' : 'office_manager',
+    isPrincipal: role === 'master_admin',
+    memberKind: 'lawyer',
+    oab: '000000',
+    oabUf: 'RS',
+    status: 'active'
+  });
+  security.state.users = [
+    account('titular.a', mainWorkspace, 'master_admin'),
+    account('gestora.a', mainWorkspace, 'admin'),
+    account('titular.b', otherWorkspace, 'master_admin')
+  ];
+  security.state.configured = true;
+
+  const plan = {
+    id: 'plan-r17-sse',
+    ownerUserId: 'usr-inexistente',
+    ownerUsername: 'inexistente',
+    status: 'awaiting_approval',
+    steps: [{ id: 's1', status: 'pending' }]
+  };
+  const handler = createLegalIntelligenceHttpHandler({
+    service: {},
+    security,
+    assertAuthenticated: req => {
+      const session = security.authenticate(req);
+      if (!session) throw Object.assign(new Error('Sessão inválida.'), { statusCode: 401 });
+      return session;
+    },
+    readJson: async () => ({}),
+    json: (res, status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
+      return true;
+    },
+    planStore: { read: async () => ({ plans: [plan] }), write: async () => {} }
+  });
+  const httpServer = http.createServer((req, res) => {
+    handler(req, res, new URL(req.url, 'http://127.0.0.1')).catch(error => {
+      res.writeHead(error.statusCode || 500);
+      res.end(error.message);
+    });
+  });
+  await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => {
+    httpServer.closeAllConnections();
+    httpServer.close(resolve);
+  }));
+  const baseUrl = `http://127.0.0.1:${httpServer.address().port}`;
+
+  const connect = async username => {
+    const user = security.state.users.find(item => item.username === username);
+    const { token } = security.createSession(user.username, user.displayName, user.role, user.email, '', '', '', '', false, user.workspaceId);
+    const cookie = `keller_session=${token}`;
+    const stream = await openSseStream(baseUrl, `/api/legal-intelligence/plans/${plan.id}/events`, cookie);
+    t.after(() => stream.close());
+    return { cookie, stream };
+  };
+  const closed = (connection, message) => connection.stream.waitForClosed(1500).then(value => assert.equal(value, true, message));
+
+  // 1. Bloqueio do escritório: só os streams dele fecham.
+  const mainBefore = await connect('titular.a');
+  const blocked = await connect('titular.b');
+  await security.setWorkspaceStatus(otherWorkspace, 'suspended');
+  await closed(blocked, 'SSE deve fechar imediatamente ao bloquear o escritório');
+  assert.equal(mainBefore.stream.isClosed(), false, 'SSE de outro escritório continua aberto');
+  await security.setWorkspaceStatus(otherWorkspace, 'active');
+  assert.equal(mainBefore.stream.isClosed(), false, 'reativar escritório não derruba streams');
+
+  // 2. Transferência de titularidade: os dois envolvidos reautenticam.
+  const managerBefore = await connect('gestora.a');
+  await security.transferOfficePrincipal('gestora.a', 'titular.a', mainWorkspace);
+  await closed(mainBefore, 'SSE do antigo titular deve fechar na transferência');
+  await closed(managerBefore, 'SSE do novo titular deve fechar na transferência');
+
+  // 3. Redefinição do escritório: a sessão que conduz a operação é preservada.
+  const conductor = await connect('gestora.a');
+  const bystander = await connect('titular.a');
+  const snapshot = await security.snapshotFactoryResetIdentity({ workspaceId: mainWorkspace });
+  await security.preserveWorkspaceMasterIdentity({
+    workspaceId: mainWorkspace,
+    username: 'gestora.a',
+    req: { headers: { cookie: conductor.cookie } }
+  });
+  await closed(bystander, 'SSE dos demais membros deve fechar na redefinição');
+  assert.equal(conductor.stream.isClosed(), false, 'SSE de quem conduz a redefinição continua aberto');
+  await security.restoreFactoryResetIdentity({ workspaceId: mainWorkspace, snapshot });
+  await closed(conductor, 'SSE do escritório deve fechar ao restaurar a identidade');
+
+  // 4. Titular que se exclui e passa a titularidade para outro administrador.
+  const leaving = await connect('gestora.a');
+  const heir = await connect('titular.a');
+  const handover = await security.deleteCurrentUserAccount('gestora.a');
+  assert.equal(handover.transferredTo, 'Advogada titular.a');
+  await closed(leaving, 'SSE deve fechar imediatamente quando o titular exclui a própria conta');
+  assert.equal(heir.stream.isClosed(), false, 'SSE de quem recebe a titularidade continua aberto');
+
+  // 5. Último usuário: conta raiz legada, sem papel de titular. A instalação volta ao início.
+  security.state.workspaces = security.state.workspaces.filter(item => item.id === mainWorkspace);
+  security.state.users = security.state.users.filter(item => item.username === 'titular.a');
+  Object.assign(security.state.users[0], { role: 'admin', officeRoleId: 'office_manager', isPrincipal: false });
+  const last = await connect('titular.a');
+  const result = await security.deleteCurrentUserAccount('titular.a');
+  assert.equal(result.systemReset, true);
+  await closed(last, 'SSE deve fechar imediatamente ao excluir o último usuário');
+  assert.equal(security.sessions.size, 0);
 });
 
 test('R17B-P1-02, P2-01, P2-02, P2-05, P3-03: trustedDevices, MFA disable, inactive pré-MFA e cookie legado', async t => {
@@ -678,11 +836,42 @@ test('R17B-P1-04, P2-04, P3-01, P3-02, P3-04 e R16C P3: contratos estáticos e u
   assert.match(installSh, /if \[ -z "\$SUMS_URL" \]; then[\s\S]*?exit 1/);
   assert.match(installSh, /if \[ -z "\$EXPECTED" \]; then[\s\S]*?exit 1/);
 
-  // 4. install.ps1 atualizado para v3.5.1 e com Get-FileHash SHA256 + SHA256SUMS.txt
+  assert.match(installSh, /tr -d '\\r' < "\$TMP_DIR\/SHA256SUMS\.download"/);
+
+  // 4. install.ps1 na versão do pacote e com Get-FileHash SHA256 + SHA256SUMS.txt
   const installPs1 = await readFile(path.join(ROOT, 'install.ps1'), 'utf8');
-  assert.match(installPs1, /\$ReleaseTag\s*=\s*'v3\.5\.1'/);
+  const { version } = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.ok(installPs1.includes(`$ReleaseTag = 'v${version}'`), 'install.ps1 acompanha a versão do pacote');
   assert.match(installPs1, /SHA256SUMS\.txt/);
   assert.match(installPs1, /Get-FileHash[\s\S]*-Algorithm\s+SHA256/);
+
+  // 4b. O pacote do install.ps1 é um ativo da release e entra em SHA256SUMS.txt
+  const releaseWorkflow = await readFile(path.join(ROOT, '.github', 'workflows', 'desktop-release.yml'), 'utf8');
+  assert.match(installPs1, /\$archiveName = "Atrium-Senda-\$\(\$ReleaseTag\.Substring\(1\)\)\.zip"/);
+  assert.match(installPs1, /releases\/download\/\$ReleaseTag\/\$archiveName/);
+  assert.equal(installPs1.includes('/archive/refs/tags/'), false);
+  assert.match(releaseWorkflow, /--output "dist\/Atrium-Senda-\$\{VERSION\}\.zip"/);
+  assert.match(releaseWorkflow, /files: \|\s+dist\/Atrium-Senda-\*\.zip/);
+  assert.ok(
+    releaseWorkflow.indexOf('gh release download') > releaseWorkflow.indexOf('softprops/action-gh-release'),
+    'as somas são calculadas depois de publicar todos os ativos'
+  );
+  assert.match(releaseWorkflow, /sha256sum -- \*\) > dist\/SHA256SUMS\.txt/);
+
+  // 4c. Shell desktop: segredos fail-closed, navegação restrita e atualização só com aviso
+  const shell = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  const navigation = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'navigation.rs'), 'utf8');
+  assert.equal(shell.includes('fallback_entropy'), false);
+  assert.match(shell, /fn generate_secret\(\) -> Result<String, String>/);
+  assert.match(shell, /options\.mode\(0o600\)/);
+  assert.match(shell, /builder\.mode\(0o700\)/);
+  assert.match(shell, /\.plugin\(navigation_guard\(/);
+  assert.match(shell, /\.on_navigation\(/);
+  assert.match(navigation, /active_port != 0 && port == Some\(active_port\)/);
+  assert.equal(/download_and_install|\.restart\(\)/.test(shell), false);
+  assert.match(shell, /"atrium:update-available"/);
+  assert.match(shell, /\.env\("ATRIUM_DATA_DIR", data_dir\(\)\)/);
+  assert.match(shell, /\.env_remove\("JURISFLOW_DATA_DIR"\)/);
 
   // 5. desktop/scripts/build-desktop-resources.mjs sem trava basename e com verificação SHASUMS256.txt
   const buildDesktop = await readFile(path.join(ROOT, 'desktop', 'scripts', 'build-desktop-resources.mjs'), 'utf8');
