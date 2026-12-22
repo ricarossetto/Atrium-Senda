@@ -174,7 +174,19 @@ try {
     documentDate: '2026-09-01',
     contentBase64: Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')
   });
-  assert.equal(uploaded.response.status, 201, 'Acervo preserva original ainda que preview não seja suportado.');
+  assert.equal(uploaded.response.status, 415, 'Upload de formato ativo de navegador (SVG) deve ser bloqueado na entrada.');
+
+  uploaded = await uploadDocument(server.baseUrl, auth.headers, {
+    revision,
+    ownerType: 'contact',
+    ownerId: 'contact-intelligence',
+    originalName: 'anexo.bin',
+    mime: 'application/octet-stream',
+    documentType: 'não suportado',
+    documentDate: '2026-09-01',
+    contentBase64: Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')
+  });
+  assert.equal(uploaded.response.status, 201, 'Acervo preserva original binário ainda que preview não seja suportado.');
   revision = uploaded.payload.revision;
   const active = uploaded.payload.document;
   response = await fetch(`${server.baseUrl}/api/documents/${active.id}/preview`, { headers: { Cookie: auth.cookie } });

@@ -1,4 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { createAttemptKey } from '../core/attempt-key.js?v=3.5.0';
 import {
   activeIntimations,
@@ -2547,6 +2548,7 @@ const setBriefTaskBlocked = value => {
       const id = String(canonicalId || '');
       if (!id || providencePlaybookLoadedFor === id) return providencePlaybook;
       providencePlaybookLoadedFor = id;
+      if (!isProFeatureIncluded('classifier', windowRef)) return null;
       try {
         const response = await windowRef.KellerAuth.secureFetch(`/api/ai-classifier/publication-playbook?publicationId=${encodeURIComponent(id)}`, {
           headers: { Accept: 'application/json' }
