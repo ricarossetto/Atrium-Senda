@@ -1,18 +1,18 @@
-# ATRIUM Senda — Aplicativo desktop (Windows)
+# ATRIUM Senda — Aplicativo desktop (Windows, Linux e macOS)
 
-Empacotamento **Tauri 2** (Rust + WebView2) do ATRIUM Senda. O instalador é auto-suficiente: ele carrega o Node.js oficial e o servidor local do ATRIUM, abre uma janela nativa e avisa quando há versão nova.
+Empacotamento **Tauri 2** (Rust + WebView nativa) do ATRIUM Senda para **Windows** (x64 e ARM64), **Linux** (`.deb`, `.rpm` e `AppImage`) e **macOS** (Apple Silicon e Intel). O instalador é auto-suficiente: ele carrega o Node.js 24 oficial e o servidor local do ATRIUM, abre uma janela nativa e avisa quando há versão nova.
 
 ## Como funciona
 
 ```text
-ATRIUM_Setup_3.0.2_x64.exe
-  └─ ATRIUM.exe            (shell Rust: janela, aviso de atualização, ciclo de vida)
-      └─ node.exe          (Node.js 24 win-x64, empacotado em resources/node)
+ATRIUM_3.6.0_x64-setup.exe / ATRIUM_3.6.0_amd64.deb / ATRIUM_3.6.0_aarch64.dmg
+  └─ ATRIUM                (shell Rust: janela, aviso de atualização, ciclo de vida)
+      └─ node              (Node.js 24 da plataforma, empacotado em resources/node)
           └─ server.mjs    (o servidor local do ATRIUM Senda, em resources/app)
 ```
 
-- Na primeira abertura, o servidor sobe em `127.0.0.1:<porta dinâmica>` e os dados ficam em `%APPDATA%\ATRIUM\data`. Nada sai da máquina.
-- O `ATRIUM.exe` espera o `/api/health` responder antes de navegar a janela; o processo Node é encerrado (árvore) junto com o aplicativo.
+- Na primeira abertura, o servidor sobe em `127.0.0.1:<porta dinâmica>` e os dados ficam na pasta do usuário (`%APPDATA%\ATRIUM\data` no Windows, `${XDG_DATA_HOME:-~/.local/share}/atrium/data` no Linux e `~/Library/Application Support/ATRIUM/data` no macOS). Nada sai da máquina.
+- O shell Rust espera o `/api/health` responder com identidade `atrium-api` antes de navegar a janela; o processo Node é encerrado (árvore) junto com o aplicativo.
 - A janela só navega para a tela local e para o servidor na porta ativa; qualquer outro endereço é bloqueado e fica registrado no `server.log` (`src/navigation.rs`).
 - Uma vez por dia o aplicativo consulta se há versão nova. Ele só avisa — no título da janela, no `server.log` e pelo evento `atrium:update-available` — e nunca baixa, instala ou reinicia sozinho. Para atualizar, instale o pacote da versão nova por cima.
 - Os segredos locais ficam em `.env`, na raiz de dados. No Linux e no macOS, as pastas usam `0700` e o arquivo, `0600`. Se o gerador aleatório do sistema falhar, o servidor não abre e a tela de erro mostra o motivo.
@@ -69,5 +69,5 @@ O workflow `.github/workflows/desktop-release.yml` roda em tags `v*` (ou via `wo
 
 ## Escopo e limites
 
-- Windows-only nesta versão. Linux/macOS continuam cobertos pela instalação manual documentada no repositório.
+- Versão `3.6.0` com pacotes desktop para Windows (`x64` NSIS/MSI e `ARM64` NSIS), Linux (`x64` `.deb`, `.rpm` e `AppImage`, além de `PKGBUILD` Arch) e macOS (Apple Silicon `aarch64` e Intel `x64` `.dmg`).
 - Playwright/Chromium (para sessões assistidas eproc/A1) **não** são empacotados; quem usa coleta judicial instala pelo próprio aplicativo (tela de Integrações) ou via `pnpm exec playwright install chromium` na instalação manual.

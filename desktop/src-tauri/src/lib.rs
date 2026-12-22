@@ -59,7 +59,7 @@ impl Shell {
         Self {
             state: Mutex::new(ShellState {
                 child: None,
-                status: StartupStatus::starting(server_log_path().display().to_string(), 0),
+                status: StartupStatus::starting(log_path_text(), 0),
                 generation: 0,
                 busy: false,
             }),
@@ -70,45 +70,56 @@ impl Shell {
     }
 }
 
-fn config_root() -> PathBuf {
+fn non_empty_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn config_root() -> Result<PathBuf, String> {
     // Uma raiz por sistema, sempre no diretório de dados do usuário:
     //   Windows  %APPDATA%\ATRIUM
     //   macOS    ~/Library/Application Support/ATRIUM
-    //   Linux    $XDG_DATA_HOME/atrium (ou ~/.local/share/atrium)
+    //   Linux    $XDG_DATA_HOME/atrium (somente absoluto) ou ~/.local/share/atrium
+    // Nunca recorre a diretórios temporários voláteis (/tmp).
     #[cfg(windows)]
     {
-        return std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir())
-            .join("ATRIUM");
+        return non_empty_env_path("APPDATA")
+            .map(|dir| dir.join("ATRIUM"))
+            .ok_or_else(|| {
+                "Não foi possível localizar a pasta de dados do ATRIUM: variável de ambiente APPDATA ausente ou vazia."
+                    .to_string()
+            });
     }
     #[cfg(target_os = "macos")]
     {
-        return std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir())
-            .join("Library")
-            .join("Application Support")
-            .join("ATRIUM");
+        return non_empty_env_path("HOME")
+            .map(|dir| dir.join("Library").join("Application Support").join("ATRIUM"))
+            .ok_or_else(|| {
+                "Não foi possível localizar a pasta de dados do ATRIUM: variável de ambiente HOME ausente ou vazia."
+                    .to_string()
+            });
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        return std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
-            })
-            .unwrap_or_else(|| std::env::temp_dir())
-            .join("atrium");
+        if let Some(xdg) = non_empty_env_path("XDG_DATA_HOME").filter(|path| path.is_absolute()) {
+            return Ok(xdg.join("atrium"));
+        }
+        return non_empty_env_path("HOME")
+            .map(|home| home.join(".local").join("share").join("atrium"))
+            .ok_or_else(|| {
+                "Não foi possível localizar a pasta de dados do ATRIUM: defina XDG_DATA_HOME (caminho absoluto) ou HOME."
+                    .to_string()
+            });
     }
 }
 
-fn logs_dir() -> PathBuf {
-    config_root().join("logs")
+fn logs_dir() -> Result<PathBuf, String> {
+    Ok(config_root()?.join("logs"))
 }
 
-fn data_dir() -> PathBuf {
-    config_root().join("data")
+fn data_dir() -> Result<PathBuf, String> {
+    Ok(config_root()?.join("data"))
 }
 
 /// Cria a pasta se faltar e a deixa acessível só ao usuário (0700). No Windows, a
@@ -135,7 +146,7 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
 
 /// Raiz, dados e registros do ATRIUM. A raiz vem primeiro: ela protege o restante.
 fn ensure_private_dirs() -> Result<(), String> {
-    for dir in [config_root(), data_dir(), logs_dir()] {
+    for dir in [config_root()?, data_dir()?, logs_dir()?] {
         ensure_private_dir(&dir)?;
     }
     Ok(())
@@ -151,12 +162,12 @@ fn find_free_port() -> Option<u16> {
 const OUTPUT_TAIL_LINES: usize = 40;
 type OutputTail = Arc<Mutex<VecDeque<String>>>;
 
-fn server_log_path() -> PathBuf {
-    logs_dir().join("server.log")
+fn server_log_path() -> Result<PathBuf, String> {
+    Ok(logs_dir()?.join("server.log"))
 }
 
-fn server_record_path() -> PathBuf {
-    config_root().join("server.pid")
+fn server_record_path() -> Result<PathBuf, String> {
+    Ok(config_root()?.join("server.pid"))
 }
 
 const SERVER_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -172,9 +183,11 @@ fn rotate_log_if_oversized(path: &Path) {
 }
 
 fn try_open_log() -> Option<fs::File> {
-    let _ = ensure_private_dir(&config_root());
-    let _ = ensure_private_dir(&logs_dir());
-    let path = server_log_path();
+    let root = config_root().ok()?;
+    let logs = logs_dir().ok()?;
+    let _ = ensure_private_dir(&root);
+    let _ = ensure_private_dir(&logs);
+    let path = logs.join("server.log");
     rotate_log_if_oversized(&path);
     let mut opts = OpenOptions::new();
     opts.create(true).append(true);
@@ -307,8 +320,8 @@ fn spawn_server(paths: &BundledServer, port: u16, tail: OutputTail) -> Result<Ch
         .current_dir(&paths.app_dir)
         .env("HOST", "127.0.0.1")
         .env("PORT", port.to_string())
-        .env("ATRIUM_DATA_DIR", data_dir())
-        .env("ATRIUM_ENV_FILE", config_root().join(".env"))
+        .env("ATRIUM_DATA_DIR", data_dir()?)
+        .env("ATRIUM_ENV_FILE", config_root()?.join(".env"))
         // O servidor lê primeiro os nomes legados: um valor herdado do sistema
         // levaria os dados para outra pasta.
         .env_remove("JURISFLOW_DATA_DIR")
@@ -346,7 +359,9 @@ fn lock_state(app: &tauri::AppHandle) -> MutexGuard<'_, ShellState> {
 }
 
 fn log_path_text() -> String {
-    server_log_path().display().to_string()
+    server_log_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| "server.log".to_string())
 }
 
 /// Associa o servidor ao Job Object (Windows). Falha não impede o uso, mas fica no log.
@@ -371,7 +386,9 @@ fn attach_to_job(app: &tauri::AppHandle, child: &Child) {
 /// Encerra um servidor órfão registrado em `server.pid` por uma abertura anterior,
 /// somente se o processo for de fato o Node empacotado desta instalação.
 fn cleanup_recorded_orphan(node: &Path) {
-    let path = server_record_path();
+    let Ok(path) = server_record_path() else {
+        return;
+    };
     let Some(record) = fs::read_to_string(&path).ok().and_then(|text| ServerRecord::parse(&text)) else {
         return;
     };
@@ -408,7 +425,9 @@ fn start_boot(app: &tauri::AppHandle) -> StartupStatus {
         if let Some(mut child) = previous {
             shell_log(&format!("Encerrando o servidor da tentativa anterior (processo {}).", child.id()));
             process_guard::terminate_child(&mut child);
-            let _ = fs::remove_file(server_record_path());
+            if let Ok(path) = server_record_path() {
+                let _ = fs::remove_file(path);
+            }
         }
         run_boot(&app, generation);
     });
@@ -440,7 +459,9 @@ fn run_boot(app: &tauri::AppHandle, generation: u64) {
         };
         let pid = child.id();
         attach_to_job(app, &child);
-        let _ = fs::write(server_record_path(), ServerRecord { pid, port }.to_text());
+        if let Ok(path) = server_record_path() {
+            let _ = fs::write(path, ServerRecord { pid, port }.to_text());
+        }
         shell_log(&format!("Servidor local iniciado (processo {pid}, porta {port})."));
         {
             let mut guard = lock_state(app);
@@ -514,7 +535,9 @@ fn wait_for_attempt(
             if let Some(status) = exited {
                 guard.child = None;
                 drop(guard);
-                let _ = fs::remove_file(server_record_path());
+                if let Ok(path) = server_record_path() {
+                    let _ = fs::remove_file(path);
+                }
                 // Dá tempo para os drenos gravarem as últimas linhas do processo.
                 thread::sleep(Duration::from_millis(250));
                 return Some(Attempt::Exited { code: status.code(), output_tail: snapshot(tail) });
@@ -559,11 +582,13 @@ fn finish_failed(app: &tauri::AppHandle, generation: u64, failure: Failure) {
         guard.busy = false;
     }
     shell_log(&format!("Falha na abertura: {reason}"));
-    let _ = ensure_private_dir(&logs_dir());
-    let _ = fs::write(
-        logs_dir().join("startup-error.log"),
-        format!("{} {reason}\nRegistro completo: {}\n", startup::now_utc_timestamp(), log_path_text()),
-    );
+    if let Ok(logs) = logs_dir() {
+        let _ = ensure_private_dir(&logs);
+        let _ = fs::write(
+            logs.join("startup-error.log"),
+            format!("{} {reason}\nRegistro completo: {}\n", startup::now_utc_timestamp(), log_path_text()),
+        );
+    }
 }
 
 /// Depois do prazo, se o servidor seguir vivo, a janela ainda abre sozinha quando
@@ -584,7 +609,9 @@ fn watch_late_ready(app: &tauri::AppHandle, generation: u64, port: u16) {
                     let failure = Failure::Exited { code: status.code(), detail: None };
                     guard.status = StartupStatus::failed(&failure, log_path_text(), generation as u32);
                     drop(guard);
-                    let _ = fs::remove_file(server_record_path());
+                    if let Ok(path) = server_record_path() {
+                        let _ = fs::remove_file(path);
+                    }
                     shell_log(&format!("Falha na abertura: {}", failure.reason()));
                     return;
                 }
@@ -627,7 +654,9 @@ fn shutdown_server(app: &tauri::AppHandle) {
     if let Some(mut child) = child {
         process_guard::terminate_child(&mut child);
     }
-    let _ = fs::remove_file(server_record_path());
+    if let Ok(path) = server_record_path() {
+        let _ = fs::remove_file(path);
+    }
     shell_log("ATRIUM encerrado; servidor local finalizado.");
 }
 
@@ -668,8 +697,32 @@ fn is_valid_session_secret(value: &str) -> bool {
     encoded * 6 / 8 >= 32
 }
 
+fn strip_env_quotes(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
 fn is_valid_encryption_key(value: &str) -> bool {
-    value.len() == 44 && value.ends_with('=')
+    let bytes = value.as_bytes();
+    if bytes.len() != 44 || bytes[43] != b'=' {
+        return false;
+    }
+    if !bytes[..43].iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/')) {
+        return false;
+    }
+    // Em Base64 de 32 bytes (256 bits), os 2 bits finais do 43º caractere são sempre zero.
+    matches!(
+        bytes[42],
+        b'A' | b'E' | b'I' | b'M' | b'Q' | b'U' | b'Y' | b'c'
+            | b'g' | b'k' | b'o' | b's' | b'w' | b'0' | b'4' | b'8'
+    )
 }
 
 /// Garante os segredos de runtime do servidor. Gera uma vez e persiste em
@@ -678,8 +731,9 @@ fn is_valid_encryption_key(value: &str) -> bool {
 fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
     use std::collections::BTreeMap;
     use std::fmt::Write as _;
-    ensure_private_dir(&config_root())?;
-    let env_path = config_root().join(".env");
+    let root = config_root()?;
+    ensure_private_dir(&root)?;
+    let env_path = root.join(".env");
     // Só a ausência do arquivo autoriza gerar segredos novos. Diante de outra falha
     // de leitura, gerar de novo trocaria a chave que decifra os dados existentes.
     let existing = match fs::read_to_string(&env_path) {
@@ -691,9 +745,19 @@ fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
         .lines()
         .filter_map(|line| line.split_once('='))
         .filter(|(name, _)| !name.trim().starts_with('#'))
-        .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+        .map(|(name, value)| (name.trim().to_string(), strip_env_quotes(value).to_string()))
         .filter(|(_, value)| !value.is_empty())
         .collect();
+    // Se AUTH_ENCRYPTION_KEY já existir com valor não vazio porém inválido/corrompido,
+    // falha fechado em vez de sobrescrever a chave e destruir acesso aos dados cifrados.
+    if let Some(existing_key) = values.get("AUTH_ENCRYPTION_KEY") {
+        if !is_valid_encryption_key(existing_key) {
+            return Err(format!(
+                "AUTH_ENCRYPTION_KEY em {} possui formato inválido (esperado Base64 de 32 bytes). A chave não foi sobrescrita para preservar o acesso aos dados cifrados.",
+                env_path.display()
+            ));
+        }
+    }
     let mut missing = Vec::new();
     for key in SECRET_KEYS {
         let valid = values.get(key).is_some_and(|value| match key {
@@ -819,7 +883,10 @@ fn announce_update(app: &tauri::AppHandle, version: &str) {
 /// baixa, instala ou reinicia sozinho. Falhas não bloqueiam o uso.
 fn spawn_update_check(app: tauri::AppHandle) {
     thread::spawn(move || {
-        let marker = config_root().join("update-check.txt");
+        let Ok(root) = config_root() else {
+            return;
+        };
+        let marker = root.join("update-check.txt");
         let due = fs::read_to_string(&marker)
             .ok()
             .map(|text| text.trim().parse::<u64>().unwrap_or(0))
@@ -850,8 +917,10 @@ fn spawn_update_check(app: tauri::AppHandle) {
                 .unwrap_or(0);
             let _ = fs::write(&marker, now.to_string());
             if let Err(error) = result {
-                let _ = ensure_private_dir(&logs_dir());
-                let _ = fs::write(logs_dir().join("update-check.log"), format!("{error}"));
+                if let Ok(logs) = logs_dir() {
+                    let _ = ensure_private_dir(&logs);
+                    let _ = fs::write(logs.join("update-check.log"), format!("{error}"));
+                }
             }
         });
     });
@@ -886,7 +955,6 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(navigation_guard(active_port.clone()))
         .manage(Shell::new(active_port))
@@ -919,6 +987,20 @@ mod tests {
         assert_ne!(first, second);
         assert!(is_valid_encryption_key(&first));
         assert!(is_valid_session_secret(&first));
+    }
+
+    #[test]
+    fn encryption_key_validation_and_env_quote_stripping() {
+        let valid = generate_secret().unwrap();
+        assert!(is_valid_encryption_key(&valid));
+        assert_eq!(strip_env_quotes(&format!("\"{valid}\"")), valid);
+        assert_eq!(strip_env_quotes(&format!("'{valid}'")), valid);
+        assert_eq!(strip_env_quotes(&format!("  \"{valid}\"  ")), valid);
+        // 43 espaços + '=' ou caracteres fora do alfabeto Base64 são rejeitados.
+        assert!(!is_valid_encryption_key(&format!("{}=", " ".repeat(43))));
+        assert!(!is_valid_encryption_key(&format!("{}=", "!".repeat(43))));
+        // Caractere final com bits de padding diferentes de zero é rejeitado.
+        assert!(!is_valid_encryption_key(&format!("{}B=", "A".repeat(42))));
     }
 
     #[test]

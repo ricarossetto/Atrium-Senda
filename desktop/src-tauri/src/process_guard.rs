@@ -119,6 +119,19 @@ mod windows_impl {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_linux_zombie(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(close_paren) = stat.rfind(')') else {
+        return false;
+    };
+    stat[close_paren + 1..]
+        .trim_start()
+        .starts_with('Z')
+}
+
 /// Indica se o processo `pid` ainda está em execução.
 pub fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
@@ -141,7 +154,14 @@ pub fn process_alive(pid: u32) -> bool {
         if pid == 0 || pid > i32::MAX as u32 {
             return false;
         }
-        return unsafe { kill(pid as i32, 0) } == 0;
+        if unsafe { kill(pid as i32, 0) } != 0 {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if is_linux_zombie(pid) {
+            return false;
+        }
+        return true;
     }
 }
 
@@ -238,6 +258,9 @@ pub fn terminate_tree(pid: u32) {
     {
         extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
+        }
+        if pid <= 1 || pid > i32::MAX as u32 {
+            return;
         }
         let pid = pid as i32;
         unsafe {
