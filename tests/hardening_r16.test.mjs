@@ -610,7 +610,8 @@ test('R16B-P1-01 (Senda Basic): financeBlockedByPlan bloqueia arrays financeiros
   const { master, readState, saveState } = await setupServerWithUsers(t, {
     env: {
       ATRIUM_SENDA_UNLOCK_PRO_DEV: '0',
-      ATRIUM_TEST_MODE: '0'
+      ATRIUM_TEST_MODE: '',
+      NODE_ENV: 'production'
     }
   });
   const env0 = await readState(master);

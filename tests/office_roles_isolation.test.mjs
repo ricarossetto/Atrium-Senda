@@ -48,7 +48,7 @@ const auth = (cookie, csrf) => ({ Cookie: cookie, 'X-CSRF-Token': csrf });
 async function verifySetup({ setupToken, manualSecret }) {
   const response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken,
-    code: generateTotp(manualSecret)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -62,7 +62,7 @@ async function verifySetup({ setupToken, manualSecret }) {
 async function verifyWorkspaceRegistration({ setupToken, manualSecret }) {
   const response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, {
     setupToken,
-    code: generateTotp(manualSecret)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -97,7 +97,7 @@ async function joinWorkspace(actor, { username, email, officeRoleId = 'associate
     userId: memberUser.id,
     status: 'active',
     password: actor.password,
-    code: generateTotp(actor.manualSecret)
+    code: await freshTotp(actor.manualSecret)
   }, actorHeaders);
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   response = await postJson(`${server.baseUrl}/api/auth/login`, {

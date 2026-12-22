@@ -734,7 +734,11 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
 
 test('R19A HTTP Integrado (Senda Basic Gate): calculadoras liberadas (200), documentos bloqueado (402) e financialEntries descartado', async (t) => {
   const { server, master, readState } = await setupServer(t, {
-    env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '0' }
+    env: {
+      ATRIUM_SENDA_UNLOCK_PRO_DEV: '0',
+      ATRIUM_TEST_MODE: '',
+      NODE_ENV: 'production'
+    }
   });
 
   const tvmRes = await postJson(`${server.baseUrl}/api/calc/civel/tvm`, {

@@ -68,11 +68,12 @@ try {
     assert.equal(await readFile(target, 'utf8'), '{"revision":"nova"}');
   }
 
-  // 5. O estado oficial usa o rename com nova tentativa.
+  // 5. O estado oficial usa escrita atômica durável (com renameWithRetry).
   {
     const source = await readFile(path.join(ROOT, 'server.mjs'), 'utf8');
-    assert.match(source, /import \{ renameWithRetry \} from '\.\/lib\/atomic-rename\.mjs';/);
-    assert.match(source, /await renameWithRetry\(tmpFile, stateFile\);/, 'app-state.json deve usar renameWithRetry.');
+    const privateFsSource = await readFile(path.join(ROOT, 'lib/core/private-fs.mjs'), 'utf8');
+    assert.match(source, /writeFileAtomicDurable/, 'app-state.json deve usar writeFileAtomicDurable.');
+    assert.match(privateFsSource, /renameWithRetry/, 'writeFileAtomicDurable deve usar renameWithRetry.');
     assert.doesNotMatch(source, /await rename\(tmpFile, stateFile\);/, 'Rename de tentativa única do app-state removido.');
   }
 

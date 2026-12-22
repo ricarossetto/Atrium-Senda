@@ -135,7 +135,7 @@ test('R12A-P1-01 & R12A-P1-02: diretórios (0700) e arquivos sensíveis (0600) e
 });
 
 test('R12A-P1-01, R12A-P2-02 & R12A-P2-05: backup atômico 0600 sem colisão, step-up prévio e Scrypt N=32768', async (t) => {
-  const { server, setup, headers, baseStep } = await setupAuthenticatedServer(t);
+  const { server, setup, verified, headers, baseStep } = await setupAuthenticatedServer(t);
 
   // R12A-P2-05: diagnóstico administrativo informa Scrypt N=32768
   const diagRes = await fetch(`${server.baseUrl}/api/admin/diagnostic`, { headers: { Cookie: headers.Cookie } });
@@ -148,10 +148,13 @@ test('R12A-P1-01, R12A-P2-02 & R12A-P2-05: backup atômico 0600 sem colisão, st
   assert.equal(unauthBackup.status, 403);
 
   // Rajada concorrente de 10 backups no mesmo instante -> 10 nomes únicos + modo 0600
+  // (1º backup realiza step-up TOTP na sessão; rajada concorrente subsequente usa a janela fresca de step-up)
   const reauthBody = { password: SYNTH_PASSWORD, code: generateTotp(setup.manualSecret, baseStep) };
-  const results = await Promise.all(
-    Array.from({ length: 10 }, () => postJson(`${server.baseUrl}/api/system/backup/create`, reauthBody, headers))
+  const firstRes = await postJson(`${server.baseUrl}/api/system/backup/create`, reauthBody, headers);
+  const burstResults = await Promise.all(
+    Array.from({ length: 9 }, () => postJson(`${server.baseUrl}/api/system/backup/create`, {}, headers))
   );
+  const results = [firstRes, ...burstResults];
   const names = new Set();
   for (const res of results) {
     assert.equal(res.status, 200);
@@ -390,12 +393,12 @@ test('R12A-P1-04 & R12A-P1-05: parser iCal rápido (<250ms), teto de eventos/cam
     ['18991231', ''],
     ['20250229T259999', ''],
     ['20261345T999999', ''],
-    ['20250229T120000Z', ''],
-    ['20260615T120000', 'Invalid/Timezone']
+    ['20250229T120000Z', '']
   ];
   for (const [raw, tz] of invalidDates) {
     assert.deepEqual(parseIcsDate(raw, tz), { date: '', time: '' }, `deveria rejeitar ${raw} (${tz})`);
   }
+  assert.deepEqual(parseIcsDate('20260615T120000', 'Invalid/Timezone'), { date: '', time: '', unknownTimeZone: true }, 'deveria sinalizar timezone inválido');
   assert.deepEqual(parseIcsDate('20240229'), { date: '2024-02-29', time: '' });
   assert.deepEqual(parseIcsDate('20260615T143000Z'), { date: '2026-06-15', time: '11:30' });
 });
