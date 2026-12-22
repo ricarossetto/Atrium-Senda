@@ -581,7 +581,7 @@ test('R14B-P2-02 & R14B-P2-03: teto de bytes HTTP, escrita atômica/guarda ZIP e
     res.end(bigBody);
   });
 
-  const domClient = createDomicilioClient({ baseUrl: bigServerUrl, maxResponseBytes: 4096 });
+  const domClient = createDomicilioClient({ baseUrl: bigServerUrl, allowInsecureLoopback: true, maxResponseBytes: 4096 });
   await assert.rejects(
     () => domClient.listarComunicacoes(
       { accessToken: 'tok', tenantId: 'ten' },
