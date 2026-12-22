@@ -111,7 +111,10 @@ export async function collectDatajud(portal, config, target, options = {}) {
       }
     }
     if (result.status === 401 || result.status === 403) {
-      throw new Error(buildDatajudAuthErrorMessage(result.status, apiKey === OFFICIAL_DEFAULT_KEY));
+      const authError = new Error(buildDatajudAuthErrorMessage(result.status, apiKey === OFFICIAL_DEFAULT_KEY));
+      authError.code = 'DATAJUD_AUTH_REJECTED';
+      authError.statusCode = result.status;
+      throw authError;
     }
     if (!result.ok) throw new Error(`DataJud respondeu HTTP ${result.status}${result.esRejected ? ' (es_rejected_execution_exception)' : ''}.`);
     return result;
@@ -222,7 +225,22 @@ export async function collectDatajud(portal, config, target, options = {}) {
     process.stdout.write(`\r  DataJud: [████████████████████] 100% (${numbers.length}/${numbers.length}) concluído!          \n`);
   }
 
-  return { queried: numbers.length, found, updated, partial, failed, failureReasons, restricted, refreshedKey, complete: failed === 0 && partial === 0 };
+  const authDiagnostic = failureReasons.forbidden > 0
+    ? buildDatajudAuthErrorMessage(401, apiKey === OFFICIAL_DEFAULT_KEY)
+    : '';
+
+  return {
+    queried: numbers.length,
+    found,
+    updated,
+    partial,
+    failed,
+    failureReasons,
+    restricted,
+    refreshedKey,
+    ...(authDiagnostic ? { authRejected: true, authDiagnostic } : {}),
+    complete: failed === 0 && partial === 0
+  };
 }
 
 export function buildDatajudAuthErrorMessage(status, usingDefaultKey = false) {
@@ -258,7 +276,7 @@ async function executeDatajudSearch({ alias, body, apiKey, portal, fetchImpl, sl
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `APIKey ${apiKey}`,
-        'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)'
+        'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)'
       },
       body: JSON.stringify(body),
       redirect: 'error'

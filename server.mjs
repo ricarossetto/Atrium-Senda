@@ -18,7 +18,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
-import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
+import { isPrivateNetworkAddress, pruneRateLimitWindows, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
 import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
@@ -3014,6 +3014,7 @@ const aiAttachmentWindows = new Map();
 function enforceAiAttachmentRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiAttachmentWindows, now, 60_000, 1000);
   const current = aiAttachmentWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
@@ -3028,12 +3029,47 @@ const aiChatWindows = new Map();
 function enforceAiChatRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiChatWindows, now, 60_000, 1000);
   const current = aiChatWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
   aiChatWindows.set(key, bucket);
   if (bucket.count > 30) {
     throw Object.assign(new Error('Limite temporário de mensagens do assistente atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const docProcessingWindows = new Map();
+const docProcessingInFlight = new Map();
+const MAX_DOC_PROCESSING_PER_MINUTE = 30;
+const MAX_DOC_PROCESSING_CONCURRENT = 3;
+
+function enforceDocumentProcessingRateLimit(req) {
+  const key = publicClientAddress(req) || 'local';
+  const now = Date.now();
+  pruneRateLimitWindows(docProcessingWindows, now, 60_000, 1000);
+  const current = docProcessingWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  docProcessingWindows.set(key, bucket);
+  if (bucket.count > MAX_DOC_PROCESSING_PER_MINUTE) {
+    throw Object.assign(new Error('Limite temporário de processamento documental atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+async function withDocumentProcessingSlot(workspaceId, fn) {
+  const key = String(workspaceId || 'default');
+  const active = Number(docProcessingInFlight.get(key) || 0);
+  if (active >= MAX_DOC_PROCESSING_CONCURRENT) {
+    throw Object.assign(new Error('Muitas operações simultâneas de processamento documental neste escritório. Aguarde instantes e tente novamente.'), { statusCode: 429 });
+  }
+  docProcessingInFlight.set(key, active + 1);
+  try {
+    return await fn();
+  } finally {
+    const next = Number(docProcessingInFlight.get(key) || 1) - 1;
+    if (next <= 0) docProcessingInFlight.delete(key);
+    else docProcessingInFlight.set(key, next);
   }
 }
 
@@ -4759,7 +4795,7 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
         contents,
         generationConfig: {
@@ -4775,7 +4811,10 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
@@ -6536,7 +6575,42 @@ const server = http.createServer(async (req, res) => {
       readJson,
       security,
       assertAuthenticated,
-      getService: workspaceId => notificationServiceForWorkspace(workspaceId)
+      getService: workspaceId => notificationServiceForWorkspace(workspaceId),
+      filterNotifications: async (items, session) => {
+        if (!Array.isArray(items) || !items.length) return [];
+        const envelope = await readAppStateEnvelope().catch(() => null);
+        const rawState = envelope?.state;
+        if (!rawState || typeof rawState !== 'object') return items;
+        const accessMode = security.officeProfile(session.workspaceId).accessMode;
+        const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+        const teams = security.listTeams(session.workspaceId);
+        const processIndex = buildProcessIndex(rawState.processes);
+        const contactIndex = buildContactIndex(rawState.contacts);
+        const termsById = monitoringTermsById(rawState.terms);
+        const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
+        return items.filter(item => {
+          const task = item?.taskId ? tasksById.get(String(item.taskId)) : null;
+          if (task) {
+            if (isSuppressedRecord(task)) return false;
+            const owner = privateOwnerForRecord(task, { termsById, processIndex, contactIndex });
+            if ((task.scope === 'private' && !owner) || (owner && !ownerMatchesUser(owner, session))) return false;
+            if (secretaryRestricted && (task.intimationId || task.publicationId)) return false;
+            if (accessMode === 'enforced' && !canAccessTask(session, task, processIndex, teams)) return false;
+            return true;
+          }
+          const procNum = String(item?.process || '').trim();
+          if (procNum) {
+            const proc = processIndex.get(procNum) || processIndex.get(procNum.replace(/\D/g, '')) || null;
+            if (proc) {
+              if (isSuppressedRecord(proc)) return false;
+              const owner = privateOwnerForRecord(proc, { termsById, processIndex, contactIndex });
+              if ((proc.scope === 'private' && !owner) || (owner && !ownerMatchesUser(owner, session))) return false;
+              if (accessMode === 'enforced' && !canAccessProcess(session, proc, teams)) return false;
+            }
+          }
+          return true;
+        });
+      }
     }, req, res, url);
     if (outcome !== NOTIFICATION_INBOX_ROUTE_MISS) return;
   }
@@ -7294,12 +7368,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && /^\/api\/documents\/[^/]+\/preview$/.test(url.pathname)) {
       const session = assertAuthenticated(req);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'preview');
       const envelope = await readAppStateEnvelope();
       documentForSession(envelope.state, id, session);
       const document = activeDocumentFromState(envelope.state, id);
       const source = await documentStorage.get(document.checksum);
-      const preview = await documentIntelligence.createPreview(source, { mime: document.mime, name: document.name });
+      const preview = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.createPreview(source, { mime: document.mime, name: document.name })
+      );
       applySecurityHeaders(res);
       res.writeHead(200, {
         'Content-Type': preview.mime,
@@ -7338,6 +7415,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/ocr$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'ocr');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7348,7 +7426,9 @@ const server = http.createServer(async (req, res) => {
       const extractionStartedAt = Date.now();
       let extraction;
       try {
-        extraction = await documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+        extraction = await withDocumentProcessingSlot(session.workspaceId, () =>
+          documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+        );
       } catch (error) {
         await recordAiUsage({ kind: 'ocr', operation: 'documento', ok: false, durationMs: Date.now() - extractionStartedAt, errorCategory: classifyAiUsageError(error?.message) });
         throw error;
@@ -7414,6 +7494,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/pdf$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'pdf');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7421,7 +7502,9 @@ const server = http.createServer(async (req, res) => {
       documentForSession(sourceEnvelope.state, id, session);
       const sourceDocument = structuredClone(activeDocumentFromState(sourceEnvelope.state, id));
       const sourceBinary = await documentStorage.get(sourceDocument.checksum);
-      const conversion = documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+      const conversion = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+      );
       const stored = await documentStorage.put(conversion.binary);
       try {
         const result = await enqueueAppStateMutation(async () => {
