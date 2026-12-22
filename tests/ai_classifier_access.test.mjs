@@ -25,7 +25,7 @@ try {
   res = await fetch(`${server.baseUrl}/api/auth/users`, { headers: adminAuth });
   const member = (await res.json()).users.find(user => user.username === 'membro_cls');
   await postJson(`${server.baseUrl}/api/auth/users/manage`, {
-    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret)
+    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
   res = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_cls', password: 'Senha-Membro-2026!' });
   const memberAuth = { Cookie: res.headers.get('set-cookie').split(';')[0] };
