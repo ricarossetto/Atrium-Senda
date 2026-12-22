@@ -1253,6 +1253,16 @@ function projectStateForSession(state, session) {
   let projected = filterPrivateScopeState(state, session, { teams });
   if (accessMode === 'enforced') projected = filterOfficeState(projected, session, { teams });
   projected = filterSecretaryRestrictedState(projected, session);
+  const canViewCalendarUrl = isPrivilegedRole(session.role)
+    || session.isPrincipal === true
+    || (typeof security.hasOfficePermission === 'function' && security.hasOfficePermission(session, 'office.manage'));
+  if (projected && typeof projected === 'object' && projected.settings && typeof projected.settings === 'object' && !canViewCalendarUrl) {
+    const nextSettings = { ...projected.settings };
+    nextSettings.calendarConfigured = Boolean(nextSettings.calendarUrl || nextSettings.externalCalendarUrl || nextSettings.calendarConfigured);
+    delete nextSettings.calendarUrl;
+    delete nextSettings.externalCalendarUrl;
+    projected = { ...projected, settings: nextSettings };
+  }
   return projected;
 }
 
@@ -1520,6 +1530,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
   assertRevision: assertDocumentRevision,
   resolveIntimationAlias,
   security,
+  hasAiPlan: () => isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1',
   triageStore: { read: readPublicationTriageStore, write: savePublicationTriageStore },
   taskTriageStore: { read: readTaskTriageStore, write: saveTaskTriageStore },
   taskRiskStore: { read: readTaskRiskStore, write: saveTaskRiskStore },
@@ -1665,6 +1676,18 @@ function stateHealth(workspaceId = currentWorkspaceId()) {
   return workspaceStateHealth.get(key);
 }
 
+const MAX_OFFICE_LOGO_DATA_URL_LENGTH = 1_400_000;
+
+function resolveServerBaseUrl() {
+  const configured = String(process.env.ATRIUM_BASE_URL || process.env.ATRIUM_APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const bound = typeof server?.address === 'function' ? server.address() : null;
+  const rawHost = (bound && typeof bound === 'object' && bound.address) ? String(bound.address) : String(HOST || '127.0.0.1');
+  const safeHost = rawHost === '0.0.0.0' || rawHost === '::' ? '127.0.0.1' : (rawHost.includes(':') ? `[${rawHost}]` : rawHost);
+  const safePort = (bound && typeof bound === 'object' && bound.port) ? bound.port : PORT;
+  return `http://${safeHost}:${safePort}`;
+}
+
 const GOOGLE_CALENDAR_TEST_MODE = process.env.ATRIUM_ALLOW_INSECURE_TEST_ENV === 'true';
 const googleCalendarSync = createGoogleCalendarService({
   api: createGoogleCalendarApi({
@@ -1688,9 +1711,11 @@ const googleCalendarSync = createGoogleCalendarService({
     const user = (security.listUsers(workspaceId) || []).find(item => item.id === userId || item.username === userId);
     return user ? { ...user, workspaceId } : null;
   },
-  redirectUriFor: req => (GOOGLE_CALENDAR_TEST_MODE
-    ? `http://${req.headers.host}/api/google-calendar/callback`
-    : String(process.env.GOOGLE_CALENDAR_REDIRECT_URI || `${(process.env.ATRIUM_BASE_URL || `http://${req.headers.host}`).replace(/\/+$/, '')}/api/google-calendar/callback`)),
+  redirectUriFor: () => {
+    const explicitRedirect = String(process.env.GOOGLE_CALENDAR_REDIRECT_URI || '').trim();
+    if (!GOOGLE_CALENDAR_TEST_MODE && explicitRedirect) return explicitRedirect;
+    return `${resolveServerBaseUrl()}/api/google-calendar/callback`;
+  },
   log: (...args) => console.warn('[GoogleAgenda]', ...args)
 });
 
@@ -2248,7 +2273,22 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       }
       value.settings = baseSettings;
     }
+    if (value.settings.officeLogo !== undefined && value.settings.officeLogo !== null && value.settings.officeLogo !== '') {
+      if (typeof value.settings.officeLogo !== 'string') {
+        throw Object.assign(new Error('O logotipo do escritório deve ser uma imagem PNG, JPEG ou WebP em base64 de até 1 MB.'), { statusCode: 400 });
+      }
+      const normalizedLogo = value.settings.officeLogo.trim();
+      if (normalizedLogo && (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(normalizedLogo) || normalizedLogo.length > MAX_OFFICE_LOGO_DATA_URL_LENGTH)) {
+        throw Object.assign(new Error('O logotipo do escritório deve ser uma imagem PNG, JPEG ou WebP em base64 de até 1 MB.'), { statusCode: 400 });
+      }
+      value.settings.officeLogo = normalizedLogo;
+    }
     value.settings.documentNamingTemplate = String(current.state?.settings?.documentNamingTemplate || '');
+    const officialCalendarUrl = String(current.state?.settings?.calendarUrl || '');
+    const officialExternalCalendarUrl = String(current.state?.settings?.externalCalendarUrl || officialCalendarUrl);
+    value.settings.calendarUrl = officialCalendarUrl;
+    value.settings.externalCalendarUrl = officialExternalCalendarUrl;
+    value.settings.calendarConfigured = Boolean(officialCalendarUrl || officialExternalCalendarUrl || current.state?.settings?.calendarConfigured);
     value.settings.deadlineMode = value.settings.deadlineMode === 'manual' ? 'manual' : 'auto';
 
     // Aliases de fusão são server-authoritative: o flush do navegador não remove o
@@ -4936,10 +4976,14 @@ function isSendaAutomatedTestRun() {
     process.argv.some(arg => /tests[\\/]|verify-atrium/i.test(String(arg)))
   );
 }
+const SENDA_BASIC_ALLOWED_STATUS_GET_PATHS = new Set([
+  '/api/ai/status',
+  '/api/ai-classifier/status'
+]);
 function assertSendaBasicAllows(req, session) {
   if (isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1') return;
   session.financeBlockedByPlan = true;
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+  if (req.method === 'OPTIONS') return;
   const rawPath = String(req.url || '').split('?')[0];
   // Normaliza `.`/`..` no caminho como o roteador (new URL) para que travessia
   // (ex.: /api/calc/../documents/x) não escape da isenção do calc nem do bloqueio Basic.
@@ -4949,6 +4993,8 @@ function assertSendaBasicAllows(req, session) {
   } catch {
     pathname = rawPath;
   }
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (['GET', 'HEAD'].includes(req.method) && SENDA_BASIC_ALLOWED_STATUS_GET_PATHS.has(normalizedPath)) return;
   if (isOutsideSendaBasicScope(pathname)) {
     throw Object.assign(
       new Error('Este recurso (Financeiro, Documentos com OCR e Atrium IA) não faz parte do ATRIUM Senda (Edição Básica Local). Teste gratuitamente por 14 dias o ATRIUM Pro na nuvem em https://atrium.adv.br/discover/'),
@@ -5309,17 +5355,26 @@ function canonicalEmptyBackupState() {
   });
 }
 
+function backupAadForWorkspace(workspaceId) {
+  return Buffer.from(`atrium-backup-v1:${String(workspaceId || '')}`, 'utf8');
+}
+
 function createEncryptedBackupPayload(state, { createdBy, purpose, sourceRevision, workspaceId } = {}) {
-  const plaintext = JSON.stringify(state);
+  const resolvedWorkspaceId = String(workspaceId || currentWorkspaceId() || '').trim();
+  const payloadToEncrypt = {
+    ...(state && typeof state === 'object' && !Array.isArray(state) ? state : {}),
+    __backupWorkspaceId: resolvedWorkspaceId
+  };
+  const plaintext = JSON.stringify(payloadToEncrypt);
   return {
     format: ENCRYPTED_BACKUP_FORMAT,
     createdAt: new Date().toISOString(),
     createdBy: createdBy || 'system',
     appVersion: APP_VERSION,
-    workspaceId: workspaceId || currentWorkspaceId(),
+    workspaceId: resolvedWorkspaceId,
     ...(purpose ? { purpose } : {}),
     ...(sourceRevision ? { sourceRevision } : {}),
-    encryptedState: security.encrypt(plaintext),
+    encryptedState: security.encrypt(plaintext, { aad: backupAadForWorkspace(resolvedWorkspaceId) }),
     checksum: createHash('sha256').update(plaintext).digest('hex')
   };
 }
@@ -5348,7 +5403,8 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   if (backup.format !== ENCRYPTED_BACKUP_FORMAT) {
     throw invalidBackup('Formato ou versão do arquivo de backup não é suportado.');
   }
-  if (backup.workspaceId && targetWorkspaceId && backup.workspaceId !== targetWorkspaceId) {
+  const declaredWorkspaceId = typeof backup.workspaceId === 'string' ? backup.workspaceId.trim() : '';
+  if (declaredWorkspaceId && targetWorkspaceId && declaredWorkspaceId !== targetWorkspaceId) {
     throw invalidBackup('Este arquivo de backup pertence a outro escritório e não pode ser restaurado neste ambiente.');
   }
   const encrypted = backup.encryptedState;
@@ -5359,11 +5415,15 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   if (backup.checksum !== undefined && !/^[a-f0-9]{64}$/i.test(String(backup.checksum))) {
     throw invalidBackup('Checksum do backup possui formato inválido.');
   }
+  if (targetWorkspaceId && !declaredWorkspaceId) {
+    throw invalidBackup('O arquivo de backup não declara o escritório de origem e não pode ser restaurado.');
+  }
 
   let plaintext;
   let restoredState;
   try {
-    plaintext = security.decrypt(encrypted);
+    const aadWorkspaceId = declaredWorkspaceId || targetWorkspaceId || '';
+    plaintext = security.decrypt(encrypted, { aad: backupAadForWorkspace(aadWorkspaceId) });
     restoredState = JSON.parse(plaintext);
   } catch {
     throw invalidBackup('Falha ao descriptografar o backup. Verifique se a chave do escritório é a mesma.');
@@ -5374,11 +5434,16 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   }
 
   if (backup.checksum) {
-    const actualChecksum = createHash('sha256').update(JSON.stringify(restoredState)).digest('hex');
+    const actualChecksum = createHash('sha256').update(plaintext).digest('hex');
     if (actualChecksum !== backup.checksum) {
       throw invalidBackup('Falha de integridade: o checksum do backup não confere.');
     }
   }
+
+  const embeddedWorkspaceId = typeof restoredState.__backupWorkspaceId === 'string'
+    ? restoredState.__backupWorkspaceId.trim()
+    : '';
+  delete restoredState.__backupWorkspaceId;
 
   restoredState = stripReservedKeysDeep(restoredState);
 
@@ -5397,13 +5462,13 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
     if (error instanceof FutureSchemaError) throw error;
     throw invalidBackup(`O estado contido no backup é inválido: ${error.message}`);
   }
-  // O vínculo de escritório é obrigatório e verificado após a validação integral do
-  // candidato (preserva o 422 de schema futuro e o 400 de schema inválido).
+  // O vínculo de escritório é autenticado pela AAD da cifra GCM e confirmado
+  // pelo marcador embutido dentro do payload cifrado (preserva 422 de schema futuro).
   if (targetWorkspaceId) {
-    if (!backup.workspaceId) {
-      throw invalidBackup('O arquivo de backup não declara o escritório de origem e não pode ser restaurado.');
+    if (!declaredWorkspaceId || !embeddedWorkspaceId) {
+      throw invalidBackup('O arquivo de backup não declara o escritório de origem autenticado e não pode ser restaurado.');
     }
-    if (backup.workspaceId !== targetWorkspaceId) {
+    if (declaredWorkspaceId !== targetWorkspaceId || embeddedWorkspaceId !== targetWorkspaceId) {
       throw invalidBackup('Este arquivo de backup pertence a outro escritório e não pode ser restaurado neste ambiente.');
     }
   }
@@ -8644,14 +8709,16 @@ const server = http.createServer(async (req, res) => {
 
     // Assistente IA (provedores configuráveis)
     if (req.method === 'GET' && url.pathname === '/api/ai/status') {
-      assertAuthenticated(req);
-      const provider = await readActiveProvider();
+      const session = assertAuthenticated(req);
+      const planIncluded = session.financeBlockedByPlan !== true;
+      const provider = planIncluded ? await readActiveProvider() : null;
       const configured = Boolean(provider);
       return json(res, 200, {
         configured,
+        planIncluded,
         model: configured ? (provider.kind === 'gemini' ? 'gemini-3.5-flash-lite' : provider.model) : 'gemini-3.5-flash-lite',
         provider: provider?.id || null,
-        ...(aiSecretsIssue ? { issue: aiSecretsIssue.code, issueAt: aiSecretsIssue.at } : {})
+        ...(aiSecretsIssue && planIncluded ? { issue: aiSecretsIssue.code, issueAt: aiSecretsIssue.at } : {})
       });
     }
 
