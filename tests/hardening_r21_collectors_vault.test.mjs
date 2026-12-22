@@ -643,19 +643,15 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
   const setupData = await setupRes.json();
   const verifyRes = await postJson(`${srv.baseUrl}/api/auth/setup/verify`, {
     setupToken: setupData.setupToken,
-    code: generateTotp(setupData.manualSecret)
+    code: await freshTotp(setupData.manualSecret)
   });
   assert.equal(verifyRes.status, 200);
   const masterVerify = await verifyRes.json();
   const masterCookie = verifyRes.headers.get('set-cookie').split(';')[0];
   const masterHeaders = { Cookie: masterCookie, 'X-CSRF-Token': masterVerify.csrfToken };
 
-  let masterStepUsed = 0;
-  function masterStepUpCode(secret) {
-    const current = Math.floor(Date.now() / 30000);
-    const step = Math.max(current - 1, masterStepUsed + 1);
-    masterStepUsed = step;
-    return generateTotp(secret, step);
+  async function masterStepUpCode(secret) {
+    return freshTotp(secret);
   }
 
   async function createAndLoginUser({ username, displayName, email, officeRoleId = 'associate', memberKind = 'lawyer' }) {
@@ -689,7 +685,7 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
       officeRoleId,
       memberKind,
       password: 'Master-R21-Password!',
-      code: masterStepUpCode(setupData.manualSecret)
+      code: await masterStepUpCode(setupData.manualSecret)
     }, masterHeaders);
     assert.equal(manageRes.status, 200, `Falha ao ativar ${username}`);
 

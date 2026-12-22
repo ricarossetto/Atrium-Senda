@@ -48,7 +48,7 @@ async function setupMaster(baseUrl) {
   const setup = await response.json();
   response = await postJson(`${baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(response.status, 200);
   const verified = await response.json();
@@ -89,7 +89,7 @@ async function createApprovedMember(baseUrl, master, { username, displayName, of
     userId: memberUser.id,
     status: 'active',
     password: PASSWORD,
-    code: generateTotp(master.secret)
+    code: await freshTotp(master.secret)
   }, master.headers);
   assert.equal(response.status, 200, `Falha ao ativar ${username}: ${await response.clone().text()}`);
 
@@ -774,7 +774,7 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     body: JSON.stringify({
       accessMode: 'enforced',
       password: PASSWORD,
-      code: generateTotp(master.secret)
+      code: await freshTotp(master.secret)
     })
   });
   assert.equal(enforceRes.status, 200, `Falha ao ativar modo enforced: ${await enforceRes.clone().text()}`);
