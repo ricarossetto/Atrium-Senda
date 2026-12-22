@@ -7,7 +7,7 @@ import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.5.0';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.5.1-ui.1';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
@@ -1307,6 +1307,17 @@ export function createTasksFeature({
       // O filtro de risco e o botão "Analisar riscos" vivem no painel de carteira (delegação lá).
       byId('taskListPanel')?.addEventListener('click', event => this.handleTaskPaginationClick(event));
       byId('taskList')?.addEventListener('click', event => {
+        const processButton = event.target.closest('[data-dashboard-process-open]');
+        if (processButton) {
+          event.stopPropagation();
+          const raw = processButton.dataset.dashboardProcessOpen;
+          const rawDigits = String(raw || '').replace(/\D/g, '');
+          const proc = (store.state.processes || []).find(item =>
+            item.number === raw || (rawDigits && String(item.number || '').replace(/\D/g, '') === rawDigits)
+          );
+          if (proc) onOpenProcess?.(proc);
+          return;
+        }
         const openButton = event.target.closest('[data-task-list-open]');
         if (openButton) {
           const task = store.state.tasks.find(item => String(item.id) === String(openButton.dataset.taskListOpen));
@@ -1921,6 +1932,7 @@ export function createTasksFeature({
       const previous = task.status;
       const previousCompletedAt = task.completedAt;
       const previousCompletedBy = task.completedBy;
+      const previousUpdatedAt = task.updatedAt;
       task.status = status;
       if (status === 'concluida') {
         task.completedAt = new Date().toISOString();
@@ -1941,11 +1953,14 @@ export function createTasksFeature({
         }
         undoTreatment?.();
         task.status = previous;
-        if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;
-        if (previousCompletedBy) task.completedBy = previousCompletedBy; else delete task.completedBy;
+        if (previousCompletedAt !== undefined) task.completedAt = previousCompletedAt; else delete task.completedAt;
+        if (previousCompletedBy !== undefined) task.completedBy = previousCompletedBy; else delete task.completedBy;
+        if (previousUpdatedAt !== undefined) task.updatedAt = previousUpdatedAt; else delete task.updatedAt;
         store.state.audit = store.state.audit.filter(entry => entry.id !== audit?.id);
         onRenderAll?.();
-        showToast?.('Não foi possível salvar a movimentação. Tente novamente.', 'error');
+        if (store.lastFlush?.reason !== 'error') {
+          showToast?.('Não foi possível salvar a movimentação. Tente novamente.', 'error');
+        }
         if (isV2()) getPresenter().announce('A movimentação não foi salva. A tarefa voltou para a etapa anterior.');
         return null;
       }
