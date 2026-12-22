@@ -8,7 +8,7 @@ import { nthRoot, parseDec, toFixedString } from '../lib/calc/decimal.mjs';
 import { buildPrevidenciarioCalculation } from '../lib/calc/previdenciario.mjs';
 import { convertEquivalentRates, solveTvm } from '../lib/calc/civel-juros-tvm.mjs';
 import { TrabalhistaError, buildTrabalhistaCalculation } from '../lib/calc/trabalhista.mjs';
-import { CalcPdfError, renderCalcReportPdf } from '../lib/calc/pdf/calc-report.mjs';
+import { CalcPdfError, formatBrDecimal, formatBrMoney, formatIsoDate, renderCalcReportPdf } from '../lib/calc/pdf/calc-report.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { parseCnisPlanilha } from '../lib/calc/cnis-planilha.mjs';
 import { CnisPdfError, extrairTextoPdf } from '../lib/calc/cnis-pdf.mjs';
@@ -319,12 +319,16 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   assert.equal(tempoPosEc103.marcos.aposEc103, 1827);
   assert.ok(tempoPosEc103.avisos.some(a => /EC 103\/2019.*art\. 25, § 2º/i.test(a)));
 
-  // R19A-P2-03 & REV19C-OBS-01: saneador HTM remove <style>, <link> e style= perigoso (inclusive com escapes CSS)
+  // R19A-P2-03, REV19C-OBS-01 & REV19C-R2-OBS-02: saneador HTM remove <style>, <link> e style= perigoso (inclusive com escapes CSS e entidades HTML5)
   const htm = auditLegacyHtmSheet(
     '<html><head><style>body{background:url(javascript:alert(1))}</style><link rel="stylesheet" href="http://evil.test/x.css"></head>' +
     '<body><p style="behavior:url(x.htc)">hi</p>' +
     '<p style="background:\\75 rl(https://evil.test/x.png)">esc1</p>' +
     '<p style="background:u\\72 l(https://evil.test/y.png)">esc2</p>' +
+    '<p style="background:url&lpar;https://evil.test/lpar.png&rpar;">ent1</p>' +
+    '<p style="background:&bsol;75 rl&lpar;https://evil.test/bsol.png)">ent2</p>' +
+    '<p style="&commat;import \'https://evil.test/imp.css\'">ent3</p>' +
+    '<p style="background:url&LPAR;https://evil.test/upper.png)">ent4</p>' +
     '<p style="color:#333">ok</p><table><tr><td>10/01/2024</td><td>Debito</td><td>100,00</td></tr></table></body></html>'
   );
   assert.ok(!/<style\b/i.test(htm.repairedHtml));
@@ -450,6 +454,21 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   for (const payload of pdfTriggers) {
     assert.throws(() => renderCalcReportPdf(payload), err => err instanceof CalcPdfError && err.statusCode === 400);
   }
+
+  // REV19C-R2-OBS-01 (unit): objeto sem primitivo ({ toString: null, valueOf: null }) não lança TypeError
+  const hostileLeaf = { toString: null, valueOf: null };
+  assert.equal(formatBrDecimal(hostileLeaf), '—');
+  assert.equal(formatBrMoney(hostileLeaf), '—');
+  assert.equal(formatIsoDate(hostileLeaf), '—');
+  const hostilePdf = renderCalcReportPdf({
+    aba: 'civel',
+    resultado: {
+      atualizacaoAte: '2026-01-01',
+      resumo: { total: hostileLeaf },
+      itens: [{ especie: hostileLeaf, descricao: hostileLeaf, data: hostileLeaf, valorOriginal: hostileLeaf }]
+    }
+  });
+  assert.ok(hostilePdf.bytes.subarray(0, 5).toString('latin1') === '%PDF-');
 
   // R19A-P1-07 (unit): canAccessCalculation é fail-closed sem autor nem processo
   assert.equal(canAccessCalculation({ id: 'u-adv', username: 'adv', permissions: [] }, { id: 'c1', scope: 'office' }, new Map(), []), false);
@@ -641,6 +660,17 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
     const res = await postJson(`${server.baseUrl}/api/calc/relatorio-pdf`, payload, master.headers);
     assert.equal(res.status, 400, `Esperado HTTP 400 para PDF malformado, recebido ${res.status}`);
   }
+
+  // REV19C-R2-OBS-01 (HTTP): objeto { toString: null, valueOf: null } em folha não pode gerar HTTP 500
+  const hostileLeafRes = await postJson(`${server.baseUrl}/api/calc/relatorio-pdf`, {
+    aba: 'civel',
+    resultado: {
+      atualizacaoAte: '2026-01-01',
+      resumo: { total: { toString: null, valueOf: null } },
+      itens: []
+    }
+  }, master.headers);
+  assert.ok([200, 400].includes(hostileLeafRes.status), `Esperado HTTP 200 ou 400 para folha não-primitiva, recebido ${hostileLeafRes.status}`);
 
   // R19A-P3-01: CSP estrita em downloads binários PDF e CSV template
   const pdfOkRes = await postJson(`${server.baseUrl}/api/calc/relatorio-pdf`, {
