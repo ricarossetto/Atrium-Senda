@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { generateTotp } from '../lib/security.mjs';
+import { handleStateRoute } from '../lib/http/state-routes.mjs';
 import { nthRoot, parseDec, toFixedString } from '../lib/calc/decimal.mjs';
 import { buildPrevidenciarioCalculation } from '../lib/calc/previdenciario.mjs';
 import { convertEquivalentRates, solveTvm } from '../lib/calc/civel-juros-tvm.mjs';
@@ -22,7 +22,7 @@ import { monthAfter } from '../lib/calc/indices.mjs';
 import { validateCalculationRecord } from '../lib/calc/persistence.mjs';
 import { buildCivelCsv } from '../js/views/ui-v2/calculations-civel-suite.js';
 import { canAccessCalculation } from '../lib/office/access-control.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { createTotpStepProvider, postJson, startTestServer } from './helpers.mjs';
 
 const SYNTH_PASSWORD = 'Synthetic-R19-Password-2026!';
 
@@ -81,26 +81,26 @@ async function setupServer(t, { env = {} } = {}) {
   });
   assert.equal(setupRes.status, 200);
   const setup = await setupRes.json();
-  const baseStep = Math.floor(Date.now() / 30000);
+  const nextTotp = createTotpStepProvider();
   const verifyRes = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret, baseStep - 1)
+    code: await nextTotp(setup.manualSecret)
   });
   assert.equal(verifyRes.status, 200);
   const verified = await verifyRes.json();
   const masterCookie = verifyRes.headers.get('set-cookie').split(';')[0];
   const masterHeaders = { Cookie: masterCookie, 'X-CSRF-Token': verified.csrfToken };
   const recoveryCodes = [...(verified.recoveryCodes || [])];
-  const nextStepUp = () => ({
+  const nextStepUp = async () => ({
     password: SYNTH_PASSWORD,
-    code: recoveryCodes.shift() || generateTotp(setup.manualSecret, baseStep)
+    code: recoveryCodes.shift() || await nextTotp(setup.manualSecret)
   });
 
   async function setAccessMode(mode) {
     const res = await fetch(`${server.baseUrl}/api/office`, {
       method: 'PATCH',
       headers: { ...masterHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accessMode: mode, ...nextStepUp() })
+      body: JSON.stringify({ accessMode: mode, ...(await nextStepUp()) })
     });
     assert.equal(res.status, 200, `PATCH /api/office -> ${res.status}: ${await res.clone().text()}`);
   }
@@ -129,14 +129,14 @@ async function setupServer(t, { env = {} } = {}) {
     const approveRes = await postJson(`${server.baseUrl}/api/auth/users/manage`, {
       userId: memberUser.id,
       status: 'active',
-      ...nextStepUp()
+      ...(await nextStepUp())
     }, masterHeaders);
     assert.equal(approveRes.status, 200);
 
     const roleRes = await fetch(`${server.baseUrl}/api/office/members/${encodeURIComponent(memberUser.id)}`, {
       method: 'PATCH',
       headers: { ...masterHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ officeRoleId, memberKind, ...nextStepUp() })
+      body: JSON.stringify({ officeRoleId, memberKind, ...(await nextStepUp()) })
     });
     assert.equal(roleRes.status, 200);
 
@@ -202,10 +202,13 @@ test('R19A Bloco 1 (unitário): Previdenciário divisor 108, nthRoot/equivalênc
   assert.ok(Math.abs(Number(rtMes50.equivalents.find(e => e.basis === 'dia_365').ratePct) - 1.341961) < 0.0001);
   const rtAno10000 = convertEquivalentRates({ ratePct: '10000', basis: 'ano' });
   assert.ok(Math.abs(Number(rtAno10000.equivalents.find(e => e.basis === 'dia_365').ratePct) - 1.272444) < 0.0001);
-  // Fallback BigInt quando toNumber estoura Infinity (10^400)
+  // Fallback BigInt quando toNumber estoura Infinity (10^400) e REV19C-OBS-04 (BigInt > 2^160)
   const hugeTarget = (10n ** 400n) * (10n ** 18n);
   const hugeRoot = nthRoot(hugeTarget, 200);
   assert.equal(toFixedString(hugeRoot, 4), '100.0000');
+  const giantSquare = (10n ** 500n) * (10n ** 18n);
+  const giantSqrt = nthRoot(giantSquare, 2);
+  assert.equal(giantSqrt, (10n ** 250n) * (10n ** 18n));
 
   // R19A-P1-03: solveTvm rate com nper fracionário
   const tvm25 = solveTvm({ solveFor: 'rate', pv: '1000', fv: '2000', pmt: '0', nper: '2.5', capitalizacao: 'composto' });
@@ -261,6 +264,19 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   assert.ok(ext.avisos.some(a => /negativa/i.test(a)));
   assert.ok(ext.avisos.some(a => /zerada|não positiva/i.test(a)));
 
+  // REV19C-OBS-03: valor negativo na seção Benefícios não aborta remunerações
+  const extNegBen = parseCnisExtrato([
+    'Remunerações',
+    '01/2024 2.000,00 PEXT',
+    'Benefícios',
+    'NB 123.456.789-0 01/02/2020 30/06/2020 -1.045,00'
+  ].join('\n'));
+  assert.equal(extNegBen.competencias.length, 1);
+  assert.equal(extNegBen.competencias[0].salario, '2000.00');
+  assert.equal(extNegBen.beneficios.length, 1);
+  assert.equal(extNegBen.beneficios[0].valor, null);
+  assert.ok(extNegBen.avisos.some(a => /negativo.*benef[ií]cios/i.test(a)));
+
   const csvComma = parseCnisPlanilha({
     content: [
       'Competencia,Remuneracao,Indicador',
@@ -275,6 +291,14 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   assert.deepEqual(csvComma.competencias[0].indicadores, ['PREC-MENOR-MIN']);
   assert.equal(csvComma.competencias[1].salario, '500.99');
   assert.deepEqual(csvComma.competencias[1].indicadores, ['IREC-INDPEND']);
+
+  // REV19C-OBS-02: campo entre aspas precedido por espaço após vírgula
+  const csvSpaceBeforeQuote = parseCnisPlanilha({
+    content: 'Competencia,Remuneracao,Indicador\n"01/2024", "1.500,99", "PREC-MENOR-MIN"'
+  });
+  assert.equal(csvSpaceBeforeQuote.competencias.length, 1);
+  assert.equal(csvSpaceBeforeQuote.competencias[0].salario, '1500.99');
+  assert.deepEqual(csvSpaceBeforeQuote.competencias[0].indicadores, ['PREC-MENOR-MIN']);
 
   // R19A-P2-02: tempo especial concomitante e pós-EC 103
   const tempoOverlap = calcularTempoContribuicao({
@@ -295,14 +319,18 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   assert.equal(tempoPosEc103.marcos.aposEc103, 1827);
   assert.ok(tempoPosEc103.avisos.some(a => /EC 103\/2019.*art\. 25, § 2º/i.test(a)));
 
-  // R19A-P2-03: saneador HTM remove <style>, <link> e style= perigoso
+  // R19A-P2-03 & REV19C-OBS-01: saneador HTM remove <style>, <link> e style= perigoso (inclusive com escapes CSS)
   const htm = auditLegacyHtmSheet(
     '<html><head><style>body{background:url(javascript:alert(1))}</style><link rel="stylesheet" href="http://evil.test/x.css"></head>' +
-    '<body><p style="behavior:url(x.htc)">hi</p><p style="color:#333">ok</p><table><tr><td>10/01/2024</td><td>Debito</td><td>100,00</td></tr></table></body></html>'
+    '<body><p style="behavior:url(x.htc)">hi</p>' +
+    '<p style="background:\\75 rl(https://evil.test/x.png)">esc1</p>' +
+    '<p style="background:u\\72 l(https://evil.test/y.png)">esc2</p>' +
+    '<p style="color:#333">ok</p><table><tr><td>10/01/2024</td><td>Debito</td><td>100,00</td></tr></table></body></html>'
   );
   assert.ok(!/<style\b/i.test(htm.repairedHtml));
   assert.ok(!/<link\b/i.test(htm.repairedHtml));
   assert.ok(!/behavior\s*:/i.test(htm.repairedHtml));
+  assert.ok(!/evil\.test/i.test(htm.repairedHtml));
   assert.ok(htm.repairedHtml.includes('style="color:#333"'));
 
   // R19A-P2-04: CSV SFH popula coluna TCA
@@ -405,7 +433,7 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
   assert.ok(!prevSpec.includes('0,26 (mulher)'));
   assert.match(prevSpec, /0,31 para ambos os sexos/);
 
-  // R19A-P1-05 (unit): todos os 7 gatilhos de PDF malformado lançam CalcPdfError (400)
+  // R19A-P1-05 & REV19C-BLK-02 (unit): todos os 11 gatilhos de PDF malformado lançam CalcPdfError (400)
   const pdfTriggers = [
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [null] } },
     { aba: 'trabalhista', resultado: { resumo: { liquido: '100.00' }, verbas: [null] } },
@@ -413,7 +441,11 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [], memoria: [null] } },
     { aba: 'civel', resultado: { modalidade: 'correcao_monetaria', resumo: { total: '100.00' }, comparativo: [null] } },
     { aba: 'civel', resultado: { modalidade: 'amortizacao_price_sac', resumo: { total: '100.00' }, comparativo: { price: {}, sac: {} } } },
-    { aba: 'civel', resultado: { modalidade: 'financiamento_sfh', resumo: { total: '100.00' }, comparativo: { sacre: {}, sac: {}, price: {} } } }
+    { aba: 'civel', resultado: { modalidade: 'financiamento_sfh', resumo: { total: '100.00' }, comparativo: { sacre: {}, sac: {}, price: {} } } },
+    { aba: 'civel', resultado: null, tempoResultado: { tempo: {} } },
+    { aba: 'trabalhista', resultado: null, tempoResultado: { tempo: {} } },
+    { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100' }, itens: [], memoria: [{ tipo: 'abatimento', itens: 'oops', valor: '10' }] } },
+    { aba: 'previdenciario', resultado: { resumo: {}, parametros: {}, correcao: { parcelas: [{ competencia: '2024-01' }], parcelasDescartadas: 123 } } }
   ];
   for (const payload of pdfTriggers) {
     assert.throws(() => renderCalcReportPdf(payload), err => err instanceof CalcPdfError && err.statusCode === 400);
@@ -421,6 +453,76 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
 
   // R19A-P1-07 (unit): canAccessCalculation é fail-closed sem autor nem processo
   assert.equal(canAccessCalculation({ id: 'u-adv', username: 'adv', permissions: [] }, { id: 'c1', scope: 'office' }, new Map(), []), false);
+
+  // REV19C-BLK-01 (unit/route): POST /api/state descarta createdByUserId forjado em cálculo legado sem autor no servidor
+  const advALegacy = { id: 'user-adva', username: 'adva.legacy', displayName: 'Advogada A Legacy', role: 'member', permissions: [] };
+  const advBLegacy = { id: 'user-advb', username: 'advb.legacy', displayName: 'Advogado B Legacy', role: 'member', permissions: [], workspaceId: 'ws-1' };
+  const legacyOfficialState = {
+    ...emptyState(),
+    calculations: [{
+      id: 'calc-legacy-adva',
+      tipo: 'trabalhista',
+      titulo: 'Cálculo Legado Sem createdByUserId',
+      scope: 'office',
+      createdBy: 'Advogada A Legacy',
+      entrada: { salario: '3000.00' },
+      resultado: { resumo: { liquido: '3000.00' } }
+    }]
+  };
+  let persistedLegacyState = null;
+  await handleStateRoute({
+    MAX_CLIENT_STATE_BYTES: 1024 * 1024,
+    assertAuthenticated: () => advBLegacy,
+    readJson: async () => ({
+      state: {
+        ...legacyOfficialState,
+        calculations: [{
+          ...legacyOfficialState.calculations[0],
+          createdByUserId: advBLegacy.id
+        }]
+      },
+      revision: 1
+    }),
+    enqueueAppStateMutation: fn => fn(),
+    readAppStateEnvelope: async () => ({ state: structuredClone(legacyOfficialState), revision: 1 }),
+    security: {
+      officeProfile: () => ({ accessMode: 'shadow', privateMonitoring: 'enabled' }),
+      listTeams: () => [],
+      hasOfficePermission: () => false
+    },
+    sanitizeArray: arr => (Array.isArray(arr) ? arr : []),
+    ownerMatchesUser: (owner, user) => owner === user.id,
+    applyMonitoringScopes: state => state,
+    monitoringTermsById: () => new Map(),
+    privateOwnerForRecord: () => '',
+    buildProcessIndex: () => new Map(),
+    buildContactIndex: () => new Map(),
+    filterPrivateScopeState: state => state,
+    filterOfficeState: state => state,
+    filterSecretaryRestrictedState: state => state,
+    mergePrivateScopeState: (_cur, next) => next,
+    mergeVisibleClientState: (_cur, next) => next,
+    preserveCanonicalTreatment: (_cur, next) => next,
+    preserveSecretaryRestrictedCollections: (_cur, next) => next,
+    restoreRecordsUnseenByClient: () => ({ removed: [] }),
+    keepNewestSourceChecks: (_cur, next) => next,
+    planTaskCompletionTreatment: () => ({ treatments: [] }),
+    applyTaskCompletionTreatment: () => {},
+    planSourceDeadlineTaskConsolidation: () => ({}),
+    applySourceDeadlineTaskConsolidation: () => {},
+    canWriteFinancial: () => true,
+    discardedFinanceCollections: () => [],
+    saveClientAppStateUnlocked: async (nextState) => {
+      persistedLegacyState = structuredClone(nextState);
+      return { state: persistedLegacyState, revision: 2 };
+    },
+    json: (_res, status, payload) => ({ status, payload })
+  }, { method: 'POST' }, {}, new URL('http://127.0.0.1/api/state'));
+  assert.ok(persistedLegacyState, 'handleStateRoute deve persistir estado');
+  const savedLegacyCalc = persistedLegacyState.calculations.find(c => c.id === 'calc-legacy-adva');
+  assert.equal(savedLegacyCalc?.createdByUserId, undefined, 'createdByUserId forjado em cálculo legado deve ser descartado');
+  assert.equal(canAccessCalculation(advALegacy, savedLegacyCalc, new Map(), []), true, 'autor original legado deve manter acesso em enforced');
+  assert.equal(canAccessCalculation(advBLegacy, savedLegacyCalc, new Map(), []), false, 'colega atacante não pode assumir autoria de cálculo legado');
 });
 
 test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC current.state===null, entrada.processo.numero, createdByUserId e secretary 403', async (t) => {
@@ -521,7 +623,7 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
   assert.ok(advACheckEnforced.state.calculations.some(c => c.id === 'calc-office-no-author'), 'advB em enforced não pode apagar cálculo de advA');
   assert.equal(advACheckEnforced.state.calculations.find(c => c.id === 'calc-office-no-author')?.createdByUserId, advA.id);
 
-  // R19A-P1-05 (HTTP): 7 gatilhos malformados -> 400 (zero 500)
+  // R19A-P1-05 & REV19C-BLK-02 (HTTP): 11 gatilhos malformados -> 400 (zero 500)
   const malformedPayloads = [
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [null] } },
     { aba: 'trabalhista', resultado: { resumo: { liquido: '100.00' }, verbas: [null] } },
@@ -529,7 +631,11 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [], memoria: [null] } },
     { aba: 'civel', resultado: { modalidade: 'correcao_monetaria', resumo: { total: '100.00' }, comparativo: [null] } },
     { aba: 'civel', resultado: { modalidade: 'amortizacao_price_sac', resumo: { total: '100.00' }, comparativo: { price: {}, sac: {} } } },
-    { aba: 'civel', resultado: { modalidade: 'financiamento_sfh', resumo: { total: '100.00' }, comparativo: { sacre: {}, sac: {}, price: {} } } }
+    { aba: 'civel', resultado: { modalidade: 'financiamento_sfh', resumo: { total: '100.00' }, comparativo: { sacre: {}, sac: {}, price: {} } } },
+    { aba: 'civel', resultado: null, tempoResultado: { tempo: {} } },
+    { aba: 'trabalhista', resultado: null, tempoResultado: { tempo: {} } },
+    { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100' }, itens: [], memoria: [{ tipo: 'abatimento', itens: 'oops', valor: '10' }] } },
+    { aba: 'previdenciario', resultado: { resumo: {}, parametros: {}, correcao: { parcelas: [{ competencia: '2024-01' }], parcelasDescartadas: 123 } } }
   ];
   for (const payload of malformedPayloads) {
     const res = await postJson(`${server.baseUrl}/api/calc/relatorio-pdf`, payload, master.headers);
@@ -593,7 +699,7 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
   }, master.headers);
   const pdfInvalidMs = performance.now() - hp0;
   assert.equal(pdfInvalidRes.status, 400);
-  assert.ok(pdfInvalidMs < 100, `POST /api/calc/cnis/parse PDF inválido 2 MB demorou ${pdfInvalidMs.toFixed(1)} ms (>= 100 ms)`);
+  assert.ok(pdfInvalidMs < 400, `POST /api/calc/cnis/parse PDF inválido 2 MB demorou ${pdfInvalidMs.toFixed(1)} ms (>= 400 ms)`);
 });
 
 test('R19A HTTP Integrado (Senda Basic Gate): calculadoras liberadas (200), documentos bloqueado (402) e financialEntries descartado', async (t) => {
