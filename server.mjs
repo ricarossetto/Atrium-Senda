@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
 import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
-import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
+import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
 import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
@@ -66,7 +66,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -470,10 +470,15 @@ async function clearJevSecret() {
   await rm(jevSecretsFile(), { force: true });
 }
 
+function readWorkspaceJevApiKeyFromEnv() {
+  if (currentWorkspaceId() !== security.state.defaultWorkspaceId) return '';
+  return readJevApiKeyFromEnv();
+}
+
 async function readJevApiKey() {
-  // A chave é a do escritório (cofre local) ou a do ambiente. Não existe chave global de instalação.
+  // A chave é a do escritório (cofre local) ou a do ambiente (somente workspace padrão).
   const secret = await readJevSecret();
-  return secret?.apiKey || readJevApiKeyFromEnv();
+  return secret?.apiKey || readWorkspaceJevApiKeyFromEnv();
 }
 
 function hashTaskText(value) {
@@ -490,7 +495,7 @@ function hashTaskHistory(history) {
 
 async function readJevKeyStatus() {
   const workspace = await readJevSecret();
-  const fromEnv = readJevApiKeyFromEnv();
+  const fromEnv = readWorkspaceJevApiKeyFromEnv();
   const source = workspace?.apiKey ? 'workspace' : (fromEnv ? 'env' : 'none');
   return {
     ok: true,
@@ -521,7 +526,13 @@ async function testJevKey(apiKey = null) {
     usage: payload?.usage || null
   };
 }
-let aiSecretsIssue = null;
+const aiSecretsIssueByWorkspace = new Map();
+function getAiSecretsIssue() { return aiSecretsIssueByWorkspace.get(currentWorkspaceId()) || null; }
+function setAiSecretsIssue(issue) {
+  const key = currentWorkspaceId();
+  if (issue) aiSecretsIssueByWorkspace.set(key, issue);
+  else aiSecretsIssueByWorkspace.delete(key);
+}
 function feedbackFile() { return path.join(workspaceDataDirectory(), 'feedback', 'beta-feedback.json'); }
 function integrationsFile() { return path.join(workspaceDataDirectory(), 'judicial-integrations.json'); }
 function portalPreferencesFile() { return path.join(workspaceDataDirectory(), 'judicial-portal-preferences.json'); }
@@ -1266,6 +1277,7 @@ function projectRuntimeForSession(runtime, session, state) {
     if (!record || typeof record !== 'object') return true;
     if (isSuppressedRecord(record)) return false;
     const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
+    if (record.scope === 'private' && !owner) return false;
     if (owner && !ownerMatchesUser(owner, session)) return false;
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
@@ -1313,6 +1325,7 @@ function projectClientLinksForSession(links, session, appState) {
     if (!process) return false;
     if (isSuppressedRecord(process)) return false;
     const owner = privateOwnerForRecord(process, { termsById, processIndex });
+    if (process.scope === 'private' && !owner) return false;
     if (owner && !ownerMatchesUser(owner, session)) return false;
     if (accessMode === 'enforced' && !canAccessProcess(session, process, teams)) return false;
     return true;
@@ -1344,6 +1357,7 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
   const privateAllowed = record => {
     const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
+    if (record?.scope === 'private' && !owner) return false;
     return !owner || ownerMatchesUser(owner, session);
   };
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
@@ -1469,6 +1483,24 @@ function assertCanUseAi(session) {
   );
 }
 
+function assertCanDeleteDocument(session, document = null) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'documents.delete')) {
+    return;
+  }
+  const privateOwner = String(document?.privateOwnerUserId || document?.ownerUserId || '').trim();
+  if (document?.scope === 'private' && privateOwner && ownerMatchesUser(privateOwner, session)) {
+    return;
+  }
+  if (isInternWorkspaceRestricted(session)) {
+    throw Object.assign(
+      new Error('Seu perfil não tem permissão para excluir documentos.'),
+      { statusCode: 403 }
+    );
+  }
+}
+
 const handleLegalIntelligenceRequest = legalIntelligenceService
   ? createLegalIntelligenceHttpHandler({
     service: legalIntelligenceService,
@@ -1529,7 +1561,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
     return resolveClassifierDecision({
       jev: async () => {
         const viaJev = await classifierJevDecision({ state, schemaId: schema });
-        if (viaJev) lastJevFailure = null;
+        if (viaJev) setLastJevFailure(null);
         return viaJev;
       },
       provider: () => classifierProviderDecision({ state, schemaId: schema, sourceText }),
@@ -1541,7 +1573,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
         timeoutMs: 60000
       }),
       onDegrade: failure => {
-        lastJevFailure = failure;
+        setLastJevFailure(failure);
         console.warn(`[AiClassifier] JEV indisponível (${failure.code}) - seguindo para o provedor do escritório (modo degradado declarado).`);
       }
     });
@@ -2493,7 +2525,7 @@ async function readAiSecrets() {
       } catch {
         backup = '';
       }
-      aiSecretsIssue = { code: 'SECRETS_UNREADABLE', at: issuedAt, backup };
+      setAiSecretsIssue({ code: 'SECRETS_UNREADABLE', at: issuedAt, backup });
       console.warn('[ATRIUM IA] Credenciais de IA ilegíveis: arquivo movido para quarentena com backup preservado.');
       return { providers: {}, activeProvider: null };
     }
@@ -2512,7 +2544,7 @@ async function saveAiSecrets(secrets) {
     updatedAt: new Date().toISOString()
   };
   await writePrivateJsonAtomically(aiSecretsFile(), envelope);
-  aiSecretsIssue = null;
+  setAiSecretsIssue(null);
 }
 
 // Testa a chave com o provedor antes de gravar: chave que não responde nunca substitui a anterior.
@@ -2659,7 +2691,13 @@ async function classifierProviderDecision({ state, schemaId, sourceText = null }
   return { ...parsed, usage: result?.usage || null, provider: provider.id, transport: 'provider-degraded' };
 }
 
-let lastJevFailure = null;
+const lastJevFailureByWorkspace = new Map();
+function getLastJevFailure() { return lastJevFailureByWorkspace.get(currentWorkspaceId()) || null; }
+function setLastJevFailure(failure) {
+  const key = currentWorkspaceId();
+  if (failure) lastJevFailureByWorkspace.set(key, failure);
+  else lastJevFailureByWorkspace.delete(key);
+}
 
 const HEADLESS_PROBE_CACHE_TTL_MS = 60_000;
 const HEADLESS_PROBE_TIMEOUT_MS = 2_000;
@@ -2668,10 +2706,11 @@ const headlessProbeCache = new Map();
 async function classifierAvailability() {
   const jevKey = await readJevApiKey().catch(() => '');
   if (jevKey) {
-    if (lastJevFailure) {
+    const failure = getLastJevFailure();
+    if (failure) {
       return {
         ok: true,
-        reason: `modelo de decisão JEV indisponível (${lastJevFailure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
+        reason: `modelo de decisão JEV indisponível (${failure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
       };
     }
     return { ok: true, reason: 'modelo de decisão JEV (typesafe/jev) via Provider API' };
@@ -5311,6 +5350,7 @@ function documentVisibleToSession(session, state, document, { teams = null, inde
     contactIndex: contacts
   });
   const sessionId = String(session.id || session.userId || session.username || '');
+  if (document.scope === 'private' && !owner) return false;
   if (owner && !ownerMatchesUser(owner, session)) return false;
   if (security.officeProfile(session.workspaceId).accessMode !== 'enforced') return true;
   return canAccessDocument(session, document, processIndex, teams || security.listTeams(session.workspaceId), contacts);
@@ -7474,6 +7514,7 @@ const server = http.createServer(async (req, res) => {
         if (!document) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const nowIso = new Date().toISOString();
         if (action === 'delete') {
+          assertCanDeleteDocument(session, document);
           if (document.deletedAt) throw Object.assign(new Error('O documento já está na lixeira.'), { statusCode: 409 });
           document.deletedAt = nowIso;
           document.deletedBy = documentActor(session);
@@ -7517,6 +7558,7 @@ const server = http.createServer(async (req, res) => {
         const index = state.documents.findIndex(item => item?.id === id);
         if (index === -1) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const document = state.documents[index];
+        assertCanDeleteDocument(session, document);
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
         appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
@@ -7803,6 +7845,9 @@ const server = http.createServer(async (req, res) => {
         if ([EVENT_TYPES.SYNC_FAILED, EVENT_TYPES.A1_CERT_EXPIRING].includes(item.eventType)
           && !['admin', 'master_admin'].includes(session.role)) {
           throw Object.assign(new Error('Esta preferência é restrita aos administradores do escritório.'), { statusCode: 403 });
+        }
+        if (item.eventType === EVENT_TYPES.PUBLICATION_NEW && isSecretaryWorkspaceRestricted(session)) {
+          throw Object.assign(new Error('Seu perfil não tem acesso a notificações de publicações.'), { statusCode: 403 });
         }
         const normalized = normalizeCadence(cadence, item.enabled === undefined ? true : Boolean(item.enabled));
         return { eventType: item.eventType, cadence: normalized, enabled: normalized !== CADENCES.DISABLED };
@@ -8719,22 +8764,25 @@ const server = http.createServer(async (req, res) => {
       const planIncluded = session.financeBlockedByPlan !== true;
       const provider = planIncluded ? await readActiveProvider() : null;
       const configured = Boolean(provider);
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         configured,
         planIncluded,
         model: configured ? (provider.kind === 'gemini' ? 'gemini-3.5-flash-lite' : provider.model) : 'gemini-3.5-flash-lite',
         provider: provider?.id || null,
-        ...(aiSecretsIssue && planIncluded ? { issue: aiSecretsIssue.code, issueAt: aiSecretsIssue.at } : {})
+        ...(secretsIssue && planIncluded ? { issue: secretsIssue.code, issueAt: secretsIssue.at } : {})
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/ai/providers') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
+      assertCanUseAi(session);
       const secrets = await readAiSecrets();
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         ok: true,
         active: secrets.activeProvider || null,
-        issue: aiSecretsIssue?.code || null,
+        issue: secretsIssue?.code || null,
         providers: AI_PROVIDER_IDS.map(id => {
           const summary = providerSummary(id);
           const entry = secrets.providers[id];
@@ -8803,7 +8851,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && url.pathname === '/api/ai/jev') {
       const session = assertAdmin(req, true);
       await clearJevSecret();
-      const fromEnv = readJevApiKeyFromEnv();
+      const fromEnv = readWorkspaceJevApiKeyFromEnv();
       await appendServerAudit('Chave do JEV removida', fromEnv ? 'A chave do painel do escritório foi removida; o valor do ambiente segue valendo.' : 'A chave do painel do escritório foi removida e não há valor no ambiente.', session.displayName || session.username || 'Admin');
       return json(res, 200, { ...(await readJevKeyStatus()), ok: true });
     }
@@ -8883,6 +8931,22 @@ const server = http.createServer(async (req, res) => {
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
+      const selectedHasSecret = ['process', 'intimation', 'document', 'contact'].some(type => {
+        const item = selectedContext?.[type];
+        if (!item) return false;
+        const linkedProc = (state.processes || []).find(proc => proc && (
+          (item.processId && String(proc.id || '') === String(item.processId))
+          || (item.ownerType === 'process' && item.ownerId && String(proc.id || '') === String(item.ownerId))
+          || (item.process && String(proc.number || proc.protocol || '').trim() === String(item.process || '').trim())
+        )) || null;
+        return isSecretOrRestrictedRecord(item, linkedProc);
+      });
+      if (selectedHasSecret && body.allowSecretExternalAi !== true) {
+        throw Object.assign(
+          new Error('Registro sob segredo de justiça ou sigilo restrito não pode ser enviado a provedor externo de IA sem confirmação explícita.'),
+          { statusCode: 403 }
+        );
+      }
       const relevantOfficeContext = buildRelevantOfficeContext(state, runtime, message, selectedContext);
 
       if (legalIntelligenceService) {
