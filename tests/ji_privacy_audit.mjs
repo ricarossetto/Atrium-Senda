@@ -5,6 +5,7 @@ import path from 'node:path';
 import { runPrivacyAudit } from '../lib/judicial-intelligence/security/privacy-audit.mjs';
 import { scanSecrets, isScannableFile, isPrivateKeyFile } from '../lib/judicial-intelligence/security/secret-scanner.mjs';
 import { scanLogPii, identifierLooksSensitive } from '../lib/judicial-intelligence/security/pii-scanner.mjs';
+import { scanBlockedIdentifiers, hashNormalizedDigits, BLOCKED_IDENTIFIER_HASHES } from '../lib/judicial-intelligence/security/blocked-identifiers-scanner.mjs';
 import { scanSensitiveRoutes } from '../lib/judicial-intelligence/security/workspace-isolation-audit.mjs';
 import { buildReport, renderMarkdown, exitCodeFor, summarizeFindings, SEVERITIES } from '../lib/judicial-intelligence/security/report.mjs';
 
@@ -178,6 +179,33 @@ try {
     }
     assert.equal(Array.isArray(report.findings), true);
     assert.equal(report.findings.every(finding => finding.id && finding.severity && finding.category), true);
+  }
+
+  console.log('[P7] Guarda por hash SHA-256 contra reintrodução de CNJ/OAB/expediente bloqueados...');
+  {
+    assert.ok(BLOCKED_IDENTIFIER_HASHES.length >= 6, 'Lista padrão de hashes bloqueados deve cobrir B1, B2, B3 e expediente PJe.');
+    const syntheticEntries = [
+      { id: 'test-cnj-20', length: 20, sha256: hashNormalizedDigits('9000101-11.2026.8.21.7000'), description: 'CNJ teste.' },
+      { id: 'test-cnj-17', length: 17, sha256: hashNormalizedDigits('90002012220238210'), description: 'Prefixo 17d teste.' },
+      { id: 'test-oab-6', length: 6, sha256: hashNormalizedDigits('998877'), description: 'OAB teste.' },
+      { id: 'test-pje-8', length: 8, sha256: hashNormalizedDigits('99887766'), description: 'Expediente PJe teste.' }
+    ];
+    const detected = scanBlockedIdentifiers({
+      file: 'tests/fixture-probe.mjs',
+      entries: syntheticEntries,
+      lines: [
+        "const a = '9000101-11.2026.8.21.7000';",
+        "const b = 'intimation:eproc:90002012220238210';",
+        "const c = 'OAB/RS 998.877';",
+        "const d = 'RS998877';",
+        "const e = '829998877';",
+        "const f = 'id:99887766';",
+        "const safe = 'OAB/RS 000001 5000101-34.2026.8.21.7000 id:900000001';"
+      ]
+    });
+    assert.equal(detected.length, 6, 'Deve bloquear formato CNJ, 17d, OAB pontuada, UF+OAB, sufixo 9d e expediente PJe.');
+    assert.equal(detected.every(item => item.severity === 'CRITICAL'), true, 'Todos os achados devem ser CRITICAL mesmo em tests/.');
+    assert.equal(detected.every(item => !item.evidence.includes('998877') && !item.evidence.includes('9000101')), true, 'Evidência nunca ecoa o número original.');
   }
 
   console.log('✓ Privacy linter: segredos, PII, RBAC, retenção, relatórios e projeto sintético aprovados.');

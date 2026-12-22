@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planRepeatedTaskGroups } from '../lib/publications/source-deadline-consolidation.mjs';
 
-const PROCESS = '5313106-50.2026.8.21.7000';
+const PROCESS = '5000101-34.2026.8.21.7000';
 
 const task = (id, overrides = {}) => ({
   id,

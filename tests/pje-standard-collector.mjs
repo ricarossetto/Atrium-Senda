@@ -91,8 +91,8 @@ console.log('  ✓ section_not_found distinto de vazio confirmado.');
 
 console.log('[T5] Identidade de expediente não colapsa dois expedientes do mesmo CNJ...');
 const cnj = '1003127-91.2024.8.11.0005';
-const expedienteA = expedienteIdentityFor({ expedienteId: '53180112', processNumber: cnj, summary: 'ProceComCiv intimação A' });
-const expedienteB = expedienteIdentityFor({ expedienteId: '53180115', processNumber: cnj, summary: 'ProceComCiv intimação A' });
+const expedienteA = expedienteIdentityFor({ expedienteId: '900000001', processNumber: cnj, summary: 'ProceComCiv intimação A' });
+const expedienteB = expedienteIdentityFor({ expedienteId: '900000002', processNumber: cnj, summary: 'ProceComCiv intimação A' });
 assert.notEqual(expedienteA, expedienteB, 'IDs externos distintos devem gerar identidades distintas.');
 assert.ok(expedienteA.startsWith('id:'));
 const fingerprintA = expedienteIdentityFor({ processNumber: cnj, summary: 'ProceComCiv intimação 01/09/2026' });
@@ -115,8 +115,8 @@ assert.equal(firstRender, secondRender, 'Índice de renderização JSF e contado
 assert.ok(firstRender.startsWith('fp:'));
 const otherSituation = expedienteIdentityFor({ ...contentBase, situation: 'Apenas pendentes de resposta' });
 assert.notEqual(firstRender, otherSituation, 'Situação compõe o conteúdo normalizado do fallback.');
-const withExternalId = expedienteIdentityFor({ ...contentBase, rowId: 'tbExpedientes:7:j_idt99', externalId: '53180112' });
-assert.equal(withExternalId, 'id:53180112', 'ID externo estável prevalece sobre o fingerprint.');
+const withExternalId = expedienteIdentityFor({ ...contentBase, rowId: 'tbExpedientes:7:j_idt99', externalId: '900000001' });
+assert.equal(withExternalId, 'id:900000001', 'ID externo estável prevalece sobre o fingerprint.');
 console.log('  ✓ Mesmo conteúdo em páginas/tabelas diferentes mantém identidade única.');
 
 console.log('[T7] Seleção aceita só célula de expediente com id vinculado ao texto...');

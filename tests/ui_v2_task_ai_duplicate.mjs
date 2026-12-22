@@ -37,16 +37,16 @@ function sourceTask({ id, title, process, deadline, sourceDeadline = deadline, c
 }
 
 const TASKS = [
-  sourceTask({ id: 'ia-dup-a', title: 'Protocolar contestação do prazo do eproc', process: '5313106-50.2026.8.21.7000', deadline: '2026-10-15', changedAt: '2026-09-25T10:00:00.000Z', intimationId: 'src-ia-a' }),
-  sourceTask({ id: 'ia-dup-b', title: 'Apresentar defesa escrita', process: '5313106-50.2026.8.21.7000', deadline: '2026-10-08', changedAt: '2026-09-20T10:00:00.000Z', intimationId: 'src-ia-b' }),
-  sourceTask({ id: 'ia-dup-c', title: 'Manifestar sobre a suspensão comunicada', process: '5313106-50.2026.8.21.7001', deadline: '2026-10-20', changedAt: '2026-09-26T10:00:00.000Z', intimationId: 'src-ia-c' }),
-  sourceTask({ id: 'ia-dup-d', title: 'Cumprir a suspensão do processo', process: '5313106-50.2026.8.21.7001', deadline: '2026-10-30', sourceDeadline: '2026-12-01', changedAt: '2026-09-21T10:00:00.000Z', intimationId: 'src-ia-d' }),
-  sourceTask({ id: 'ia-dup-e', title: 'Protocolar recurso de apelação', process: '5313106-50.2026.8.21.7002', deadline: '2026-11-04', changedAt: '2026-09-27T10:00:00.000Z', intimationId: 'src-ia-e' }),
-  sourceTask({ id: 'ia-dup-f', title: 'Preparar audiência de instrução', process: '5313106-50.2026.8.21.7002', deadline: '2026-11-12', changedAt: '2026-09-22T10:00:00.000Z', intimationId: 'src-ia-f' }),
-  sourceTask({ id: 'ia-dup-g', title: 'Juntar procuração atualizada', process: '5313106-50.2026.8.21.7003', deadline: '2026-11-20', changedAt: '2026-09-28T10:00:00.000Z', intimationId: 'src-ia-g' }),
-  sourceTask({ id: 'ia-dup-h', title: 'Anexar documento complementar do cliente', process: '5313106-50.2026.8.21.7003', deadline: '2026-11-18', changedAt: '2026-09-23T10:00:00.000Z', intimationId: 'src-ia-h' }),
-  { ...sourceTask({ id: 'ia-dup-i', title: 'Conferir prazo informado pelo eproc — contestação', process: '5313106-50.2026.8.21.7004', deadline: '2026-10-10', changedAt: '2026-09-24T10:00:00.000Z', intimationId: 'src-ia-i' }), absorbedInto: 'ia-dup-j', absorbedAt: '2026-09-30T05:00:00.000Z', absorbedBy: 'Atrium IA', absorbReason: 'same-act-autonomous', active: false },
-  sourceTask({ id: 'ia-dup-j', title: 'Protocolar contestação (fonte mais recente)', process: '5313106-50.2026.8.21.7004', deadline: '2026-10-10', changedAt: '2026-09-29T10:00:00.000Z', intimationId: 'src-ia-j' })
+  sourceTask({ id: 'ia-dup-a', title: 'Protocolar contestação do prazo do eproc', process: '5000101-34.2026.8.21.7000', deadline: '2026-10-15', changedAt: '2026-09-25T10:00:00.000Z', intimationId: 'src-ia-a' }),
+  sourceTask({ id: 'ia-dup-b', title: 'Apresentar defesa escrita', process: '5000101-34.2026.8.21.7000', deadline: '2026-10-08', changedAt: '2026-09-20T10:00:00.000Z', intimationId: 'src-ia-b' }),
+  sourceTask({ id: 'ia-dup-c', title: 'Manifestar sobre a suspensão comunicada', process: '5000102-16.2026.8.21.7001', deadline: '2026-10-20', changedAt: '2026-09-26T10:00:00.000Z', intimationId: 'src-ia-c' }),
+  sourceTask({ id: 'ia-dup-d', title: 'Cumprir a suspensão do processo', process: '5000102-16.2026.8.21.7001', deadline: '2026-10-30', sourceDeadline: '2026-12-01', changedAt: '2026-09-21T10:00:00.000Z', intimationId: 'src-ia-d' }),
+  sourceTask({ id: 'ia-dup-e', title: 'Protocolar recurso de apelação', process: '5000103-95.2026.8.21.7002', deadline: '2026-11-04', changedAt: '2026-09-27T10:00:00.000Z', intimationId: 'src-ia-e' }),
+  sourceTask({ id: 'ia-dup-f', title: 'Preparar audiência de instrução', process: '5000103-95.2026.8.21.7002', deadline: '2026-11-12', changedAt: '2026-09-22T10:00:00.000Z', intimationId: 'src-ia-f' }),
+  sourceTask({ id: 'ia-dup-g', title: 'Juntar procuração atualizada', process: '5000104-77.2026.8.21.7003', deadline: '2026-11-20', changedAt: '2026-09-28T10:00:00.000Z', intimationId: 'src-ia-g' }),
+  sourceTask({ id: 'ia-dup-h', title: 'Anexar documento complementar do cliente', process: '5000104-77.2026.8.21.7003', deadline: '2026-11-18', changedAt: '2026-09-23T10:00:00.000Z', intimationId: 'src-ia-h' }),
+  { ...sourceTask({ id: 'ia-dup-i', title: 'Conferir prazo informado pelo eproc — contestação', process: '5000105-59.2026.8.21.7004', deadline: '2026-10-10', changedAt: '2026-09-24T10:00:00.000Z', intimationId: 'src-ia-i' }), absorbedInto: 'ia-dup-j', absorbedAt: '2026-09-30T05:00:00.000Z', absorbedBy: 'Atrium IA', absorbReason: 'same-act-autonomous', active: false },
+  sourceTask({ id: 'ia-dup-j', title: 'Protocolar contestação (fonte mais recente)', process: '5000105-59.2026.8.21.7004', deadline: '2026-10-10', changedAt: '2026-09-29T10:00:00.000Z', intimationId: 'src-ia-j' })
 ];
 
 const VERCEDICTS = {
@@ -191,7 +191,7 @@ try {
     assert.match(faixaTexto, /1 unificada/i, 'a faixa declara a absorção automática');
     assert.equal(await faixa.locator('[data-task-ai-triage]').isVisible(), true, 'a faixa oferece a classificação das repetidas');
     assert.match(texto, /Mesmo ato descrito de outra forma \(4\)/, 'o painel precisa listar os quatro pares do mesmo processo');
-    assert.match(texto, /5313106-50\.2026\.8\.21\.7000/, 'o CNJ formatado do par aparece');
+    assert.match(texto, /5000101-34\.2026\.8\.21\.7000/, 'o CNJ formatado do par aparece');
     assert.match(texto, /MESMO ATO/, 'o veredito do modelo é declarado sem jargão');
     assert.match(texto, /PROVIDÊNCIAS DIFERENTES/, 'veredito de recusa aparece com o próprio rótulo');
     assert.match(texto, /AGUARDANDO CLASSIFICAÇÃO/, 'par ainda não classificado não é apresentado como decidido');
@@ -323,7 +323,7 @@ try {
         id: 'task-divergencia-sintetica',
         title: 'Prazo eproc — contestação com contagem ajustada por pessoa',
         description: 'Contagem ajustada manualmente (embargos) — a fonte não é sobrescrita.',
-        process: '5313106-50.2026.8.21.7000',
+        process: '5000101-34.2026.8.21.7000',
         source: 'eproc',
         status: 'triagem',
         priority: 'normal',
@@ -371,7 +371,7 @@ try {
       Store.state.settings = { ...(Store.state.settings || {}), aiClassifier: { enabled: false } };
       Store.state.intimations = [];
       const base = {
-        process: '5313106-50.2026.8.21.7000',
+        process: '5000101-34.2026.8.21.7000',
         source: 'eproc',
         status: 'triagem',
         priority: 'normal',
@@ -432,7 +432,7 @@ try {
     const persistiu = await page.evaluate(async () => {
       const { Store } = window.Atrium;
       const base = {
-        process: '5313106-50.2026.8.21.7000',
+        process: '5000101-34.2026.8.21.7000',
         source: 'eproc',
         status: 'andamento',
         priority: 'normal',
@@ -577,8 +577,8 @@ try {
     const persistiu = await page.evaluate(async () => {
       const { Store } = window.Atrium;
       Store.state.tasks = [
-        { id: 'insight-sintetica-a', title: 'Protocolar contestação', process: '5313106-50.2026.8.21.7000', status: 'concluida', priority: 'normal', deadline: '2026-09-25', createdAt: '2026-09-20T10:00:00.000Z', updatedAt: '2026-09-28T12:00:00.000Z', history: [], timeLogs: [] },
-        { id: 'insight-sintetica-b', title: 'Juntar procuração', process: '5313106-50.2026.8.21.7000', status: 'andamento', priority: 'normal', responsible: 'Pessoa Que Saiu', deadline: '', createdAt: '2026-09-20T10:00:00.000Z', updatedAt: '2026-09-25T10:00:00.000Z', history: [], timeLogs: [] }
+        { id: 'insight-sintetica-a', title: 'Protocolar contestação', process: '5000101-34.2026.8.21.7000', status: 'concluida', priority: 'normal', deadline: '2026-09-25', createdAt: '2026-09-20T10:00:00.000Z', updatedAt: '2026-09-28T12:00:00.000Z', history: [], timeLogs: [] },
+        { id: 'insight-sintetica-b', title: 'Juntar procuração', process: '5000101-34.2026.8.21.7000', status: 'andamento', priority: 'normal', responsible: 'Pessoa Que Saiu', deadline: '', createdAt: '2026-09-20T10:00:00.000Z', updatedAt: '2026-09-25T10:00:00.000Z', history: [], timeLogs: [] }
       ];
       Store.state.settings = { ...(Store.state.settings || {}), aiClassifier: { enabled: false } };
       return (await Store.flush()) === true;

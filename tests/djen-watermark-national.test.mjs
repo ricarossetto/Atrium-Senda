@@ -172,12 +172,12 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 
   const result = await collectDjen({
     url: 'https://comunicaapi.pje.jus.br/api/v1/comunicacao',
-    numeroOab: '135294',
+    numeroOab: '000001',
     ufOab: 'RS',
     lookbackDays: 60,
     intimationLookbackDays: 2, // janela móvel que descartaria o de 2026-09-15 se hoje fosse posterior
     intimationTrackingSince: '2026-09-15' // marco explícito prevalece
-  }, { monitoredTerm: { oabNumber: '135294', oabUf: 'RS' } }, target, {
+  }, { monitoredTerm: { oabNumber: '000001', oabUf: 'RS' } }, target, {
     fetchImpl: fakeFetch,
     sleep: async () => {}
   });
@@ -210,10 +210,10 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 
   await collectDjen({
     url: 'https://comunicaapi.pje.jus.br/api/v1/comunicacao',
-    numeroOab: '135294',
+    numeroOab: '000001',
     ufOab: 'RS',
     intimationTrackingSince: '2026-09-15'
-  }, { monitoredTerm: { oabNumber: '135294', oabUf: 'RS' } }, target, {
+  }, { monitoredTerm: { oabNumber: '000001', oabUf: 'RS' } }, target, {
     fetchImpl: fakeFetch,
     sleep: async () => {}
   });

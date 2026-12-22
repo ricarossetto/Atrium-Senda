@@ -572,7 +572,7 @@ export const UI_V2_PJE_COMMUNICATIONS = Object.freeze({
   pageSize: 10,
   items: [
     {
-      id: 'pje:ws-sintetico:pje-tjmt-1g:id:53180112',
+      id: 'pje:ws-sintetico:pje-tjmt-1g:id:900000001',
       portalId: 'pje-tjmt-1g',
       processNumber: '1003127-91.2024.8.11.0005',
       source: 'TJMT · PJe 1º grau',

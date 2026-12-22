@@ -14,11 +14,11 @@ console.log('===============================================================\n')
 const CNJ = '5000000-00.2026.8.12.0001';
 const now = '2026-10-03T12:00:00.000Z';
 const communication = {
-  id: `pje:ws-teste:pje-tjmt-2g:id:53180112`,
+  id: `pje:ws-teste:pje-tjmt-2g:id:900000001`,
   workspaceId: 'ws-teste',
   portalId: 'pje-tjmt-2g',
   portalName: 'TJMT 2º Grau',
-  sourceCommunicationId: 'id:53180112',
+  sourceCommunicationId: 'id:900000001',
   processNumber: CNJ,
   situationMemberships: ['Pendentes de ciência ou de resposta'],
   summary: 'Intimação sintética para conferência.',
@@ -32,7 +32,7 @@ const communication = {
 console.log('[P1] Comunicação elegível vira intimação com identidade estável...');
 const item = projectPjeCommunicationToIntimation(communication, { now });
 assert.ok(item, 'Comunicação com CNJ de 20 dígitos deve ser projetada.');
-assert.equal(item.externalId, 'pje:pje-tjmt-2g:id:53180112');
+assert.equal(item.externalId, 'pje:pje-tjmt-2g:id:900000001');
 assert.equal(item.id, item.externalId);
 assert.equal(item.process, CNJ, 'A projeção grava o CNJ no formato oficial mascarado (specs/cnj-numbering.md).');
 assert.equal(item.processNumber, CNJ);
