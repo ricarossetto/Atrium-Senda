@@ -5048,7 +5048,7 @@ async function assertReauthentication(req, body, session) {
     username: session.username,
     password: body && body.password,
     code: body && body.code
-  }, remoteAddress(req));
+  }, publicClientAddress(req));
   if (!ok) {
     throw Object.assign(new Error('A ação exige reautenticação: informe a senha e o código de autenticação.'), {
       statusCode: 403,
@@ -6321,13 +6321,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { message: 'Versão de API não suportada.', code: 'UNSUPPORTED_API_VERSION' });
     }
     if (req.method === 'GET' && url.pathname === '/api/auth/status') return json(res, 200, security.publicStatus(req));
-    if (req.method === 'POST' && url.pathname === '/api/auth/setup') return json(res, 200, await security.beginSetup(await readJson(req), remoteAddress(req)));
+    if (req.method === 'POST' && url.pathname === '/api/auth/setup') return json(res, 200, await security.beginSetup(await readJson(req), publicClientAddress(req)));
     if (req.method === 'POST' && url.pathname === '/api/auth/setup/verify') {
       const result = await security.finishSetup(await readJson(req));
       return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, recoveryCodes: result.recoveryCodes }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/workspaces/register') {
-      const result = await security.beginWorkspaceRegistration(await readJson(req), remoteAddress(req));
+      const result = await security.beginWorkspaceRegistration(await readJson(req), publicClientAddress(req));
       return json(res, 200, result);
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/workspaces/register/verify') {
@@ -6341,14 +6341,14 @@ const server = http.createServer(async (req, res) => {
       }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login') {
-      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '', req);
+      const result = await security.login(await readJson(req), publicClientAddress(req), req.headers['user-agent'] || '', req);
       const cookies = [security.sessionCookie(result.token)];
       if (result.trustedToken) cookies.push(security.trustedDeviceCookie(result.trustedToken));
       return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken || result.trustedDevice) }, { 'Set-Cookie': cookies });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/forgot') {
       const body = await readJson(req);
-      const clientAddress = recoveryClientAddress(req);
+      const clientAddress = publicClientAddress(req);
       const request = await security.requestPasswordReset({
         identifier: body?.identifier || body?.username || body?.email
       }, clientAddress);
@@ -6377,7 +6377,7 @@ const server = http.createServer(async (req, res) => {
       const result = await security.completePasswordReset({
         token: body?.token,
         password: body?.password
-      }, recoveryClientAddress(req));
+      }, publicClientAddress(req));
       try {
         workspaceRequestContext.enterWith({ workspaceId: result.workspaceId });
         await appendServerAudit('Redefinição de senha concluída', `Usuário: ${result.username} · Sessões e dispositivos confiáveis revogados.`, result.username);
@@ -6394,7 +6394,7 @@ const server = http.createServer(async (req, res) => {
         newPassword: body?.newPassword,
         code: body?.code,
         recoveryCode: body?.recoveryCode
-      }, recoveryClientAddress(req));
+      }, publicClientAddress(req));
       await appendServerAudit('Senha alterada pelo usuário', `Usuário: ${session.username} · Sessões anteriores e dispositivos confiáveis revogados.`, session.username);
       return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
     }
@@ -6513,13 +6513,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/enable') {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
-      const result = await security.enableUserMfa(session.username, body, remoteAddress(req));
+      const result = await security.enableUserMfa(session.username, { password: body?.password, code: body?.code }, publicClientAddress(req), req);
       return json(res, 200, result);
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/disable') {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
-      const result = await security.disableUserMfa(session.username, body, remoteAddress(req));
+      const result = await security.disableUserMfa(session.username, body, publicClientAddress(req));
       return json(res, 200, { ok: true, mfaEnabled: false, csrfToken: result.csrfToken, user: result.user }, {
         'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()]
       });
