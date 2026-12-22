@@ -38,7 +38,7 @@ import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.0';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.1-r22a.1';
 import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
 import {
   createConflictResolutionController,
@@ -66,7 +66,7 @@ import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.2';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
 import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.4';
 import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.3';
-import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r22a.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -95,9 +95,9 @@ import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.4';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.4';
-import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
+import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.6';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r22a.1';
 import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.3';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
