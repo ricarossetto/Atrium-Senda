@@ -1191,6 +1191,11 @@ const handleTjrsSidecarRequest = createTjrsSidecarHttpHandler({
   documentStorage,
   credentialManager: workspaceCredentialManager,
   canAccessProcess: isProcessAllowedForSession,
+  canQueryUnregisteredCnj: session => (
+    ['admin', 'master_admin'].includes(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'processes.create')
+  ),
   // H3: o sidecar é físico/global e indexado por CNJ; para workspace não-default
   // exigimos a chave de acesso do processo antes de servir snapshot cacheado.
   requireAccessKeyForPreview: () => currentWorkspaceId() !== security.state.defaultWorkspaceId,
@@ -7844,8 +7849,7 @@ const server = http.createServer(async (req, res) => {
         }
         const explicitBodyDeadline = String(body.task?.deadline || '').trim();
         const explicitBodyDeadlineSource = String(body.task?.deadlineSource || '').trim().toLowerCase();
-        const bodyReportsDomicilio = String(body.task?.sourceReportedDeadlineSource || '').trim().toLowerCase() === 'domicilio'
-          || explicitBodyDeadlineSource === 'domicilio';
+        const bodyDeadlineIsDomicilio = explicitBodyDeadlineSource === 'domicilio';
         const sourceIsDomicilio = String(item.sourceReportedDeadlineSource || '').toLowerCase() === 'domicilio';
         const deadlineIsDomicilio = String(item.deadlineSource || '').toLowerCase() === 'domicilio';
         const humanDeadlineSource = ['manual', 'humano', 'conferencia', 'confirmed', 'human'].includes(String(item.deadlineSource || '').toLowerCase());
@@ -7853,7 +7857,7 @@ const server = http.createServer(async (req, res) => {
         const domicilioDate = String(item.sourceReportedDeadlineAt || (domicilioOnly ? item.deadline : '') || '').trim();
         if (domicilioOnly) {
           const isExplicitManualDeadline = Boolean(explicitBodyDeadline)
-            && !bodyReportsDomicilio
+            && !bodyDeadlineIsDomicilio
             && !aiSuggestion
             && (['manual', 'human', 'humano', 'conferencia', 'confirmed'].includes(explicitBodyDeadlineSource) || !explicitBodyDeadlineSource);
           if (!isExplicitManualDeadline) {
