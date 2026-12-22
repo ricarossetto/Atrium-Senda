@@ -530,8 +530,8 @@ function moneyOut(value, formatCurrency) {
 const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
 
 function csvCell(value) {
-  let s = String(value ?? '');
-  if (typeof value !== 'number' && /^\s*[=+\-@\t\r]/.test(s) && !PURE_NEGATIVE_NUMBER_RE.test(s)) {
+  let s = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  if (typeof value !== 'number' && /^\s*[=+\-@|\t\r]/.test(s) && !PURE_NEGATIVE_NUMBER_RE.test(s)) {
     s = `'${s}`;
   }
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
