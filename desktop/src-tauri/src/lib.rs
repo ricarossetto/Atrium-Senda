@@ -183,7 +183,13 @@ fn try_open_log() -> Option<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    opts.open(path).ok()
+    let file = opts.open(&path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    Some(file)
 }
 
 /// Abre o `server.log` com novas tentativas curtas (arquivo preso por antivírus

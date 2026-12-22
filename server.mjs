@@ -1067,7 +1067,8 @@ async function createWorkspaceFactoryResetService(session, req) {
       username: session.username,
       workspaceId,
       password: proof?.password,
-      code: proof?.code
+      code: proof?.code,
+      remoteAddress: publicClientAddress(req)
     }),
     adapters: [coordinationAdapter]
   });
@@ -2098,9 +2099,11 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
     // Separa cota protegida para eventos server-side/admin de forma que um flood
     // de entradas geradas pelo cliente nunca evicte a trilha de auditoria oficial.
     const isClientEntry = item => item?.source === 'client';
-    const protectedEntries = mergedAudit.filter(item => !isClientEntry(item)).slice(0, 700);
-    const clientQuota = Math.max(0, 1000 - protectedEntries.length);
-    const clientEntries = mergedAudit.filter(isClientEntry).slice(0, Math.min(300, clientQuota));
+    const allProtected = mergedAudit.filter(item => !isClientEntry(item));
+    const allClient = mergedAudit.filter(isClientEntry);
+    const clientEntries = allClient.slice(0, Math.min(300, Math.max(0, 1000 - Math.min(700, allProtected.length))));
+    const maxProtected = Math.max(700, 1000 - clientEntries.length);
+    const protectedEntries = allProtected.slice(0, maxProtected);
     value.audit = [...protectedEntries, ...clientEntries].sort((a, b) => auditTime(b) - auditTime(a)).slice(0, 1000);
   }
 
@@ -5399,16 +5402,7 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
 }
 
 async function writePrivateJsonAtomically(targetPath, payload) {
-  await ensurePrivateDir(path.dirname(targetPath));
-  const tmpFile = `${targetPath}.tmp-${randomBytes(6).toString('hex')}`;
-  try {
-    await writeFile(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await ensurePrivateFileMode(tmpFile);
-    await rename(tmpFile, targetPath);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomicDurable(targetPath, JSON.stringify(payload, null, 2));
   return targetPath;
 }
 
@@ -5431,13 +5425,6 @@ async function waitForRestoreConcurrencyTestWindow() {
   const requested = Number(process.env.ATRIUM_TEST_RESTORE_BEFORE_SAVE_DELAY_MS || 0);
   const delayMs = Number.isFinite(requested) ? Math.min(Math.max(requested, 0), 5_000) : 0;
   if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
-}
-function remoteAddress(req) { return req.socket.remoteAddress || ''; }
-// Chave de rate limit da recuperação de senha: sempre o endereço real do socket.
-// Cabeçalhos de proxy (cf-connecting-ip/x-real-ip/x-forwarded-for) são controláveis
-// pelo cliente e nunca podem decidir um controle de segurança.
-function recoveryClientAddress(req) {
-  return String(req.socket?.remoteAddress || '').toLowerCase() || 'unknown';
 }
 function passwordResetUrl(token) {
   const base = String(process.env.ATRIUM_BASE_URL || 'http://127.0.0.1:4173').trim().replace(/\/+$/, '') || 'http://127.0.0.1:4173';

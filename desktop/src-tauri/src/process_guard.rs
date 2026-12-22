@@ -170,18 +170,20 @@ pub fn process_image_path(pid: u32) -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        use std::ffi::OsStr;
+        use std::ffi::{c_int, c_void, OsStr};
         use std::os::unix::ffi::OsStrExt;
         const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
         extern "C" {
-            fn proc_pidpath(pid: i32, buffer: *mut u8, buffersize: u32) -> i32;
+            fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
         }
         if pid == 0 || pid > i32::MAX as u32 {
             return None;
         }
         let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
-        let ret = unsafe { proc_pidpath(pid as i32, buf.as_mut_ptr(), buf.len() as u32) };
-        if ret <= 0 {
+        let ret = unsafe {
+            proc_pidpath(pid as c_int, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
+        };
+        if ret <= 0 || (ret as usize) > buf.len() {
             return None;
         }
         return Some(PathBuf::from(OsStr::from_bytes(&buf[..ret as usize])));
@@ -331,7 +333,7 @@ mod tests {
         let child = long_running_child();
         let pid = child.id();
         let image = process_image_path(pid);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(is_bundled_node(pid, &image.clone().unwrap()), "Executável igual ao esperado é reconhecido.");
         let _ = image;
         terminate_tree(pid);

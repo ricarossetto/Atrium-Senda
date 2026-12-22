@@ -38,7 +38,8 @@ async function loadEnv(file) {
   }
 }
 
-await loadEnv(path.join(ROOT, '.env'));
+const ENV_FILE = process.env.ATRIUM_ENV_FILE ? path.resolve(process.env.ATRIUM_ENV_FILE) : path.join(ROOT, '.env');
+await loadEnv(ENV_FILE);
 
 const { SecurityManager } = await import(pathToFileURL(path.join(ROOT, 'lib', 'security.mjs')).href);
 const { ensurePrivateDir, writeFileAtomicDurable } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'private-fs.mjs')).href);
