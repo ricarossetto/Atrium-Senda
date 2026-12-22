@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
 import { isPrivateNetworkAddress, pruneRateLimitWindows, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
-import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
+import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext, selectedContextHasSecretRecord } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
 import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
@@ -66,7 +66,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -1273,12 +1273,10 @@ function projectRuntimeForSession(runtime, session, state) {
   const processIndex = buildProcessIndex([...(state?.processes || []), ...(runtime.processes || [])]);
   const contactIndex = buildContactIndex(state?.contacts);
   const termsById = monitoringTermsById(state?.terms);
+  const scopeIndices = { termsById, processIndex, contactIndex };
   const keep = (record, predicate) => {
     if (!record || typeof record !== 'object') return true;
-    if (isSuppressedRecord(record)) return false;
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    if (record.scope === 'private' && !owner) return false;
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, record, scopeIndices)) return false;
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
   };
@@ -1323,10 +1321,7 @@ function projectClientLinksForSession(links, session, appState) {
     const number = String(link?.processNumber || link?.process || '').trim();
     const process = processIndex.get(number) || processIndex.get(digits(number)) || null;
     if (!process) return false;
-    if (isSuppressedRecord(process)) return false;
-    const owner = privateOwnerForRecord(process, { termsById, processIndex });
-    if (process.scope === 'private' && !owner) return false;
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, process, { termsById, processIndex })) return false;
     if (accessMode === 'enforced' && !canAccessProcess(session, process, teams)) return false;
     return true;
   });
@@ -1355,11 +1350,8 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
     delete requested.calculation;
   }
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
-  const privateAllowed = record => {
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    if (record?.scope === 'private' && !owner) return false;
-    return !owner || ownerMatchesUser(owner, session);
-  };
+  const scopeIndices = { termsById, processIndex, contactIndex };
+  const privateAllowed = record => privateScopeAllowed(session, record, scopeIndices);
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
   const predicates = {
     process: enforcedOnly(record => canAccessProcess(session, record, teams)),
@@ -1493,12 +1485,10 @@ function assertCanDeleteDocument(session, document = null) {
   if (document?.scope === 'private' && privateOwner && ownerMatchesUser(privateOwner, session)) {
     return;
   }
-  if (isInternWorkspaceRestricted(session)) {
-    throw Object.assign(
-      new Error('Seu perfil não tem permissão para excluir documentos.'),
-      { statusCode: 403 }
-    );
-  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para excluir ou restaurar documentos.'),
+    { statusCode: 403 }
+  );
 }
 
 const handleLegalIntelligenceRequest = legalIntelligenceService
@@ -5383,14 +5373,12 @@ function documentVisibleToSession(session, state, document, { teams = null, inde
   if (!document) return false;
   const processIndex = index || buildProcessIndex(state?.processes);
   const contacts = contactIndex || buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(document, {
+  const scopeIndices = {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex: contacts
-  });
-  const sessionId = String(session.id || session.userId || session.username || '');
-  if (document.scope === 'private' && !owner) return false;
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  };
+  if (!privateScopeAllowed(session, document, scopeIndices)) return false;
   if (security.officeProfile(session.workspaceId).accessMode !== 'enforced') return true;
   return canAccessDocument(session, document, processIndex, teams || security.listTeams(session.workspaceId), contacts);
 }
@@ -6580,21 +6568,30 @@ const server = http.createServer(async (req, res) => {
         if (!Array.isArray(items) || !items.length) return [];
         const envelope = await readAppStateEnvelope().catch(() => null);
         const rawState = envelope?.state;
-        if (!rawState || typeof rawState !== 'object') return items;
+        if (!rawState || typeof rawState !== 'object') return [];
         const accessMode = security.officeProfile(session.workspaceId).accessMode;
         const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
         const teams = security.listTeams(session.workspaceId);
         const processIndex = buildProcessIndex(rawState.processes);
         const contactIndex = buildContactIndex(rawState.contacts);
         const termsById = monitoringTermsById(rawState.terms);
+        const scopeIndices = { termsById, processIndex, contactIndex };
         const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
         return items.filter(item => {
+          const isPublicationOrigin = Boolean(
+            item?.fromPublication
+            || item?.intimationId
+            || item?.publicationId
+            || item?.sourceIntimationId
+            || String(item?.eventType || '').toUpperCase().startsWith('PUBLICATION_')
+            || String(item?.source || '').trim().toLowerCase() === 'publication'
+            || String(item?.origin || '').trim().toLowerCase() === 'publication'
+          );
+          if (secretaryRestricted && isPublicationOrigin) return false;
           const task = item?.taskId ? tasksById.get(String(item.taskId)) : null;
           if (task) {
-            if (isSuppressedRecord(task)) return false;
-            const owner = privateOwnerForRecord(task, { termsById, processIndex, contactIndex });
-            if ((task.scope === 'private' && !owner) || (owner && !ownerMatchesUser(owner, session))) return false;
-            if (secretaryRestricted && (task.intimationId || task.publicationId)) return false;
+            if (!privateScopeAllowed(session, task, scopeIndices)) return false;
+            if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
             if (accessMode === 'enforced' && !canAccessTask(session, task, processIndex, teams)) return false;
             return true;
           }
@@ -6602,9 +6599,7 @@ const server = http.createServer(async (req, res) => {
           if (procNum) {
             const proc = processIndex.get(procNum) || processIndex.get(procNum.replace(/\D/g, '')) || null;
             if (proc) {
-              if (isSuppressedRecord(proc)) return false;
-              const owner = privateOwnerForRecord(proc, { termsById, processIndex, contactIndex });
-              if ((proc.scope === 'private' && !owner) || (owner && !ownerMatchesUser(owner, session))) return false;
+              if (!privateScopeAllowed(session, proc, scopeIndices)) return false;
               if (accessMode === 'enforced' && !canAccessProcess(session, proc, teams)) return false;
             }
           }
@@ -7603,6 +7598,7 @@ const server = http.createServer(async (req, res) => {
           document.deletedBy = documentActor(session);
           appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session, document);
         } else {
+          assertCanDeleteDocument(session, document);
           if (!document.deletedAt) throw Object.assign(new Error('O documento não está na lixeira.'), { statusCode: 409 });
           // A restauração revalida as invariantes de unicidade da criação: sem isso
           // upload -> lixeira -> reupload -> restaurar deixaria dois vivos com o
@@ -9014,16 +9010,7 @@ const server = http.createServer(async (req, res) => {
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
-      const selectedHasSecret = ['process', 'intimation', 'document', 'contact'].some(type => {
-        const item = selectedContext?.[type];
-        if (!item) return false;
-        const linkedProc = (state.processes || []).find(proc => proc && (
-          (item.processId && String(proc.id || '') === String(item.processId))
-          || (item.ownerType === 'process' && item.ownerId && String(proc.id || '') === String(item.ownerId))
-          || (item.process && String(proc.number || proc.protocol || '').trim() === String(item.process || '').trim())
-        )) || null;
-        return isSecretOrRestrictedRecord(item, linkedProc);
-      });
+      const selectedHasSecret = selectedContextHasSecretRecord(selectedContext, state);
       if (selectedHasSecret && body.allowSecretExternalAi !== true) {
         throw Object.assign(
           new Error('Registro sob segredo de justiça ou sigilo restrito não pode ser enviado a provedor externo de IA sem confirmação explícita.'),
