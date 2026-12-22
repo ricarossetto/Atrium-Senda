@@ -1307,6 +1307,17 @@ export function createTasksFeature({
       // O filtro de risco e o botão "Analisar riscos" vivem no painel de carteira (delegação lá).
       byId('taskListPanel')?.addEventListener('click', event => this.handleTaskPaginationClick(event));
       byId('taskList')?.addEventListener('click', event => {
+        const processButton = event.target.closest('[data-dashboard-process-open]');
+        if (processButton) {
+          event.stopPropagation();
+          const raw = processButton.dataset.dashboardProcessOpen;
+          const rawDigits = String(raw || '').replace(/\D/g, '');
+          const proc = (store.state.processes || []).find(item =>
+            item.number === raw || (rawDigits && String(item.number || '').replace(/\D/g, '') === rawDigits)
+          );
+          if (proc) onOpenProcess?.(proc);
+          return;
+        }
         const openButton = event.target.closest('[data-task-list-open]');
         if (openButton) {
           const task = store.state.tasks.find(item => String(item.id) === String(openButton.dataset.taskListOpen));

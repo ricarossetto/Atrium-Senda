@@ -1185,7 +1185,18 @@ html[data-ui="v2"] .task-context-badge.is-unlinked strong {
 }
 
 html[data-ui="v2"] .task-context-badge.process {
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
   cursor: pointer;
+}
+
+html[data-ui="v2"] .task-context-badge.process:focus-visible {
+  outline: 2px solid var(--v2-color-focus);
+  outline-offset: 2px;
 }
 
 html[data-ui="v2"] .task-context-badge.process b {
@@ -1198,9 +1209,9 @@ html[data-ui="v2"] .task-context-badge.process b {
   transition: border-color var(--v2-duration-fast);
 }
 
-html[data-ui="v2"] .task-context-badge.process:hover b {
+html[data-ui="v2"] .task-context-badge.process:is(:hover, :focus-visible) b {
   border-color: var(--v2-color-gold);
-  color: var(--v2-color-gold);
+  color: var(--v2-color-gold-text);
 }
 
 html[data-ui="v2"] .task-list-tags-line {

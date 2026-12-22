@@ -631,11 +631,31 @@ html[data-ui="v2"] #view-dashboard .dashboard-task-process {
   line-height: 16px;
 }
 
-html[data-ui="v2"] #view-dashboard .dashboard-task-process > :where(strong, span) {
+html[data-ui="v2"] #view-dashboard .dashboard-task-process > :where(strong, span, button) {
   min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+html[data-ui="v2"] #view-dashboard .dashboard-task-process-badge {
+  padding: 0;
+  border: 0;
+  border-radius: var(--v2-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+html[data-ui="v2"] #view-dashboard .dashboard-task-process-badge:hover b {
+  color: var(--v2-color-gold-text);
+  text-decoration: underline;
+}
+
+html[data-ui="v2"] #view-dashboard .dashboard-task-process-badge:focus-visible {
+  outline: 2px solid var(--v2-color-focus);
+  outline-offset: 2px;
 }
 
 html[data-ui="v2"] #view-dashboard .dashboard-task-process .atrium-icon {
@@ -764,6 +784,18 @@ html[data-ui="v2"] #view-dashboard .dashboard-reminder-item {
   background: var(--v2-color-surface-secondary);
   border: 1px solid var(--v2-color-border-subtle);
   border-radius: var(--v2-radius-md);
+}
+
+html[data-ui="v2"] #view-dashboard .dashboard-reminder-item {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+html[data-ui="v2"] #view-dashboard .dashboard-reminder-item:focus-visible {
+  outline: 2px solid var(--v2-color-focus);
+  outline-offset: 2px;
 }
 
 html[data-ui="v2"] #view-dashboard .dashboard-counter-box strong,
@@ -938,7 +970,7 @@ html[data-ui="v2"] .v2-performance-kpis { grid-template-columns: 1fr 1fr; }
   html[data-ui="v2"] #view-dashboard .dashboard-task-date { grid-column: 2; grid-row: 1; justify-self: end; max-width: 100%; text-align: right; }
   html[data-ui="v2"] #view-dashboard .dashboard-task-body { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
   html[data-ui="v2"] #view-dashboard .dashboard-task-involved { grid-column: 1 / -1; grid-row: 3; justify-self: start; max-width: 100%; margin-left: 0; }
-  html[data-ui="v2"] #view-dashboard .dashboard-task-process > :where(strong, span) { max-width: 100%; overflow-wrap: anywhere; }
+  html[data-ui="v2"] #view-dashboard .dashboard-task-process > :where(strong, span, button) { max-width: 100%; overflow-wrap: anywhere; }
   html[data-ui="v2"] #view-dashboard .dashboard-task-process b { white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
   html[data-ui="v2"] #view-dashboard .dashboard-task-process > .dashboard-task-context-empty:last-child { display: none; }
 }
