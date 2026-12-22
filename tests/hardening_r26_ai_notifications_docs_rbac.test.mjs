@@ -21,7 +21,10 @@ import { collectDatajud } from '../collector/adapters/datajud.mjs';
 import { buildJevProviderRequest, callJev } from '../lib/jev-beta/client.mjs';
 import { isSafeLegalMcpBaseUrl } from '../lib/legal-intelligence/providers/provider-registry.mjs';
 import { createLegalMcpProvider } from '../lib/legal-intelligence/providers/legal-mcp-provider.mjs';
-import { pruneRateLimitWindows } from '../lib/security/network-guard.mjs';
+import { createLegalIntelligenceService } from '../lib/legal-intelligence/index.mjs';
+import { documentsFromSelectedContext } from '../lib/legal-intelligence/pipeline.mjs';
+import { createPinnedHttpsFetch, pruneRateLimitWindows } from '../lib/security/network-guard.mjs';
+import { EventEmitter } from 'node:events';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const ADMIN_PASS = 'Senha-R26B-Admin-2026!';
@@ -152,31 +155,54 @@ async function createMember(baseUrl, master, { username, email, officeRoleId, pa
 }
 
 test('R26A-P1-01, P2-01, P2-05, P3-01, P3-03 (unitários): sigilo IA, PDPJ 429, DataJud 401/UA, DNS rebinding e poda de rate limit', async () => {
-  // R26A-P1-01: predicado unificado de sigilo e omissão no contexto automático
+  // R26A-P1-01 + REV26B-BLK-01: predicado unificado de sigilo (booleanos + strings + níveis falsos) e CNJ sem máscara
   assert.equal(isSecretOrRestrictedRecord({ segredoJustica: true }), true);
+  assert.equal(isSecretOrRestrictedRecord({ segredoJustica: 'true' }), true);
+  assert.equal(isSecretOrRestrictedRecord({ segredoJustica: ' 1 ' }), true);
+  assert.equal(isSecretOrRestrictedRecord({ segredoJustica: 'SIM' }), true);
   assert.equal(isSecretOrRestrictedRecord({ secrecy: true }), true);
+  assert.equal(isSecretOrRestrictedRecord({ secrecy: 'true' }), true);
   assert.equal(isSecretOrRestrictedRecord({ isSecret: true }), true);
+  assert.equal(isSecretOrRestrictedRecord({ isSecret: 'true' }), true);
   assert.equal(isSecretOrRestrictedRecord({ secrecyLevel: 2 }), true);
   assert.equal(isSecretOrRestrictedRecord({ secrecyLevel: 'Segredo de Justiça (Nível 1)' }), true);
   assert.equal(isSecretOrRestrictedRecord({ restricted: true }), true);
+  assert.equal(isSecretOrRestrictedRecord({ restricted: 'true' }), true);
   assert.equal(isSecretOrRestrictedRecord({ domicilioMeta: { segredoJustica: true } }), true);
+  assert.equal(isSecretOrRestrictedRecord({ domicilioMeta: { segredoJustica: 'true' } }), true);
   assert.equal(isSecretOrRestrictedRecord({ secrecyLevel: 0, secrecy: false }), false);
+  for (const falsyLevel of ['false', '0', 'nao', 'não', 'no', 'off', 'none', 'publico', 'público', '']) {
+    assert.equal(isSecretOrRestrictedRecord({ secrecyLevel: falsyLevel }), false, `secrecyLevel=${JSON.stringify(falsyLevel)} deve retornar false`);
+    assert.equal(isSecretOrRestrictedRecord({ nivelSigilo: falsyLevel }), false, `nivelSigilo=${JSON.stringify(falsyLevel)} deve retornar false`);
+  }
+  assert.equal(isSecretOrRestrictedRecord({ segredoJustica: 'false', restricted: '0' }), false);
+
+  // documentsFromSelectedContext filtra registros sigilosos
+  assert.deepEqual(
+    documentsFromSelectedContext({
+      intimation: { id: 'int-sec-pipe', process: '5000999-99.2026.8.21.0001', originalText: 'TEOR-SECRETO', segredoJustica: 'true' }
+    }),
+    []
+  );
 
   const secretState = {
     processes: [
-      { id: 'proc-sec', number: '5000999-99.2026.8.21.0001', client: 'Cliente Sigiloso Teste', segredoJustica: true, secrecyLevel: 2 },
+      { id: 'proc-sec', number: '5000999-99.2026.8.21.0001', client: 'Cliente Sigiloso Teste', segredoJustica: 'true', secrecyLevel: 2 },
       { id: 'proc-pub', number: '5000111-11.2026.8.21.0001', client: 'Cliente Publico Teste', secrecy: false }
     ],
     intimations: [
-      { id: 'int-sec', process: '5000999-99.2026.8.21.0001', processId: 'proc-sec', text: 'TEOR-SIGILOSO-SECRETO', domicilioMeta: { segredoJustica: true } }
+      { id: 'int-sec', process: '5000999-99.2026.8.21.0001', processId: 'proc-sec', text: 'TEOR-SIGILOSO-SECRETO', domicilioMeta: { segredoJustica: 'true' } },
+      { id: 'int-sec-unmasked', process: '50009999920268210001', text: 'TEOR-CNJ-SEM-MASCARA-SIGILOSO' }
     ]
   };
   assert.equal(hasPrivateOfficeContext(secretState, {}, 'Analise 5000999-99.2026.8.21.0001', {}), true);
-  const built = buildRelevantOfficeContext(secretState, {}, 'Analise os processos 5000999-99.2026.8.21.0001 e 5000111-11.2026.8.21.0001', {});
+  assert.equal(hasPrivateOfficeContext(secretState, {}, 'Analise', { intimation: { id: 'int-sec-unmasked', process: '50009999920268210001' } }), true);
+  const built = buildRelevantOfficeContext(secretState, {}, 'Analise os processos 5000999-99.2026.8.21.0001 e 5000111-11.2026.8.21.0001 e int-sec-unmasked', {});
   assert.ok(built.includes('Cliente Publico Teste'), 'processo público deve constar no contexto');
   assert.ok(!built.includes('Cliente Sigiloso Teste'), 'cliente sigiloso não pode vazar para o prompt');
   assert.ok(!built.includes('TEOR-SIGILOSO-SECRETO'), 'intimação sigilosa não pode vazar para o prompt');
-  assert.equal(buildSelectedAssistantContextMessage({ process: { id: 'proc-sec', number: '5000999-99.2026.8.21.0001', segredoJustica: true } }), '');
+  assert.ok(!built.includes('TEOR-CNJ-SEM-MASCARA-SIGILOSO'), 'intimação com CNJ sem máscara vinculada a processo sigiloso não pode vazar');
+  assert.equal(buildSelectedAssistantContextMessage({ process: { id: 'proc-sec', number: '5000999-99.2026.8.21.0001', segredoJustica: 'true' } }), '');
 
   // R26A-P2-01: PDPJ 429 -> RATE_LIMITED
   assert.throws(
@@ -231,6 +257,92 @@ test('R26A-P1-01, P2-01, P2-05, P3-01, P3-03 (unitários): sigilo IA, PDPJ 429, 
   const mcpRes = await mcp.callTool('jurisprudencia_buscar', { termo: 'prescricao' });
   assert.equal(mcpRes.ok, false);
   assert.equal(mcpRes.error?.code, 'PROVIDER_BLOCKED_HOST');
+
+  // REV26B-BLK-04: createLegalMcpProvider exige https: e rejeita IP literal privado mesmo com fetchImpl customizado
+  let customFetchCalled = false;
+  for (const badBase of ['http://127.0.0.1:8080/api/legal', 'http://api.example.test/api/legal', 'https://10.0.0.5/api/legal', 'https://[::ffff:127.0.0.1]/api/legal']) {
+    const unsafeMcp = createLegalMcpProvider({
+      baseUrl: badBase,
+      enabled: true,
+      fetchImpl: async () => {
+        customFetchCalled = true;
+        return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' };
+      }
+    });
+    const blocked = await unsafeMcp.callTool('jurisprudencia_buscar', { termo: 'prescricao' });
+    assert.equal(blocked.ok, false, `createLegalMcpProvider deve bloquear ${badBase}`);
+    assert.equal(blocked.error?.code, 'PROVIDER_BLOCKED_HOST');
+  }
+  assert.equal(customFetchCalled, false, 'fetchImpl customizado não deve ser invocado para URL insegura');
+
+  // REV26B-BLK-04: createPinnedHttpsFetch fixa IP, servername, Host e bloqueia 3xx
+  let capturedReqOpts = null;
+  const fakeHttpsRequest = (opts, onResponse) => {
+    capturedReqOpts = opts;
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = err => req.emit('error', err);
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.headers = { 'content-type': 'application/json' };
+      res.destroy = () => {};
+      onResponse(res);
+      res.emit('data', Buffer.from(JSON.stringify({ ok: true })));
+      res.emit('end');
+    };
+    return req;
+  };
+  const pinnedFetch = createPinnedHttpsFetch('93.184.216.34', { requestImpl: fakeHttpsRequest, context: 'test-pin' });
+  const pinnedResp = await pinnedFetch('https://api.example.test/v1/systemone', { method: 'POST', body: '{}' });
+  assert.equal(pinnedResp.ok, true);
+  assert.equal(capturedReqOpts.hostname, '93.184.216.34');
+  assert.equal(capturedReqOpts.servername, 'api.example.test');
+  assert.equal(capturedReqOpts.headers.Host, 'api.example.test');
+  const lookedUp = await new Promise((resolve, reject) => {
+    capturedReqOpts.lookup('api.example.test', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })));
+  });
+  assert.deepEqual(lookedUp, { addr: '93.184.216.34', fam: 4 });
+
+  // createPinnedHttpsFetch rejeita redirecionamento 302
+  const redirectReq = (_opts, onResponse) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = err => req.emit('error', err);
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 302;
+      res.headers = { location: 'http://127.0.0.1/' };
+      res.destroy = () => {};
+      onResponse(res);
+    };
+    return req;
+  };
+  const pinnedRedirectFetch = createPinnedHttpsFetch('93.184.216.34', { requestImpl: redirectReq, context: 'test-redirect' });
+  await assert.rejects(
+    () => pinnedRedirectFetch('https://api.example.test/v1/systemone', { method: 'POST', body: '{}' }),
+    err => err?.code === 'REDIRECT_BLOCKED'
+  );
+
+  // REV26B-BLK-04: createLegalIntelligenceService valida isSafeLegalMcpBaseUrl e repassa fetchImpl
+  const liUnsafe = await createLegalIntelligenceService({
+    rootDir: process.cwd(),
+    env: { ATRIUM_LEGAL_MCP_ENABLED: 'true', ATRIUM_LEGAL_MCP_BASE_URL: 'http://127.0.0.1:8080/legal' },
+    fetchImpl: async () => { throw new Error('não deveria ser chamado'); }
+  });
+  assert.equal(liUnsafe.provider.isConfigured(), false, 'createLegalIntelligenceService deve desabilitar baseUrl insegura');
+  let liFetchHit = false;
+  const liSafe = await createLegalIntelligenceService({
+    rootDir: process.cwd(),
+    env: { ATRIUM_LEGAL_MCP_ENABLED: 'true', ATRIUM_LEGAL_MCP_BASE_URL: 'https://api.example.test/legal' },
+    fetchImpl: async () => {
+      liFetchHit = true;
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify({ result: [] }) };
+    }
+  });
+  const liCall = await liSafe.provider.callTool('jurisprudencia_buscar', { termo: 'prescricao' });
+  assert.equal(liCall.ok, true);
+  assert.equal(liFetchHit, true, 'createLegalIntelligenceService deve repassar fetchImpl para createLegalMcpProvider');
 
   // R26A-P3-01: pruneRateLimitWindows limpa entradas expiradas e impõe teto
   const windows = new Map();
@@ -317,6 +429,8 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   const master = await setupMaster(server.baseUrl, { username: 'admin_a_r26', email: 'admin.a.r26@example.test', workspaceName: 'Escritório A R26' });
   const intern = await createMember(server.baseUrl, master, { username: 'intern_r26', email: 'intern.r26@example.test', officeRoleId: 'intern' });
   const secretary = await createMember(server.baseUrl, master, { username: 'secretary_r26', email: 'secretary.r26@example.test', officeRoleId: 'secretary' });
+  const finance = await createMember(server.baseUrl, master, { username: 'finance_r26', email: 'finance.r26@example.test', officeRoleId: 'finance' });
+  const associate = await createMember(server.baseUrl, master, { username: 'associate_r26', email: 'associate.r26@example.test', officeRoleId: 'associate' });
 
   // Configurar Gemini (capturado pelo preload)
   let res = await postJson(`${server.baseUrl}/api/ai/configure`, {
@@ -347,28 +461,80 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
           text: 'TEOR-SIGILOSO-DECISAO-SECRETA-R26',
           segredoJustica: true,
           restricted: true
+        },
+        {
+          id: 'pub-unmasked-linked-1',
+          process: '50009000020268210001',
+          client: 'Cliente Sigiloso R26',
+          title: 'Intimação CNJ Sem Máscara',
+          text: 'TEOR-UNMASKED-SIGILOSO-R26'
         }
       ],
       tasks: [
         {
           id: 'task-pub-sec-1',
-          title: 'Tarefa de publicação sigilosa',
+          title: 'Tarefa de publicação sigilosa TEOR-TASK-SIGILOSO',
           process: '5000100-00.2026.8.21.0001',
           intimationId: 'pub-sigilo-1',
           status: 'concluida'
+        }
+      ],
+      documents: [
+        {
+          id: 'doc-linked-orphan-priv',
+          name: 'doc-ligado-a-orfao.txt',
+          originalName: 'doc-ligado-a-orfao.txt',
+          ownerType: 'process',
+          ownerId: 'proc-orphan-priv',
+          scope: 'office',
+          mimeType: 'text/plain',
+          size: 10
         }
       ]
     }
   }, master.headers);
   assert.equal(res.status, 200, JSON.stringify(await res.json()));
 
-  // R26A-P1-01 + R26A-P2-02: chat com contexto sigiloso explícito -> 403 fail-closed
+  // R26A-P1-01 + R26A-P2-02 + REV26B-BLK-01: chat, draft e plan/run com contexto sigiloso (direto ou CNJ sem máscara) -> 403 fail-closed
   res = await postJson(`${server.baseUrl}/api/ai/chat`, {
     message: 'Resuma esta publicação.',
     context: { intimation: { id: 'pub-sigilo-1' } },
     history: []
   }, master.headers);
   assert.equal(res.status, 403, 'chat com contexto sigiloso explícito deve falhar fechado (403)');
+
+  res = await postJson(`${server.baseUrl}/api/ai/chat`, {
+    message: 'Resuma esta publicação com CNJ sem máscara.',
+    context: { intimation: { id: 'pub-unmasked-linked-1' } },
+    history: []
+  }, master.headers);
+  assert.equal(res.status, 403, 'chat com intimação de CNJ sem máscara vinculada a processo sigiloso deve retornar 403');
+
+  res = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Redija embargos de declaração sobre esta publicação.',
+    context: { intimation: { id: 'pub-sigilo-1' } },
+    history: []
+  }, master.headers);
+  assert.equal(res.status, 403, 'POST /api/ai/draft com contexto sigiloso deve falhar fechado (403)');
+
+  res = await postJson(`${server.baseUrl}/api/ai/draft`, {
+    message: 'Redija petição sobre esta publicação.',
+    context: { intimation: { id: 'pub-unmasked-linked-1' } },
+    history: []
+  }, master.headers);
+  assert.equal(res.status, 403, 'POST /api/ai/draft com CNJ sem máscara vinculado a processo sigiloso deve retornar 403');
+
+  // Plano agêntico com contexto sigiloso bloqueado com 403 no /run
+  const planCreateRes = await postJson(`${server.baseUrl}/api/legal-intelligence/plans`, {
+    message: 'Elaborar contestação com base na publicação.',
+    context: { intimation: { id: 'pub-sigilo-1' } }
+  }, master.headers);
+  const planCreated = await planCreateRes.json();
+  assert.equal(planCreateRes.status, 200, JSON.stringify(planCreated));
+  const planRunRes = await postJson(`${server.baseUrl}/api/legal-intelligence/plans/${encodeURIComponent(planCreated.plan.id)}/run`, {
+    context: { intimation: { id: 'pub-sigilo-1' } }
+  }, master.headers);
+  assert.equal(planRunRes.status, 403, 'POST /api/legal-intelligence/plans/:id/run com contexto sigiloso deve retornar 403');
 
   // Chat normal -> 200, não vaza processo/intimação sigilosa e envia chave Gemini em header x-goog-api-key
   res = await postJson(`${server.baseUrl}/api/ai/chat`, {
@@ -404,6 +570,25 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   assert.equal(res.status, 200, JSON.stringify(corrBody));
   assert.equal(corrBody.example, null, 'correção de registro sigiloso não pode gravar trecho na calibração');
 
+  // REV26B-BLK-01 (vetor 4): correção sobre tarefa vinculada a publicação sigilosa não grava trecho na calibração
+  res = await postJson(`${server.baseUrl}/api/ai-classifier/correct`, {
+    schemaId: 'task_triage',
+    questionKey: 'urgency',
+    targetId: 'task-pub-sec-1',
+    label: 'alta'
+  }, master.headers);
+  const corrTaskBody = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(corrTaskBody));
+  assert.equal(corrTaskBody.example, null, 'correção de tarefa ligada a publicação sigilosa não pode gravar trecho na calibração');
+
+  // REV26B-BLK-01 (vetor 4): suggest e suggest-publication-action bloqueiam 403 em publicação sigilosa / CNJ sem máscara
+  for (const secretPubId of ['pub-sigilo-1', 'pub-unmasked-linked-1']) {
+    res = await postJson(`${server.baseUrl}/api/ai-classifier/suggest`, { intimationId: secretPubId }, master.headers);
+    assert.equal(res.status, 403, `suggest deve bloquear publicação sigilosa (${secretPubId}) com 403`);
+    res = await postJson(`${server.baseUrl}/api/ai-classifier/suggest-publication-action`, { intimationId: secretPubId }, master.headers);
+    assert.equal(res.status, 403, `suggest-publication-action deve bloquear publicação sigilosa (${secretPubId}) com 403`);
+  }
+
   // R26A-P1-02: PUT /api/user/notification-preferences como secretary -> 403
   res = await fetch(`${server.baseUrl}/api/user/notification-preferences`, {
     method: 'PUT',
@@ -429,7 +614,10 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
       sources: [],
       updatedAt: new Date().toISOString(),
       processes: [{ id: 'rt-orphan-priv', number: '5000700-00.2026.8.21.0001', client: 'Orfao Runtime', scope: 'private' }],
-      intimations: [{ id: 'int-orphan-priv', process: '5000700-00.2026.8.21.0001', text: 'Segredo orfao runtime', scope: 'private' }]
+      intimations: [
+        { id: 'int-orphan-priv', process: '5000700-00.2026.8.21.0001', text: 'Segredo orfao runtime', scope: 'private' },
+        { id: 'int-office-linked-orphan-priv', process: '5000700-00.2026.8.21.0001', text: 'Segredo ligado a orfao', scope: 'office' }
+      ]
     }))
   }), { mode: 0o600 });
 
@@ -438,6 +626,13 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   assert.equal(eventsRes.status, 200);
   assert.ok(!(eventsBody.processes || []).some(p => p.id === 'rt-orphan-priv'), '/api/events não pode expor processo privado órfão');
   assert.ok(!(eventsBody.intimations || []).some(i => i.id === 'int-orphan-priv'), '/api/events não pode expor intimação privada órfã');
+  assert.ok(!(eventsBody.intimations || []).some(i => i.id === 'int-office-linked-orphan-priv'), 'REV26B-BLK-03: /api/events não pode expor intimação office ligada a processo privado órfão');
+
+  // REV26B-BLK-03: documento scope: 'office' vinculado a processo privado órfão retorna 404
+  const linkedOrphanDocRes = await fetch(`${server.baseUrl}/api/documents/doc-linked-orphan-priv`, { headers: { Cookie: intern.cookie } });
+  assert.equal(linkedOrphanDocRes.status, 404, 'documento office vinculado a processo privado órfão deve retornar 404');
+  const linkedOrphanDocMasterRes = await fetch(`${server.baseUrl}/api/documents/doc-linked-orphan-priv`, { headers: { Cookie: master.cookie } });
+  assert.equal(linkedOrphanDocMasterRes.status, 404, 'documento office vinculado a processo privado órfão deve falhar fechado (404) mesmo para admin');
 
   const envUpload = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
   const base64Doc = Buffer.from('Conteudo sintetico do documento R26').toString('base64');
@@ -463,22 +658,28 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   assert.equal(res.status, 201, JSON.stringify(uploaded));
   const docId = uploaded.document.id;
 
-  // R26A-P1-06: intern não pode mover para lixeira nem excluir permanentemente
-  res = await postJson(`${server.baseUrl}/api/documents/${docId}/delete`, { revision: uploaded.revision }, intern.headers);
-  assert.equal(res.status, 403, 'intern não pode mover documento para a lixeira');
+  // R26A-P1-06 + REV26B-BLK-02: matriz completa de exclusão/restauração/purga de documentos (fail-closed)
+  for (const actor of [intern, secretary, finance, associate]) {
+    res = await postJson(`${server.baseUrl}/api/documents/${docId}/delete`, { revision: uploaded.revision }, actor.headers);
+    assert.equal(res.status, 403, `${actor.username} não pode mover documento do escritório para a lixeira`);
+  }
 
   // Master move para lixeira
   res = await postJson(`${server.baseUrl}/api/documents/${docId}/delete`, { revision: uploaded.revision }, master.headers);
   const trashed = await res.json();
   assert.equal(res.status, 200, JSON.stringify(trashed));
 
-  // Intern não pode executar purga permanente
-  res = await fetch(`${server.baseUrl}/api/documents/${docId}`, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', ...intern.headers },
-    body: JSON.stringify({ confirm: true, revision: trashed.revision })
-  });
-  assert.equal(res.status, 403, 'intern não pode excluir documento permanentemente');
+  // Nenhum perfil sem permissão pode restaurar ou executar purga permanente
+  for (const actor of [intern, secretary, finance, associate]) {
+    res = await postJson(`${server.baseUrl}/api/documents/${docId}/restore`, { revision: trashed.revision }, actor.headers);
+    assert.equal(res.status, 403, `${actor.username} não pode restaurar documento do escritório`);
+    res = await fetch(`${server.baseUrl}/api/documents/${docId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', ...actor.headers },
+      body: JSON.stringify({ confirm: true, revision: trashed.revision })
+    });
+    assert.equal(res.status, 403, `${actor.username} não pode excluir documento permanentemente`);
+  }
 
   // Master executa purga permanente
   res = await fetch(`${server.baseUrl}/api/documents/${docId}`, {
@@ -536,7 +737,7 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   assert.match(liRoutesSrc, /const MAX_SSE_PER_WORKSPACE\s*=\s*15;/, 'MAX_SSE_PER_WORKSPACE deve estar definido');
   assert.match(liRoutesSrc, /workspaceCount\s*>=\s*MAX_SSE_PER_WORKSPACE/, 'cota SSE por workspace deve ser aplicada no endpoint /events');
 
-  // R26A-P3-01: inbox revalida acesso atual (secretary não vê tarefa vinculada a publicação)
+  // R26A-P3-01 + REV26B-OBS-01: inbox revalida acesso atual (secretary não vê tarefa vinculada a publicação nem notificação de publicação cuja tarefa foi excluída)
   const notifDbPath = path.join(server.dataDirectory, 'notifications.sqlite');
   const inboxDb = new NotificationDatabase({ dbPath: notifDbPath });
   try {
@@ -552,6 +753,19 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
         audienceUsernames: [secretary.username]
       }
     });
+    inboxDb.recordEvent({
+      workspaceId: master.workspaceId,
+      eventType: 'TASK_COMPLETED',
+      fingerprint: 'fp-inbox-sec-deleted-task-pub-r26',
+      payload: {
+        taskId: 'task-deleted-pub-999',
+        publicationId: 'pub-sigilo-1',
+        title: 'Tarefa excluída originada de publicação',
+        process: '5000100-00.2026.8.21.0001',
+        audienceUserIds: [secretary.id],
+        audienceUsernames: [secretary.username]
+      }
+    });
   } finally {
     inboxDb.close();
   }
@@ -559,4 +773,5 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   const secInbox = await secInboxRes.json();
   assert.equal(secInboxRes.status, 200);
   assert.ok(!(secInbox.notifications || []).some(n => n.taskId === 'task-pub-sec-1'), 'inbox deve filtrar tarefa vinculada a publicação para secretary');
+  assert.ok(!(secInbox.notifications || []).some(n => n.taskId === 'task-deleted-pub-999'), 'REV26B-OBS-01: inbox deve filtrar notificação de publicação cuja tarefa foi excluída para secretary');
 });
