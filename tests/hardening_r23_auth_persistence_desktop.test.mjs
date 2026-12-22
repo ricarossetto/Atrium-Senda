@@ -749,6 +749,29 @@ test('R23A-P2-07: scripts de manutenção respeitam instance lock, gravam atomic
     const backupObj = JSON.parse(await readFile(path.join(backupsDir, files[0]), 'utf8'));
     assert.equal(backupObj.format, 'atrium-encrypted-backup-v1');
     assert.ok(backupObj.encryptedState?.ciphertext && /^[a-f0-9]{64}$/.test(backupObj.checksum));
+
+    // Prova cruzada R20B + R23B: backup gerado pelo state-doctor deve restaurar com HTTP 200
+    // no mesmo workspace (validando AAD atrium-backup-v1:<workspaceId> e __backupWorkspaceId)
+    // e ser rejeitado com HTTP 400 em outro workspace.
+    const restoreSame = await postJson(`${server.baseUrl}/api/system/backup/restore`, {
+      backupData: backupObj,
+      password: master.password
+    }, master.headers);
+    assert.equal(restoreSame.status, 200, `restore do backup state-doctor no mesmo workspace deve retornar 200, veio ${restoreSame.status}`);
+    const restoreSameBody = await restoreSame.json();
+    assert.equal(restoreSameBody.ok, true);
+
+    const otherServer = await startTestServer({ env: sharedEnv });
+    try {
+      const otherMaster = await setupMaster(otherServer.baseUrl, { skipMfa: true });
+      const restoreOther = await postJson(`${otherServer.baseUrl}/api/system/backup/restore`, {
+        backupData: backupObj,
+        password: otherMaster.password
+      }, otherMaster.headers);
+      assert.equal(restoreOther.status, 400, `restore cross-workspace do backup state-doctor deve retornar 400, veio ${restoreOther.status}`);
+    } finally {
+      await otherServer.stop();
+    }
   } finally {
     await server.stop();
   }

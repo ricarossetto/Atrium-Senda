@@ -193,16 +193,21 @@ async function cmdBackup() {
   await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
   const envelope = await readEnvelope();
   const state = await decryptEnvelope(envelope);
-  const plaintext = JSON.stringify(state);
+  const resolvedWorkspaceId = String(security.state?.defaultWorkspaceId || 'ws-default').trim();
+  const payloadToEncrypt = {
+    ...(state && typeof state === 'object' && !Array.isArray(state) ? state : {}),
+    __backupWorkspaceId: resolvedWorkspaceId
+  };
+  const plaintext = JSON.stringify(payloadToEncrypt);
   const backupPayload = {
     format: 'atrium-encrypted-backup-v1',
     createdAt: new Date().toISOString(),
     createdBy: 'state-doctor',
     appVersion: APP_VERSION,
-    workspaceId: security.state?.defaultWorkspaceId || 'ws-default',
+    workspaceId: resolvedWorkspaceId,
     purpose: 'manual-cli-backup',
     ...(envelope.revision ? { sourceRevision: envelope.revision } : {}),
-    encryptedState: security.encrypt(plaintext),
+    encryptedState: security.encrypt(plaintext, { aad: Buffer.from(`atrium-backup-v1:${resolvedWorkspaceId}`, 'utf8') }),
     checksum: createHash('sha256').update(plaintext).digest('hex')
   };
   const filename = `manual-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
