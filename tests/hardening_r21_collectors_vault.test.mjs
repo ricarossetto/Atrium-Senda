@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
-import { mkdtemp, rm, readFile, writeFile, copyFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, copyFile, readdir, mkdir, utimes } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as xlsxModule from 'xlsx';
@@ -10,7 +10,7 @@ import * as xlsxModule from 'xlsx';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { JudicialCredentialManager, assertValidPortalKey } from '../lib/judicial/credential-manager.mjs';
 import { parseTotpUri, runTotpSandbox } from '../lib/judicial/totp-sandbox.mjs';
-import { runA1Sandbox } from '../lib/judicial/a1-sandbox.mjs';
+import { createModernizedPfx, runA1Sandbox, sweepStaleModernizedPfx } from '../lib/judicial/a1-sandbox.mjs';
 import { TjrsSidecarClient, reconcileTjrsSnapshot } from '../lib/judicial/tjrs-sidecar-client.mjs';
 import { collectDjen, decodeHtmlEntities, djenInternals, validDjenItem } from '../collector/adapters/djen.mjs';
 import { collectDatajud } from '../collector/adapters/datajud.mjs';
@@ -120,11 +120,44 @@ test('R21A-P2-04: TOTP rejeita hotp/parâmetros inválidos e A1 sandbox mascara 
   const badPeriod = runTotpSandbox({ secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: -10 });
   assert.equal(badPeriod.operational, false);
 
+  // REV21B-BLK-04: digits=8 e period=60 não suportados pelo gerador atual (SHA1 / 6 dígitos / 30s)
+  const parsed8d60s = parseTotpUri('otpauth://totp/Tribunal:adv?secret=JBSWY3DPEHPK3PXP&digits=8&period=60');
+  const res8d60s = runTotpSandbox(parsed8d60s.account);
+  assert.equal(res8d60s.operational, false, 'runTotpSandbox não pode aprovar falsamente digits=8/period=60');
+  assert.equal(runTotpSandbox({ secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 8, period: 30 }).operational, false);
+  assert.equal(runTotpSandbox({ secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 60 }).operational, false);
+  assert.equal(runTotpSandbox({ secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 }).operational, true);
+
   const fakePath = '/tmp/segredo-interno-inexistente/cert-privado-12345.pfx';
   const a1Res = await runA1Sandbox({ pfxPath: fakePath, passphrase: 'senha' });
   assert.equal(a1Res.operational, false);
   const serialized = JSON.stringify(a1Res);
   assert.equal(serialized.includes(fakePath), false, 'Mensagem pública do sandbox A1 não pode expor caminho físico em disco');
+
+  // REV21B-BLK-05: falha em createModernizedPfx deixa 0 diretórios atrium-a1-* órfãos em tmpdir()
+  const beforeTmp = new Set((await readdir(os.tmpdir())).filter(name => name.startsWith('atrium-a1-')));
+  await assert.rejects(() => createModernizedPfx({ pfxPath: fakePath, passphrase: 'senha' }));
+  const afterTmp = (await readdir(os.tmpdir())).filter(name => name.startsWith('atrium-a1-') && !beforeTmp.has(name));
+  assert.equal(afterTmp.length, 0, `Falha de createModernizedPfx deixou diretórios órfãos: ${afterTmp.join(', ')}`);
+
+  // REV21B-BLK-05: sweepStaleModernizedPfx remove diretórios atrium-a1-* vencidos em tmpRoot isolado
+  const sweepRoot = await mkdtemp(path.join(os.tmpdir(), 'senda-r21-sweep-'));
+  try {
+    const staleDir = path.join(sweepRoot, 'atrium-a1-stale-test');
+    const freshDir = path.join(sweepRoot, 'atrium-a1-fresh-test');
+    await mkdir(staleDir, { recursive: true });
+    await writeFile(path.join(staleDir, 'atrium-modern-123.pfx'), 'synthetic');
+    await mkdir(freshDir, { recursive: true });
+    const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await utimes(staleDir, oldTime, oldTime);
+
+    const sweepSummary = await sweepStaleModernizedPfx({ tmpRoot: sweepRoot, maxAgeMs: 60 * 60 * 1000 });
+    assert.equal(sweepSummary.removed, 1);
+    const remaining = await readdir(sweepRoot);
+    assert.deepEqual(remaining, ['atrium-a1-fresh-test']);
+  } finally {
+    await rm(sweepRoot, { recursive: true, force: true });
+  }
 
   // Verifica estaticamente que a1-sandbox usa maskCpf no step x509Cert e createPrivateTempDirectory para modernPfx
   const a1Src = await readFile(path.join(ROOT, 'lib/judicial/a1-sandbox.mjs'), 'utf8');
@@ -208,6 +241,11 @@ test('R21A-P2-05 & R21A-P2-09: bloqueio de URIs perigosas nos parsers eproc/domi
         <td>1</td><td>01/06/2026 10:00:00</td><td>Intimação</td>
         <td>
           <a href="javascript:alert('documento')">Malicioso</a>
+          <a href="javascript&colon;alert(1)//documento">EntidadeColon</a>
+          <a href="data&colon;text/html,x#documento">EntidadeData</a>
+          <a href="vbscript&colon;msgbox('documento')">EntidadeVbs</a>
+          <a href="&#x6a;avascript&colon;alert(1)//documento">EntidadeMista</a>
+          <a href="javascript&amp;colon;alert(1)//documento">DoubleEncode</a>
           <a href="controlador.php?acao=acessar_documento&amp;id=42">Válido</a>
         </td>
       </tr>
@@ -215,16 +253,21 @@ test('R21A-P2-05 & R21A-P2-09: bloqueio de URIs perigosas nos parsers eproc/domi
   `;
   const movs = parseEprocMovements(movHtml);
   assert.equal(movs.length, 1);
-  assert.equal(movs[0].documents.some(d => /^javascript:/i.test(String(d.url || ''))), false);
+  assert.equal(movs[0].documents.length, 1, 'Apenas o link seguro do eproc deve ser aceito em parseEprocMovements');
   assert.equal(movs[0].documents.some(d => String(d.url || '').includes('acao=acessar_documento')), true);
 
   const docHtml = `
     <a href="data:text/html;base64,PHNjcmlwdD4=#download">DataMal</a>
     <a href="vbscript:msgbox('download')">VbsMal</a>
+    <a href="javascript&colon;alert(1)//download">EntidadeColonDoc</a>
+    <a href="data&colon;text/html,x#download">EntidadeDataDoc</a>
+    <a href="vbscript&colon;msgbox('download')">EntidadeVbsDoc</a>
+    <a href="&#x6a;avascript&colon;alert(1)//download">EntidadeMistaDoc</a>
+    <a href="javascript&amp;colon;alert(1)//download">DoubleEncodeDoc</a>
     <a href="controlador.php?acao=acessar_documento&amp;id_documento=99">Doc Seguro</a>
   `;
   const docs = parseEprocDocuments(docHtml);
-  assert.equal(docs.some(d => /^(?:data|vbscript|javascript):/i.test(String(d.accessUrl || ''))), false);
+  assert.equal(docs.length, 1, 'Apenas o link seguro do eproc deve ser aceito em parseEprocDocuments');
   assert.equal(docs.some(d => String(d.accessUrl || '').includes('id_documento=99')), true);
 
   // Planilha XLS com hyperlink javascript: e data inválida 31/02/2026
@@ -403,10 +446,13 @@ test('R21A-P1-07, R21A-P2-07 & R21A-P3-04: bloqueios de SSRF, DNS rebinding, pat
   await tjdft.collectProcess('0001234-56.2024.8.07.0001');
   assert.equal(tjdftUrls.length, 1, 'proc.id malicioso não deve disparar segunda requisição');
 
-  // eproc DirectHttpTransport: rejeita 127.0.0.1 na allowlist e bloqueia 307 cross-origin de POST
-  const allow = normalizeTransportAllowlist(['127.0.0.1', 'localhost', 'eproc1g.tjrs.jus.br']);
+  // eproc DirectHttpTransport: rejeita 127.0.0.1, localhost e sufixos de DNS rebinding na allowlist e bloqueia 307 cross-origin de POST
+  const allow = normalizeTransportAllowlist(['127.0.0.1', 'localhost', '127.0.0.1.nip.io', 'portal.internal', 'app.local', 'eproc1g.tjrs.jus.br']);
   assert.equal(allow.has('127.0.0.1'), false);
   assert.equal(allow.has('localhost'), false);
+  assert.equal(allow.has('127.0.0.1.nip.io'), false);
+  assert.equal(allow.has('portal.internal'), false);
+  assert.equal(allow.has('app.local'), false);
   assert.equal(allow.has('eproc1g.tjrs.jus.br'), true);
 
   let bodyCancelled = false;
@@ -500,6 +546,13 @@ test('R21A-P1-01, R21A-P1-06 & R21A-P2-08: fusão preserva sigilo, registra conf
   );
   assert.equal(humanPlan.merged.deadlineConflict?.reason, 'merged-human-deadline-divergence');
   assert.equal(humanPlan.merged.deadlineConflict?.loserDeadline, '2026-06-18');
+
+  // REV21B-OBS-06: registro com humanConfirmedAt prevalece como prazo humano mesmo se deadlineSource === 'eproc'
+  const confirmedPlan = computeMergePlan(
+    { ...eprocIntim, id: 'eproc:c1', deadline: '2026-06-20', deadlineSource: 'eproc', humanConfirmedAt: '2026-06-02T10:00:00Z' },
+    { ...domSecretIntim, id: 'dom:c2', deadline: '2026-06-25', deadlineSource: 'manual' }
+  );
+  assert.equal(confirmedPlan.merged.deadlineConflict?.reason, 'merged-human-deadline-divergence');
 
   // Case-insensitive deadlineSource ('EPROC'): kUpper em DJEN não deve ser tratado como manual
   const upperPlan = computeMergePlan(
@@ -680,11 +733,23 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
     memberKind: 'lawyer'
   });
 
-  // R21A-P2-03: secretary bloqueada em /api/integrations/judicial, /diagnostics e /eproc/status
-  for (const ep of ['/api/integrations/judicial', '/api/integrations/judicial/diagnostics', '/api/integrations/eproc/status']) {
-    const r = await fetch(`${srv.baseUrl}${ep}`, { headers: { Cookie: secretary.cookie } });
-    assert.equal(r.status, 403, `secretary deveria receber 403 em ${ep}`);
+  // R21A-P2-03 & REV21B-BLK-03 & REV21B-OBS-05: secretary e intern bloqueados em rotas de integração/diagnóstico/sync-status
+  const restrictedIntegrationEndpoints = [
+    '/api/integrations/judicial',
+    '/api/integrations/judicial/diagnostics',
+    '/api/integrations/eproc/status',
+    '/api/judicial/sync-status',
+    '/api/eproc/sync/status',
+    '/api/integrations/eproc/sync/status'
+  ];
+  for (const ep of restrictedIntegrationEndpoints) {
+    const rSec = await fetch(`${srv.baseUrl}${ep}`, { headers: { Cookie: secretary.cookie } });
+    assert.equal(rSec.status, 403, `secretary deveria receber 403 em ${ep}`);
+    const rInt = await fetch(`${srv.baseUrl}${ep}`, { headers: { Cookie: intern.cookie } });
+    assert.equal(rInt.status, 403, `intern deveria receber 403 em ${ep}`);
   }
+  const assocStatus = await fetch(`${srv.baseUrl}/api/integrations/judicial`, { headers: { Cookie: assocA.cookie } });
+  assert.equal(assocStatus.status, 200, 'advogado associado deve continuar com acesso de leitura a /api/integrations/judicial');
 
   // R21A-P2-03: chaves reservadas rejeitadas em /2fa e /credentials
   const bad2fa = await postJson(`${srv.baseUrl}/api/integrations/judicial/2fa`, {
@@ -767,16 +832,39 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
   assert.equal(assocASave.status, 200);
   rev = (await assocASave.json()).revision;
 
-  // R21A-P1-02 & P1-06: POST /api/publications/:id/task herda sigilo do processo e preserva prazo manual em Domicílio
+  // R21A-P1-02, P1-06 & REV21B-BLK-01: POST /api/publications/:id/task com payload completo do frontend
+  // preserva prazo manual mesmo quando sourceReportedDeadlineSource === 'domicilio'
   const taskDomRes = await postJson(`${srv.baseUrl}/api/publications/${encodeURIComponent('domicilio:sec-1')}/task`, {
     revision: rev,
-    task: { title: 'Protocolar recurso', deadline: '2026-07-15' }
+    task: {
+      title: 'Protocolar recurso',
+      deadline: '2026-07-15',
+      deadlineSource: '',
+      sourceReportedDeadlineAt: '2026-07-20',
+      sourceReportedDeadlineSource: 'domicilio'
+    }
   }, masterHeaders);
   assert.equal(taskDomRes.status, 201);
   const taskDomBody = await taskDomRes.json();
-  assert.equal(taskDomBody.task.deadline, '2026-07-15', 'Prazo manual explícito do usuário não pode ser apagado em publicação do Domicílio');
+  assert.equal(taskDomBody.task.deadline, '2026-07-15', 'Prazo manual explícito do usuário não pode ser apagado quando frontend envia sourceReportedDeadlineSource=domicilio');
   assert.equal(taskDomBody.task.restricted, true, 'Tarefa de publicação sigilosa do Domicílio deve ser restricted: true');
   rev = taskDomBody.revision;
+
+  // REV21B-BLK-01: quando deadlineSource === 'domicilio', o prazo continua bloqueado/zerado
+  const taskDomBlockedRes = await postJson(`${srv.baseUrl}/api/publications/${encodeURIComponent('domicilio:sec-1')}/task`, {
+    revision: rev,
+    task: {
+      title: 'Prazo automático bloqueado',
+      deadline: '2026-07-20',
+      deadlineSource: 'domicilio',
+      sourceReportedDeadlineAt: '2026-07-20',
+      sourceReportedDeadlineSource: 'domicilio'
+    }
+  }, masterHeaders);
+  assert.equal(taskDomBlockedRes.status, 201);
+  const taskDomBlockedBody = await taskDomBlockedRes.json();
+  assert.equal(taskDomBlockedBody.task.deadline, '', 'Prazo com deadlineSource=domicilio deve permanecer zerado');
+  rev = taskDomBlockedBody.revision;
 
   const taskSecProcRes = await postJson(`${srv.baseUrl}/api/publications/${encodeURIComponent('djen:linked-sec-proc')}/task`, {
     revision: rev,
@@ -817,26 +905,56 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
   const assocBComms = await (await fetch(`${srv.baseUrl}/api/judicial/communications`, { headers: { Cookie: assocB.cookie } })).json();
   assert.deepEqual(assocBComms.items, [], 'assocB em enforced não pode ver comunicação vinculada via processId à Equipe A');
 
-  // R21A-P1-03: filterCaptureErrorsForSession em enforced oculta termo de processo de outra equipe e recalcula lastRun
+  // R21A-P1-03 & REV21B-OBS-03: filterCaptureErrorsForSession em enforced oculta termo de processo de outra equipe,
+  // mantém termo visível para membro da própria equipe e recalcula lastRun.termCount mesmo com hiddenCount === 0
+  const captureErrorsQueue = {
+    version: 1,
+    lastRun: { at: '2026-06-01T10:00:00Z', trigger: 'scheduled', termCount: 2, failedCount: 2 },
+    terms: [
+      { termId: 't-priv', scope: 'private', privateOwnerUserId: assocA.userId, name: 'Privado A', attempts: 1 },
+      { termId: 't-teamA', scope: 'office', processNumber: VALID_CNJ_DIGITS, name: 'Processo Equipe A', attempts: 1 }
+    ]
+  };
+  const teamsFixture = [{ id: teamAId, memberIds: [assocA.userId] }];
+  const stateWithAssignedTeam = {
+    ...state,
+    processes: state.processes.map(proc => proc.id === 'proc-teamA' ? { ...proc, assignedTeamIds: [teamAId] } : proc)
+  };
   const filteredErrs = filterCaptureErrorsForSession(
-    {
-      version: 1,
-      lastRun: { at: '2026-06-01T10:00:00Z', trigger: 'auto', termCount: 2, failedCount: 2 },
-      terms: [
-        { key: 't-priv', scope: 'private', privateOwnerUserId: assocA.userId, name: 'Privado A', failureCount: 1 },
-        { key: 't-teamA', scope: 'office', processNumber: VALID_CNJ_DIGITS, name: 'Processo Equipe A', failureCount: 1 }
-      ]
-    },
+    captureErrorsQueue,
     {
       session: { id: assocB.userId, username: 'assoc.b.r21', role: 'associate' },
-      state,
-      teams: [{ id: teamAId, memberUserIds: [assocA.userId] }],
+      state: stateWithAssignedTeam,
+      teams: teamsFixture,
       accessMode: 'enforced'
     }
   );
   assert.equal(filteredErrs.terms.length, 0);
   assert.equal(filteredErrs.lastRun.termCount, 0);
   assert.equal(filteredErrs.lastRun.failedCount, 0);
+
+  const assocAErrs = filterCaptureErrorsForSession(
+    captureErrorsQueue,
+    {
+      session: { id: assocA.userId, username: 'assoc.a.r21', role: 'associate' },
+      state: stateWithAssignedTeam,
+      teams: teamsFixture,
+      accessMode: 'enforced'
+    }
+  );
+  assert.equal(assocAErrs.terms.length, 2, 'assocA deve ver seu termo privado e o termo da própria equipe');
+
+  const noFailHiddenTerms = filterCaptureErrorsForSession(
+    { version: 1, lastRun: { at: '2026-06-01T10:00:00Z', trigger: 'auto', termCount: 1, failedCount: 0 }, terms: [] },
+    {
+      session: { id: assocB.userId, username: 'assoc.b.r21', role: 'associate' },
+      terms: [{ id: 'priv-1', scope: 'private', privateOwnerUserId: assocA.userId }],
+      state: stateWithAssignedTeam,
+      teams: teamsFixture,
+      accessMode: 'enforced'
+    }
+  );
+  assert.equal(noFailHiddenTerms.lastRun.termCount, 0, 'lastRun.termCount não deve vazar contagem de termos privados de terceiros mesmo quando hiddenCount === 0');
 
   // R21A-P2-10: bypass de 21 dígitos em enrich-single bloqueado com 404
   const bypassRes = await postJson(`${srv.baseUrl}/api/integrations/eproc/processes/enrich-single`, {
@@ -850,4 +968,17 @@ test('R21A-P1-03, P1-02, P1-06, P1-08, P2-02, P2-03, P2-10, P3-05: isolamento HT
     accessKey: 'CHAVE-SINTETICA-123'
   }, assocB.headers);
   assert.equal(tjrsKeyRes.status, 404, 'assocB sem acesso ao processo deve receber 404 em tjrs-sidecar/processes/access-key');
+
+  // REV21B-OBS-01: intern e secretary bloqueados com 403 para CNJ não cadastrado em tjrs-sidecar/processes/access-key
+  const unregisteredTjrsCnj = makeValidCnj('5098765', '2025', '8', '21', '0001');
+  const internUnregRes = await postJson(`${srv.baseUrl}/api/integrations/tjrs-sidecar/processes/access-key`, {
+    processNumber: unregisteredTjrsCnj,
+    accessKey: 'CHAVE-SINTETICA-999'
+  }, intern.headers);
+  assert.equal(internUnregRes.status, 403, 'intern não pode consultar CNJ não cadastrado em tjrs-sidecar/processes/access-key');
+  const secUnregRes = await postJson(`${srv.baseUrl}/api/integrations/tjrs-sidecar/processes/access-key`, {
+    processNumber: unregisteredTjrsCnj,
+    accessKey: 'CHAVE-SINTETICA-999'
+  }, secretary.headers);
+  assert.equal(secUnregRes.status, 403, 'secretary não pode consultar CNJ não cadastrado em tjrs-sidecar/processes/access-key');
 });
