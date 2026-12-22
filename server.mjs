@@ -18,9 +18,9 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
-import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
+import { isPrivateNetworkAddress, pruneRateLimitWindows, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
-import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
+import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext, selectedContextHasSecretRecord } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
 import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
@@ -66,7 +66,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -470,10 +470,15 @@ async function clearJevSecret() {
   await rm(jevSecretsFile(), { force: true });
 }
 
+function readWorkspaceJevApiKeyFromEnv() {
+  if (currentWorkspaceId() !== security.state.defaultWorkspaceId) return '';
+  return readJevApiKeyFromEnv();
+}
+
 async function readJevApiKey() {
-  // A chave é a do escritório (cofre local) ou a do ambiente. Não existe chave global de instalação.
+  // A chave é a do escritório (cofre local) ou a do ambiente (somente workspace padrão).
   const secret = await readJevSecret();
-  return secret?.apiKey || readJevApiKeyFromEnv();
+  return secret?.apiKey || readWorkspaceJevApiKeyFromEnv();
 }
 
 function hashTaskText(value) {
@@ -490,7 +495,7 @@ function hashTaskHistory(history) {
 
 async function readJevKeyStatus() {
   const workspace = await readJevSecret();
-  const fromEnv = readJevApiKeyFromEnv();
+  const fromEnv = readWorkspaceJevApiKeyFromEnv();
   const source = workspace?.apiKey ? 'workspace' : (fromEnv ? 'env' : 'none');
   return {
     ok: true,
@@ -521,7 +526,13 @@ async function testJevKey(apiKey = null) {
     usage: payload?.usage || null
   };
 }
-let aiSecretsIssue = null;
+const aiSecretsIssueByWorkspace = new Map();
+function getAiSecretsIssue() { return aiSecretsIssueByWorkspace.get(currentWorkspaceId()) || null; }
+function setAiSecretsIssue(issue) {
+  const key = currentWorkspaceId();
+  if (issue) aiSecretsIssueByWorkspace.set(key, issue);
+  else aiSecretsIssueByWorkspace.delete(key);
+}
 function feedbackFile() { return path.join(workspaceDataDirectory(), 'feedback', 'beta-feedback.json'); }
 function integrationsFile() { return path.join(workspaceDataDirectory(), 'judicial-integrations.json'); }
 function portalPreferencesFile() { return path.join(workspaceDataDirectory(), 'judicial-portal-preferences.json'); }
@@ -1262,11 +1273,10 @@ function projectRuntimeForSession(runtime, session, state) {
   const processIndex = buildProcessIndex([...(state?.processes || []), ...(runtime.processes || [])]);
   const contactIndex = buildContactIndex(state?.contacts);
   const termsById = monitoringTermsById(state?.terms);
+  const scopeIndices = { termsById, processIndex, contactIndex };
   const keep = (record, predicate) => {
     if (!record || typeof record !== 'object') return true;
-    if (isSuppressedRecord(record)) return false;
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, record, scopeIndices)) return false;
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
   };
@@ -1311,9 +1321,7 @@ function projectClientLinksForSession(links, session, appState) {
     const number = String(link?.processNumber || link?.process || '').trim();
     const process = processIndex.get(number) || processIndex.get(digits(number)) || null;
     if (!process) return false;
-    if (isSuppressedRecord(process)) return false;
-    const owner = privateOwnerForRecord(process, { termsById, processIndex });
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, process, { termsById, processIndex })) return false;
     if (accessMode === 'enforced' && !canAccessProcess(session, process, teams)) return false;
     return true;
   });
@@ -1342,10 +1350,8 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
     delete requested.calculation;
   }
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
-  const privateAllowed = record => {
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    return !owner || ownerMatchesUser(owner, session);
-  };
+  const scopeIndices = { termsById, processIndex, contactIndex };
+  const privateAllowed = record => privateScopeAllowed(session, record, scopeIndices);
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
   const predicates = {
     process: enforcedOnly(record => canAccessProcess(session, record, teams)),
@@ -1469,6 +1475,22 @@ function assertCanUseAi(session) {
   );
 }
 
+function assertCanDeleteDocument(session, document = null) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'documents.delete')) {
+    return;
+  }
+  const privateOwner = String(document?.privateOwnerUserId || document?.ownerUserId || '').trim();
+  if (document?.scope === 'private' && privateOwner && ownerMatchesUser(privateOwner, session)) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para excluir ou restaurar documentos.'),
+    { statusCode: 403 }
+  );
+}
+
 const handleLegalIntelligenceRequest = legalIntelligenceService
   ? createLegalIntelligenceHttpHandler({
     service: legalIntelligenceService,
@@ -1529,7 +1551,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
     return resolveClassifierDecision({
       jev: async () => {
         const viaJev = await classifierJevDecision({ state, schemaId: schema });
-        if (viaJev) lastJevFailure = null;
+        if (viaJev) setLastJevFailure(null);
         return viaJev;
       },
       provider: () => classifierProviderDecision({ state, schemaId: schema, sourceText }),
@@ -1541,7 +1563,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
         timeoutMs: 60000
       }),
       onDegrade: failure => {
-        lastJevFailure = failure;
+        setLastJevFailure(failure);
         console.warn(`[AiClassifier] JEV indisponível (${failure.code}) - seguindo para o provedor do escritório (modo degradado declarado).`);
       }
     });
@@ -2522,7 +2544,7 @@ async function readAiSecrets() {
       } catch {
         backup = '';
       }
-      aiSecretsIssue = { code: 'SECRETS_UNREADABLE', at: issuedAt, backup };
+      setAiSecretsIssue({ code: 'SECRETS_UNREADABLE', at: issuedAt, backup });
       console.warn('[ATRIUM IA] Credenciais de IA ilegíveis: arquivo movido para quarentena com backup preservado.');
       return { providers: {}, activeProvider: null };
     }
@@ -2541,7 +2563,7 @@ async function saveAiSecrets(secrets) {
     updatedAt: new Date().toISOString()
   };
   await writePrivateJsonAtomically(aiSecretsFile(), envelope);
-  aiSecretsIssue = null;
+  setAiSecretsIssue(null);
 }
 
 // Testa a chave com o provedor antes de gravar: chave que não responde nunca substitui a anterior.
@@ -2688,7 +2710,13 @@ async function classifierProviderDecision({ state, schemaId, sourceText = null }
   return { ...parsed, usage: result?.usage || null, provider: provider.id, transport: 'provider-degraded' };
 }
 
-let lastJevFailure = null;
+const lastJevFailureByWorkspace = new Map();
+function getLastJevFailure() { return lastJevFailureByWorkspace.get(currentWorkspaceId()) || null; }
+function setLastJevFailure(failure) {
+  const key = currentWorkspaceId();
+  if (failure) lastJevFailureByWorkspace.set(key, failure);
+  else lastJevFailureByWorkspace.delete(key);
+}
 
 const HEADLESS_PROBE_CACHE_TTL_MS = 60_000;
 const HEADLESS_PROBE_TIMEOUT_MS = 2_000;
@@ -2697,10 +2725,11 @@ const headlessProbeCache = new Map();
 async function classifierAvailability() {
   const jevKey = await readJevApiKey().catch(() => '');
   if (jevKey) {
-    if (lastJevFailure) {
+    const failure = getLastJevFailure();
+    if (failure) {
       return {
         ok: true,
-        reason: `modelo de decisão JEV indisponível (${lastJevFailure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
+        reason: `modelo de decisão JEV indisponível (${failure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
       };
     }
     return { ok: true, reason: 'modelo de decisão JEV (typesafe/jev) via Provider API' };
@@ -3004,6 +3033,7 @@ const aiAttachmentWindows = new Map();
 function enforceAiAttachmentRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiAttachmentWindows, now, 60_000, 1000);
   const current = aiAttachmentWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
@@ -3018,6 +3048,7 @@ const aiChatWindows = new Map();
 function enforceAiChatRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiChatWindows, now, 60_000, 1000);
   const current = aiChatWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
@@ -3032,19 +3063,47 @@ const spreadsheetImportWindows = new Map();
 function enforceSpreadsheetImportRateLimit(req, session) {
   const key = `${String(session?.id || session?.username || 'anon')}:${publicClientAddress(req) || 'local'}`;
   const now = Date.now();
-  if (spreadsheetImportWindows.size > 1000) {
-    for (const [entryKey, entry] of spreadsheetImportWindows.entries()) {
-      if (!entry || now - entry.startedAt >= 60_000) {
-        spreadsheetImportWindows.delete(entryKey);
-      }
-    }
-  }
+  pruneRateLimitWindows(spreadsheetImportWindows, now, 60_000, 1000);
   const current = spreadsheetImportWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
   spreadsheetImportWindows.set(key, bucket);
   if (bucket.count > 20) {
     throw Object.assign(new Error('Limite temporário de importações de planilha atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const docProcessingWindows = new Map();
+const docProcessingInFlight = new Map();
+const MAX_DOC_PROCESSING_PER_MINUTE = 30;
+const MAX_DOC_PROCESSING_CONCURRENT = 3;
+
+function enforceDocumentProcessingRateLimit(req) {
+  const key = publicClientAddress(req) || 'local';
+  const now = Date.now();
+  pruneRateLimitWindows(docProcessingWindows, now, 60_000, 1000);
+  const current = docProcessingWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  docProcessingWindows.set(key, bucket);
+  if (bucket.count > MAX_DOC_PROCESSING_PER_MINUTE) {
+    throw Object.assign(new Error('Limite temporário de processamento documental atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+async function withDocumentProcessingSlot(workspaceId, fn) {
+  const key = String(workspaceId || 'default');
+  const active = Number(docProcessingInFlight.get(key) || 0);
+  if (active >= MAX_DOC_PROCESSING_CONCURRENT) {
+    throw Object.assign(new Error('Muitas operações simultâneas de processamento documental neste escritório. Aguarde instantes e tente novamente.'), { statusCode: 429 });
+  }
+  docProcessingInFlight.set(key, active + 1);
+  try {
+    return await fn();
+  } finally {
+    const next = Number(docProcessingInFlight.get(key) || 1) - 1;
+    if (next <= 0) docProcessingInFlight.delete(key);
+    else docProcessingInFlight.set(key, next);
   }
 }
 
@@ -4837,7 +4896,7 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
         contents,
         generationConfig: {
@@ -4853,7 +4912,10 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
@@ -5138,16 +5200,15 @@ function canSessionAccessTask(session, state, task) {
 
 function isRecordAllowedForSession(session, state, record, predicate) {
   if (!record || typeof record !== 'object') return false;
-  if (isSuppressedRecord(record)) return false;
   const processIndex = buildProcessIndex(state?.processes);
   const contactIndex = buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(record, {
+  if (!privateScopeAllowed(session, record, {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex
-  });
-  if (record.scope === 'private' && !owner) return false;
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  })) {
+    return false;
+  }
   if (security.officeProfile(session.workspaceId).accessMode === 'enforced' && typeof predicate === 'function') {
     return predicate(record, processIndex, security.listTeams(session.workspaceId), contactIndex);
   }
@@ -5422,13 +5483,12 @@ function documentVisibleToSession(session, state, document, { teams = null, inde
   if (!document) return false;
   const processIndex = index || buildProcessIndex(state?.processes);
   const contacts = contactIndex || buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(document, {
+  const scopeIndices = {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex: contacts
-  });
-  const sessionId = String(session.id || session.userId || session.username || '');
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  };
+  if (!privateScopeAllowed(session, document, scopeIndices)) return false;
   if (security.officeProfile(session.workspaceId).accessMode !== 'enforced') return true;
   return canAccessDocument(session, document, processIndex, teams || security.listTeams(session.workspaceId), contacts);
 }
@@ -6613,7 +6673,49 @@ const server = http.createServer(async (req, res) => {
       readJson,
       security,
       assertAuthenticated,
-      getService: workspaceId => notificationServiceForWorkspace(workspaceId)
+      getService: workspaceId => notificationServiceForWorkspace(workspaceId),
+      filterNotifications: async (items, session) => {
+        if (!Array.isArray(items) || !items.length) return [];
+        const envelope = await readAppStateEnvelope().catch(() => null);
+        const rawState = envelope?.state;
+        if (!rawState || typeof rawState !== 'object') return [];
+        const accessMode = security.officeProfile(session.workspaceId).accessMode;
+        const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+        const teams = security.listTeams(session.workspaceId);
+        const processIndex = buildProcessIndex(rawState.processes);
+        const contactIndex = buildContactIndex(rawState.contacts);
+        const termsById = monitoringTermsById(rawState.terms);
+        const scopeIndices = { termsById, processIndex, contactIndex };
+        const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
+        return items.filter(item => {
+          const isPublicationOrigin = Boolean(
+            item?.fromPublication
+            || item?.intimationId
+            || item?.publicationId
+            || item?.sourceIntimationId
+            || String(item?.eventType || '').toUpperCase().startsWith('PUBLICATION_')
+            || String(item?.source || '').trim().toLowerCase() === 'publication'
+            || String(item?.origin || '').trim().toLowerCase() === 'publication'
+          );
+          if (secretaryRestricted && isPublicationOrigin) return false;
+          const task = item?.taskId ? tasksById.get(String(item.taskId)) : null;
+          if (task) {
+            if (!privateScopeAllowed(session, task, scopeIndices)) return false;
+            if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
+            if (accessMode === 'enforced' && !canAccessTask(session, task, processIndex, teams)) return false;
+            return true;
+          }
+          const procNum = String(item?.process || '').trim();
+          if (procNum) {
+            const proc = processIndex.get(procNum) || processIndex.get(procNum.replace(/\D/g, '')) || null;
+            if (proc) {
+              if (!privateScopeAllowed(session, proc, scopeIndices)) return false;
+              if (accessMode === 'enforced' && !canAccessProcess(session, proc, teams)) return false;
+            }
+          }
+          return true;
+        });
+      }
     }, req, res, url);
     if (outcome !== NOTIFICATION_INBOX_ROUTE_MISS) return;
   }
@@ -7386,12 +7488,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && /^\/api\/documents\/[^/]+\/preview$/.test(url.pathname)) {
       const session = assertAuthenticated(req);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'preview');
       const envelope = await readAppStateEnvelope();
       documentForSession(envelope.state, id, session);
       const document = activeDocumentFromState(envelope.state, id);
       const source = await documentStorage.get(document.checksum);
-      const preview = await documentIntelligence.createPreview(source, { mime: document.mime, name: document.name });
+      const preview = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.createPreview(source, { mime: document.mime, name: document.name })
+      );
       applySecurityHeaders(res);
       res.writeHead(200, {
         'Content-Type': preview.mime,
@@ -7430,6 +7535,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/ocr$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'ocr');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7440,7 +7546,9 @@ const server = http.createServer(async (req, res) => {
       const extractionStartedAt = Date.now();
       let extraction;
       try {
-        extraction = await documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+        extraction = await withDocumentProcessingSlot(session.workspaceId, () =>
+          documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+        );
       } catch (error) {
         await recordAiUsage({ kind: 'ocr', operation: 'documento', ok: false, durationMs: Date.now() - extractionStartedAt, errorCategory: classifyAiUsageError(error?.message) });
         throw error;
@@ -7506,6 +7614,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/pdf$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'pdf');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7513,7 +7622,9 @@ const server = http.createServer(async (req, res) => {
       documentForSession(sourceEnvelope.state, id, session);
       const sourceDocument = structuredClone(activeDocumentFromState(sourceEnvelope.state, id));
       const sourceBinary = await documentStorage.get(sourceDocument.checksum);
-      const conversion = documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+      const conversion = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+      );
       const stored = await documentStorage.put(conversion.binary);
       try {
         const result = await enqueueAppStateMutation(async () => {
@@ -7606,11 +7717,13 @@ const server = http.createServer(async (req, res) => {
         if (!document) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const nowIso = new Date().toISOString();
         if (action === 'delete') {
+          assertCanDeleteDocument(session, document);
           if (document.deletedAt) throw Object.assign(new Error('O documento já está na lixeira.'), { statusCode: 409 });
           document.deletedAt = nowIso;
           document.deletedBy = documentActor(session);
           appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session, document);
         } else {
+          assertCanDeleteDocument(session, document);
           if (!document.deletedAt) throw Object.assign(new Error('O documento não está na lixeira.'), { statusCode: 409 });
           // A restauração revalida as invariantes de unicidade da criação: sem isso
           // upload -> lixeira -> reupload -> restaurar deixaria dois vivos com o
@@ -7649,6 +7762,7 @@ const server = http.createServer(async (req, res) => {
         const index = state.documents.findIndex(item => item?.id === id);
         if (index === -1) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const document = state.documents[index];
+        assertCanDeleteDocument(session, document);
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
         appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
@@ -7936,6 +8050,9 @@ const server = http.createServer(async (req, res) => {
         if ([EVENT_TYPES.SYNC_FAILED, EVENT_TYPES.A1_CERT_EXPIRING].includes(item.eventType)
           && !['admin', 'master_admin'].includes(session.role)) {
           throw Object.assign(new Error('Esta preferência é restrita aos administradores do escritório.'), { statusCode: 403 });
+        }
+        if (item.eventType === EVENT_TYPES.PUBLICATION_NEW && isSecretaryWorkspaceRestricted(session)) {
+          throw Object.assign(new Error('Seu perfil não tem acesso a notificações de publicações.'), { statusCode: 403 });
         }
         const normalized = normalizeCadence(cadence, item.enabled === undefined ? true : Boolean(item.enabled));
         return { eventType: item.eventType, cadence: normalized, enabled: normalized !== CADENCES.DISABLED };
@@ -8852,22 +8969,25 @@ const server = http.createServer(async (req, res) => {
       const planIncluded = session.financeBlockedByPlan !== true;
       const provider = planIncluded ? await readActiveProvider() : null;
       const configured = Boolean(provider);
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         configured,
         planIncluded,
         model: configured ? (provider.kind === 'gemini' ? 'gemini-3.5-flash-lite' : provider.model) : 'gemini-3.5-flash-lite',
         provider: provider?.id || null,
-        ...(aiSecretsIssue && planIncluded ? { issue: aiSecretsIssue.code, issueAt: aiSecretsIssue.at } : {})
+        ...(secretsIssue && planIncluded ? { issue: secretsIssue.code, issueAt: secretsIssue.at } : {})
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/ai/providers') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
+      assertCanUseAi(session);
       const secrets = await readAiSecrets();
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         ok: true,
         active: secrets.activeProvider || null,
-        issue: aiSecretsIssue?.code || null,
+        issue: secretsIssue?.code || null,
         providers: AI_PROVIDER_IDS.map(id => {
           const summary = providerSummary(id);
           const entry = secrets.providers[id];
@@ -8936,7 +9056,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && url.pathname === '/api/ai/jev') {
       const session = assertAdmin(req, true);
       await clearJevSecret();
-      const fromEnv = readJevApiKeyFromEnv();
+      const fromEnv = readWorkspaceJevApiKeyFromEnv();
       await appendServerAudit('Chave do JEV removida', fromEnv ? 'A chave do painel do escritório foi removida; o valor do ambiente segue valendo.' : 'A chave do painel do escritório foi removida e não há valor no ambiente.', session.displayName || session.username || 'Admin');
       return json(res, 200, { ...(await readJevKeyStatus()), ok: true });
     }
@@ -9016,6 +9136,13 @@ const server = http.createServer(async (req, res) => {
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
+      const selectedHasSecret = selectedContextHasSecretRecord(selectedContext, state);
+      if (selectedHasSecret && body.allowSecretExternalAi !== true) {
+        throw Object.assign(
+          new Error('Registro sob segredo de justiça ou sigilo restrito não pode ser enviado a provedor externo de IA sem confirmação explícita.'),
+          { statusCode: 403 }
+        );
+      }
       const relevantOfficeContext = buildRelevantOfficeContext(state, runtime, message, selectedContext);
 
       if (legalIntelligenceService) {

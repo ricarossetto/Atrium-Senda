@@ -194,7 +194,7 @@ async function setupMaster(baseUrl) {
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   const verified = await response.json();
   assert.equal(response.status, 200);
@@ -231,7 +231,7 @@ async function setupCollaborator(baseUrl, master) {
     userId: user.id,
     status: 'active',
     password: master.password,
-    code: generateTotp(master.manualSecret)
+    code: await freshTotp(master.manualSecret)
   }, master.headers);
   assert.equal(response.status, 200);
   response = await postJson(`${baseUrl}/api/auth/login`, {

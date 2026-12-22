@@ -191,7 +191,7 @@ try {
       userId: pending.id,
       status: 'active',
       password: principalPassword,
-      code: generateTotp(setup.manualSecret)
+      code: await freshTotp(setup.manualSecret)
     }, setupHeaders);
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
 
@@ -340,7 +340,7 @@ try {
     body: JSON.stringify({
       permissionOverrides: ['settings.manage'],
       password: principal.password,
-      code: generateTotp(principal.manualSecret)
+      code: await freshTotp(principal.manualSecret)
     })
   });
   const sensitiveGranted = await res.json();
@@ -359,7 +359,7 @@ try {
   res = await postJson(`${server.baseUrl}/api/office/principal/transfer`, {
     toUserId: manager.id,
     password: principal.password,
-    code: generateTotp(principal.manualSecret)
+    code: await freshTotp(principal.manualSecret)
   }, pHeaders);
   const transferred = await res.json();
   assert.equal(res.status, 200, JSON.stringify(transferred));

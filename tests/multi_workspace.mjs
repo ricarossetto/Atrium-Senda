@@ -45,7 +45,7 @@ try {
 
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: pending.setupToken,
-    code: generateTotp(pending.manualSecret)
+    code: await freshTotp(pending.manualSecret)
   });
   const first = await response.json();
   const firstCookie = response.headers.get('set-cookie').split(';')[0];
@@ -178,7 +178,7 @@ try {
     userId: collaboratorForApproval.id,
     status: 'active',
     password,
-    code: stepUpCode(firstSecret)
+    code: await freshTotp(firstSecret)
   }, { Cookie: firstCookie, 'X-CSRF-Token': first.csrfToken });
   assert(response.ok, 'aprovação da colaboradora falhou');
   response = await postJson(`${server.baseUrl}/api/auth/login`, {
@@ -198,7 +198,7 @@ try {
     userId: secondUsers.users[0].id,
     status: 'inactive',
     password,
-    code: stepUpCode(firstSecret)
+    code: await freshTotp(firstSecret)
   }, { Cookie: firstCookie, 'X-CSRF-Token': first.csrfToken });
   assert(response.status === 404, 'Administrador de um escritório conseguiu alterar usuário de outro escritório.');
 

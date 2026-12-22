@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { sweepStaleModernizedPfx } from '../lib/judicial/a1-sandbox.mjs';
@@ -32,13 +32,20 @@ try {
   console.log('  ✓ TTL de 1h remove apenas o PFX antigo dentro do padrão atrium-modern-*.pfx.');
 
   console.log('[T2] Falha ao remover um item não lança e não interrompe o sweep...');
-  const lockedPath = path.join(tempDir, 'atrium-modern-locked.pfx');
-  await mkdir(lockedPath);
-  await utimes(lockedPath, oldDate, oldDate);
-  const lockedSummary = await sweepStaleModernizedPfx({ tmpRoot: tempDir, maxAgeMs: HOUR_MS });
-  assert.equal(lockedSummary.removed, 0);
-  assert.ok((await readdir(tempDir)).includes('atrium-modern-locked.pfx'));
-  console.log('  ✓ Item não removível é ignorado silenciosamente, sem lançar.');
+  const lockedDir = await mkdtemp(path.join(tmpdir(), 'atrium-pfx-sweep-locked-'));
+  const lockedPath = path.join(lockedDir, 'atrium-modern-locked.pfx');
+  try {
+    await writeFile(lockedPath, 'synthetic-locked-pfx');
+    await utimes(lockedPath, oldDate, oldDate);
+    await chmod(lockedDir, 0o555);
+    const lockedSummary = await sweepStaleModernizedPfx({ tmpRoot: lockedDir, maxAgeMs: HOUR_MS });
+    assert.equal(lockedSummary.removed, 0);
+    assert.ok((await readdir(lockedDir)).includes('atrium-modern-locked.pfx'));
+    console.log('  ✓ Item não removível é ignorado silenciosamente, sem lançar.');
+  } finally {
+    await chmod(lockedDir, 0o700).catch(() => {});
+    await rm(lockedDir, { recursive: true, force: true }).catch(() => {});
+  }
 
   console.log('[T3] Diretório temporário inexistente não lança...');
   const missingSummary = await sweepStaleModernizedPfx({

@@ -53,7 +53,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
   const usersResponse = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: principal.cookie } });
   const memberUser = (await usersResponse.json()).users.find(user => user.username === username);
   assert.ok(memberUser, 'membro não encontrado para aprovação');
-  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PRINCIPAL_PASSWORD, code: generateTotp(principal.manualSecret) }, headers);
+  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PRINCIPAL_PASSWORD, code: await freshTotp(principal.manualSecret) }, headers);
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   return loginWithTotp({ username, password, manualSecret: registered.manualSecret, setupToken: registered.setupToken });
 }
@@ -70,7 +70,7 @@ try {
   });
   const setup = await response.json();
   assert.equal(response.status, 200, JSON.stringify(setup));
-  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const verified = await response.json();
   assert.equal(response.status, 200, JSON.stringify(verified));
   const principal = { cookie: response.headers.get('set-cookie').split(';')[0], csrf: verified.csrfToken, id: verified.user?.id, manualSecret: setup.manualSecret };

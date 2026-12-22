@@ -54,9 +54,19 @@ async function setupMaster(baseUrl, {
   });
   assert.equal(beginRes.status, 200, `setup begin falhou (${beginRes.status})`);
   const begin = await beginRes.json();
+  let setupTotpStep = null;
+  let setupTotpCode = null;
+  if (!skipMfa) {
+    const remainderMs = Date.now() % 30_000;
+    if (remainderMs > 25_000) {
+      await new Promise(resolve => setTimeout(resolve, 30_200 - remainderMs));
+    }
+    setupTotpStep = Math.floor(Date.now() / 30_000);
+    setupTotpCode = generateTotp(begin.manualSecret, setupTotpStep);
+  }
   const verifyPayload = skipMfa
     ? { setupToken: begin.setupToken, skipMfa: true }
-    : { setupToken: begin.setupToken, code: generateTotp(begin.manualSecret) };
+    : { setupToken: begin.setupToken, code: setupTotpCode };
   const verifyRes = await postJson(`${baseUrl}/api/auth/setup/verify`, verifyPayload);
   assert.equal(verifyRes.status, 200, `setup verify falhou (${verifyRes.status})`);
   const verified = await verifyRes.json();
@@ -66,6 +76,8 @@ async function setupMaster(baseUrl, {
     password,
     email,
     manualSecret: begin.manualSecret,
+    setupTotpStep,
+    setupTotpCode,
     cookie,
     csrf: verified.csrfToken,
     recoveryCodes: [...(verified.recoveryCodes || [])],
@@ -335,8 +347,8 @@ test('R23A-P1-03: verifyReauthentication bloqueia replay de código TOTP já con
   const server = await startTestServer({});
   try {
     const master = await setupMaster(server.baseUrl, { skipMfa: false });
-    const stepNow = Math.floor(Date.now() / 30_000);
-    const consumedCode = generateTotp(master.manualSecret, stepNow);
+    const stepNow = master.setupTotpStep;
+    const consumedCode = master.setupTotpCode;
 
     const replaySetup = await postJson(`${server.baseUrl}/api/auth/profile`, {
       displayName: 'Advogada Titular Teste',
