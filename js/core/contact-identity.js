@@ -40,10 +40,11 @@ function mergeSources(left, right) {
 
 // Chave de escopo: impede qualquer fusão ou colapso entre contatos de escopos
 // distintos (ex.: escritório vs privado de um advogado, ou privados de donos diferentes).
+// Contatos privados órfãos (sem dono resolvível) retornam '' para nunca casarem entre si.
 export function contactScopeKey(record) {
   if (String(record?.scope || '').trim().toLowerCase() === 'private') {
     const owner = String(record?.privateOwnerUserId || record?.ownerUserId || '').trim();
-    return owner ? `private:${owner}` : 'private:unknown';
+    return owner ? `private:${owner}` : '';
   }
   return 'office';
 }
@@ -51,6 +52,7 @@ export function contactScopeKey(record) {
 // Chave de agrupamento: escopo obrigatório + documento primeiro (identificador forte), nome se não houver.
 export function contactGroupKey(record) {
   const scopePrefix = contactScopeKey(record);
+  if (!scopePrefix) return '';
   const document = normalizeContactDocument(record?.document || record?.cpf || record?.cnpj);
   if (document) return `${scopePrefix}|doc:${document}`;
   const externalId = String(record?.externalId || '').trim();
@@ -63,7 +65,11 @@ export function contactGroupKey(record) {
 export function findStrongDuplicateIndexes(records, incoming) {
   const list = Array.isArray(records) ? records : [];
   const incomingScope = contactScopeKey(incoming);
-  const sameScope = record => contactScopeKey(record) === incomingScope;
+  if (!incomingScope) return [];
+  const sameScope = record => {
+    const scope = contactScopeKey(record);
+    return Boolean(scope) && scope === incomingScope;
+  };
   const document = normalizeContactDocument(incoming?.document || incoming?.cpf || incoming?.cnpj);
   if (document) {
     const matches = list

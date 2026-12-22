@@ -7,6 +7,7 @@ import { deflateRawSync } from 'node:zlib';
 import * as XLSX from 'xlsx';
 
 import { assertSafeSpreadsheetBuffer } from '../lib/spreadsheet-guard.mjs';
+import { discardedFinanceCollections } from '../lib/office/finance-entry-scope.mjs';
 import { buildPjeInventoryWorkbook, readPjeInventoryXls } from '../lib/judicial/pje/report/pje-report.mjs';
 import { redactErrorReportText } from '../lib/admin/error-report.mjs';
 import { buildProductivityCsv } from '../js/core/task-performance.js';
@@ -189,6 +190,32 @@ test('R27A-P1-02: assertSafeSpreadsheetBuffer bloqueia ZIP bomb forjado (100B ->
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+
+  // REV27B-OBS-03: entrada Deflate de 0 byte quando o saldo restante do orçamento é exatamente 0
+  const exactBudgetZip = buildCustomZip([
+    { name: 'xl/data.bin', data: Buffer.alloc(64, 0x42), method: 0 },
+    { name: 'xl/empty.xml', data: Buffer.alloc(0), method: 8 }
+  ]);
+  const checkedExact = assertSafeSpreadsheetBuffer(exactBudgetZip, {
+    filename: 'exact-budget.xlsx',
+    requireZipForXlsx: true,
+    maxUncompressedBytes: 64
+  });
+  assert.equal(checkedExact.length, exactBudgetZip.length);
+
+  // Entrada que declara 0 byte mas infla 1+ byte continua rejeitada mesmo com saldo 0
+  const forgedEmptyZip = buildCustomZip([
+    { name: 'xl/data.bin', data: Buffer.alloc(64, 0x42), method: 0 },
+    { name: 'xl/forged-empty.xml', data: Buffer.from('X', 'utf8'), method: 8, lhUncompressedSize: 0, cdUncompressedSize: 0 }
+  ]);
+  assert.throws(
+    () => assertSafeSpreadsheetBuffer(forgedEmptyZip, {
+      filename: 'forged-empty.xlsx',
+      requireZipForXlsx: true,
+      maxUncompressedBytes: 64
+    }),
+    err => err.statusCode === 400
+  );
 });
 
 test('R27A-P2-02: buildPjeInventoryWorkbook neutraliza Spreadsheet Formula Injection preservando números', () => {
@@ -312,6 +339,65 @@ test('R27A-P1-04: deduplicação e upsertExternalContact isolam scope/owner e re
   });
   assert.notEqual(upserted.id, 'c-priv-adva');
   assert.equal(fakeStore.state.contacts.length, 2);
+
+  // REV27B-BLK-01: contatos scope: 'private' órfãos (sem dono) nunca produzem chave
+  // compartilhável, não se agrupam em planWorkspace, não retornam match em
+  // findStrongDuplicateIndexes e não colapsam em upsertExternalContact.
+  const orphan1 = { id: 'c-priv-orphan-1', name: 'Contato Órfão', document: '111.222.333-44', scope: 'private', registeredAt: '2025-01-01', notes: 'SIGILO_ORFAO_1' };
+  const orphan2 = { id: 'c-priv-orphan-2', name: 'Contato Órfão', document: '111.222.333-44', scope: 'private', registeredAt: '2026-01-01', notes: 'SIGILO_ORFAO_2' };
+  assert.equal(contactScopeKey(orphan1), '');
+  assert.equal(contactGroupKey(orphan1), '');
+  assert.deepEqual(findStrongDuplicateIndexes([orphan1, orphan2, officeC], orphan1), []);
+  assert.deepEqual(findStrongDuplicateIndexes([orphan1, orphan2, officeC], officeC), []);
+  const orphanPlan = planWorkspace({ contacts: [orphan1, orphan2, officeC] });
+  assert.equal(orphanPlan.autoGroups.length, 0, 'Contatos privados órfãos nunca devem ser agrupados para fusão.');
+  assert.equal(orphanPlan.reviewGroups.length, 0, 'Contatos privados órfãos nunca devem ser agrupados para revisão.');
+
+  const orphanStore = { state: { contacts: [structuredClone(orphan1), structuredClone(officeC)] } };
+  const orphanContactsFeature = createContactsFeature({
+    store: orphanStore,
+    documentRef: null,
+    normalizeText: v => String(v || '').toLowerCase(),
+    escapeHtml: v => String(v || ''),
+    formatDate: v => String(v || ''),
+    sortRecords: list => list,
+    updateTableSortHeaders: () => {}
+  });
+  const upsertedOrphan = orphanContactsFeature.upsertExternalContact({
+    name: 'Contato Órfão',
+    document: '111.222.333-44',
+    scope: 'private',
+    source: 'Teste'
+  });
+  assert.notEqual(upsertedOrphan.id, 'c-priv-orphan-1', 'upsertExternalContact não pode colapsar em contato privado órfão.');
+  assert.notEqual(upsertedOrphan.id, 'c-office', 'upsertExternalContact privado órfão não pode colapsar em contato do escritório.');
+  assert.equal(orphanStore.state.contacts.length, 3);
+});
+
+test('REV27B-OBS-02: discardedFinanceCollections reporta officeImportRules quando apenas linkId contact:... é alterado', () => {
+  const official = {
+    contacts: [
+      { id: 'c1', name: 'Contato Um', scope: 'office' },
+      { id: 'c2', name: 'Contato Dois', scope: 'office' }
+    ],
+    processes: [],
+    officeImportRules: [
+      { id: 'rule-c1', pattern: 'PAGAMENTO', direction: 'out', linkId: 'contact:c1', createdByUserId: 'u-fin' }
+    ]
+  };
+  const submitted = {
+    officeImportRules: [
+      { id: 'rule-c1', pattern: 'PAGAMENTO', direction: 'out', linkId: 'contact:c2', createdByUserId: 'u-fin' }
+    ]
+  };
+  const discarded = discardedFinanceCollections({
+    submitted,
+    official,
+    user: { id: 'u-assoc', role: 'user', officeRoleId: 'associate', permissions: [] },
+    teams: [],
+    visibleOnly: false
+  });
+  assert.deepEqual(discarded, ['officeImportRules']);
 });
 
 test('R27A-P3-01: redactErrorReportText corrige grupo de captura e mascara caminhos, otpauth e CPF sem pontuação', () => {
@@ -553,6 +639,69 @@ test('R27B HTTP: validação integral de RBAC, escopo privado, portfolio, CSV, d
     }];
     const privLinkRes = await postJson(`${server.baseUrl}/api/state`, { state: privLinkState, revision: finEnv.revision }, finance.headers);
     assert.equal(privLinkRes.status, 400, 'officeImportRules apontando para processo privado alheio deve retornar 400.');
+
+    // REV27B-OBS-01: officeImportRules referenciando contato/processo recém-criado e visível
+    // no mesmo POST /api/state deve ser aceito (200), enquanto inexistente ou privado alheio segue 400.
+    const sameFlushState = structuredClone(finEnv.state);
+    sameFlushState.contacts.push({
+      id: 'cont-same-flush',
+      name: 'Contato Mesmo Flush',
+      scope: 'office'
+    });
+    sameFlushState.officeImportRules = [{
+      id: 'rule-same-flush',
+      pattern: 'SAMEFLUSH',
+      direction: 'out',
+      linkId: 'contact:cont-same-flush',
+      tags: ['ok']
+    }];
+    const sameFlushRes = await postJson(`${server.baseUrl}/api/state`, { state: sameFlushState, revision: finEnv.revision }, finance.headers);
+    assert.equal(sameFlushRes.status, 200, `officeImportRules com contato criado no mesmo POST deve retornar 200: ${await sameFlushRes.clone().text()}`);
+    const afterSameFlush = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: finance.cookie } })).json();
+    assert.equal(afterSameFlush.state.officeImportRules.find(r => r.id === 'rule-same-flush')?.linkId, 'contact:cont-same-flush');
+
+    const badContactLinkState = structuredClone(afterSameFlush.state);
+    badContactLinkState.officeImportRules.push({
+      id: 'rule-priv-contact-ref',
+      pattern: 'PRIVCREF',
+      direction: 'out',
+      linkId: 'contact:cont-priv-adva',
+      tags: ['priv']
+    });
+    const badContactLinkRes = await postJson(`${server.baseUrl}/api/state`, { state: badContactLinkState, revision: afterSameFlush.revision }, finance.headers);
+    assert.equal(badContactLinkRes.status, 400, 'officeImportRules apontando para contato privado alheio deve retornar 400.');
+
+    // REV27B-BLK-02: em modo shadow, intern com permissionOverrides ['finance.read', 'finance.write']
+    // e também apenas ['finance.write'] mantém simetria leitura/escrita em GET -> POST /api/state
+    // e preserva 100% do financeiro oficial do escritório.
+    const internFinBoth = await createMember(server, master, { username: 'intern_fin_rw', email: 'intern.rw@example.test', officeRoleId: 'intern', memberKind: 'staff' });
+    const internFinWriteOnly = await createMember(server, master, { username: 'intern_fin_w', email: 'intern.w@example.test', officeRoleId: 'intern', memberKind: 'staff' });
+    for (const [member, overrides] of [
+      [internFinBoth, ['finance.read', 'finance.write']],
+      [internFinWriteOnly, ['finance.write']]
+    ]) {
+      const patchRes = await fetch(`${server.baseUrl}/api/office/members/${member.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...master.headers },
+        body: JSON.stringify({ permissionOverrides: overrides, ...master.nextStepUp() })
+      });
+      assert.equal(patchRes.status, 200, `PATCH /api/office/members/${member.id} falhou: ${await patchRes.clone().text()}`);
+
+      const readEnv = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: member.cookie } })).json();
+      assert.ok(readEnv.state.officeExpenses.some(e => e.id === 'exp-off-1'), `intern com ${overrides.join(',')} deve ler officeExpenses em shadow.`);
+      assert.equal(readEnv.state.processes.find(p => p.id === 'proc-off-1')?.feeAmount, 50000, `intern com ${overrides.join(',')} deve ler feeAmount em shadow.`);
+
+      const edited = structuredClone(readEnv.state);
+      const targetTask = edited.tasks.find(t => t.id === 'task-off-1');
+      targetTask.title = `Tarefa Editada por ${member.username}`;
+      const writeRes = await postJson(`${server.baseUrl}/api/state`, { state: edited, revision: readEnv.revision }, member.headers);
+      assert.equal(writeRes.status, 200, `POST /api/state por ${member.username} falhou: ${await writeRes.clone().text()}`);
+
+      const masterCheck = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
+      assert.ok(masterCheck.state.officeExpenses.some(e => e.id === 'exp-off-1'), `officeExpenses deve permanecer intacto após POST de ${member.username}.`);
+      assert.equal(masterCheck.state.processes.find(p => p.id === 'proc-off-1')?.feeAmount, 50000, `feeAmount deve permanecer intacto após POST de ${member.username}.`);
+      assert.equal(masterCheck.state.officeImportRules.find(r => r.id === 'rule-same-flush')?.linkId, 'contact:cont-same-flush', `officeImportRules deve permanecer intacto após POST de ${member.username}.`);
+    }
 
     // R27A-P2-03: POST /api/import/spreadsheet com CSV RFC 4180, __proto__/constructor/prototype e NUL/BiDi
     const trickyCsv = [

@@ -2199,8 +2199,8 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // Financeiro segregado: `createdByUserId` é carimbado pelo servidor com o ator
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
-    const financeProcessIndex = buildProcessIndex(current.state?.processes);
-    const financeContactIndex = buildContactIndex(current.state?.contacts);
+    const financeProcessIndex = buildProcessIndex(Array.isArray(value.processes) ? value.processes : current.state?.processes);
+    const financeContactIndex = buildContactIndex(Array.isArray(value.contacts) ? value.contacts : current.state?.contacts);
     for (const name of FINANCE_COLLECTIONS) {
       if (Array.isArray(value[name])) {
         const previousRulesById = name === 'officeImportRules'
@@ -3032,6 +3032,13 @@ const spreadsheetImportWindows = new Map();
 function enforceSpreadsheetImportRateLimit(req, session) {
   const key = `${String(session?.id || session?.username || 'anon')}:${publicClientAddress(req) || 'local'}`;
   const now = Date.now();
+  if (spreadsheetImportWindows.size > 1000) {
+    for (const [entryKey, entry] of spreadsheetImportWindows.entries()) {
+      if (!entry || now - entry.startedAt >= 60_000) {
+        spreadsheetImportWindows.delete(entryKey);
+      }
+    }
+  }
   const current = spreadsheetImportWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
