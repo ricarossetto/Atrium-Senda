@@ -66,7 +66,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -139,7 +139,7 @@ import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-norm
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
 import { absorbedIntimationKeys, selectNewPublicationEvents } from './lib/publications/intimation-merge-engine.mjs';
-import { sanitizeRecord, sanitizeArray } from './lib/state-sanitize.mjs';
+import { sanitizeRecord, sanitizeArray, sanitizeString } from './lib/state-sanitize.mjs';
 import {
   intimationReferenceKeys,
   intimationsMayNeedCanonicalMerge,
@@ -2200,14 +2200,43 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
     const financeProcessIndex = buildProcessIndex(current.state?.processes);
+    const financeContactIndex = buildContactIndex(current.state?.contacts);
     for (const name of FINANCE_COLLECTIONS) {
       if (Array.isArray(value[name])) {
+        const previousRulesById = name === 'officeImportRules'
+          ? new Map((current.state?.officeImportRules || []).map(rule => [String(rule?.id || ''), rule]))
+          : null;
+        const incomingRuleLinks = name === 'officeImportRules'
+          ? value[name].map(rule => ({
+            id: String(rule?.id || ''),
+            rawLink: typeof rule?.linkId === 'string' ? rule.linkId.trim() : ''
+          }))
+          : null;
         value[name] = normalizeFinanceEntries({
           entries: value[name],
           previousEntries: current.state?.[name],
           actorUserId,
-          processIndex: financeProcessIndex
+          processIndex: financeProcessIndex,
+          contactIndex: financeContactIndex,
+          user: session,
+          collectionName: name
         });
+        if (name === 'officeImportRules' && canWriteFinancial(session) && incomingRuleLinks) {
+          for (let idx = 0; idx < value[name].length; idx += 1) {
+            const rawLink = incomingRuleLinks[idx]?.rawLink || '';
+            const ruleId = incomingRuleLinks[idx]?.id || '';
+            const normalizedLink = typeof value[name][idx]?.linkId === 'string' ? value[name][idx].linkId : '';
+            const previousLink = String(previousRulesById?.get(ruleId)?.linkId || '').trim();
+            if ((rawLink.startsWith('process:') || rawLink.startsWith('contact:'))
+              && !normalizedLink
+              && rawLink !== previousLink) {
+              throw Object.assign(
+                new Error('Regra de importação financeira aponta para processo ou contato inexistente ou sem permissão.'),
+                { statusCode: 400 }
+              );
+            }
+          }
+        }
       }
     }
     // Gravar lançamento ou regra financeira exige `finance.write` (ou `office.manage`).
@@ -2995,6 +3024,20 @@ function enforceAiChatRateLimit(req) {
   aiChatWindows.set(key, bucket);
   if (bucket.count > 30) {
     throw Object.assign(new Error('Limite temporário de mensagens do assistente atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const spreadsheetImportWindows = new Map();
+
+function enforceSpreadsheetImportRateLimit(req, session) {
+  const key = `${String(session?.id || session?.username || 'anon')}:${publicClientAddress(req) || 'local'}`;
+  const now = Date.now();
+  const current = spreadsheetImportWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  spreadsheetImportWindows.set(key, bucket);
+  if (bucket.count > 20) {
+    throw Object.assign(new Error('Limite temporário de importações de planilha atingido. Aguarde um minuto.'), { statusCode: 429 });
   }
 }
 
@@ -4038,8 +4081,32 @@ function json(res, status, payload, headers = {}) {
   });
   res.end(JSON.stringify(payload));
 }
+const MAX_JSON_DEPTH = 40;
+function assertJsonMaxDepth(root, maxDepth = MAX_JSON_DEPTH) {
+  if (!root || typeof root !== 'object') return;
+  const stack = [[root, 1]];
+  while (stack.length) {
+    const [node, depth] = stack.pop();
+    if (depth > maxDepth) {
+      throw Object.assign(new Error('Payload JSON excede a profundidade máxima permitida.'), { statusCode: 400 });
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        const child = node[i];
+        if (child && typeof child === 'object') stack.push([child, depth + 1]);
+      }
+    } else {
+      const values = Object.values(node);
+      for (let i = 0; i < values.length; i += 1) {
+        const child = values[i];
+        if (child && typeof child === 'object') stack.push([child, depth + 1]);
+      }
+    }
+  }
+}
+
 const parsedJsonBodies = new WeakMap();
-async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {}) {
+async function readJson(req, limit = 1_000_000, { allowNonObject = false, maxDepth = MAX_JSON_DEPTH } = {}) {
   const cached = parsedJsonBodies.get(req);
   if (cached) {
     if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
@@ -4060,6 +4127,7 @@ async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {})
   } catch {
     throw Object.assign(new Error('Corpo JSON inválido.'), { statusCode: 400 });
   }
+  assertJsonMaxDepth(body, maxDepth);
   parsedJsonBodies.set(req, { body, size });
   if (!allowNonObject && (!body || typeof body !== 'object' || Array.isArray(body))) {
     throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
@@ -4571,10 +4639,44 @@ async function parseUploadedSpreadsheet(input) {
     const lines = content.split(/\r?\n/).filter(line => line.trim());
     if (!lines.length) throw Object.assign(new Error('Arquivo de texto vazio.'), { statusCode: 400 });
     const delimiter = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
-    matrix = lines.map(line => line.split(delimiter).map(p => p.replace(/^["']|["']$/g, '').trim()));
+    const splitCsvLineRfc4180 = (line, sep) => {
+      const cells = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') {
+              current += '"';
+              i += 1;
+            } else {
+              inQuotes = false;
+            }
+          } else {
+            current += ch;
+          }
+        } else if (ch === '"' && current.trim() === '') {
+          inQuotes = true;
+          current = '';
+        } else if (ch === sep) {
+          cells.push(sanitizeString(current).trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      cells.push(sanitizeString(current).trim());
+      return cells;
+    };
+    matrix = lines.map(line => splitCsvLineRfc4180(line, delimiter));
   } else {
     throw Object.assign(new Error('Nenhum dado de planilha enviado.'), { statusCode: 400 });
   }
+
+  matrix = matrix.map(row => (Array.isArray(row)
+    ? row.map(cell => (typeof cell === 'string' ? sanitizeString(cell) : cell))
+    : row));
 
   if (!matrix.length) throw Object.assign(new Error('A planilha não contém dados legíveis.'), { statusCode: 400 });
   if (matrix.length > SPREADSHEET_LIMITS.rows) {
@@ -4585,16 +4687,24 @@ async function parseUploadedSpreadsheet(input) {
     throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.cells.toLocaleString('pt-BR')} células e não foi processada.`), { statusCode: 400 });
   }
 
+  const FORBIDDEN_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const headerRowIndex = findHeaderRow(matrix);
-  const rawHeaders = (matrix[headerRowIndex] || []).map(c => String(c || '').trim());
-  const headers = rawHeaders.map((h, i) => h || `Coluna_${i + 1}`);
+  const rawHeaders = (matrix[headerRowIndex] || []).map(c => sanitizeString(String(c || '')).trim());
+  const headers = rawHeaders.map((h, i) => {
+    const cleaned = h || `Coluna_${i + 1}`;
+    return FORBIDDEN_HEADER_KEYS.has(cleaned.toLowerCase()) ? '' : cleaned;
+  });
 
   const rows = [];
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const rowArray = matrix[r];
     if (!rowArray || !rowArray.some(c => c !== null && c !== undefined && String(c).trim() !== '')) continue;
-    const rowObj = {};
-    headers.forEach((h, idx) => { rowObj[h] = rowArray[idx] ?? ''; });
+    const rowObj = Object.create(null);
+    headers.forEach((h, idx) => {
+      if (!h) return;
+      const cell = rowArray[idx] ?? '';
+      rowObj[h] = typeof cell === 'string' ? sanitizeString(cell) : cell;
+    });
     rows.push(rowObj);
   }
 
@@ -7109,7 +7219,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/search') {
       const session = assertAuthenticated(req);
       const query = String(url.searchParams.get('q') || '').trim();
-      if (query.length < 2) return json(res, 200, { ok: true, query, results: [], index: currentSearchIndex().status });
+      const indexStatus = currentSearchIndex().status;
+      if (query.length < 2) {
+        return json(res, 200, {
+          ok: true,
+          query,
+          results: [],
+          index: {
+            version: indexStatus.version,
+            sourceRevision: indexStatus.sourceRevision,
+            generatedAt: indexStatus.generatedAt,
+            healthy: true,
+            visibleCount: 0
+          }
+        });
+      }
       if (query.length > 160) throw Object.assign(new Error('A busca global aceita no máximo 160 caracteres.'), { statusCode: 400 });
       const envelope = await readPublicAppStateEnvelope();
       const synchronization = await currentSearchIndex().ensure({ state: envelope.state || {}, revision: envelope.revision || null });
@@ -7130,8 +7254,9 @@ const server = http.createServer(async (req, res) => {
         index: {
           version: currentSearchIndex().status.version,
           sourceRevision: currentSearchIndex().status.sourceRevision,
-          entryCount: currentSearchIndex().status.entryCount,
           generatedAt: currentSearchIndex().status.generatedAt,
+          healthy: true,
+          visibleCount: results.length,
           rebuilt: synchronization.rebuilt,
           synchronized: synchronization.synchronized
         }
@@ -7583,6 +7708,7 @@ const server = http.createServer(async (req, res) => {
         ROOT,
         appStateFile,
         appendServerAudit,
+        applyMonitoringScopes,
         assertAdmin,
         assertReauthentication,
         buildEprocIntegrationHealth,
@@ -9081,7 +9207,20 @@ Diretrizes essenciais:
       return res.end('\uFEFF' + csvContent);
     }
     if (req.method === 'POST' && url.pathname === '/api/import/spreadsheet') {
-      assertAuthenticated(req, true);
+      const session = assertAuthenticated(req, true);
+      const authRole = String(session.role || '').trim().toLowerCase();
+      const canImportSpreadsheet = !isInternWorkspaceRestricted(session) && (
+        session.isPrincipal === true
+        || authRole === 'admin'
+        || authRole === 'master_admin'
+        || isSecretaryWorkspaceRestricted(session)
+        || security.hasOfficePermission(session, 'office.manage')
+        || security.hasOfficePermission(session, 'processes.create')
+      );
+      if (!canImportSpreadsheet) {
+        return json(res, 403, { ok: false, message: 'Seu perfil não tem permissão para importar planilhas.' });
+      }
+      enforceSpreadsheetImportRateLimit(req, session);
       const body = await readJson(req, 10_000_000);
       const parsed = await parseUploadedSpreadsheet(body);
       return json(res, 200, { ok: true, ...parsed });

@@ -1,6 +1,6 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
 import { buildClientContext } from '../core/client-context.js?v=3.5.0';
-import { findStrongDuplicateIndexes, pickKeeperIndex } from '../core/contact-identity.js?v=3.5.1-ui.1';
+import { contactScopeKey, findStrongDuplicateIndexes, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r27b.1';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { installPanelSizeToggleFor, isPanelMaximized, resetPanelSize, setPanelSize, syncPanelSizeControl } from '../components/panel-size.js?v=3.5.0';
@@ -827,16 +827,18 @@ function isExternalContact(record) {
 }
 
 function contactMatchIndex(records, incoming) {
+  const incomingScope = contactScopeKey(incoming);
+  const sameScope = record => contactScopeKey(record) === incomingScope;
   const document = normalizeDocument(incoming.document);
   let strongerIdentityAmbiguous = false;
   if (document) {
-    const matches = matchingIndexes(records, record => normalizeDocument(record.document) === document);
+    const matches = matchingIndexes(records, record => sameScope(record) && normalizeDocument(record.document) === document);
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) strongerIdentityAmbiguous = true;
   }
   const externalId = String(incoming.externalId || '').trim();
   if (externalId) {
-    const matches = matchingIndexes(records, record => String(record.externalId || '').trim() === externalId);
+    const matches = matchingIndexes(records, record => sameScope(record) && String(record.externalId || '').trim() === externalId);
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) return -1;
   }
@@ -844,6 +846,7 @@ function contactMatchIndex(records, incoming) {
   const name = normalizeIdentity(incoming.name);
   if (!name) return -1;
   const matches = matchingIndexes(records, record => {
+    if (!sameScope(record)) return false;
     if (normalizeIdentity(record.name) !== name) return false;
     const recordExternalId = String(record.externalId || '').trim();
     const conflictingExternalId = externalId && recordExternalId && recordExternalId !== externalId;

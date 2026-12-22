@@ -30,16 +30,16 @@ const state = {
 const plan = planWorkspace(state);
 assert.equal(plan.total, 16);
 // Isadoras sem documento e sem vínculo compartilhado: revisão (homônimos protegidos).
-const isaGroup = plan.reviewGroups.find(group => group.key === 'name:isadora cristina valdemeri da silva');
+const isaGroup = plan.reviewGroups.find(group => group.key === 'office|name:isadora cristina valdemeri da silva');
 assert.ok(isaGroup, 'Grupo Isadora deve existir para revisão.');
 assert.equal(isaGroup.size, 10);
 // Moisés com espaço duplo + mesmo processo: automático por nome+vínculo.
-const moiGroup = plan.autoGroups.find(group => group.key === 'name:moises santos da silveira');
+const moiGroup = plan.autoGroups.find(group => group.key === 'office|name:moises santos da silveira');
 assert.ok(moiGroup, 'Grupo Moisés deve fundir por nome+vínculo.');
 assert.equal(moiGroup.size, 2);
 assert.equal(moiGroup.basis, 'nome+vínculo');
 // Mesmo documento: automático.
-const docGroup = plan.autoGroups.find(group => group.key === 'doc:00000000191');
+const docGroup = plan.autoGroups.find(group => group.key === 'office|doc:00000000191');
 assert.ok(docGroup, 'Grupo por documento deve fundir.');
 assert.equal(plan.autoRemoveCount, 2);
 assert.equal(plan.refsToMove, 0);

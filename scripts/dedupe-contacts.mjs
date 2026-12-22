@@ -71,7 +71,8 @@ export function planWorkspace(state) {
       autoGroups.push({ key, size: indexes.length, sample, basis: docs.size === 1 ? 'documento' : 'externalId' });
       continue;
     }
-    if (key.startsWith('name:')) {
+    const baseKey = key.includes('|') ? key.slice(key.indexOf('|') + 1) : key;
+    if (baseKey.startsWith('name:')) {
       const channels = members.map(channelSet);
       const shared = channels.slice(1).every(set => [...set].some(channel => channels[0].has(channel)));
       const anyChannel = channels.some(set => set.size > 0);
@@ -94,11 +95,16 @@ export function planWorkspace(state) {
   if (loserIdSet.size) {
     const has = value => value !== '' && loserIdSet.has(String(value || ''));
     for (const process of state?.processes || []) if (process && has(process.contactId)) refsToMove++;
-    for (const collection of [state?.tasks, state?.agenda, state?.events]) {
+    for (const collection of [state?.tasks, state?.agenda, state?.events, state?.intimations, state?.financialEntries, state?.leads, state?.officeExpenses]) {
       for (const record of collection || []) {
         if (!record) continue;
         if (has(record.contactId)) refsToMove++;
         if (has(record.clientContactId)) refsToMove++;
+      }
+    }
+    for (const rule of state?.officeImportRules || []) {
+      if (rule && typeof rule.linkId === 'string' && rule.linkId.startsWith('contact:') && has(rule.linkId.slice('contact:'.length))) {
+        refsToMove++;
       }
     }
     for (const document of state?.documents || []) {

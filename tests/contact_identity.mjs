@@ -22,11 +22,12 @@ assert.equal(normalizeContactDocument('000.000.001-91'), '00000000191');
 assert.equal(normalizeContactDocument(' 12.345.678/0001-90 '), '12345678000190');
 assert.equal(normalizeContactDocument(null), '');
 
-// Chave de grupo: documento vence; sem documento, nome; vazio sem nome.
-assert.equal(contactGroupKey({ document: '000.000.001-91' }), 'doc:00000000191');
-assert.equal(contactGroupKey({ cpf: '000.000.001-91', name: 'Outro Nome' }), 'doc:00000000191');
-assert.equal(contactGroupKey({ externalId: 'datajud:party:9', name: 'X' }), 'ext:datajud:party:9');
-assert.equal(contactGroupKey({ name: 'Maria  Silva' }), 'name:maria silva');
+// Chave de grupo: escopo obrigatório + documento vence; sem documento, nome; vazio sem nome.
+assert.equal(contactGroupKey({ document: '000.000.001-91' }), 'office|doc:00000000191');
+assert.equal(contactGroupKey({ cpf: '000.000.001-91', name: 'Outro Nome' }), 'office|doc:00000000191');
+assert.equal(contactGroupKey({ externalId: 'datajud:party:9', name: 'X' }), 'office|ext:datajud:party:9');
+assert.equal(contactGroupKey({ name: 'Maria  Silva' }), 'office|name:maria silva');
+assert.equal(contactGroupKey({ scope: 'private', privateOwnerUserId: 'u-1', document: '000.000.001-91' }), 'private:u-1|doc:00000000191');
 assert.equal(contactGroupKey({}), '');
 
 // Duplicados fortes: 2+ com mesmo documento ou externalId.
