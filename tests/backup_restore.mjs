@@ -343,7 +343,7 @@ async function setupMaster(baseUrl) {
   return {
     cookie,
     csrf: verified.csrfToken,
-    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret) }),
+    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1) }),
     headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': verified.csrfToken }
   };
 }

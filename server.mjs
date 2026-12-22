@@ -3,7 +3,8 @@ import { plural } from './lib/plural.mjs';
 import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
-import { ensurePrivateDir, ensurePrivateFileMode } from './lib/core/private-fs.mjs';
+import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
+import { acquireInstanceLock as acquireManagedInstanceLock } from './lib/core/instance-lock.mjs';
 import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
@@ -190,7 +191,7 @@ import { publicClientAddress } from './lib/http/client-address.mjs';
 const XLSX = xlsxModule.default || xlsxModule;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const ENV_FILE = path.join(ROOT, '.env');
+const ENV_FILE = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
 const COLLECTOR_ENV_FILE = path.join(ROOT, '.env.collector');
 await loadEnv(ENV_FILE);
 const CLOUD_MODE = process.env.NODE_ENV === 'production' || envFlag(process.env.JURISFLOW_CLOUD_MODE || process.env.KELLER_CLOUD_MODE);
@@ -322,56 +323,19 @@ const asyncCommands = createAsyncCommandRegistry();
 // dois servidores no mesmo data dir causariam lost update, jobs/schedulers duplicados
 // e notificações repetidas. Fica FORA do data dir (temp por hash) para não interferir
 // em backups, quarentena e control-plane. Lock órfão (PID morto) é assumido com segurança.
-const INSTANCE_LOCK_FILE = path.join(os.tmpdir(), `atrium-instance-${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 16)}.lock`);
-const INSTANCE_TAKEOVER_LOCK = `${INSTANCE_LOCK_FILE}.takeover`;
-let instanceLockOwned = false;
+let activeInstanceLock = null;
 function releaseInstanceLock() {
-  if (!instanceLockOwned) return;
-  try {
-    if (Number(readFileSync(INSTANCE_LOCK_FILE, 'utf8').trim()) === process.pid) unlinkSync(INSTANCE_LOCK_FILE);
-  } catch {}
-  instanceLockOwned = false;
+  if (!activeInstanceLock) return;
+  try { activeInstanceLock.release(); } catch {}
+  activeInstanceLock = null;
 }
 async function acquireInstanceLock() {
-  const writeLock = async () => {
-    const handle = await open(INSTANCE_LOCK_FILE, 'wx', 0o600);
-    try { await handle.writeFile(String(process.pid), 'utf8'); } finally { await handle.close(); }
-    instanceLockOwned = true;
-  };
-  try {
-    await writeLock();
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error;
-    let takeoverOwned = false;
-    try {
-      for (let attempt = 0; attempt < 40; attempt++) {
-        try {
-          mkdirSync(INSTANCE_TAKEOVER_LOCK, { mode: 0o700 });
-          takeoverOwned = true;
-          break;
-        } catch (error) {
-          if (error?.code !== 'EEXIST' || attempt === 39) throw error;
-          await new Promise(resolve => setTimeout(resolve, 50));
-        }
-      }
-      let holderPid = 0;
-      try { holderPid = Number((await readFile(INSTANCE_LOCK_FILE, 'utf8')).trim()) || 0; } catch {}
-      if (!holderPid) throw new Error('Trava de instância sem PID verificável; recuperação automática recusada.');
-      let alive = false;
-      if (holderPid !== process.pid) {
-        try { process.kill(holderPid, 0); alive = true; } catch (probeError) { alive = probeError?.code === 'EPERM'; }
-      }
-      if (alive) {
-        // Marcador estável para o shell desktop identificar o processo que segura a trava.
-        console.error(`[ATRIUM_INSTANCE_LOCKED] pid=${holderPid}`);
-        throw new Error(`ATRIUM já está em execução neste diretório de dados (PID ${holderPid}). Encerrando para evitar perda de dados.`);
-      }
-      await unlink(INSTANCE_LOCK_FILE).catch(error => { if (error?.code !== 'ENOENT') throw error; });
-      await writeLock();
-    } finally {
-      if (takeoverOwned) rmdirSync(INSTANCE_TAKEOVER_LOCK);
+  activeInstanceLock = await acquireManagedInstanceLock(DATA_DIR, {
+    onLocked: holderPid => {
+      // Marcador estável para o shell desktop identificar o processo que segura a trava.
+      console.error(`[ATRIUM_INSTANCE_LOCKED] pid=${holderPid}`);
     }
-  }
+  });
   process.on('exit', releaseInstanceLock);
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {
@@ -1760,6 +1724,7 @@ async function ensureRuntimeSecrets(file, { cloudMode = false } = {}) {
     return;
   }
   const generated = [];
+  const generatedKeys = new Set();
   const specs = [
     ['AUTH_SESSION_SECRET', () => randomBytes(48).toString('base64url')],
     ['AUTH_ENCRYPTION_KEY', () => randomBytes(32).toString('base64')],
@@ -1768,12 +1733,25 @@ async function ensureRuntimeSecrets(file, { cloudMode = false } = {}) {
   for (const [key, create] of specs) {
     const current = process.env[key];
     if (!current || /troque|gerad|exemplo/i.test(current)) {
-      const value = create(); process.env[key] = value; generated.push(`${key}=${value}`);
+      const value = create();
+      process.env[key] = value;
+      generated.push(`${key}=${value}`);
+      generatedKeys.add(key);
     }
   }
   if (!generated.length) return;
   const preamble = existsSync(file) ? '\n' : '# Segredos locais gerados automaticamente. Nunca envie este arquivo ao GitHub.\n';
-  await appendFile(file, `${preamble}${generated.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    await appendFile(file, `${preamble}${generated.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  } catch (error) {
+    const isReadOnlyFs = error?.code === 'EACCES' || error?.code === 'EROFS' || error?.code === 'EPERM';
+    const durableSecretsAlreadyInEnv = !generatedKeys.has('AUTH_SESSION_SECRET') && !generatedKeys.has('AUTH_ENCRYPTION_KEY');
+    if (isReadOnlyFs && durableSecretsAlreadyInEnv) {
+      console.warn(`[ATRIUM] Arquivo ${file} não é gravável (${error.code}); mantendo ${[...generatedKeys].join(', ')} apenas em memória nesta execução.`);
+      return;
+    }
+    throw error;
+  }
 }
 
 function invalidRuntime(reason) {
@@ -1930,8 +1908,7 @@ async function createPreMigrationBackup(rawEncryptedEnvelope) {
   await ensurePrivateDir(dir, { ancestors: [path.dirname(dir)] });
   const filename = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
   const targetPath = path.join(dir, filename);
-  await writeFile(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2), { encoding: 'utf8', mode: 0o600 });
-  await ensurePrivateFileMode(targetPath);
+  await writeFileAtomicDurable(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2));
   return targetPath;
 }
 
@@ -2105,12 +2082,26 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   if (current.state !== value && current.state?.audit && Array.isArray(current.state.audit)) {
     const mergedAudit = [...(value.audit || [])];
     for (const entry of current.state.audit) {
-      if (!mergedAudit.some(m => (m.id && m.id === entry.id) || (m.at && m.at === entry.at))) {
-        mergedAudit.push(entry);
-      }
+      if (!entry) continue;
+      const duplicate = mergedAudit.some(m => {
+        if (!m) return false;
+        if (m.id && entry.id) return m.id === entry.id;
+        return !m.id && !entry.id && (m.at || m.timestamp) && (m.at || m.timestamp) === (entry.at || entry.timestamp) && m.action === entry.action;
+      });
+      if (!duplicate) mergedAudit.push(entry);
     }
-    mergedAudit.sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime());
-    value.audit = mergedAudit.slice(0, 1000);
+    const auditTime = item => {
+      const ts = Date.parse(item?.at || item?.timestamp || 0);
+      return Number.isFinite(ts) ? ts : 0;
+    };
+    mergedAudit.sort((a, b) => auditTime(b) - auditTime(a));
+    // Separa cota protegida para eventos server-side/admin de forma que um flood
+    // de entradas geradas pelo cliente nunca evicte a trilha de auditoria oficial.
+    const isClientEntry = item => item?.source === 'client';
+    const protectedEntries = mergedAudit.filter(item => !isClientEntry(item)).slice(0, 700);
+    const clientQuota = Math.max(0, 1000 - protectedEntries.length);
+    const clientEntries = mergedAudit.filter(isClientEntry).slice(0, Math.min(300, clientQuota));
+    value.audit = [...protectedEntries, ...clientEntries].sort((a, b) => auditTime(b) - auditTime(a)).slice(0, 1000);
   }
 
   const stateDirectory = workspaceDataDirectory();
@@ -2126,16 +2117,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   };
 
   const stateFile = appStateFile();
-  const tmpFile = `${stateFile}.tmp-${randomBytes(6).toString('hex')}`;
-  try {
-    await writeFile(tmpFile, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await ensurePrivateFileMode(tmpFile);
-    // Windows: antivírus/indexador podem segurar o destino por instantes (EPERM/EBUSY).
-    await renameWithRetry(tmpFile, stateFile);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomicDurable(stateFile, JSON.stringify(envelope, null, 2));
 
   invalidatePublicAppStateCache(workspaceDataDirectory());
   stateHealth().status = 'READY';
@@ -2340,7 +2322,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     }
     const newEntries = submittedAudit
       .filter(entry => entry && !previousKeys.has(entry.id || `${entry.at || ''}|${entry.action || ''}`))
-      .slice(0, 100)
+      .slice(0, 25)
       .map(entry => ({
         id: typeof entry.id === 'string' && entry.id.length <= 100
           ? entry.id
@@ -2348,9 +2330,14 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         at: new Date().toISOString(),
         action: String(entry.action || 'Alteração de dados').slice(0, 160),
         detail: String(entry.detail || '').slice(0, 500),
-        actor
+        actor,
+        source: 'client'
       }));
-    value.audit = [...mergeAuditEntries, ...newEntries, ...previousAudit].slice(0, 1000);
+    const protectedPrevious = previousAudit.filter(entry => entry?.source !== 'client');
+    const clientPrevious = previousAudit.filter(entry => entry?.source === 'client');
+    const keptServer = [...mergeAuditEntries.map(e => ({ ...e, source: e.source || 'server' })), ...protectedPrevious].slice(0, 700);
+    const keptClient = [...newEntries, ...clientPrevious].slice(0, Math.min(300, Math.max(0, 1000 - keptServer.length)));
+    value.audit = [...keptServer, ...keptClient];
     let saved;
     try {
       saved = await saveAppStateDirectUnlocked(value, expectedRevision, { currentEnvelope: current });
@@ -3139,7 +3126,8 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
         at: new Date().toISOString(),
         action,
         detail: String(detail || '').slice(0, 500),
-        actor: String(actor || 'Sistema').slice(0, 100)
+        actor: String(actor || 'Sistema').slice(0, 100),
+        source: 'server'
       });
       state.audit = state.audit.slice(0, 1000);
       await saveAppStateDirectUnlocked(state, envelope.revision || null);
@@ -6514,7 +6502,7 @@ const server = http.createServer(async (req, res) => {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
       const result = await security.enableUserMfa(session.username, { password: body?.password, code: body?.code }, publicClientAddress(req), req);
-      return json(res, 200, result);
+      return json(res, 200, result, { 'Set-Cookie': security.clearTrustedDeviceCookie() });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/disable') {
       const session = assertAuthenticated(req, true);

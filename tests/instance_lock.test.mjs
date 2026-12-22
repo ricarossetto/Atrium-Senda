@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { resolveInstanceLockPaths } from '../lib/core/instance-lock.mjs';
 import { startTestServer } from './helpers.mjs';
 
 console.log('\n===============================================================');
@@ -37,7 +37,7 @@ try {
 }
 
 const raceDir = await mkdtemp(path.join(tmpdir(), 'atrium-lock-race-'));
-const lockFile = path.join(tmpdir(), `atrium-instance-${createHash('sha256').update(path.resolve(raceDir)).digest('hex').slice(0, 16)}.lock`);
+const { lockFile } = resolveInstanceLockPaths(raceDir);
 try {
   await writeFile(lockFile, '999999999');
   const [a, b] = await Promise.allSettled([

@@ -9,9 +9,9 @@
  *   node scripts/state-doctor.mjs migrate        — Executa migrations pendentes de forma segura.
  *   node scripts/state-doctor.mjs list-profiles  — Lista perfis de sessão judicial em disco.
  */
-import { readFile, writeFile, readdir, rename, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -41,7 +41,8 @@ async function loadEnv(file) {
 await loadEnv(path.join(ROOT, '.env'));
 
 const { SecurityManager } = await import(pathToFileURL(path.join(ROOT, 'lib', 'security.mjs')).href);
-const { ensurePrivateDir, ensurePrivateFileMode, PRIVATE_FILE_MODE } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'private-fs.mjs')).href);
+const { ensurePrivateDir, writeFileAtomicDurable } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'private-fs.mjs')).href);
+const { assertInstanceNotRunning } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'instance-lock.mjs')).href);
 const {
   CURRENT_SCHEMA_VERSION,
   CURRENT_DATA_VERSION,
@@ -189,21 +190,32 @@ async function cmdBackup() {
   }
 
   await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
-  const raw = await readFile(APP_STATE_FILE, 'utf8');
+  const envelope = await readEnvelope();
+  const state = await decryptEnvelope(envelope);
+  const plaintext = JSON.stringify(state);
+  const backupPayload = {
+    format: 'atrium-encrypted-backup-v1',
+    createdAt: new Date().toISOString(),
+    createdBy: 'state-doctor',
+    appVersion: APP_VERSION,
+    workspaceId: security.state?.defaultWorkspaceId || 'ws-default',
+    purpose: 'manual-cli-backup',
+    ...(envelope.revision ? { sourceRevision: envelope.revision } : {}),
+    encryptedState: security.encrypt(plaintext),
+    checksum: createHash('sha256').update(plaintext).digest('hex')
+  };
   const filename = `manual-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
   const target = path.join(MIGRATIONS_DIR, filename);
-  const tmpBackup = `${target}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpBackup, raw, { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpBackup);
-  await rename(tmpBackup, target);
-  await ensurePrivateFileMode(target);
-  console.log(`✅ Backup criado: ${target}`);
+  await writeFileAtomicDurable(target, JSON.stringify(backupPayload, null, 2));
+  console.log(`✅ Backup criado (formato atrium-encrypted-backup-v1): ${target}`);
   console.log('');
 }
 
 async function cmdMigrate() {
   console.log('\n🔄 ATRIUM STATE DOCTOR — MIGRATE\n');
   hr();
+
+  assertInstanceNotRunning(DATA_DIR, 'Migração CLI de estado');
 
   if (!existsSync(APP_STATE_FILE)) {
     console.log('❌ Nenhum estado para migrar.');
@@ -225,31 +237,25 @@ async function cmdMigrate() {
   await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
   const backupFile = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
   const backupPath = path.join(MIGRATIONS_DIR, backupFile);
-  const tmpBackup = `${backupPath}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpBackup, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpBackup);
-  await rename(tmpBackup, backupPath);
-  await ensurePrivateFileMode(backupPath);
+  await writeFileAtomicDurable(backupPath, JSON.stringify(envelope, null, 2));
   console.log(`📦 Backup pré-migração: ${backupFile}`);
 
   const result = runStateMigrations(state, APP_VERSION);
+  validateAppState(result.state, CURRENT_SCHEMA_VERSION);
+  const safeState = applySafeDefaults(result.state);
   console.log(`✅ Migrações aplicadas: ${result.migrationsApplied.join(', ')}`);
 
-  // Salvar atomicamente
+  // Salvar atomicamente com fsync
   const newEnvelope = {
     version: 1,
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
     algorithm: 'aes-256-gcm',
     revision: randomBytes(18).toString('base64url'),
-    encrypted: security.encrypt(JSON.stringify(result.state)),
+    encrypted: security.encrypt(JSON.stringify(safeState)),
     updatedAt: new Date().toISOString()
   };
-  await ensurePrivateDir(path.dirname(APP_STATE_FILE));
-  const tmpFile = `${APP_STATE_FILE}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpFile, JSON.stringify(newEnvelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpFile);
-  await rename(tmpFile, APP_STATE_FILE);
-  await ensurePrivateFileMode(APP_STATE_FILE);
+  await writeFileAtomicDurable(APP_STATE_FILE, JSON.stringify(newEnvelope, null, 2));
   console.log(`✅ Estado migrado e salvo atomicamente.`);
   console.log('');
 }

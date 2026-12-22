@@ -1,14 +1,18 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager } from '../lib/security.mjs';
+import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
+import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const baseEnvFile = path.join(ROOT, '.env');
+const baseEnvFile = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
 const collectorEnvFile = path.join(ROOT, '.env.collector');
-const dataDirectory = path.join(ROOT, 'data');
+const dataDirectory = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
 const integrationFile = path.join(dataDirectory, 'judicial-integrations.json');
+
+assertInstanceNotRunning(dataDirectory, 'Migração de credenciais judiciais');
 
 if (!existsSync(baseEnvFile) || !existsSync(collectorEnvFile)) throw new Error('Os arquivos locais de configuração não foram encontrados.');
 const baseSource = await readFile(baseEnvFile, 'utf8');
@@ -39,19 +43,18 @@ current.certificate = {
   source: 'encrypted-store',
   configuredAt: new Date().toISOString()
 };
-await mkdir(dataDirectory, { recursive: true });
-await writeFile(integrationFile, JSON.stringify({
+await writeFileAtomicDurable(integrationFile, JSON.stringify({
   version: 1,
   algorithm: 'aes-256-gcm',
   encrypted: security.encrypt(JSON.stringify(current)),
   updatedAt: new Date().toISOString()
-}, null, 2), { encoding: 'utf8', mode: 0o600 });
+}, null, 2));
 
 const sanitized = collectorSource.split(/\r?\n/)
   .filter(line => !/^A1_PFX_(?:PATH|PASSPHRASE)=/.test(line))
   .filter((line, index, values) => line || index < values.length - 1);
 sanitized.push('# Certificado A1 e senha migrados para data/judicial-integrations.json com AES-256-GCM.');
-await writeFile(collectorEnvFile, `${sanitized.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+await writeFileAtomicDurable(collectorEnvFile, `${sanitized.join('\n')}\n`, { ensureDir: false });
 console.log('Credenciais A1 migradas para o cofre cifrado da Central; nenhuma credencial foi exibida.');
 
 function parseEnv(source) {
