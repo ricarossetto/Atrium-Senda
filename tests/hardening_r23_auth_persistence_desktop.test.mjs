@@ -144,7 +144,7 @@ test('R23A-P0-01: boot em resources/app read-only (0555) sem COLLECTOR_INGEST_TO
 
   const libRs = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'lib.rs'), 'utf8');
   assert.match(libRs, /SECRET_KEYS[\s\S]*COLLECTOR_INGEST_TOKEN/, 'SECRET_KEYS em lib.rs deve incluir COLLECTOR_INGEST_TOKEN');
-  assert.match(libRs, /\.env\("ATRIUM_ENV_FILE",\s*config_root\(\)\.join\("\.env"\)\)/, 'spawn_server deve passar ATRIUM_ENV_FILE');
+  assert.match(libRs, /\.env\("ATRIUM_ENV_FILE",\s*config_root\(\)\?\.join\("\.env"\)\)/, 'spawn_server deve passar ATRIUM_ENV_FILE');
 });
 
 test('R23A-P0-02: corrida paralela Promise.all não contorna nem autocancela lockout de login', async () => {
