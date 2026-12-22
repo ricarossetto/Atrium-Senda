@@ -836,6 +836,7 @@ test('R17B-P1-04, P2-04, P3-01, P3-02, P3-04 e R16C P3: contratos estáticos e u
   assert.match(installSh, /if \[ -z "\$SUMS_URL" \]; then[\s\S]*?exit 1/);
   assert.match(installSh, /if \[ -z "\$EXPECTED" \]; then[\s\S]*?exit 1/);
 
+  assert.match(installSh, /tr -d '\\r' < "\$TMP_DIR\/SHA256SUMS\.download"/);
 
   // 4. install.ps1 na versão do pacote e com Get-FileHash SHA256 + SHA256SUMS.txt
   const installPs1 = await readFile(path.join(ROOT, 'install.ps1'), 'utf8');
@@ -843,6 +844,19 @@ test('R17B-P1-04, P2-04, P3-01, P3-02, P3-04 e R16C P3: contratos estáticos e u
   assert.ok(installPs1.includes(`$ReleaseTag = 'v${version}'`), 'install.ps1 acompanha a versão do pacote');
   assert.match(installPs1, /SHA256SUMS\.txt/);
   assert.match(installPs1, /Get-FileHash[\s\S]*-Algorithm\s+SHA256/);
+
+  // 4b. O pacote do install.ps1 é um ativo da release e entra em SHA256SUMS.txt
+  const releaseWorkflow = await readFile(path.join(ROOT, '.github', 'workflows', 'desktop-release.yml'), 'utf8');
+  assert.match(installPs1, /\$archiveName = "Atrium-Senda-\$\(\$ReleaseTag\.Substring\(1\)\)\.zip"/);
+  assert.match(installPs1, /releases\/download\/\$ReleaseTag\/\$archiveName/);
+  assert.equal(installPs1.includes('/archive/refs/tags/'), false);
+  assert.match(releaseWorkflow, /--output "dist\/Atrium-Senda-\$\{VERSION\}\.zip"/);
+  assert.match(releaseWorkflow, /files: \|\s+dist\/Atrium-Senda-\*\.zip/);
+  assert.ok(
+    releaseWorkflow.indexOf('gh release download') > releaseWorkflow.indexOf('softprops/action-gh-release'),
+    'as somas são calculadas depois de publicar todos os ativos'
+  );
+  assert.match(releaseWorkflow, /sha256sum -- \*\) > dist\/SHA256SUMS\.txt/);
 
   // 4c. Shell desktop: segredos fail-closed, navegação restrita e atualização só com aviso
   const shell = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'lib.rs'), 'utf8');

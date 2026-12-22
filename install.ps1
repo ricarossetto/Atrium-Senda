@@ -35,11 +35,14 @@ function Resolve-OfficialArchive {
     if ($ReleaseTag -notmatch '^v\d+\.\d+\.\d+$') {
         Stop-Install 'Informe uma tag estável no formato v3.5.1.'
     }
+    # O pacote é um ativo da própria release, listado em SHA256SUMS.txt. O .zip que o
+    # GitHub gera em /archive/ não tem bytes estáveis e não entra no arquivo de somas.
+    $archiveName = "Atrium-Senda-$($ReleaseTag.Substring(1)).zip"
     return [pscustomobject]@{
         Label = "release $ReleaseTag"
-        Url = "https://github.com/$Repository/archive/refs/tags/$ReleaseTag.zip"
+        Url = "https://github.com/$Repository/releases/download/$ReleaseTag/$archiveName"
         ChecksumsUrl = "https://github.com/$Repository/releases/download/$ReleaseTag/SHA256SUMS.txt"
-        ArchiveName = "$ReleaseTag.zip"
+        ArchiveName = $archiveName
         ExpectedVersion = $ReleaseTag.Substring(1)
     }
 }
@@ -56,12 +59,11 @@ function Assert-ArchiveSha256([string]$ArchivePath, [pscustomobject]$Source) {
         Stop-Install "Não foi possível baixar SHA256SUMS.txt da release ($($Source.ChecksumsUrl)). Instalação interrompida por segurança."
     }
     $expectedHash = $null
-    $candidates = @($Source.ArchiveName, "Atrium-Senda-$($Source.ExpectedVersion).zip", "atrium-$($Source.ArchiveName)")
     foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
         if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+?)\s*$') {
             $hash = $Matches[1].ToLowerInvariant()
             $name = $Matches[2].Trim()
-            if ($candidates -contains $name) {
+            if ($name -eq $Source.ArchiveName) {
                 $expectedHash = $hash
                 break
             }

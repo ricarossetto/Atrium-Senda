@@ -126,7 +126,9 @@ if [ -z "$SUMS_URL" ]; then
 fi
 
 echo "Conferindo SHA-256…"
-curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.txt"
+curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.download"
+# Um arquivo de somas gravado em CRLF deixaria um \r no fim de cada nome.
+tr -d '\r' < "$TMP_DIR/SHA256SUMS.download" > "$TMP_DIR/SHA256SUMS.txt"
 EXPECTED="$(awk -v f="$(basename "$ASSET_URL")" '{ name=$2; sub(/^\*/, "", name); if (name == f || name == "./" f) { print tolower($1); exit } }' "$TMP_DIR/SHA256SUMS.txt")"
 if [ -z "$EXPECTED" ]; then
   echo "Erro: $(basename "$ASSET_URL") não está listado em SHA256SUMS.txt; instalação interrompida por segurança." >&2
