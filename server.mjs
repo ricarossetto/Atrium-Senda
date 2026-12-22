@@ -132,7 +132,7 @@ import { parseKnownIssuesStats } from './lib/admin/known-issues-stats.mjs';
 import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSummary, callCompatibleProvider } from './lib/ai/providers.mjs';
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
-import { applyPublicationWorkAction } from './lib/publications/publication-workflow.mjs';
+import { applyPublicationWorkAction, isPublicationRestricted } from './lib/publications/publication-workflow.mjs';
 import { mergeExternalIntimations } from './lib/publications/intimation-merge.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
@@ -631,8 +631,8 @@ async function judicialOrchestratorForCurrentWorkspace() {
         securityManager: security,
         portalsConfig: defaultPortalsList,
         credentialManagerOptions: workspaceId === security.state.defaultWorkspaceId
-          ? {}
-          : { allowLegacyRootFallback: false, allowEnvironmentFallback: false }
+          ? { workspaceId }
+          : { workspaceId, allowLegacyRootFallback: false, allowEnvironmentFallback: false }
       });
       await instance.init();
       instance.setPortals((await readPortalConfiguration()).portals);
@@ -1216,6 +1216,13 @@ await omniServicesForCurrentWorkspace();
 const handleOmniRequest = createOmniHttpHandler({
   resolveServices: omniServicesForCurrentWorkspace,
   assertAuthenticated,
+  assertAdmin,
+  canManageWatchlist: session => (
+    ['admin', 'master_admin'].includes(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'processes.create')
+    || security.hasOfficePermission(session, 'processes.update')
+  ),
   readJson,
   readStateEnvelope: readAppStateEnvelope,
   saveState: saveAppStateDirect,
@@ -3293,34 +3300,13 @@ async function readPublicAppStateEnvelope() {
 }
 
 async function readJudicialSecrets() {
-  try {
-    const envelope = JSON.parse(await readFile(integrationsFile(), 'utf8'));
-    return JSON.parse(security.decrypt(envelope.encrypted));
-  } catch (error) {
-    if (existsSync(integrationsFile())) throw new Error('A configuração judicial criptografada não pôde ser aberta.', { cause: error });
-    return {
-      certificate: currentWorkspaceId() === security.state.defaultWorkspaceId && process.env.A1_PFX_PATH && process.env.A1_PFX_PASSPHRASE ? {
-        path: process.env.A1_PFX_PATH,
-        passphrase: process.env.A1_PFX_PASSPHRASE,
-        fileName: path.basename(process.env.A1_PFX_PATH),
-        source: 'collector-env'
-      } : null,
-      totpSecrets: {},
-      allowAutomatedTotp: false
-    };
-  }
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  return orchestrator.credentialManager.readRawSecrets();
 }
 
 async function saveJudicialSecrets(value) {
-  await mkdir(workspaceDataDirectory(), { recursive: true });
-  const envelope = {
-    version: 1,
-    algorithm: 'aes-256-gcm',
-    encrypted: security.encrypt(JSON.stringify(value)),
-    updatedAt: new Date().toISOString()
-  };
-  await mkdir(workspaceDataDirectory(), { recursive: true });
-  await writeFile(integrationsFile(), JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  await orchestrator.credentialManager.saveRawSecrets(value);
 }
 
 async function readPortalConfiguration() {
@@ -3673,9 +3659,10 @@ async function saveUploadedCertificate(body) {
   let validation;
   try { validation = await validatePfx(destination, passphrase); }
   catch (error) { await unlink(destination).catch(() => {}); throw Object.assign(error, { statusCode: 400 }); }
-  const secrets = await readJudicialSecrets();
-  secrets.certificate = { path: destination, passphrase, fileName, source: 'encrypted-store', configuredAt: new Date().toISOString() };
-  await saveJudicialSecrets(secrets);
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  await orchestrator.credentialManager.updateSecrets(secrets => {
+    secrets.certificate = { path: destination, passphrase, fileName, source: 'encrypted-store', configuredAt: new Date().toISOString() };
+  });
   return { ...validation, fileName };
 }
 
@@ -3697,12 +3684,18 @@ async function resetJudicialConnections() {
   if (collectorRegistry.isLockedBy(workspaceId)) {
     throw Object.assign(new Error('Encerre a primeira conexão em andamento antes de zerar os acessos.'), { statusCode: 409 });
   }
-  const secrets = await readJudicialSecrets();
-  const certificatePreserved = Boolean(secrets.certificate?.path && secrets.certificate?.passphrase);
-  secrets.totpSecrets = {};
-  secrets.allowAutomatedTotp = false;
-  secrets.connectionsResetAt = new Date().toISOString();
-  await saveJudicialSecrets(secrets);
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  let certificatePreserved = false;
+  await orchestrator.credentialManager.updateSecrets(secrets => {
+    certificatePreserved = Boolean(secrets.certificate?.path && secrets.certificate?.passphrase);
+    secrets.totpSecrets = {};
+    secrets.portalCredentials = {};
+    secrets.managedIdentities = {};
+    secrets.workspaces = {};
+    secrets.lastTotpValidation = {};
+    secrets.allowAutomatedTotp = false;
+    secrets.connectionsResetAt = new Date().toISOString();
+  });
   await updatePortalCoverage([]);
 
   // H3: perfil/sessões de navegador são do workspace — nunca globais.
@@ -4989,6 +4982,7 @@ function isRecordAllowedForSession(session, state, record, predicate) {
     processIndex,
     contactIndex
   });
+  if (record.scope === 'private' && !owner) return false;
   if (owner && !ownerMatchesUser(owner, session)) return false;
   if (security.officeProfile(session.workspaceId).accessMode === 'enforced' && typeof predicate === 'function') {
     return predicate(record, processIndex, security.listTeams(session.workspaceId), contactIndex);
@@ -6041,7 +6035,13 @@ async function runAutoTriageAfterSync() {
 
 async function recordPublicationFunnelSnapshot() {
   const envelope = await readPublicAppStateEnvelope();
-  const officeIntimations = (envelope?.state?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
+  const scoped = envelope?.state ? filterPrivateScopeState(applyMonitoringScopes(envelope.state), null) : null;
+  const visibleIds = scoped ? new Set((scoped.intimations || []).map(item => String(item?.id || item?.externalId || ''))) : null;
+  const officeIntimations = (envelope?.state?.intimations || []).filter(item =>
+    item?.scope !== 'private'
+    && !item?.captureSuppressed
+    && (!visibleIds || visibleIds.has(String(item?.id || item?.externalId || '')))
+  );
   const snapshot = computePublicationFunnelSnapshot({ intimations: officeIntimations });
   const history = await readPublicationFunnelHistory();
   const updated = upsertPublicationFunnelSnapshot(history, snapshot);
@@ -7815,14 +7815,14 @@ const server = http.createServer(async (req, res) => {
               piece: String(aiSuggestionInput.piece || '').slice(0, 120)
             }
           : null;
-        const publicationRestricted = Boolean(
-          item.restricted
-          || item.segredoJustica
-          || item.isSecret
-          || item.secrecy
-          || item.domicilioMeta?.segredoJustica === true
-          || Number(item.domicilioMeta?.nivelSigilo) > 0
-        );
+        const linkedProcessForTask = (Array.isArray(state.processes) ? state.processes : []).find(proc => {
+          if (!proc) return false;
+          if (item.processId && String(proc.id || '') === String(item.processId)) return true;
+          const itemDigits = String(item.process || item.processNumber || '').replace(/\D/g, '');
+          const procDigits = String(proc.number || '').replace(/\D/g, '');
+          return Boolean(itemDigits && procDigits && itemDigits === procDigits);
+        }) || null;
+        const publicationRestricted = isPublicationRestricted(item, linkedProcessForTask);
         const publicationPrivate = item.scope === 'private' || Boolean(item.privateOwnerUserId);
         if (!canSessionAccessPublication(session, state, item)) {
           throw Object.assign(new Error('Publicação não encontrada no acervo.'), { statusCode: 404 });
@@ -7842,14 +7842,28 @@ const server = http.createServer(async (req, res) => {
           task.createdBy = String(session.username || session.displayName || '').slice(0, 120);
           task.createdByName = actorName;
         }
+        const explicitBodyDeadline = String(body.task?.deadline || '').trim();
+        const explicitBodyDeadlineSource = String(body.task?.deadlineSource || '').trim().toLowerCase();
+        const bodyReportsDomicilio = String(body.task?.sourceReportedDeadlineSource || '').trim().toLowerCase() === 'domicilio'
+          || explicitBodyDeadlineSource === 'domicilio';
         const sourceIsDomicilio = String(item.sourceReportedDeadlineSource || '').toLowerCase() === 'domicilio';
         const deadlineIsDomicilio = String(item.deadlineSource || '').toLowerCase() === 'domicilio';
         const humanDeadlineSource = ['manual', 'humano', 'conferencia', 'confirmed', 'human'].includes(String(item.deadlineSource || '').toLowerCase());
         const domicilioOnly = deadlineIsDomicilio || (sourceIsDomicilio && !humanDeadlineSource);
         const domicilioDate = String(item.sourceReportedDeadlineAt || (domicilioOnly ? item.deadline : '') || '').trim();
         if (domicilioOnly) {
-          task.deadline = '';
-          task.deadlineSource = '';
+          const isExplicitManualDeadline = Boolean(explicitBodyDeadline)
+            && !bodyReportsDomicilio
+            && !aiSuggestion
+            && (['manual', 'human', 'humano', 'conferencia', 'confirmed'].includes(explicitBodyDeadlineSource) || !explicitBodyDeadlineSource);
+          if (!isExplicitManualDeadline) {
+            task.deadline = '';
+            task.deadlineSource = '';
+          } else {
+            task.deadlineSource = explicitBodyDeadlineSource || 'manual';
+            task.humanConfirmedAt = task.humanConfirmedAt || nowIso;
+            task.humanConfirmedBy = task.humanConfirmedBy || actorName;
+          }
           if (domicilioDate) task.sourceReportedDeadlineAt = domicilioDate;
         }
         const previousTaskId = String(item.taskId || '');
@@ -8240,6 +8254,7 @@ const server = http.createServer(async (req, res) => {
         }
         const result = applyPublicationWorkAction(envelope.state, resolvedWorkPublication.id || publicationId, body.action, {
           actorName: session.displayName || session.username,
+          actorUserId: String(session.id || session.userId || session.username || ''),
           nowIso: new Date().toISOString(),
           canAccessPublication: item => isPublicationAllowedForSession(session, envelope.state, item),
           canAccessProcess: proc => isProcessAllowedForSession(session, envelope.state, proc)
@@ -8331,6 +8346,12 @@ const server = http.createServer(async (req, res) => {
       let visible = scoped ? filterPrivateScopeState(scoped, session, { teams }) : scoped;
       if (visible && accessMode === 'enforced') {
         visible = filterOfficeState(visible, session, { teams, processIndex, contactIndex });
+      }
+      if (visible) {
+        visible = filterSecretaryRestrictedState(visible, session);
+      }
+      if (isSecretaryWorkspaceRestricted(session)) {
+        return json(res, 200, { ok: true, groups: [] });
       }
       const plano = planRepeatedTaskGroups({
         tasks: Array.isArray(visible?.tasks) ? visible.tasks : [],
@@ -8494,17 +8515,10 @@ const server = http.createServer(async (req, res) => {
         if (!item) {
           throw Object.assign(new Error('Publicação não encontrada no acervo.'), { statusCode: 404 });
         }
-        // Espelha a leitura por modo: escopo privado sempre; RBAC de escritório só em
-        // `enforced` (em `shadow` a publicação de escritório é visível e tratável pelo membro).
-        {
-          const owner = privateOwnerForRecord(item, { termsById: monitoringTermsById(state.terms), processIndex: buildProcessIndex(state.processes) });
-          const privateDenied = Boolean(owner) && !ownerMatchesUser(owner, session);
-          const suppressedDenied = isSuppressedRecord(item);
-          const officeDenied = security.officeProfile(session.workspaceId).accessMode === 'enforced'
-            && !canAccessPublication(session, item, buildProcessIndex(state.processes), security.listTeams(session.workspaceId));
-          if (privateDenied || suppressedDenied || officeDenied) {
-            throw Object.assign(new Error('Publicação fora do seu escopo de acesso.'), { statusCode: 403 });
-          }
+        // Espelha a leitura por modo: escopo privado sempre (fail-closed sem dono); RBAC de
+        // escritório só em `enforced` (em `shadow` a publicação de escritório é tratável pelo membro).
+        if (!canSessionAccessPublication(session, state, item)) {
+          throw Object.assign(new Error('Publicação fora do seu escopo de acesso.'), { statusCode: 403 });
         }
         const currentStatus = item.treatmentStatus || 'untreated';
         const normalizedNote = body.note ? String(body.note).trim() : '';
@@ -9084,6 +9098,7 @@ Diretrizes essenciais:
         || security.hasOfficePermission(session, 'reports.read_all')
       );
       let visibleState = envelope?.state ? applyMonitoringScopes(envelope.state) : {};
+      visibleState = filterPrivateScopeState(visibleState, session, { teams });
       if (accessMode === 'enforced') {
         visibleState = filterOfficeState(visibleState, session, { teams });
       }
