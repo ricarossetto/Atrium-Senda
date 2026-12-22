@@ -1,7 +1,7 @@
 import {
   buildCivelSummaryText,
   buildCivelCsv
-} from '../views/ui-v2/calculations-civel-suite.js?v=3.5.1-ui.3';
+} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1';
 import { plural } from '../core/plural.js?v=3.5.0';
 
 function addMonthsIso(iso, delta) {
@@ -1303,6 +1303,7 @@ export function createCalculationsFeature({
           ? buildPrevidenciarioInput()
           : (civelSub !== 'judicial' && result?.modalidade ? buildCivelSuiteInput() : buildCivelInput());
       const { resultado } = compactarResultado(result);
+      const actorName = String(getCurrentUserName?.() || '').trim();
       const record = {
         id: resultAba === aba && resultadoSalvoId ? resultadoSalvoId : `calc-${aba}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         tipo: aba,
@@ -1310,7 +1311,7 @@ export function createCalculationsFeature({
         entrada: JSON.parse(JSON.stringify(input)),
         resultado,
         createdAt: new Date().toISOString(),
-        createdBy: getCurrentUserName?.() || null,
+        ...(actorName ? { createdBy: actorName } : {}),
         schemaVersion: 1
       };
       store.upsert('calculations', record);
