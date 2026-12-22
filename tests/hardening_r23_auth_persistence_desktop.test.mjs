@@ -12,6 +12,7 @@ import { NotificationDatabase } from '../lib/notifications/db.mjs';
 import { SearchIndex } from '../lib/search-index.mjs';
 import { resolveInstanceLockPaths } from '../lib/core/instance-lock.mjs';
 import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
+import { FactoryResetService } from '../lib/workspaces/factory-reset-service.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -818,7 +819,184 @@ test('R23A-P3-03: escrita atômica durável com fsync (handle.sync) em app-state
   assert.match(privateFs, /await handle\.sync\(\)/);
   const serverSrc = await readFile(path.join(ROOT, 'server.mjs'), 'utf8');
   assert.match(serverSrc, /async function createPreMigrationBackup[\s\S]*writeFileAtomicDurable/);
+  assert.match(serverSrc, /async function writePrivateJsonAtomically[\s\S]*writeFileAtomicDurable/);
   assert.match(serverSrc, /const stateFile = appStateFile\(\);\s*\n\s*await writeFileAtomicDurable\(stateFile/);
   const secSrc = await readFile(path.join(ROOT, 'lib', 'security.mjs'), 'utf8');
   assert.match(secSrc, /await writeFileAtomicDurable\(this\.file, snapshot\)/);
+});
+
+// ============================================================================
+// GRUPO 4 — FECHAMENTO DOS BLOQUEADORES E OBSERVAÇÕES DA REVISÃO R23B (R2)
+// ============================================================================
+
+test('REV23B-BLK-01: PATCH /api/office/roles/:id ao remover office.manage sincroniza role, revoga sessões/trustedDevices e protege último gestor', async () => {
+  const server = await startTestServer({});
+  try {
+    const master = await setupMaster(server.baseUrl, { skipMfa: true });
+
+    const createRoleRes = await postJson(`${server.baseUrl}/api/office/roles`, {
+      name: 'Gestor Temporário Teste',
+      description: 'Papel customizado com gestão temporária',
+      memberKinds: ['lawyer', 'staff'],
+      permissions: ['office.manage', 'members.manage', 'audit.read', 'processes.read_all'],
+      password: master.password
+    }, master.headers);
+    assert.equal(createRoleRes.status, 201, 'Criação de papel customizado com office.manage deve retornar 201');
+    const createdRole = (await createRoleRes.json()).role;
+    assert.ok(createdRole?.id);
+
+    const regRes = await postJson(`${server.baseUrl}/api/auth/register`, {
+      username: 'custom.admin.r23',
+      displayName: 'Gestora Custom Teste',
+      email: 'custom.admin.r23@example.test',
+      password: 'Senha-Custom-Admin-2026!'
+    }, master.headers);
+    assert.equal(regRes.status, 200);
+    const reg = await regRes.json();
+    const verifyReg = await postJson(`${server.baseUrl}/api/auth/register/verify`, {
+      setupToken: reg.setupToken,
+      skipMfa: true
+    });
+    assert.equal(verifyReg.status, 200);
+
+    const usersBefore = await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } })).json();
+    const member = usersBefore.users.find(u => u.username === 'custom.admin.r23');
+    assert.ok(member);
+
+    const activateRes = await postJson(`${server.baseUrl}/api/auth/users/manage`, {
+      userId: member.id,
+      status: 'active',
+      role: 'collaborator',
+      password: master.password
+    }, master.headers);
+    assert.equal(activateRes.status, 200);
+
+    const assignCustomRes = await fetch(`${server.baseUrl}/api/office/members/${encodeURIComponent(member.id)}`, {
+      method: 'PATCH',
+      headers: { ...master.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ officeRoleId: createdRole.id, password: master.password })
+    });
+    assert.equal(assignCustomRes.status, 200);
+    const assignedBody = await assignCustomRes.json();
+    assert.equal(assignedBody.member.role, 'admin', 'Atribuir papel customizado com office.manage deve promover user.role para admin');
+
+    const loginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'custom.admin.r23',
+      password: 'Senha-Custom-Admin-2026!',
+      trustBrowser: true
+    });
+    assert.equal(loginRes.status, 200);
+    const oldCookie = cookieValue(loginRes, 'keller_session');
+    const oldTrusted = cookieValue(loginRes, 'keller_trusted');
+    assert.ok(oldCookie && oldTrusted);
+
+    const overviewBefore = await fetch(`${server.baseUrl}/api/admin/overview`, { headers: { Cookie: oldCookie } });
+    assert.equal(overviewBefore.status, 200, 'Membro com papel customizado administrativo deve acessar /api/admin/overview antes do rebaixamento');
+
+    const stripRoleRes = await fetch(`${server.baseUrl}/api/office/roles/${encodeURIComponent(createdRole.id)}`, {
+      method: 'PATCH',
+      headers: { ...master.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permissions: ['processes.read_all'], password: master.password })
+    });
+    assert.equal(stripRoleRes.status, 200);
+
+    const usersAfter = await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: master.cookie } })).json();
+    const demotedUser = usersAfter.users.find(u => u.username === 'custom.admin.r23');
+    assert.equal(demotedUser?.role, 'collaborator', 'Remover office.manage do papel customizado deve sincronizar user.role para collaborator');
+
+    const oldStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: oldCookie } })).json();
+    assert.equal(oldStatus.authenticated, false, 'Sessão anterior deve ser revogada imediatamente');
+    const oldOverview = await fetch(`${server.baseUrl}/api/admin/overview`, { headers: { Cookie: oldCookie } });
+    assert.equal(oldOverview.status, 401, 'Sessão anterior revogada deve receber 401 em /api/admin/overview');
+
+    const oldTrustedStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: oldTrusted } })).json();
+    assert.equal(oldTrustedStatus.trustedDevice, false, 'trustedDevices do membro rebaixado devem ser removidos');
+
+    const reloginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'custom.admin.r23',
+      password: 'Senha-Custom-Admin-2026!'
+    });
+    assert.equal(reloginRes.status, 200);
+    const reloginBody = await reloginRes.json();
+    assert.equal(reloginBody.user.role, 'collaborator');
+    const newCookie = cookieValue(reloginRes, 'keller_session');
+    const overviewAfter = await fetch(`${server.baseUrl}/api/admin/overview`, { headers: { Cookie: newCookie } });
+    assert.equal(overviewAfter.status, 403, 'Novo login após remoção de office.manage deve receber 403 em /api/admin/overview');
+    const auditAfter = await fetch(`${server.baseUrl}/api/admin/audit`, { headers: { Cookie: newCookie } });
+    assert.equal(auditAfter.status, 403, 'Novo login após remoção de office.manage deve receber 403 em /api/admin/audit');
+  } finally {
+    await server.stop();
+  }
+
+  // Proteção do último gestor ativo em updateOfficeRole (lança 409 sem mutar o papel)
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'senda-r23b-blk01-'));
+  try {
+    const sec = new SecurityManager({
+      dataDirectory: dir,
+      sessionSecret: randomBytes(48).toString('base64url'),
+      encryptionKey: randomBytes(32).toString('base64')
+    });
+    await sec.init();
+    const wsId = sec.state.defaultWorkspaceId;
+    const custom = await sec.createOfficeRole({
+      name: 'Gestor Único Custom',
+      permissions: ['office.manage', 'processes.read_all']
+    }, wsId);
+    sec.state.users = [{
+      id: 'usr-unico-gestor',
+      username: 'unico.gestor',
+      displayName: 'Único Gestor Teste',
+      role: 'admin',
+      officeRoleId: custom.id,
+      permissionOverrides: [],
+      status: 'active',
+      workspaceId: wsId
+    }];
+    await assert.rejects(
+      () => sec.updateOfficeRole(custom.id, { permissions: ['processes.read_all'] }, wsId),
+      err => err?.statusCode === 409,
+      'Remover office.manage do último gestor ativo deve lançar 409'
+    );
+    const persistedRole = sec.publicOfficeRoles(wsId).find(r => r.id === custom.id);
+    const persistedPerms = persistedRole?.defaultPermissions || persistedRole?.permissions || [];
+    assert.ok(persistedPerms.includes('office.manage'), 'Permissões do papel não podem ser mutadas quando o 409 aborta a alteração');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('REV23B-BLK-02: FactoryResetService preserva .runtime-locks no workspace padrão em listMovableEntries() e plan()', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'senda-r23b-blk02-'));
+  try {
+    const runtimeLocksDir = path.join(dataDir, '.runtime-locks');
+    await mkdir(runtimeLocksDir, { recursive: true });
+    await writeFile(path.join(runtimeLocksDir, 'atrium-instance-teste.lock'), String(process.pid), 'utf8');
+    await writeFile(path.join(dataDir, 'app-state.json'), '{"version":1}', 'utf8');
+    await writeFile(path.join(dataDir, 'security.json'), '{}', 'utf8');
+
+    const actor = { username: 'titular.r23', role: 'master_admin', workspaceId: 'default' };
+    const service = new FactoryResetService({
+      dataDirectory: dataDir,
+      workspaceDirectory: dataDir,
+      workspaceId: 'default',
+      isDefaultWorkspace: true,
+      securityAdapter: {
+        authorizeFactoryReset: async () => true
+      }
+    });
+
+    const movableNames = (await service.listMovableEntries()).map(entry => entry.name);
+    assert.ok(!movableNames.includes('.runtime-locks'), '.runtime-locks não pode aparecer em listMovableEntries()');
+    assert.ok(movableNames.includes('app-state.json'), 'app-state.json deve continuar movível');
+
+    const planned = await service.plan({ actor, workspaceId: 'default' });
+    assert.ok(planned.preservedEntries.includes('.runtime-locks'), 'plan().preservedEntries deve incluir .runtime-locks');
+    assert.ok(
+      !planned.entries.some(item => item.path === '.runtime-locks' || item.path.startsWith(`.runtime-locks${path.sep}`)),
+      'plan().entries não pode incluir arquivos de .runtime-locks'
+    );
+    assert.ok(planned.entries.some(item => item.path === 'app-state.json'), 'plan().entries deve listar app-state.json');
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
