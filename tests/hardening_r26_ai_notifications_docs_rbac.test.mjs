@@ -448,8 +448,23 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
       ...(env0.state || {}),
       processes: [
         { id: 'proc-pub-1', number: '5000100-00.2026.8.21.0001', client: 'Cliente Publico R26', scope: 'office' },
-        { id: 'proc-sec-1', number: '5000900-00.2026.8.21.0001', client: 'Cliente Sigiloso R26', scope: 'office', segredoJustica: true, secrecyLevel: 2 },
+        {
+          id: 'proc-sec-1',
+          number: '5000900-00.2026.8.21.0001',
+          client: 'Cliente Sigiloso R26',
+          scope: 'office',
+          segredoJustica: true,
+          secrecyLevel: 2,
+          lastMovement: 'TEOR-SEGREDO-MOVIMENTO-PROC-R26',
+          expenses: [
+            { id: 'exp-sec-proc-1', description: 'Custas sigilosas processo TEOR-FIN-SEC-PROC', amount: 150, status: 'pendente' }
+          ]
+        },
         { id: 'proc-orphan-priv', number: '5000800-00.2026.8.21.0001', client: 'Cliente Orfao Privado', scope: 'private' }
+      ],
+      officeExpenses: [
+        { id: 'exp-sec-office-1', description: 'Despesa ligada a CNJ sigiloso TEOR-FIN-SEC-OFFICE', process: '50009000020268210001', amount: 80, status: 'pendente' },
+        { id: 'exp-sec-flag-1', description: 'Despesa com flag sigilosa direta TEOR-FIN-SEC-FLAG', segredoJustica: 'true', amount: 95, status: 'pendente' }
       ],
       intimations: [
         {
@@ -458,6 +473,7 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
           processId: 'proc-sec-1',
           client: 'Cliente Sigiloso R26',
           title: 'Intimação Sigilosa',
+          date: '2026-12-20',
           text: 'TEOR-SIGILOSO-DECISAO-SECRETA-R26',
           segredoJustica: true,
           restricted: true
@@ -467,7 +483,18 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
           process: '50009000020268210001',
           client: 'Cliente Sigiloso R26',
           title: 'Intimação CNJ Sem Máscara',
+          date: '2026-12-20',
           text: 'TEOR-UNMASKED-SIGILOSO-R26'
+        },
+        {
+          id: 'pub-office-linked-orphan-priv',
+          process: '5000800-00.2026.8.21.0001',
+          processId: 'proc-orphan-priv',
+          client: 'Cliente Orfao Privado',
+          title: 'Intimação Office Ligada a Processo Privado Órfão',
+          date: '2026-12-20',
+          text: 'Texto de publicação office vinculada a processo privado órfão',
+          scope: 'office'
         }
       ],
       tasks: [
@@ -477,6 +504,24 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
           process: '5000100-00.2026.8.21.0001',
           intimationId: 'pub-sigilo-1',
           status: 'concluida'
+        },
+        {
+          id: 'task-sec-open-1',
+          title: 'Manifestar sobre decisão sigilosa TEOR-TASK-SEC-OPEN-1',
+          process: '5000900-00.2026.8.21.0001',
+          processId: 'proc-sec-1',
+          intimationId: 'pub-sigilo-1',
+          deadline: '2026-12-28',
+          status: 'pendente'
+        },
+        {
+          id: 'task-sec-open-2',
+          title: 'Manifestar sobre decisão sigilosa TEOR-TASK-SEC-OPEN-2',
+          process: '5000900-00.2026.8.21.0001',
+          processId: 'proc-sec-1',
+          intimationId: 'pub-sigilo-1',
+          deadline: '2026-12-28',
+          status: 'pendente'
         }
       ],
       documents: [
@@ -589,6 +634,33 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
     assert.equal(res.status, 403, `suggest-publication-action deve bloquear publicação sigilosa (${secretPubId}) com 403`);
   }
 
+  // REV26B-R2-BLK-01: todos os 7 pipelines de triagem em lote/pós-sync ignoram registros sigilosos ou vinculados a sigilo (0 chamadas externas, pending consistente)
+  const capturedCountBeforeTriage = existsSync(capturePath)
+    ? (await readFile(capturePath, 'utf8')).split('\n').filter(Boolean).length
+    : 0;
+  for (const triagePath of [
+    '/api/ai-classifier/triage-backlog',
+    '/api/ai-classifier/triage-processes',
+    '/api/ai-classifier/triage-tasks',
+    '/api/ai-classifier/triage-task-risks',
+    '/api/ai-classifier/duplicate-check',
+    '/api/ai-classifier/triage-task-duplicates',
+    '/api/ai-classifier/triage-financial'
+  ]) {
+    res = await postJson(`${server.baseUrl}${triagePath}`, {}, master.headers);
+    const body = await res.json();
+    assert.equal(res.status, 200, `${triagePath} deve responder 200: ${JSON.stringify(body)}`);
+    assert.equal(body.ok, true, `${triagePath} deve retornar ok=true`);
+    assert.equal(body.classified, 0, `${triagePath} não deve classificar registros sigilosos`);
+    assert.equal(body.failed, 0, `${triagePath} não deve falhar tentando classificar registros sigilosos`);
+    assert.equal(body.pending, 0, `${triagePath} deve calcular pending apenas sobre registros não sigilosos`);
+    assert.deepEqual(body.results, [], `${triagePath} não deve retornar resultados para registros sigilosos`);
+  }
+  const capturedCountAfterTriage = existsSync(capturePath)
+    ? (await readFile(capturePath, 'utf8')).split('\n').filter(Boolean).length
+    : 0;
+  assert.equal(capturedCountAfterTriage, capturedCountBeforeTriage, 'nenhum dos 7 pipelines de triagem pode disparar chamada externa ao provedor de IA para registros sigilosos');
+
   // R26A-P1-02: PUT /api/user/notification-preferences como secretary -> 403
   res = await fetch(`${server.baseUrl}/api/user/notification-preferences`, {
     method: 'PUT',
@@ -633,6 +705,16 @@ test('R26A HTTP integrado: P1-01..06, P2-02, P2-03, P2-04 e P3-01', async (t) =>
   assert.equal(linkedOrphanDocRes.status, 404, 'documento office vinculado a processo privado órfão deve retornar 404');
   const linkedOrphanDocMasterRes = await fetch(`${server.baseUrl}/api/documents/doc-linked-orphan-priv`, { headers: { Cookie: master.cookie } });
   assert.equal(linkedOrphanDocMasterRes.status, 404, 'documento office vinculado a processo privado órfão deve falhar fechado (404) mesmo para admin');
+
+  // REV26B-R2-OBS-01: isRecordAllowedForSession falha fechado para publicação scope: 'office' ligada a processo privado órfão em rota de mutação
+  const envOrphanWork = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
+  for (const actor of [associate, master]) {
+    const workOrphanRes = await postJson(`${server.baseUrl}/api/publications/pub-office-linked-orphan-priv/work-actions`, {
+      revision: envOrphanWork.revision,
+      action: { type: 'mark_treated' }
+    }, actor.headers);
+    assert.equal(workOrphanRes.status, 404, `REV26B-R2-OBS-01: POST /api/publications/:id/work-actions deve falhar fechado (404) para ${actor.username} em publicação office ligada a processo privado órfão`);
+  }
 
   const envUpload = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
   const base64Doc = Buffer.from('Conteudo sintetico do documento R26').toString('base64');

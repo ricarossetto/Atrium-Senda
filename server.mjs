@@ -5089,16 +5089,15 @@ function canSessionAccessTask(session, state, task) {
 
 function isRecordAllowedForSession(session, state, record, predicate) {
   if (!record || typeof record !== 'object') return false;
-  if (isSuppressedRecord(record)) return false;
   const processIndex = buildProcessIndex(state?.processes);
   const contactIndex = buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(record, {
+  if (!privateScopeAllowed(session, record, {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex
-  });
-  if (record.scope === 'private' && !owner) return false;
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  })) {
+    return false;
+  }
   if (security.officeProfile(session.workspaceId).accessMode === 'enforced' && typeof predicate === 'function') {
     return predicate(record, processIndex, security.listTeams(session.workspaceId), contactIndex);
   }
