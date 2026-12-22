@@ -3396,8 +3396,22 @@ function getAssistantContextSearchComponent() {
     if (!statusBarCarriesError()) App.toast(message, 'error');
   });
   window.addEventListener(ATRIUM_STORE_PERSISTENCE_ERROR_EVENT, event => {
-    getSystemStatusComponent().setState(event.detail?.status === 401 ? 'reauth' : 'error', event.detail?.message);
+    const status = event.detail?.status === 401
+      ? 'reauth'
+      : (navigator.onLine === false ? 'offline' : 'error');
+    getSystemStatusComponent().setState(status, event.detail?.message);
     if (!statusBarCarriesError()) App.toast(event.detail?.message || STORE_PERSISTENCE_ERROR_MESSAGE, 'error');
+  });
+  window.addEventListener('online', () => {
+    if (Store.stateStatus !== 'READY' || Store.canonicalRefreshPending) return;
+    const currentFingerprint = Store.persistenceFingerprint();
+    if (!currentFingerprint || currentFingerprint === Store.persistedFingerprint) return;
+    getSystemStatusComponent().setState('syncing', 'Conexão restabelecida; sincronizando alterações pendentes.');
+    void Store.flush().then(ok => {
+      if (ok) {
+        getSystemStatusComponent().setState('saved', 'Alterações pendentes sincronizadas com o servidor.');
+      }
+    });
   });
   let bootInFlight = false;
   const boot = async () => {

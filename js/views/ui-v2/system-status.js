@@ -200,6 +200,10 @@ export function createSystemStatusBar({
       }, 2200);
     } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
       dismissTimer = windowRef?.setTimeout?.(() => {
+        if (windowRef?.navigator?.onLine === false) {
+          setState('offline');
+          return;
+        }
         if (isMobileViewport()) {
           setBarHidden(true);
           currentState = 'ready';
@@ -225,6 +229,10 @@ export function createSystemStatusBar({
       if (activateHandler && bar.getAttribute?.('role') === 'button') {
         activateHandler();
       } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
+        if (windowRef?.navigator?.onLine === false) {
+          setState('offline');
+          return;
+        }
         setBarHidden(true);
         currentState = 'ready';
         statusOwner = null;
@@ -237,13 +245,21 @@ export function createSystemStatusBar({
         activateHandler();
       } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
         event.preventDefault();
+        if (windowRef?.navigator?.onLine === false) {
+          setState('offline');
+          return;
+        }
         setBarHidden(true);
         currentState = 'ready';
         statusOwner = null;
       }
     });
     windowRef?.addEventListener?.('offline', () => setState('offline'));
-    windowRef?.addEventListener?.('online', () => setState('ready', 'Conexão restabelecida; aguardando a próxima confirmação de sincronização.'));
+    windowRef?.addEventListener?.('online', () => {
+      if (currentState === 'offline') {
+        setState('ready', 'Conexão restabelecida; aguardando a próxima confirmação de sincronização.');
+      }
+    });
     if (windowRef?.navigator?.onLine === false) setState('offline');
     else if (stateStatus === 'LOAD_FAILED') {
       setState('error', 'Não foi possível carregar os dados do escritório. A gravação permanece bloqueada até recarregar.', null, { owner: 'state-load', label: 'Falha ao carregar os dados' });

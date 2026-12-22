@@ -1932,6 +1932,7 @@ export function createTasksFeature({
       const previous = task.status;
       const previousCompletedAt = task.completedAt;
       const previousCompletedBy = task.completedBy;
+      const previousUpdatedAt = task.updatedAt;
       task.status = status;
       if (status === 'concluida') {
         task.completedAt = new Date().toISOString();
@@ -1952,11 +1953,14 @@ export function createTasksFeature({
         }
         undoTreatment?.();
         task.status = previous;
-        if (previousCompletedAt) task.completedAt = previousCompletedAt; else delete task.completedAt;
-        if (previousCompletedBy) task.completedBy = previousCompletedBy; else delete task.completedBy;
+        if (previousCompletedAt !== undefined) task.completedAt = previousCompletedAt; else delete task.completedAt;
+        if (previousCompletedBy !== undefined) task.completedBy = previousCompletedBy; else delete task.completedBy;
+        if (previousUpdatedAt !== undefined) task.updatedAt = previousUpdatedAt; else delete task.updatedAt;
         store.state.audit = store.state.audit.filter(entry => entry.id !== audit?.id);
         onRenderAll?.();
-        showToast?.('Não foi possível salvar a movimentação. Tente novamente.', 'error');
+        if (store.lastFlush?.reason !== 'error') {
+          showToast?.('Não foi possível salvar a movimentação. Tente novamente.', 'error');
+        }
         if (isV2()) getPresenter().announce('A movimentação não foi salva. A tarefa voltou para a etapa anterior.');
         return null;
       }
