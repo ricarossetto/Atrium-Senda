@@ -49,7 +49,9 @@ try {
   assert.equal(createPayload.backupData.format, 'atrium-encrypted-backup-v1');
   testWorkspaceId = createPayload.backupData.workspaceId;
   assert.equal(typeof testWorkspaceId, 'string', 'Backup criado deve declarar o escritório de origem.');
-  const emptyBackupPlaintext = cryptoManager.decrypt(createPayload.backupData.encryptedState);
+  const emptyBackupPlaintext = cryptoManager.decrypt(createPayload.backupData.encryptedState, {
+    aad: Buffer.from(`atrium-backup-v1:${testWorkspaceId}`, 'utf8')
+  });
   const emptyBackupState = JSON.parse(emptyBackupPlaintext);
   assert.equal(emptyBackupState.schemaVersion, CURRENT_SCHEMA_VERSION, 'Backup vazio deve ser restaurável no schema corrente.');
   assert.equal(emptyBackupState.dataVersion, CURRENT_DATA_VERSION, 'Backup vazio deve carregar dataVersion corrente.');
@@ -222,7 +224,9 @@ try {
   assert.equal(safetyEnvelope.purpose, 'pre-restore-safety-snapshot');
   assert.equal(safetyEnvelope.sourceRevision, stateBeforeRace.revision);
   assert.ok(safetyEnvelope.encryptedState, 'Snapshot deve conter payload cifrado.');
-  const safetyPlaintext = cryptoManager.decrypt(safetyEnvelope.encryptedState);
+  const safetyPlaintext = cryptoManager.decrypt(safetyEnvelope.encryptedState, {
+    aad: Buffer.from(`atrium-backup-v1:${safetyEnvelope.workspaceId}`, 'utf8')
+  });
   assert.equal(safetyEnvelope.checksum, sha256(safetyPlaintext), 'Snapshot deve ser recuperável com o checksum vigente.');
   const safetyState = JSON.parse(safetyPlaintext);
   assert.equal(safetyState.settings.officeName, stateBeforeRace.state.settings.officeName);
@@ -309,14 +313,14 @@ function makeState(label, { sensitive = false } = {}) {
 }
 
 function encryptedBackup(manager, state, workspaceId = testWorkspaceId) {
-  const plaintext = JSON.stringify(state);
+  const plaintext = JSON.stringify({ ...state, __backupWorkspaceId: workspaceId });
   return {
     format: 'atrium-encrypted-backup-v1',
     createdAt: new Date().toISOString(),
     createdBy: 'backup-restore-test',
     appVersion: '2.0.0',
     workspaceId,
-    encryptedState: manager.encrypt(plaintext),
+    encryptedState: manager.encrypt(plaintext, { aad: Buffer.from(`atrium-backup-v1:${workspaceId}`, 'utf8') }),
     checksum: sha256(plaintext)
   };
 }

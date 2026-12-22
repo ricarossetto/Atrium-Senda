@@ -129,10 +129,12 @@ try {
   assert.deepEqual(persisted.processDiscoverySuppressions, processDiscoverySuppressions, 'processDiscoverySuppressions deve ser gravado por não-admin');
 
   // Chaves administrativas e desconhecidas NÃO podem ter sido alteradas.
+  // calendarUrl / externalCalendarUrl são somente-leitura via POST /api/state (R20A-P1-02):
+  // apenas POST /api/calendar/configure altera a agenda externa oficial.
   assert.equal(persisted.officeName, 'Escritório Oficial Teste', 'officeName não pode ser alterado por não-admin');
-  assert.equal(persisted.calendarUrl, 'https://calendar.example.test/oficial.ics', 'calendarUrl não pode ser alterado por não-admin');
-  assert.equal(persisted.externalCalendarUrl, 'https://calendar.example.test/ext.ics', 'externalCalendarUrl não pode ser alterado por não-admin');
-  assert.equal(persisted.calendarConfigured, true, 'calendarConfigured não pode ser alterado por não-admin');
+  assert.equal(persisted.calendarUrl, '', 'calendarUrl permanece somente-leitura via POST /api/state');
+  assert.equal(persisted.externalCalendarUrl, '', 'externalCalendarUrl permanece somente-leitura via POST /api/state');
+  assert.equal(persisted.calendarConfigured, false, 'calendarConfigured acompanha o valor oficial do servidor');
   assert.equal(persisted.documentLetterhead, 'Timbre Oficial', 'documentLetterhead não pode ser alterado por não-admin');
   assert.deepEqual(persisted.suspensions, adminSettings.suspensions, 'suspensions não pode ser alterado por não-admin');
   assert.equal(persisted.deadlineMode, 'manual', 'deadlineMode não pode ser alterado por não-admin');
