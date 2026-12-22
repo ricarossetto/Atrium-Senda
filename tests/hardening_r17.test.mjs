@@ -844,6 +844,21 @@ test('R17B-P1-04, P2-04, P3-01, P3-02, P3-04 e R16C P3: contratos estáticos e u
   assert.match(installPs1, /SHA256SUMS\.txt/);
   assert.match(installPs1, /Get-FileHash[\s\S]*-Algorithm\s+SHA256/);
 
+  // 4c. Shell desktop: segredos fail-closed, navegação restrita e atualização só com aviso
+  const shell = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  const navigation = await readFile(path.join(ROOT, 'desktop', 'src-tauri', 'src', 'navigation.rs'), 'utf8');
+  assert.equal(shell.includes('fallback_entropy'), false);
+  assert.match(shell, /fn generate_secret\(\) -> Result<String, String>/);
+  assert.match(shell, /options\.mode\(0o600\)/);
+  assert.match(shell, /builder\.mode\(0o700\)/);
+  assert.match(shell, /\.plugin\(navigation_guard\(/);
+  assert.match(shell, /\.on_navigation\(/);
+  assert.match(navigation, /active_port != 0 && port == Some\(active_port\)/);
+  assert.equal(/download_and_install|\.restart\(\)/.test(shell), false);
+  assert.match(shell, /"atrium:update-available"/);
+  assert.match(shell, /\.env\("ATRIUM_DATA_DIR", data_dir\(\)\)/);
+  assert.match(shell, /\.env_remove\("JURISFLOW_DATA_DIR"\)/);
+
   // 5. desktop/scripts/build-desktop-resources.mjs sem trava basename e com verificação SHASUMS256.txt
   const buildDesktop = await readFile(path.join(ROOT, 'desktop', 'scripts', 'build-desktop-resources.mjs'), 'utf8');
   assert.equal(buildDesktop.includes("path.basename(root) !== 'Atrium-Senda'"), false);

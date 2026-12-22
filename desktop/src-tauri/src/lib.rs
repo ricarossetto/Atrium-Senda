@@ -4,6 +4,7 @@
 //! janela mostra a tela local de erro (`www/index.html`) com o motivo, o caminho
 //! completo do `server.log` e o botão "Tentar de novo" — nunca fecha calada.
 
+mod navigation;
 mod process_guard;
 mod startup;
 
@@ -11,13 +12,14 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use startup::{Attempt, Decision, Failure, RetryBudget, ServerRecord, StartupStatus};
 
@@ -43,6 +45,8 @@ struct ShellState {
 /// Estado gerenciado pelo Tauri.
 struct Shell {
     state: Mutex<ShellState>,
+    /// Porta do servidor pronto (0 enquanto não houver), lida pela regra de navegação.
+    active_port: Arc<AtomicU16>,
     /// Windows: todo servidor entra neste Job Object com KILL_ON_JOB_CLOSE. O handle
     /// vive até o fim do processo do shell; se o shell morrer à força, o Windows
     /// fecha o handle e encerra o Node (e o coletor/Chromium) junto.
@@ -51,7 +55,7 @@ struct Shell {
 }
 
 impl Shell {
-    fn new() -> Self {
+    fn new(active_port: Arc<AtomicU16>) -> Self {
         Self {
             state: Mutex::new(ShellState {
                 child: None,
@@ -59,6 +63,7 @@ impl Shell {
                 generation: 0,
                 busy: false,
             }),
+            active_port,
             #[cfg(windows)]
             job: process_guard::JobObject::kill_on_close(),
         }
@@ -106,6 +111,36 @@ fn data_dir() -> PathBuf {
     config_root().join("data")
 }
 
+/// Cria a pasta se faltar e a deixa acessível só ao usuário (0700). No Windows, a
+/// pasta herda as permissões de `%APPDATA%`, já restritas ao usuário.
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(dir)
+        .map_err(|e| format!("Não foi possível criar a pasta {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Não foi possível restringir o acesso à pasta {}: {e}", dir.display()))?;
+    }
+    Ok(())
+}
+
+/// Raiz, dados e registros do ATRIUM. A raiz vem primeiro: ela protege o restante.
+fn ensure_private_dirs() -> Result<(), String> {
+    for dir in [config_root(), data_dir(), logs_dir()] {
+        ensure_private_dir(&dir)?;
+    }
+    Ok(())
+}
+
 fn find_free_port() -> Option<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
@@ -125,7 +160,8 @@ fn server_record_path() -> PathBuf {
 }
 
 fn try_open_log() -> Option<fs::File> {
-    let _ = fs::create_dir_all(logs_dir());
+    let _ = ensure_private_dir(&config_root());
+    let _ = ensure_private_dir(&logs_dir());
     OpenOptions::new().create(true).append(true).open(server_log_path()).ok()
 }
 
@@ -227,8 +263,7 @@ fn bundled_server(app: &tauri::AppHandle) -> Result<BundledServer, String> {
 }
 
 fn spawn_server(paths: &BundledServer, port: u16, tail: OutputTail) -> Result<Child, String> {
-    let _ = fs::create_dir_all(data_dir());
-    let _ = fs::create_dir_all(logs_dir());
+    ensure_private_dirs()?;
 
     let mut command = Command::new(&paths.node);
     command
@@ -236,7 +271,11 @@ fn spawn_server(paths: &BundledServer, port: u16, tail: OutputTail) -> Result<Ch
         .current_dir(&paths.app_dir)
         .env("HOST", "127.0.0.1")
         .env("PORT", port.to_string())
-        .env("JURISFLOW_DATA_DIR", data_dir())
+        .env("ATRIUM_DATA_DIR", data_dir())
+        // O servidor lê primeiro os nomes legados: um valor herdado do sistema
+        // levaria os dados para outra pasta.
+        .env_remove("JURISFLOW_DATA_DIR")
+        .env_remove("KELLER_DATA_DIR")
         .env("KELLER_SKIP_COLLECTOR_ENV", "true")
         .env("COOKIE_SECURE", "false")
         .stdin(Stdio::null())
@@ -294,7 +333,7 @@ fn attach_to_job(app: &tauri::AppHandle, child: &Child) {
 
 /// Encerra um servidor órfão registrado em `server.pid` por uma abertura anterior,
 /// somente se o processo for de fato o Node empacotado desta instalação.
-fn cleanup_recorded_orphan(node: &std::path::Path) {
+fn cleanup_recorded_orphan(node: &Path) {
     let path = server_record_path();
     let Some(record) = fs::read_to_string(&path).ok().and_then(|text| ServerRecord::parse(&text)) else {
         return;
@@ -325,6 +364,7 @@ fn start_boot(app: &tauri::AppHandle) -> StartupStatus {
     let previous = guard.child.take();
     let status = guard.status.clone();
     drop(guard);
+    app.state::<Shell>().active_port.store(0, Ordering::SeqCst);
 
     let app = app.clone();
     thread::spawn(move || {
@@ -461,6 +501,8 @@ fn finish_ready(app: &tauri::AppHandle, generation: u64, port: u16) {
         }
         guard.status = StartupStatus::ready(log_path_text(), generation as u32);
         guard.busy = false;
+        // Antes de navegar: a regra de navegação só aceita a porta já registrada.
+        app.state::<Shell>().active_port.store(port, Ordering::SeqCst);
     }
     if let Some(window) = app.get_webview_window("main") {
         if let Ok(url) = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")) {
@@ -480,7 +522,7 @@ fn finish_failed(app: &tauri::AppHandle, generation: u64, failure: Failure) {
         guard.busy = false;
     }
     shell_log(&format!("Falha na abertura: {reason}"));
-    let _ = fs::create_dir_all(logs_dir());
+    let _ = ensure_private_dir(&logs_dir());
     let _ = fs::write(
         logs_dir().join("startup-error.log"),
         format!("{} {reason}\nRegistro completo: {}\n", startup::now_utc_timestamp(), log_path_text()),
@@ -552,17 +594,62 @@ fn shutdown_server(app: &tauri::AppHandle) {
     shell_log("ATRIUM encerrado; servidor local finalizado.");
 }
 
+/// Grava um arquivo privado de forma atômica: temporário na mesma pasta, já criado
+/// com 0600 no Unix, e troca por `rename`. Quem lê encontra o conteúdo antigo ou o
+/// novo, nunca um arquivo pela metade nem uma cópia legível por outros usuários.
+fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("arquivo");
+    let temporary = path.with_file_name(format!("{name}.tmp-{}", std::process::id()));
+    // Sobra de uma gravação interrompida; `create_new` recusaria o nome repetido.
+    let _ = fs::remove_file(&temporary);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options.open(&temporary).and_then(|mut file| {
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()
+    });
+    let result = written.and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// O servidor decodifica `AUTH_SESSION_SECRET` em base64url e exige 32 bytes, o que
+/// pede ao menos 43 caracteres (acima do mínimo de 32 caracteres do segredo).
+fn is_valid_session_secret(value: &str) -> bool {
+    let encoded = value
+        .trim_end_matches('=')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '-' | '_'))
+        .count();
+    encoded * 6 / 8 >= 32
+}
+
+fn is_valid_encryption_key(value: &str) -> bool {
+    value.len() == 44 && value.ends_with('=')
+}
+
 /// Garante os segredos de runtime do servidor. Gera uma vez e persiste em
 /// `%APPDATA%\ATRIUM\.env` (sobrevive a atualizações); devolve o mapa de
 /// chave→valor para ser injetado diretamente no processo Node.
 fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
     use std::collections::BTreeMap;
     use std::fmt::Write as _;
+    ensure_private_dir(&config_root())?;
     let env_path = config_root().join(".env");
-    if let Some(parent) = env_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let existing = fs::read_to_string(&env_path).unwrap_or_default();
+    // Só a ausência do arquivo autoriza gerar segredos novos. Diante de outra falha
+    // de leitura, gerar de novo trocaria a chave que decifra os dados existentes.
+    let existing = match fs::read_to_string(&env_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("Não foi possível ler {}: {error}", env_path.display())),
+    };
     let mut values: BTreeMap<String, String> = existing
         .lines()
         .filter_map(|line| line.split_once('='))
@@ -571,19 +658,18 @@ fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
         .filter(|(_, value)| !value.is_empty())
         .collect();
     let mut missing = Vec::new();
-    for key in ["AUTH_SESSION_SECRET", "AUTH_ENCRYPTION_KEY"] {
-        let value = values.get(key).map(|value| value.as_str());
-        let valid = match key {
-            "AUTH_ENCRYPTION_KEY" => matches!(value, Some(v) if v.len() == 44 && v.ends_with('=')),
-            _ => value.is_some(),
-        };
+    for key in SECRET_KEYS {
+        let valid = values.get(key).is_some_and(|value| match key {
+            "AUTH_ENCRYPTION_KEY" => is_valid_encryption_key(value),
+            _ => is_valid_session_secret(value),
+        });
         if !valid {
             missing.push(key);
         }
     }
     if !missing.is_empty() {
         for key in &missing {
-            values.insert((*key).to_string(), generate_secret());
+            values.insert((*key).to_string(), generate_secret()?);
         }
         let mut contents = String::new();
         writeln!(contents, "# Segredos locais gerados automaticamente. Nunca envie este arquivo ao GitHub.")
@@ -591,8 +677,15 @@ fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
         for (key, value) in &values {
             writeln!(contents, "{key}={value}").map_err(|e| e.to_string())?;
         }
-        fs::write(&env_path, contents)
+        write_private_file(&env_path, &contents)
             .map_err(|e| format!("Não foi possível gravar {}: {e}", env_path.display()))?;
+    }
+    // Arquivo criado por versões anteriores pode ter ficado legível por outros usuários.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&env_path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Não foi possível restringir o acesso a {}: {e}", env_path.display()))?;
     }
     Ok(values
         .into_iter()
@@ -602,45 +695,50 @@ fn ensure_runtime_env() -> Result<Vec<(String, String)>, String> {
 
 const SECRET_KEYS: [&str; 2] = ["AUTH_SESSION_SECRET", "AUTH_ENCRYPTION_KEY"];
 
-fn generate_secret() -> String {
-    // 32 bytes do gerador do sistema (BCryptGenRandom), codificados em base64
-    // (44 caracteres, com '=' final) — o formato exigido por AUTH_ENCRYPTION_KEY.
-    let mut bytes = [0u8; 32];
-    #[cfg(windows)]
-    unsafe {
-        // BCryptGenRandom com o gerador do sistema (bcryptprimitives).
-        #[link(name = "bcrypt")]
-        extern "system" {
-            fn BCryptGenRandom(
-                algorithm: *mut core::ffi::c_void,
-                buffer: *mut u8,
-                length: u32,
-                flags: u32,
-            ) -> i32;
-        }
-        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
-        let status = BCryptGenRandom(
+/// Preenche o buffer com o gerador criptográfico do sistema. Sem ele não há
+/// alternativa: um segredo previsível seria pior do que não abrir.
+#[cfg(windows)]
+fn fill_random(bytes: &mut [u8]) -> Result<(), String> {
+    // BCryptGenRandom com o gerador do sistema (bcryptprimitives).
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            algorithm: *mut core::ffi::c_void,
+            buffer: *mut u8,
+            length: u32,
+            flags: u32,
+        ) -> i32;
+    }
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    let status = unsafe {
+        BCryptGenRandom(
             core::ptr::null_mut(),
             bytes.as_mut_ptr(),
             bytes.len() as u32,
             BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-        );
-        if status != 0 {
-            fallback_entropy(&mut bytes);
-        }
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("código {status:#010x}"))
     }
-    #[cfg(not(windows))]
-    {
-        // /dev/urandom é a fonte do sistema no Unix; se não abrir, cai no
-        // gerador de emergência (nunca silenciosamente previsível).
-        if let Ok(mut source) = fs::File::open("/dev/urandom") {
-            if source.read_exact(&mut bytes).is_err() {
-                fallback_entropy(&mut bytes);
-            }
-        } else {
-            fallback_entropy(&mut bytes);
-        }
-    }
+}
+
+#[cfg(not(windows))]
+fn fill_random(bytes: &mut [u8]) -> Result<(), String> {
+    fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(bytes))
+        .map_err(|e| format!("/dev/urandom: {e}"))
+}
+
+/// 32 bytes do gerador do sistema em base64 (44 caracteres, com '=' final), o
+/// formato exigido por `AUTH_ENCRYPTION_KEY`.
+fn generate_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    fill_random(&mut bytes).map_err(|detail| {
+        format!("O gerador de números aleatórios do sistema falhou ({detail}); os segredos locais não foram criados.")
+    })?;
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(44);
     for chunk in bytes.chunks(3) {
@@ -658,25 +756,26 @@ fn generate_secret() -> String {
             out.push('=');
         }
     }
-    out
+    Ok(out)
 }
 
-fn fallback_entropy(bytes: &mut [u8]) {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let mut state = seed ^ (std::process::id() as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for byte in bytes.iter_mut() {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        *byte = ((state >> 33) & 0xff) as u8;
+/// Avisa que há versão nova, sem baixar nem instalar: registro no `server.log`,
+/// evento `atrium:update-available` e título da janela. A instalação é decisão do
+/// usuário. Um reinício futuro pelo próprio aplicativo deve chamar
+/// `shutdown_server` antes, para não deixar o servidor local aberto.
+fn announce_update(app: &tauri::AppHandle, version: &str) {
+    shell_log(&format!(
+        "Atualização disponível: ATRIUM {version} (instalada: {}). Nada foi baixado.",
+        app.package_info().version
+    ));
+    let _ = app.emit("atrium:update-available", serde_json::json!({ "version": version }));
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&format!("ATRIUM — versão {version} disponível"));
     }
 }
 
-/// Verifica atualização uma vez por dia, em segundo plano. Falhas não bloqueiam o uso.
+/// Verifica uma vez por dia, em segundo plano, se há atualização, e só avisa: nunca
+/// baixa, instala ou reinicia sozinho. Falhas não bloqueiam o uso.
 fn spawn_update_check(app: tauri::AppHandle) {
     thread::spawn(move || {
         let marker = config_root().join("update-check.txt");
@@ -698,10 +797,8 @@ fn spawn_update_check(app: tauri::AppHandle) {
             use tauri_plugin_updater::UpdaterExt;
             let result = async {
                 let updater = app.updater()?;
-                let update = updater.check().await?;
-                if let Some(update) = update {
-                    update.download_and_install(|_chunk, _total| {}, || {}).await?;
-                    app.restart();
+                if let Some(update) = updater.check().await? {
+                    announce_update(&app, &update.version);
                 }
                 Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
             }
@@ -712,14 +809,34 @@ fn spawn_update_check(app: tauri::AppHandle) {
                 .unwrap_or(0);
             let _ = fs::write(&marker, now.to_string());
             if let Err(error) = result {
-                let _ = fs::create_dir_all(logs_dir());
+                let _ = ensure_private_dir(&logs_dir());
                 let _ = fs::write(logs_dir().join("update-check.log"), format!("{error}"));
             }
         });
     });
 }
 
+/// Guarda de navegação. A janela `main` nasce do `tauri.conf.json`; como plugin, a
+/// regra vale para ela sem recriar a janela em código.
+fn navigation_guard(active_port: Arc<AtomicU16>) -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("atrium-navigation-guard")
+        .on_navigation(move |_webview, url| {
+            let allowed = navigation::is_allowed(url, active_port.load(Ordering::SeqCst));
+            if !allowed {
+                // Só a origem: caminho e parâmetros podem carregar dado sensível.
+                shell_log(&format!(
+                    "Navegação bloqueada na janela do ATRIUM: {}://{}",
+                    url.scheme(),
+                    url.host_str().unwrap_or("")
+                ));
+            }
+            allowed
+        })
+        .build()
+}
+
 pub fn run() {
+    let active_port = Arc::new(AtomicU16::new(0));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -730,7 +847,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(Shell::new())
+        .plugin(navigation_guard(active_port.clone()))
+        .manage(Shell::new(active_port))
         .invoke_handler(tauri::generate_handler![startup_status, retry_startup])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -747,4 +865,49 @@ pub fn run() {
                 shutdown_server(app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_secrets_are_valid_and_unique() {
+        let first = generate_secret().unwrap();
+        let second = generate_secret().unwrap();
+        assert_ne!(first, second);
+        assert!(is_valid_encryption_key(&first));
+        assert!(is_valid_session_secret(&first));
+    }
+
+    #[test]
+    fn short_session_secret_is_rejected() {
+        assert!(!is_valid_session_secret(""));
+        assert!(!is_valid_session_secret("curto"));
+        // 32 caracteres são só 24 bytes: o servidor recusaria.
+        assert!(!is_valid_session_secret(&"a".repeat(32)));
+        assert!(!is_valid_session_secret(&"a".repeat(42)));
+        assert!(is_valid_session_secret(&"a".repeat(43)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_paths_are_restricted_even_when_they_already_exist() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let dir = std::env::temp_dir().join(format!("senda-shell-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+
+        let file = dir.join(".env");
+        fs::write(&file, "antigo").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private_file(&file, "novo").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "novo");
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "sem temporário esquecido");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
