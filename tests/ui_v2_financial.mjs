@@ -19,11 +19,11 @@ assert.equal((portalSource.match(/createFinancialFeature\s*\(/g) || []).length, 
 assert.doesNotMatch(`${featureSource}\n${portalSource}`, /state\.(?:financial|financialEntries|payments|ledger)|financialStore/);
 assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|\bsave\s*\(|\bflush\s*\(|\baudit\s*\(|setInterval|state\./);
 assert.match(featureSource, /proc\.requisitionAmount \?\? proc\.rpvAmount \?\? proc\.economicValue \?\? 0/);
-assert.match(featureSource, /hasFeeAmount \? Number\(proc\.feeAmount\) : \(gross \* feePct \/ 100\)/);
-assert.match(featureSource, /Math\.max\(0, gross - feeAmount\)/);
+assert.match(featureSource, /hasFeeAmount \? roundCents\(finiteAmount\(proc\.feeAmount\)\) : roundCents\(gross \* feePct \/ 100\)/);
+assert.match(featureSource, /Math\.max\(0, roundCents\(gross - feeAmount\)\)/);
 assert.match(featureSource, /if \(submittingEntry\) return/);
 assert.match(featureSource, /store\.state = stateBeforeSubmit/);
-assert.match(featureSource, /entryType === 'rpv'[\s\S]*requisitionAmount = grossAmount[\s\S]*entryType === 'exito'[\s\S]*feeAmount = grossAmount \* feePercentage \/ 100[\s\S]*entryType === 'fixo'[\s\S]*feeAmount = grossAmount[\s\S]*entryType === 'mensal'[\s\S]*feeMonthly = grossAmount/);
+assert.match(featureSource, /entryType === 'rpv'[\s\S]*requisitionAmount = grossAmount[\s\S]*entryType === 'exito'[\s\S]*feeAmount = roundCents\(grossAmount \* feePercentage \/ 100\)[\s\S]*entryType === 'fixo'[\s\S]*feeAmount = grossAmount[\s\S]*entryType === 'mensal'[\s\S]*feeMonthly = grossAmount/);
 
 const session = await startUiV2Session();
 try {
