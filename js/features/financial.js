@@ -1,7 +1,8 @@
 import { Store } from '../core/store.js?v=3.5.1-ui.2';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { installModalComboboxes } from '../components/modal.js?v=3.5.1-ui.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.5.1-ui.1';
+import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
@@ -132,10 +133,12 @@ export function createFinancialFeature({
      * o selo é conferência e nunca grava no lançamento.
      */
     async loadFinancialSuggestions() {
-      const auth = documentRef?.defaultView?.KellerAuth;
+      const view = documentRef?.defaultView || globalThis.window;
+      if (!isProFeatureIncluded('classifier', view)) return financialSuggestions;
+      const auth = view?.KellerAuth;
       const fetchImpl = typeof auth?.secureFetch === 'function'
         ? auth.secureFetch.bind(auth)
-        : documentRef?.defaultView?.fetch;
+        : view?.fetch;
       if (typeof fetchImpl !== 'function') return financialSuggestions;
       try {
         const response = await fetchImpl('/api/ai-classifier/financial-suggestions', { headers: { Accept: 'application/json' } });

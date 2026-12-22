@@ -1,4 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
@@ -745,6 +746,7 @@ export function createTasksFeature({
   };
 
   async function fetchTaskAiDuplicates() {
+    if (!isProFeatureIncluded('classifier', windowRef)) return null;
     try {
       const response = await windowRef.KellerAuth.secureFetch('/api/ai-classifier/task-duplicate-candidates', { headers: { Accept: 'application/json' } });
       if (!response.ok) return null;
@@ -993,6 +995,7 @@ export function createTasksFeature({
   // "sem análise ainda" para o operador ver o que ainda não passou pelo classificador.
   // ---------------------------------------------------------------------------
   async function fetchTaskRisks() {
+    if (!isProFeatureIncluded('classifier', windowRef)) return null;
     try {
       const response = await windowRef.KellerAuth.secureFetch('/api/ai-classifier/task-risks', { headers: { Accept: 'application/json' } });
       if (!response.ok) return null;
@@ -1088,6 +1091,7 @@ export function createTasksFeature({
   });
 
   async function fetchTaskInsights() {
+    if (!isProFeatureIncluded('classifier', windowRef)) return null;
     try {
       const response = await windowRef.KellerAuth.secureFetch('/api/ai-classifier/task-insights', { headers: { Accept: 'application/json' } });
       if (!response.ok) return null;

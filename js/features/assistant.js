@@ -1,3 +1,5 @@
+import { isProFeatureIncluded, setPlanFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
+
 const normalizeExternalUrl = value => {
   try {
     const url = new URL(String(value ?? '').trim());
@@ -44,6 +46,7 @@ export function createAssistantFeature({
   resetPanelSize = () => {}
 } = {}) {
   let configured = false;
+  let planIncluded = true;
   let chatHistory = [];
   let isTyping = false;
   let initialized = false;
@@ -322,18 +325,47 @@ export function createAssistantFeature({
       try {
         const response = await secureFetch('/api/ai/status', { headers: { Accept: 'application/json' } });
         const data = await response.json().catch(() => ({}));
-        configured = Boolean(data.configured);
+        planIncluded = data.planIncluded !== false;
+        setPlanFeatureIncluded('ai', planIncluded);
+        configured = planIncluded && Boolean(data.configured);
       } catch {
         configured = false;
       }
       if (chip) {
-        chip.textContent = configured ? 'Chave ativa' : 'Chave não configurada';
-        chip.className = configured ? 'status-chip connected' : 'status-chip warning';
+        if (!planIncluded) {
+          chip.textContent = 'Disponível no Senda Pro';
+          chip.className = 'status-chip warning';
+        } else {
+          chip.textContent = configured ? 'Chave ativa' : 'Chave não configurada';
+          chip.className = configured ? 'status-chip connected' : 'status-chip warning';
+        }
       }
       if (banner) banner.style.display = configured ? 'none' : 'block';
       feature.syncKeyManagement();
       feature.syncPresentation();
       return configured;
+    },
+
+    renderPlanRestrictedKeyModal() {
+      providers = [];
+      activeProviderId = '';
+      const select = byId('aiProviderSelect');
+      const feedback = byId('aiProviderFeedback');
+      const feedbackText = byId('aiProviderFeedbackText');
+      const retry = byId('btnRetryAiProviders');
+      const jevStatus = byId('decisionKeyStatus');
+      if (select) {
+        select.innerHTML = '<option value="">Disponível no plano Senda Pro</option>';
+        select.disabled = true;
+      }
+      if (feedbackText) {
+        feedbackText.textContent = 'O Assistente IA e a configuração de provedores fazem parte do plano Senda Pro. Consulte as opções de upgrade em Configurações.';
+      }
+      if (feedback) feedback.classList.remove('hidden');
+      if (retry) retry.classList.add('hidden');
+      if (jevStatus) {
+        jevStatus.textContent = 'Situação: disponível no plano Senda Pro (consulte Configurações para fazer upgrade).';
+      }
     },
 
     openKeyModal() {
@@ -352,12 +384,20 @@ export function createAssistantFeature({
       if (documentRef.documentElement?.dataset?.ui === 'v2') byId('appShell')?.setAttribute('inert', '');
       documentRef.body.style.overflow = 'hidden';
       windowRef.setTimeout(() => input?.focus(), 50);
+      if (!planIncluded || !isProFeatureIncluded('ai', windowRef)) {
+        feature.renderPlanRestrictedKeyModal();
+        return;
+      }
       feature.loadProviders().catch(() => false);
       feature.loadJevStatus().catch(() => false);
     },
 
     async loadJevStatus() {
       const status = byId('decisionKeyStatus');
+      if (!planIncluded || !isProFeatureIncluded('ai', windowRef)) {
+        if (status) status.textContent = 'Situação: disponível no plano Senda Pro (consulte Configurações para fazer upgrade).';
+        return;
+      }
       if (status) status.textContent = 'Situação: verificando…';
       try {
         const response = await secureFetch('/api/ai/jev', { headers: { Accept: 'application/json' } });
@@ -452,6 +492,10 @@ export function createAssistantFeature({
     async loadProviders() {
       const select = byId('aiProviderSelect');
       if (!select) return false;
+      if (!planIncluded || !isProFeatureIncluded('ai', windowRef)) {
+        feature.renderPlanRestrictedKeyModal();
+        return false;
+      }
       const feedback = byId('aiProviderFeedback');
       const feedbackText = byId('aiProviderFeedbackText');
       const retry = byId('btnRetryAiProviders');
