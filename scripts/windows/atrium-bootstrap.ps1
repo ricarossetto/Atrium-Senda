@@ -131,6 +131,18 @@ function Assert-RequiredFiles {
     Write-Ok 'Arquivos essenciais da distribuição encontrados.'
 }
 
+function Get-CorepackPnpmVersion {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        return (& corepack pnpm --version 2>$null | Select-Object -First 1)
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+}
+
 function Assert-Toolchain([switch]$AllowNodeInstall) {
     $nodeMajor = Get-NodeMajor
     if (($null -eq $nodeMajor -or $nodeMajor -lt $RequiredNodeMajor) -and $AllowNodeInstall) {
@@ -148,13 +160,13 @@ function Assert-Toolchain([switch]$AllowNodeInstall) {
     if (-not (Get-Command corepack -ErrorAction SilentlyContinue)) {
         Stop-WithError 'Corepack não encontrado. Use a distribuição oficial do Node.js 24 e confirme que o comando corepack está no PATH.'
     }
-    $pnpmVersion = (& corepack pnpm --version 2>$null | Select-Object -First 1)
+    $pnpmVersion = Get-CorepackPnpmVersion
     if ($pnpmVersion -ne $RequiredPnpm -and $AllowNodeInstall) {
         & corepack enable
         if ($LASTEXITCODE -ne 0) { Stop-WithError 'Não foi possível habilitar o Corepack para esta instalação do Node.js.' }
         & corepack prepare "pnpm@$RequiredPnpm" --activate
         if ($LASTEXITCODE -ne 0) { Stop-WithError "Não foi possível preparar pnpm $RequiredPnpm pelo Corepack." }
-        $pnpmVersion = (& corepack pnpm --version 2>$null | Select-Object -First 1)
+        $pnpmVersion = Get-CorepackPnpmVersion
     }
     if ($pnpmVersion -ne $RequiredPnpm) {
         Stop-WithError "pnpm $RequiredPnpm não está preparado. Execute ATRIUM.bat --install-only para concluir a instalação."

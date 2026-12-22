@@ -64,8 +64,8 @@ hash_file() {
 
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64|amd64) DEB_ARCH="amd64"; RPM_ARCH="x86_64" ;;
-  aarch64|arm64) DEB_ARCH="arm64"; RPM_ARCH="aarch64" ;;
+  x86_64|amd64) DEB_ARCH="amd64"; RPM_ARCH="x86_64"; APPIMAGE_ARCH="amd64" ;;
+  aarch64|arm64) DEB_ARCH="arm64"; RPM_ARCH="aarch64"; APPIMAGE_ARCH="aarch64" ;;
   *) echo "Arquitetura não suportada: $ARCH (há builds x86_64; arm64 quando publicado)." >&2; exit 1 ;;
 esac
 
@@ -100,7 +100,7 @@ fi
 case "$FORCE" in
   deb) PATTERN="_${DEB_ARCH}\.deb$" ;;
   rpm) PATTERN="_${RPM_ARCH}\.rpm$|\.${RPM_ARCH}\.rpm$" ;;
-  appimage) PATTERN="_${DEB_ARCH}\.AppImage$" ;;
+  appimage) PATTERN="_${APPIMAGE_ARCH}\.AppImage$" ;;
   *) PATTERN="" ;;
 esac
 
@@ -129,7 +129,17 @@ echo "Conferindo SHA-256…"
 curl -fsSL "$SUMS_URL" -o "$TMP_DIR/SHA256SUMS.download"
 # Um arquivo de somas gravado em CRLF deixaria um \r no fim de cada nome.
 tr -d '\r' < "$TMP_DIR/SHA256SUMS.download" > "$TMP_DIR/SHA256SUMS.txt"
-EXPECTED="$(awk -v f="$(basename "$ASSET_URL")" '{ name=$2; sub(/^\*/, "", name); if (name == f || name == "./" f) { print tolower($1); exit } }' "$TMP_DIR/SHA256SUMS.txt")"
+lookup_sha256() {
+  awk -v f="$1" '
+    /^[0-9a-fA-F]{64}[ \t]/ {
+      hash = tolower($1)
+      name = $0
+      sub(/^[0-9a-fA-F]+[ \t]+\*?/, "", name)
+      if (name == f || name == "./" f) { print hash; exit }
+    }
+  ' "$TMP_DIR/SHA256SUMS.txt"
+}
+EXPECTED="$(lookup_sha256 "$(basename "$ASSET_URL")")"
 if [ -z "$EXPECTED" ]; then
   echo "Erro: $(basename "$ASSET_URL") não está listado em SHA256SUMS.txt; instalação interrompida por segurança." >&2
   exit 1
@@ -151,18 +161,20 @@ case "$FORCE" in
   deb)
     command -v apt-get >/dev/null 2>&1 || { echo "Este sistema não usa apt/dpkg." >&2; exit 1; }
     echo "Instalando o pacote .deb (pede sudo)…"
+    chmod a+rx "$TMP_DIR"
+    chmod a+r "$FILE"
     run_sudo apt-get install -y "$FILE"
     ;;
   rpm)
     if command -v dnf >/dev/null 2>&1; then
       echo "Instalando o pacote .rpm com dnf (pede sudo)…"
-      run_sudo dnf install -y "$FILE"
+      run_sudo dnf install -y --nogpgcheck "$FILE"
     elif command -v zypper >/dev/null 2>&1; then
       echo "Instalando o pacote .rpm com zypper (pede sudo)…"
       run_sudo zypper --non-interactive install --allow-unsigned-rpm "$FILE"
     else
       echo "Instalando o pacote .rpm com yum (pede sudo)…"
-      run_sudo yum install -y "$FILE"
+      run_sudo yum install -y --nogpgcheck "$FILE"
     fi
     ;;
   appimage)
@@ -173,7 +185,20 @@ case "$FORCE" in
     install -m 755 "$FILE" "$APP_DIR/ATRIUM.AppImage"
     ln -sf "$APP_DIR/ATRIUM.AppImage" "$BIN_DIR/atrium-senda"
     ICON_URL="https://raw.githubusercontent.com/$REPO/${TAG}/desktop/src-tauri/icons/icon.png"
-    if curl -fsSL "$ICON_URL" -o "$DATA_HOME/icons/hicolor/512x512/apps/atrium-senda.png" 2>/dev/null; then :; fi
+    ICON_TMP="$TMP_DIR/icon.png"
+    if curl -fsSL "$ICON_URL" -o "$ICON_TMP" 2>/dev/null; then
+      ICON_EXPECTED="$(lookup_sha256 "icon.png")"
+      if [ -n "$ICON_EXPECTED" ]; then
+        ICON_ACTUAL="$(hash_file "$ICON_TMP" | tr '[:upper:]' '[:lower:]')"
+        if [ "$ICON_ACTUAL" = "$ICON_EXPECTED" ]; then
+          install -m 644 "$ICON_TMP" "$DATA_HOME/icons/hicolor/512x512/apps/atrium-senda.png"
+        else
+          echo "Aviso: SHA-256 de icon.png não confere; ícone ignorado por segurança." >&2
+        fi
+      else
+        install -m 644 "$ICON_TMP" "$DATA_HOME/icons/hicolor/512x512/apps/atrium-senda.png"
+      fi
+    fi
     cat > "$DATA_HOME/applications/atrium-senda.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

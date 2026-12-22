@@ -2,12 +2,14 @@
 param(
     [string]$ReleaseTag = 'v3.6.0',
     [string]$SourceRef = '',
+    [switch]$AllowUnverifiedSourceRef,
     [string]$InstallDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ATRIUM')
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $Repository = 'ricarossetto/Atrium-Senda'
 $ResolvedInstallDirectory = [System.IO.Path]::GetFullPath($InstallDirectory)
@@ -20,11 +22,15 @@ function Stop-Install([string]$Message) {
 
 function Resolve-OfficialArchive {
     if ($SourceRef) {
+        if (-not $AllowUnverifiedSourceRef) {
+            Stop-Install 'O parâmetro -SourceRef baixa um arquivo de branch sem verificação SHA-256. Informe também -AllowUnverifiedSourceRef para confirmar explicitamente o uso sem verificação de integridade.'
+        }
         if ($SourceRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$' -or
             $SourceRef.Contains('..') -or $SourceRef.Contains('//') -or
             $SourceRef.StartsWith('/') -or $SourceRef.EndsWith('/')) {
             Stop-Install 'SourceRef inválido. Use somente o nome de uma branch do repositório oficial.'
         }
+        Write-Host "[AVISO] -SourceRef ($SourceRef) ignora verificação SHA-256 porque o pacote não provém de uma release publicada." -ForegroundColor Yellow
         return [pscustomobject]@{
             Label = "branch $SourceRef"
             Url = "https://github.com/$Repository/archive/refs/heads/$SourceRef.zip"
@@ -49,6 +55,7 @@ function Resolve-OfficialArchive {
 
 function Assert-ArchiveSha256([string]$ArchivePath, [pscustomobject]$Source) {
     if (-not $Source.PSObject.Properties['ChecksumsUrl'] -or [string]::IsNullOrWhiteSpace($Source.ChecksumsUrl)) {
+        Write-Host '[AVISO] Verificação SHA-256 ignorada explicitamente para instalação via -SourceRef (-AllowUnverifiedSourceRef).' -ForegroundColor Yellow
         return
     }
     $sumsPath = Join-Path (Split-Path -Parent $ArchivePath) 'SHA256SUMS.txt'
@@ -151,8 +158,16 @@ try {
     Assert-DownloadedPackage $sourceDirectory.FullName $source.ExpectedVersion
 
     New-Item -ItemType Directory -Path $ResolvedInstallDirectory -Force | Out-Null
+    $preservedEntries = @('.env', '.env.collector', 'data', 'node_modules')
+    $managedCodeDirectories = @('assets', 'collector', 'css', 'desktop', 'docs', 'js', 'lib', 'packaging', 'scripts', 'specs', 'tests')
+    foreach ($codeDir in $managedCodeDirectories) {
+        $existingCodeDir = Join-Path $ResolvedInstallDirectory $codeDir
+        if (Test-Path -LiteralPath $existingCodeDir) {
+            Remove-Item -LiteralPath $existingCodeDir -Recurse -Force
+        }
+    }
     Get-ChildItem -LiteralPath $sourceDirectory.FullName -Force | ForEach-Object {
-        if ($_.Name -in @('.env', '.env.collector', 'data')) { return }
+        if ($_.Name -in $preservedEntries) { return }
         Copy-Item -LiteralPath $_.FullName -Destination $ResolvedInstallDirectory -Recurse -Force
     }
 
