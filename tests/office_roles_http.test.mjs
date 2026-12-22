@@ -61,7 +61,7 @@ async function joinAs(principal, { username, displayName, email, password, offic
     userId: memberUser.id,
     status: 'active',
     password: principal.password,
-    code: generateTotp(principal.manualSecret)
+    code: await freshTotp(principal.manualSecret)
   }, principalHeaders);
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   const session = await loginWithTotp({ username, password, manualSecret: registered.manualSecret, setupToken: registered.setupToken });
@@ -99,7 +99,7 @@ try {
   assert.equal(response.status, 200, JSON.stringify(setup));
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   const verified = await response.json();
   assert.equal(response.status, 200, JSON.stringify(verified));

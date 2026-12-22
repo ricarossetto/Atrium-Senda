@@ -34,7 +34,7 @@ try {
   const member = (await res.json()).users.find(user => user.username === 'membro_etag');
   assert.ok(member?.id, 'membro pendente deve aparecer na lista de usuários');
   res = await postJson(`${server.baseUrl}/api/auth/users/manage`, {
-    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret)
+    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
   assert.equal(res.status, 200, 'admin deve aprovar o membro');
 

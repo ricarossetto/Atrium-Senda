@@ -1,18 +1,22 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager } from '../lib/security.mjs';
+import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
+import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const dataDirectory = path.join(ROOT, 'data');
+const dataDirectory = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
 const integrationFile = path.join(dataDirectory, 'judicial-integrations.json');
 const portalsFile = path.join(ROOT, 'collector', 'portals.json');
 const collectorEnvFile = path.join(ROOT, '.env.collector');
 const profileDirectory = path.resolve(ROOT, 'collector', '.profile');
 const collectorDirectory = path.resolve(ROOT, 'collector');
 
-const baseEnv = parseEnv(await readFile(path.join(ROOT, '.env'), 'utf8'));
+assertInstanceNotRunning(dataDirectory, 'Redefinição de conexões judiciais');
+
+const baseEnv = parseEnv(await readFile(path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env')), 'utf8'));
 const security = new SecurityManager({
   dataDirectory,
   sessionSecret: baseEnv.AUTH_SESSION_SECRET,
@@ -64,9 +68,7 @@ await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
 console.log(`Redefinição concluída: certificado A1 preservado; ${removedTotpCount} vínculo(s) 2FA removido(s); ${disabledPortalCount} portal(is) desabilitado(s); sessões judiciais locais apagadas.`);
 
 async function atomicWrite(file, content) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  await rename(temporary, file);
+  await writeFileAtomicDurable(file, content, { ensureDir: false });
 }
 
 function parseEnv(source) {

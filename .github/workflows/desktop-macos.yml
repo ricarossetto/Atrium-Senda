@@ -37,6 +37,8 @@ jobs:
     steps:
       - name: Obter o código
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag }}
 
       - name: Node.js 24
         uses: actions/setup-node@v4
@@ -60,7 +62,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Instalar CLI do Tauri (desktop)
-        run: pnpm --dir desktop install
+        run: pnpm --dir desktop install --frozen-lockfile
 
       - name: Montar recursos (Node empacotado + app)
         run: pnpm --dir desktop run build:resources

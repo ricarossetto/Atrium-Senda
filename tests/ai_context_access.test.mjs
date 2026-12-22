@@ -126,7 +126,7 @@ try {
     userId: memberUser.id,
     status: 'active',
     password: ADMIN_PASSWORD,
-    code: generateTotp(setup.manualSecret)
+    code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, authHeaders(aCookie, aCsrf));
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
 

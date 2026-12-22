@@ -253,9 +253,12 @@ try {
   assert.equal((await listAppStateTemps(server.dataDirectory)).length, 0, 'Restore concluído não deve deixar app-state parcial.');
 
   const serverSource = serverSourceText;
+  const privateFsSource = await readFile(path.join(process.cwd(), 'lib', 'core', 'private-fs.mjs'), 'utf8');
   const atomicHelper = sourceBlock(serverSource, 'async function writePrivateJsonAtomically', 'async function createPreRestoreSafetySnapshot');
-  assert.match(atomicHelper, /writeFile\(tmpFile,[\s\S]*mode:\s*0o600/, 'Snapshot deve ser escrito primeiro em temporário privado.');
-  assert.match(atomicHelper, /rename\(tmpFile,\s*targetPath\)/, 'Snapshot deve ser publicado por rename atômico.');
+  assert.match(atomicHelper, /writeFileAtomicDurable\(targetPath,/, 'Snapshot deve delegar à escrita atômica durável.');
+  assert.match(privateFsSource, /open\(tmpPath,\s*'wx',\s*PRIVATE_FILE_MODE\)/, 'Snapshot deve ser escrito primeiro em temporário privado exclusivo (0o600).');
+  assert.match(privateFsSource, /handle\.sync\(\)/, 'Snapshot deve chamar fsync antes do rename atômico.');
+  assert.match(privateFsSource, /renameWithRetry\(tmpPath,\s*targetPath\)/, 'Snapshot deve ser publicado por rename atômico.');
   assert.match(serverSource, /enqueueAppStateMutation\(async \(\) => \{\s*const currentEnv = await readAppStateEnvelope\(\);[\s\S]*?saveAppStateDirectUnlocked\(restoredState,\s*currentEnv\.revision,\s*\{\s*allowDegraded:\s*true\s*\}\)/, 'Restore deve ler o envelope e gravar dentro da fila de mutações, com a revision capturada, inclusive em recovery mode.');
   assert.doesNotMatch(serverSource, /JSON\.stringify\(currentEnv\s*,/, 'Restore não pode serializar currentEnv descriptografado em snapshot.');
   console.log('✓ Estado populado, expectedRevision, temp+rename e ausência de app-state parcial validados.');
@@ -347,7 +350,7 @@ async function setupMaster(baseUrl) {
   return {
     cookie,
     csrf: verified.csrfToken,
-    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret) }),
+    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1) }),
     headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': verified.csrfToken }
   };
 }

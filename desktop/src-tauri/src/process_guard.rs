@@ -168,7 +168,27 @@ pub fn process_image_path(pid: u32) -> Option<PathBuf> {
     {
         return std::fs::read_link(format!("/proc/{pid}/exe")).ok();
     }
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_int, c_void, OsStr};
+        use std::os::unix::ffi::OsStrExt;
+        const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+        extern "C" {
+            fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+        }
+        if pid == 0 || pid > i32::MAX as u32 {
+            return None;
+        }
+        let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
+        let ret = unsafe {
+            proc_pidpath(pid as c_int, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
+        };
+        if ret <= 0 || (ret as usize) > buf.len() {
+            return None;
+        }
+        return Some(PathBuf::from(OsStr::from_bytes(&buf[..ret as usize])));
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let _ = pid;
         return None;
@@ -265,9 +285,9 @@ mod tests {
     fn current_process_is_alive_and_has_image_path() {
         assert!(process_alive(std::process::id()));
         let image = process_image_path(std::process::id());
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(same_executable(&image.unwrap(), &std::env::current_exe().unwrap()));
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let _ = image;
     }
 
@@ -313,7 +333,7 @@ mod tests {
         let child = long_running_child();
         let pid = child.id();
         let image = process_image_path(pid);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(is_bundled_node(pid, &image.clone().unwrap()), "Executável igual ao esperado é reconhecido.");
         let _ = image;
         terminate_tree(pid);

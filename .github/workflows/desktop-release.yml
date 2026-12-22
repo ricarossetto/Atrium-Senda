@@ -87,7 +87,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Instalar CLI do Tauri (desktop)
-        run: pnpm --dir desktop install
+        run: pnpm --dir desktop install --frozen-lockfile
 
       - name: Montar recursos (Node empacotado + app)
         run: pnpm --dir desktop run build:resources

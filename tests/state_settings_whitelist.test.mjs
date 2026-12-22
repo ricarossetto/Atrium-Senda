@@ -38,7 +38,7 @@ try {
     userId: member.id,
     status: 'active',
     password: 'Senha-Admin-2026!',
-    code: generateTotp(setup.manualSecret)
+    code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
 
   res = await postJson(`${server.baseUrl}/api/auth/login`, {
