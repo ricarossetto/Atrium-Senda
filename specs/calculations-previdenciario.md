@@ -32,7 +32,7 @@ Limites do MVP (declarados na resposta do motor e nos avisos):
 `POST /api/calc/previdenciario/complementar` aceita `{ pcd?, fator?, retorno? }` e responde cada bloco presente:
 
 - **PcD (LC 142/2013)**: tempo mínimo por grau e sexo (grave 25/20, moderada 29/24, leve 33/28 anos), carência de 180 meses e RMI de 100% do salário de benefício (sem fator), com teto/piso. Grau declarado é biopsicossocial e exige perícia; conversão de tempo PcD↔comum (Decreto 10.410/2020) não é automática — use o fator informado no painel de tempo.
-- **Fator previdenciário**: `(Tc × a / Es) × [1 + (Id + Tc × a) / 100]`, com `a` 0,31 (homem) e 0,26 (mulher); a expectativa de sobrevida (tábua IBGE) é declarada pelo usuário e registrada em aviso.
+- **Fator previdenciário**: `(Tc × a / Es) × [1 + (Id + Tc × a) / 100]`, com `a` = 0,31 para ambos os sexos e acréscimo legal de 5 anos no tempo de contribuição da mulher (Lei 8.213/1991, art. 29, § 9º, I); a expectativa de sobrevida (tábua IBGE) é declarada pelo usuário e registrada em aviso.
 - **Retorno (ROI)**: bruto com 13º (um por ano completo), IRRF mensal pela tabela 2026, 13º tributado exclusivamente, isenção de 65+ limitada a R$ 1.903,98 (art. 6º, XV, Lei 7.713/1988) e retorno sobre contribuições quando informadas. Projeção estimada, sem reajustes.
 
 Relatórios: a view oferece "Imprimir relatório" (impressão do navegador) com `@media print` que oculta shell, abas, formulário e painéis laterais, mantendo o resultado.
