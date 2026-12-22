@@ -347,7 +347,7 @@ function extractPublicKeyFromWikiHtml(html) {
 async function fetchCurrentPublicKey(fetchImpl, portal) {
   const requested = new URL(portal.keyPageUrl || process.env.DATAJUD_KEY_URL || OFFICIAL_KEY_PAGE);
   if (requested.protocol !== 'https:' || requested.hostname !== 'datajud-wiki.cnj.jus.br') throw new Error('A atualização da chave DataJud aceita somente a página oficial do CNJ.');
-  const response = await fetchWithTimeout(fetchImpl, requested, { headers: { Accept: 'text/html', 'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)' }, redirect: 'error' }, 20_000);
+  const response = await fetchWithTimeout(fetchImpl, requested, { headers: { Accept: 'text/html', 'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)' }, redirect: 'error' }, 20_000);
   if (!response.ok) throw new Error(`A página oficial da chave DataJud respondeu HTTP ${response.status}.`);
   const html = await readResponseTextWithLimit(response, { maxBytes: 2 * 1024 * 1024, label: 'página oficial da chave DataJud' });
   const key = extractPublicKeyFromWikiHtml(html);

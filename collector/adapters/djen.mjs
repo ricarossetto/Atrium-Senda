@@ -629,7 +629,7 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), Math.min(60_000, Math.max(1_000, timeoutMs)));
   try {
     return await fetchImpl(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)' },
+      headers: { Accept: 'application/json', 'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)' },
       redirect: 'error',
       signal: controller.signal
     });
