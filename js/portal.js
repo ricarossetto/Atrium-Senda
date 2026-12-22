@@ -38,7 +38,7 @@ import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.5.1-ui.2';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.0';
 import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
 import {
   createConflictResolutionController,

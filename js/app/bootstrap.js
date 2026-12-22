@@ -1,5 +1,5 @@
-import '../portal.js?v=3.5.1-ui.21';
-import '../core/environment-badge.js?v=3.5.1-ui.21';
+import '../portal.js?v=3.6.0';
+import '../core/environment-badge.js?v=3.6.0';
 
 export const MODULE_FOUNDATION_READY_EVENT = 'atrium:module-foundation-ready';
 

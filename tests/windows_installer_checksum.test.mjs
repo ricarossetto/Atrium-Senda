@@ -10,5 +10,6 @@ for (const path of ['collector/install-scheduler.ps1', 'collector/run-collector.
   assert.equal(existsSync(new URL(`../${path}`, import.meta.url)), true, `${path}: script técnico permanece`);
 }
 const installer = await readFile(new URL('../install.ps1', import.meta.url), 'utf8');
-assert.match(installer, /v3\.4\.0/, 'install.ps1 deve preparar a release v3.4.0');
-console.log('Lançador Windows presente e coerente com a release v3.4.0.');
+const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+assert.ok(installer.includes(`$ReleaseTag = 'v${version}'`), `install.ps1 deve preparar a release v${version}`);
+console.log(`Lançador Windows presente e coerente com a release v${version}.`);
