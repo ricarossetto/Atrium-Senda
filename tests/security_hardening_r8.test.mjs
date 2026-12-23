@@ -744,14 +744,9 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     contentBase64: Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8').toString('base64'),
     revision
   }, master.headers);
-  assert.equal(uploadXmlSvg.status, 201);
-  const xmlSvgDoc = await uploadXmlSvg.json();
-  revision = xmlSvgDoc.revision;
-
-  const previewXmlSvg = await fetch(`${server.baseUrl}/api/documents/${encodeURIComponent(xmlSvgDoc.document.id)}/preview`, {
-    headers: { Cookie: master.cookie }
-  });
-  assert.equal(previewXmlSvg.status, 415, 'Preview de XML+SVG disfarçado de texto deve retornar 415');
+  // R32A-P2-02 / REV32B-BLK-01: XML+SVG disfarçado de texto agora é bloqueado
+  // já na entrada de POST /api/documents com HTTP 415 (além do bloqueio no preview).
+  assert.equal(uploadXmlSvg.status, 415, 'Upload de XML+SVG disfarçado de texto deve retornar 415 na entrada');
 
   // P2-4 parte 2 e REV-P2-4: ativar modo enforced e validar projeção de escopo e histórico weeks em GET /api/publications/funnel-weekly
   await writeFile(
