@@ -82,7 +82,7 @@ import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-v5.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r32b.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.2';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
@@ -92,13 +92,13 @@ import { createLeadsFeature } from './features/leads.js?v=3.6.1-r30b.1';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r30b.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r30b.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r32b.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r28b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r30b.1';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r28b.1';
-import { createReportsFeature } from './features/reports.js?v=3.6.1-r27b.1';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r32b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
