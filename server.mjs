@@ -3123,6 +3123,22 @@ function enforceSpreadsheetImportRateLimit(req, session) {
   }
 }
 
+const resendWebhookWindows = new Map();
+const MAX_RESEND_WEBHOOKS_PER_MINUTE = 20;
+
+function enforceResendWebhookRateLimit(req) {
+  const key = publicClientAddress(req) || 'local';
+  const now = Date.now();
+  pruneRateLimitWindows(resendWebhookWindows, now, 60_000, 1000);
+  const current = resendWebhookWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  resendWebhookWindows.set(key, bucket);
+  if (bucket.count > MAX_RESEND_WEBHOOKS_PER_MINUTE) {
+    throw Object.assign(new Error('Limite temporário de webhooks atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
 const docProcessingWindows = new Map();
 const docProcessingInFlight = new Map();
 const MAX_DOC_PROCESSING_PER_MINUTE = 30;
@@ -8106,11 +8122,18 @@ const server = http.createServer(async (req, res) => {
 
     // 1. Webhook Resend (verificação criptográfica Svix e roteamento estrito por tenant)
     if (req.method === 'POST' && url.pathname === '/api/webhooks/resend') {
+      enforceResendWebhookRateLimit(req);
       const rawBody = await readRawBody(req, 1_000_000);
       const result = await processResendWebhook({
         rawBody,
         headers: req.headers,
-        getTenantDb: (tenantId) => notificationDbForWorkspace(tenantId),
+        getTenantDb: (tenantId) => {
+          const knownWorkspace = (security.state?.workspaces || []).some(
+            ws => ws?.id && String(ws.id) === String(tenantId) && !factoryResetWorkspaces.has(ws.id)
+          );
+          if (!knownWorkspace) return null;
+          return notificationDbForWorkspace(tenantId);
+        },
         secret: process.env.RESEND_WEBHOOK_SECRET
       });
       return json(res, result.status || 200, result);
