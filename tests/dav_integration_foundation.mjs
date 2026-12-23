@@ -24,7 +24,7 @@ const mock = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body: Buffer.concat(chunks) });
   if (req.url === '/same-origin-redirect') {
-    res.writeHead(307, { Location: '/dav/' });
+    res.writeHead(307, { Location: '/same-origin-redirect/dav/' });
     return res.end();
   }
   if (req.url === '/cross-origin-redirect') {

@@ -5733,7 +5733,7 @@ async function waitForRestoreConcurrencyTestWindow() {
   if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
 }
 function passwordResetUrl(token) {
-  const base = String(process.env.ATRIUM_BASE_URL || 'http://127.0.0.1:4173').trim().replace(/\/+$/, '') || 'http://127.0.0.1:4173';
+  const base = String(process.env.ATRIUM_BASE_URL || process.env.ATRIUM_APP_URL || 'http://127.0.0.1:4173').trim().replace(/\/+$/, '') || 'http://127.0.0.1:4173';
   return `${base}/#reset=${encodeURIComponent(String(token))}`;
 }
 
