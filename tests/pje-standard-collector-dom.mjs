@@ -41,7 +41,7 @@ try {
   const selection = selectExpedienteCells(read.candidates);
   assert.equal(selection.rows.length, 2, `2 expedientes reais devem gerar 2 linhas; obtidas ${selection.rows.length}.`);
   const ids = selection.rows.map(row => row.rowIndex).sort();
-  assert.deepEqual(ids, ['90000002', '90000001']);
+  assert.deepEqual(ids, ['90000001', '90000002']);
   assert.ok(selection.rows.every(row => row.processNumber === CNJ));
   assert.ok(selection.stats.foraCelula >= 3, 'Tabela, tbody e cabeçalho/paginador ficam fora.');
   assert.ok(!selection.rows.some(row => /resultados encontrados/i.test(row.summary)), 'Cabeçalho jamais vira linha.');
@@ -49,7 +49,7 @@ try {
 
   console.log('[D3] Identidades estáveis e reconciliação fecha com o contador...');
   const identities = selection.rows.map(row => expedienteIdentityFor(row)).sort();
-  assert.deepEqual(identities, ['id:90000002', 'id:90000001']);
+  assert.deepEqual(identities, ['id:90000001', 'id:90000002']);
   const gate = reconcilePjeCollection({ expected: 2, collected: selection.rows.length });
   assert.equal(gate.state, PJE_COLLECTION_STATES.LOADED, 'Contador 2 x coletado 2 deve dar loaded, não partial.');
   assert.equal(gate.missing, 0);
