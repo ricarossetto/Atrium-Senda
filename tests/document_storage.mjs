@@ -47,7 +47,7 @@ try {
   response = await fetch(`${server.baseUrl}/api/documents`);
   assert.equal(response.status, 401, 'Acervo não pode ser consultado sem autenticação.');
 
-  const secretBytes = Buffer.from('CONTEUDO DOCUMENTAL ULTRASSECRETO 26B', 'utf8');
+  const secretBytes = Buffer.from('%PDF-1.4\nCONTEUDO DOCUMENTAL ULTRASSECRETO 26B', 'utf8');
   let upload = await uploadDocument(server.baseUrl, auth.headers, {
     revision,
     ownerType: 'contact',
@@ -91,7 +91,7 @@ try {
   upload = await uploadDocument(server.baseUrl, auth.headers, {
     revision,
     ownerType: 'contact', ownerId: 'contact-1', originalName: first.name, mime: 'application/pdf',
-    contentBase64: Buffer.from('conteúdo diferente').toString('base64')
+    contentBase64: Buffer.from('%PDF-1.4\nconteúdo diferente').toString('base64')
   });
   assert.equal(upload.response.status, 409, 'Mesmo nome no mesmo proprietário não pode sobrescrever silenciosamente.');
 
@@ -194,7 +194,7 @@ try {
   upload = await uploadDocument(server.baseUrl, auth.headers, {
     revision,
     ownerType: 'process', ownerId: 'process-1', originalName: 'original.DOCX', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    documentType: 'petição', documentDate: '2026-09-01', contentBase64: Buffer.from('docx sintético').toString('base64')
+    documentType: 'petição', documentDate: '2026-09-01', contentBase64: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('docx sintético')]).toString('base64')
   });
   assert.equal(upload.response.status, 201);
   assert.equal(upload.payload.document.name, '5000000-00.2026.8.21.0001 - Cliente Um - petição - 2026-09-01.DOCX');

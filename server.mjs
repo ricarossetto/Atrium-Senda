@@ -5489,6 +5489,7 @@ function appendDocumentAudit(state, action, detail, session, target = null) {
     action: String(action).slice(0, 160),
     detail: String(detail || '').slice(0, 500),
     actor: documentActor(session),
+    ...(target?.id ? { documentId: String(target.id) } : {}),
     ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
@@ -7819,7 +7820,25 @@ const server = http.createServer(async (req, res) => {
         assertCanDeleteDocument(session, document);
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
-        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
+        // Minimização LGPD: remove o nome sensível do documento purgado das entradas de auditoria
+        // anteriores do mesmo documento e registra a exclusão apenas por ID e categoria.
+        const redactedLabel = `[documento removido:${document.id}]`;
+        const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))];
+        if (Array.isArray(state.audit) && namesToRedact.length) {
+          for (const entry of state.audit) {
+            if (!entry || typeof entry !== 'object') continue;
+            const sameDoc = entry.documentId === document.id
+              || (/^Documento\b/i.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
+            if (!sameDoc) continue;
+            let detail = String(entry.detail || '');
+            for (const name of namesToRedact) {
+              if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+            }
+            entry.detail = detail.slice(0, 500);
+          }
+        }
+        const auditCategory = document.documentType ? ` · ${document.documentType}` : '';
+        appendDocumentAudit(state, 'Documento excluído permanentemente', `${document.id}${auditCategory}`, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         if (!documentContentReferenceExists(state, document.checksum)) await documentStorage.delete(document.checksum);
         const extractedChecksum = document.intelligence?.ocr?.checksum;
