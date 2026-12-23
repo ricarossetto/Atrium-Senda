@@ -1288,3 +1288,93 @@ test('REV36B-OBS-01..04 e REV36B-OBS-06: report-sync data inválida, scheduler w
     err => err.statusCode === 429
   );
 });
+
+// ============================================================================
+// RODADA 36B-R3 — FECHAMENTO REV36B-R2-BLK-01 e REV36B-R2-BLK-02
+// ============================================================================
+
+test('REV36B-R2-BLK-01: auditLegacyHtmSheet bloqueia atributos duplicados em <meta> (Sonda R2-2), aplica first-wins e preserva <meta> legítimo', () => {
+  const maliciousHtml = `
+    <html>
+      <head>
+        <meta charset="utf-8">
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+        <meta http-equiv="refresh" http-equiv="Content-Type" content="0;url=javascript:alert(1)" content="text/html; charset=utf-8">
+        <meta http-equiv="refresh" http-equiv="Content-Type" content="0; javascript:alert(1)">
+        <meta http-equiv="refresh" http-equiv="Content-Type" content="0; https://evil.example">
+        <meta http-equiv="Content-Type" content="0; https://evil.example">
+      </head>
+      <body>
+        <a href="javascript:alert(1)" href="https://safe.example.test">Link</a>
+        <table><tr><td>Parcela 1</td><td>01/02/2025</td><td>1.000,00</td></tr></table>
+      </body>
+    </html>
+  `;
+  const result = auditLegacyHtmSheet(maliciousHtml);
+  const repaired = String(result.repairedHtml || '');
+  assert.equal(/refresh/i.test(repaired), false, 'Nenhum <meta> com http-equiv="refresh" duplicado pode sobreviver');
+  assert.equal(/javascript:/i.test(repaired), false, 'Nenhum esquema javascript: pode sobreviver');
+  assert.equal(/evil\.example/i.test(repaired), false, 'Nenhum redirecionamento para evil.example pode sobreviver');
+  assert.equal(/safe\.example\.test/i.test(repaired), false, 'Atributo href duplicado deve ser descartado pela regra HTML5 first-wins');
+  assert.match(repaired, /<meta charset="utf-8">/i, '<meta charset="utf-8"> legítimo deve ser preservado');
+  assert.match(repaired, /<meta http-equiv="Content-Type" content="text\/html; charset=utf-8">/i, '<meta Content-Type> legítimo deve ser preservado');
+});
+
+test('REV36B-R2-BLK-02: DavIntegrationService bloqueia travessia dupla/triplamente codificada (%252e%252e, %252f) e redirect com dupla codificação', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'senda-r36b-r3-dav-'));
+  try {
+    const security = await makeSecurity(dir);
+    let fetchCalls = 0;
+    let nextResponse = () => ({ ok: true, status: 207, headers: new Headers(), body: [Buffer.from('<ok/>')] });
+    const dav = new DavIntegrationService({
+      dataDirectory: path.join(dir, 'ws-a'),
+      workspaceId: 'ws-a',
+      securityManager: security,
+      allowLocalTestEndpoints: true,
+      lookupFn: async () => [{ address: '127.0.0.1' }],
+      fetchFn: async () => {
+        fetchCalls += 1;
+        return nextResponse();
+      }
+    });
+    await dav.configure('caldav', {
+      baseUrl: 'http://127.0.0.1:4555/calendars/userA/',
+      username: 'userA',
+      password: 'SYNTHETIC-DAV-PASSWORD'
+    });
+
+    // 1. Vetores diretos da Sonda R2-3 + tripla codificação + excesso de passagens (>5): todos bloqueados com fetchCalls === 0
+    const maliciousPaths = [
+      'sub/%252e%252e/userB/',
+      'sub/%252e%252e/%252e%252e/userB/',
+      'sub/%252e%252e%252f%252e%252e/userB/',
+      'sub/%252e%252e%255c%252e%252e/userB/',
+      'sub/%25252e%25252e/userB/',
+      'sub/%2525252525252e%2525252525252e/userB/'
+    ];
+    for (const relPath of maliciousPaths) {
+      await assert.rejects(
+        () => dav.propfind('caldav', relPath),
+        err => err.statusCode === 400,
+        `Caminho malicioso deve ser bloqueado com 400: ${relPath}`
+      );
+    }
+    assert.equal(fetchCalls, 0, 'Nenhum vetor direto de dupla/tripla codificação pode disparar chamada HTTP');
+
+    // 2. Redirect Location com dupla codificação deve ser bloqueado sem disparar segunda requisição ao alvo
+    nextResponse = () => ({
+      ok: false,
+      status: 307,
+      headers: new Headers({ location: 'sub/%252e%252e/%252e%252e/userB/' }),
+      body: []
+    });
+    await assert.rejects(
+      () => dav.propfind('caldav', 'events/'),
+      err => err.statusCode === 400,
+      'Redirect com travessia duplamente codificada deve ser bloqueado com 400'
+    );
+    assert.equal(fetchCalls, 1, 'Redirect bloqueado não pode disparar segunda requisição HTTP ao alvo');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
