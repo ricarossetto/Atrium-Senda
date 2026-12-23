@@ -14,6 +14,36 @@ function addMonthsIso(iso, delta) {
   return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(Math.min(d, maxDay)).padStart(2, '0')}`;
 }
 
+function lastDayOfPeriod(period) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(period || '').trim());
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return '';
+  const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function isSecretaryRestrictedUser(view) {
+  const user = view?.AtriumAuth?.currentUser || view?.KellerAuth?.currentUser;
+  if (!user || user.isPrincipal === true) return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'master_admin') return false;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (perms.includes('office.manage')) return false;
+  return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+}
+
+function normalizeTrabalhistaAviso(tipoDesligamento, aviso) {
+  if (tipoDesligamento === 'justa_causa' || tipoDesligamento === 'termino_contrato') {
+    return 'nao_aplicavel';
+  }
+  if (tipoDesligamento === 'pedido_demissao' && aviso === 'indenizado') {
+    return '';
+  }
+  return aviso;
+}
+
 export function createCalculationsFeature({
   documentRef = globalThis.document,
   secureFetch = (...args) => globalThis.KellerAuth?.secureFetch?.(...args),
@@ -30,6 +60,8 @@ export function createCalculationsFeature({
   let initialized = false;
   let catalog = null;
   let catalogAttempted = false;
+  let atualizacaoAteTouched = false;
+  const seriesLatestPeriod = new Map();
   let loading = false;
   let error = '';
   let result = null;
@@ -340,6 +372,14 @@ export function createCalculationsFeature({
   function render() {
     const workspace = byId('calculationsWorkspace');
     if (!workspace) return;
+    const view = documentRef?.defaultView || globalThis.window;
+    if (isSecretaryRestrictedUser(view)) {
+      workspace.innerHTML = `<section class="calc-panel calc-restricted-state" role="status">
+        <h3>Acesso restrito às calculadoras</h3>
+        <p class="calc-hint">As calculadoras judiciais não estão disponíveis para o perfil de secretaria. Caso precise de acesso, solicite a um administrador do escritório.</p>
+      </section>`;
+      return;
+    }
     const current = currentForm();
     current.podeSalvar = Boolean(result && resultAba === aba);
     current.salvando = salvando;
@@ -374,7 +414,47 @@ export function createCalculationsFeature({
     });
   }
 
+  async function syncDefaultAtualizacaoAte(serieKey = form.correcao || 'IPCA') {
+    if (atualizacaoAteTouched) return;
+    const key = String(serieKey || 'IPCA').trim() || 'IPCA';
+    const today = getIsoDate();
+    let latestPeriod = catalog?.series?.find?.(s => s?.key === key)?.ultimaCompetencia
+      || seriesLatestPeriod.get(key)
+      || null;
+    if (!latestPeriod && typeof secureFetch === 'function') {
+      const from = addMonthsIso(today, -18) || today;
+      try {
+        const res = await secureFetch(`/api/calc/series/${encodeURIComponent(key)}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(today)}`, {
+          headers: { Accept: 'application/json' }
+        });
+        if (res?.ok) {
+          const payload = await res.json().catch(() => null);
+          if (payload?.ultimaCompetencia) {
+            latestPeriod = String(payload.ultimaCompetencia);
+            seriesLatestPeriod.set(key, latestPeriod);
+          }
+        }
+      } catch { /* mantém data padrão sem interromper o formulário */ }
+    }
+    if (!latestPeriod || atualizacaoAteTouched) return;
+    const publishedEnd = lastDayOfPeriod(latestPeriod);
+    if (!publishedEnd) return;
+    const targetDate = publishedEnd < today ? publishedEnd : today;
+    if (targetDate && form.atualizacaoAte !== targetDate) {
+      form.atualizacaoAte = targetDate;
+      if (form.itens.length === 1 && !String(form.itens[0]?.valor || '').trim() && form.itens[0]?.data > targetDate) {
+        form.itens[0].data = targetDate;
+      }
+      render();
+    }
+  }
+
   async function loadCatalog() {
+    const view = documentRef?.defaultView || globalThis.window;
+    if (isSecretaryRestrictedUser(view)) {
+      catalogAttempted = true;
+      return;
+    }
     catalogAttempted = true;
     try {
       const response = await secureFetch('/api/calc/catalog', { headers: { Accept: 'application/json' } });
@@ -385,6 +465,9 @@ export function createCalculationsFeature({
       error = err?.message || 'Falha ao carregar o catálogo de cálculos.';
     }
     render();
+    if (catalog) {
+      void syncDefaultAtualizacaoAte(form.correcao || 'IPCA');
+    }
   }
 
   function bindWorkspace() {
@@ -395,6 +478,10 @@ export function createCalculationsFeature({
       const field = event.target?.dataset?.calcField;
       if (field && Object.hasOwn(form, field)) {
         form[field] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        if (field === 'atualizacaoAte') atualizacaoAteTouched = true;
+        if (field === 'correcao' && event.type === 'change' && !atualizacaoAteTouched) {
+          void syncDefaultAtualizacaoAte(form.correcao);
+        }
       }
       const pdfField = event.target?.dataset?.pdfField;
       if (pdfField && Object.hasOwn(pdfMeta, pdfField)) {
@@ -426,6 +513,11 @@ export function createCalculationsFeature({
       const trabField = event.target?.dataset?.trabField;
       if (trabField && Object.hasOwn(trabalhista, trabField)) {
         trabalhista[trabField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        if (trabField === 'tipoDesligamento') {
+          trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, trabalhista.aviso);
+          render();
+          return;
+        }
       }
       const prevField = event.target?.dataset?.prevField;
       if (prevField && Object.hasOwn(previdenciario, prevField)) {
