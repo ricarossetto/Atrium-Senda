@@ -86,7 +86,7 @@ assert.equal(movements[0].sequence, 5);
 assert.equal(movements[0].description, 'CONCLUSÃO PARA SENTENÇA');
 assert.equal(movements[4].sequence, 1);
 assert.equal(movements[4].description, 'DISTRIBUIÇÃO POR SORTEIO');
-assert.equal(movements[4].occurredAt, '2024-01-10T14:22:10.000Z');
+assert.equal(movements[4].occurredAt, '2024-01-10T14:22:10-03:00');
 console.log('    ✓ 5 eventos extraídos com ordem cronológica e timestamps ISO 8601.');
 
 // 5. Audit Documents on TRF4

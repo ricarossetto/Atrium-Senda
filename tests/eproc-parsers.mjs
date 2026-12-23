@@ -179,7 +179,7 @@ const mockEventsHtml = `
 const movements = parseEprocMovements(mockEventsHtml);
 assert.equal(movements.length, 2);
 assert.equal(movements[0].sequence, 2, 'Deve ordenar por sequência decrescente');
-assert.equal(movements[0].occurredAt, '2024-01-18T16:45:12.000Z');
+assert.equal(movements[0].occurredAt, '2024-01-18T16:45:12-03:00');
 assert.equal(movements[0].description, 'Decisão / Despacho');
 assert.equal(movements[0].documents[0].url, 'controlador.php?acao=acessar_documento&doc=1002&tipo=pdf');
 
