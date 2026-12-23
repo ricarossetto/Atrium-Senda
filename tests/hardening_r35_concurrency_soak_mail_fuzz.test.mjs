@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 
@@ -822,4 +822,291 @@ test('R35A-P2-03: SearchIndex incremental + event-loop lag controlado e POST /ap
   const avgSearchMs = searchAfterMutTimes.reduce((a, b) => a + b, 0) / searchAfterMutTimes.length;
   console.log(`[R35B Benchmark 1.900 recs] coldRebuild=${coldMs.toFixed(1)}ms (maxLag=${coldMaxLagMs.toFixed(1)}ms) | incSync=${incMs.toFixed(1)}ms | HTTP POST /api/state avg=${avgPostMs.toFixed(1)}ms max=${Math.max(...postTimes).toFixed(1)}ms | HTTP GET /api/search post-mutation avg=${avgSearchMs.toFixed(1)}ms max=${maxSearchMs.toFixed(1)}ms`);
   assert.ok(maxSearchMs < 250, `GET /api/search pós-mutação deveria ficar < 250 ms, obteve max=${maxSearchMs.toFixed(1)} ms`);
+});
+
+test('REV35B-BLK-01: upgrade v12 -> v13 e reabertura v13 pré-R35B preservam 8/8 registros longos em legacy* sem isolamento e mantêm POST /api/state estrito', async (t) => {
+  for (const scenario of [
+    { label: 'v12-3.5.1', schemaVersion: 12, appVersion: '3.5.1' },
+    { label: 'v13-pre-r35b-3.6.0', schemaVersion: 13, appVersion: '3.6.0' }
+  ]) {
+    await t.test(`cenário ${scenario.label}`, async (st) => {
+      const srvDir = await mkdtemp(path.join(os.tmpdir(), `senda-r35b-r2-mig-${scenario.label}-`));
+      st.after(async () => { await rm(srvDir, { recursive: true, force: true }); });
+
+      // 1. Inicializa conta master limpa, persiste estado inicial em disco e para o servidor
+      let master;
+      const bootSrv = await startServer({ dataDir: srvDir });
+      try {
+        master = await setupMaster(bootSrv.baseUrl, {
+          username: 'titular.mig',
+          displayName: 'Advogada Migracao Teste',
+          email: 'titular.mig@example.test',
+          officeName: 'Escritorio Migracao R35B'
+        });
+        const st0 = await (await fetch(`${bootSrv.baseUrl}/api/state`, { headers: { Cookie: master.cookie } })).json();
+        const seedRes = await fetch(`${bootSrv.baseUrl}/api/state`, {
+          method: 'POST',
+          headers: { ...master.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ revision: st0.revision, state: {} })
+        });
+        assert.equal(seedRes.status, 200);
+      } finally {
+        await bootSrv.stop();
+      }
+
+      // 2. Grava estado cifrado pré-R35B com 8 registros acima dos novos limites (500 / 20.000)
+      const sec = new SecurityManager({ dataDirectory: srvDir, sessionSecret: SESSION_SECRET, encryptionKey: ENCRYPTION_KEY });
+      await sec.init();
+      const stateFile = path.join(srvDir, 'app-state.json');
+      const envelope = JSON.parse(await readFile(stateFile, 'utf8'));
+      const plain = JSON.parse(sec.decrypt(envelope.encrypted));
+      const longShort = 'C'.repeat(600);
+      const longText = 'N'.repeat(25_000);
+
+      plain.schemaVersion = scenario.schemaVersion;
+      plain.dataVersion = scenario.schemaVersion;
+      plain.appVersion = scenario.appVersion;
+      plain.processes = [
+        { id: 'pr-long-client', number: '0001001-11.2026.8.21.0001', client: longShort },
+        { id: 'pr-long-notes', number: '0001002-11.2026.8.21.0001', client: 'Cliente Notas', notes: longText }
+      ];
+      plain.contacts = [
+        { id: 'ct-long-name', name: longShort },
+        { id: 'ct-long-notes', name: 'Contato Notas', notes: longText }
+      ];
+      plain.tasks = [
+        { id: 'tk-long-title', title: longShort, status: 'triagem' },
+        { id: 'tk-long-desc', title: 'Tarefa Desc', description: longText, status: 'triagem' }
+      ];
+      plain.agenda = [
+        { id: 'ag-long-title', title: longShort, date: '2026-12-28' },
+        { id: 'ag-long-notes', title: 'Compromisso Notas', notes: longText, date: '2026-12-28' }
+      ];
+
+      envelope.encrypted = sec.encrypt(JSON.stringify(plain));
+      await writeFile(stateFile, JSON.stringify(envelope), 'utf8');
+
+      // 3. Reinicia o servidor e valida READY + 8/8 registros preservados + 0 isolados
+      const srv = await startServer({ dataDir: srvDir });
+      st.after(() => srv.stop());
+
+      const loginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'titular.mig', password: PASSWORD, code: await freshTotp(master.secret) })
+      });
+      assert.equal(loginRes.status, 200);
+      const cookie = cookieFrom(loginRes);
+      const diagnostics = await (await fetch(`${srv.baseUrl}/api/system/state-diagnostics`, { headers: { Cookie: cookie } })).json();
+      assert.equal(diagnostics.stateStatus, 'READY', `Esperava READY em ${scenario.label}, obteve ${diagnostics.stateStatus}`);
+      const statusBody = await (await fetch(`${srv.baseUrl}/api/auth/status`, { headers: { Cookie: cookie } })).json();
+      const csrf = statusBody.csrfToken || csrfFrom(cookie);
+      const headers = { Cookie: cookie, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' };
+
+      const statePayload = await (await fetch(`${srv.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json();
+      const loaded = statePayload.state;
+
+      assert.equal(loaded.processes.length, 2, 'ambos os processos devem permanecer ativos');
+      assert.equal(loaded.contacts.length, 2, 'ambos os contatos devem permanecer ativos');
+      assert.equal(loaded.tasks.length, 2, 'ambas as tarefas devem permanecer ativas');
+      assert.equal(loaded.agenda.length, 2, 'ambos os compromissos devem permanecer ativos');
+
+      const prClient = loaded.processes.find(p => p.id === 'pr-long-client');
+      const prNotes = loaded.processes.find(p => p.id === 'pr-long-notes');
+      const ctName = loaded.contacts.find(c => c.id === 'ct-long-name');
+      const ctNotes = loaded.contacts.find(c => c.id === 'ct-long-notes');
+      const tkTitle = loaded.tasks.find(x => x.id === 'tk-long-title');
+      const tkDesc = loaded.tasks.find(x => x.id === 'tk-long-desc');
+      const agTitle = loaded.agenda.find(a => a.id === 'ag-long-title');
+      const agNotes = loaded.agenda.find(a => a.id === 'ag-long-notes');
+
+      assert.equal(prClient.client.length, 500);
+      assert.equal(prClient.legacyClient, longShort);
+      assert.equal(prNotes.notes.length, 20_000);
+      assert.equal(prNotes.legacyNotes, longText);
+
+      assert.equal(ctName.name.length, 500);
+      assert.equal(ctName.legacyName, longShort);
+      assert.equal(ctNotes.notes.length, 20_000);
+      assert.equal(ctNotes.legacyNotes, longText);
+
+      assert.equal(tkTitle.title.length, 500);
+      assert.equal(tkTitle.legacyTitle, longShort);
+      assert.equal(tkDesc.description.length, 20_000);
+      assert.equal(tkDesc.legacyDescription, longText);
+
+      assert.equal(agTitle.title.length, 500);
+      assert.equal(agTitle.legacyTitle, longShort);
+      assert.equal(agNotes.notes.length, 20_000);
+      assert.equal(agNotes.legacyNotes, longText);
+
+      // Nenhum arquivo isolated-records-*.json deve ter sido gerado em recovery/
+      let isolatedFiles = [];
+      try {
+        isolatedFiles = (await readdir(path.join(srvDir, 'recovery'))).filter(f => f.startsWith('isolated-records-'));
+      } catch {}
+      assert.deepEqual(isolatedFiles, [], `Não deveria isolar registros em ${scenario.label}, encontrou: ${isolatedFiles.join(', ')}`);
+
+      // 4. POST /api/state subsequente com os registros migrados (incluindo legacy* > 20k) -> 200
+      const resaveRes = await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ revision: statePayload.revision, state: loaded })
+      });
+      assert.equal(resaveRes.status, 200, `POST /api/state pós-migração deveria retornar 200, retornou ${resaveRes.status}: ${await resaveRes.clone().text()}`);
+      const nextRev = (await resaveRes.json()).revision;
+
+      // 5. Novo registro acima do limite enviado via POST /api/state continua rejeitado -> 400
+      const rejectNewRes = await fetch(`${srv.baseUrl}/api/state`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          revision: nextRev,
+          state: { ...loaded, processes: [...loaded.processes, { id: 'pr-new-oversized', number: '0009000-11.2026.8.21.0001', client: 'Z'.repeat(600) }] }
+        })
+      });
+      assert.equal(rejectNewRes.status, 400, `Novo registro acima do limite deve retornar 400, retornou ${rejectNewRes.status}`);
+    });
+  }
+});
+
+test('REV35B-BLK-02 & REV35B-OBS-01: SearchIndex single-flight real (while), rebuild atômico sem [] e processContextHash com item.name', async () => {
+  // Cenário (a): rev1 em voo + ensure(rev2) e ensure(rev3) concorrentes -> maxConcurrentSyncs === 1 e rev2 nunca sobrescreve rev3
+  {
+    const idx = new SearchIndex();
+    await idx.ensure({ state: { tasks: [{ id: 't0', title: 'BaseRev0' }] }, revision: 'rev0' });
+
+    let activeSyncs = 0;
+    let maxConcurrentSyncs = 0;
+    const origSync = idx.synchronize.bind(idx);
+    idx.synchronize = async (opts) => {
+      activeSyncs += 1;
+      maxConcurrentSyncs = Math.max(maxConcurrentSyncs, activeSyncs);
+      try {
+        if (opts.revision === 'rev1') await new Promise(r => setTimeout(r, 25));
+        if (opts.revision === 'rev2') await new Promise(r => setTimeout(r, 35));
+        if (opts.revision === 'rev3') await new Promise(r => setImmediate(r));
+        return await origSync(opts);
+      } finally {
+        activeSyncs -= 1;
+      }
+    };
+
+    const p1 = idx.ensure({ state: { tasks: [{ id: 't1', title: 'TokenRevUm' }] }, revision: 'rev1' });
+    const p2 = idx.ensure({ state: { tasks: [{ id: 't2', title: 'TokenRevDois' }] }, revision: 'rev2' });
+    const p3 = idx.ensure({ state: { tasks: [{ id: 't3', title: 'TokenRevTres' }] }, revision: 'rev3' });
+    await Promise.all([p1, p2, p3]);
+
+    assert.equal(maxConcurrentSyncs, 1, `Esperava maxConcurrentSyncs === 1, obteve ${maxConcurrentSyncs}`);
+    assert.equal(idx.status.sourceRevision, 'rev3', `rev2 não pode sobrescrever rev3 (final=${idx.status.sourceRevision})`);
+    assert.ok(idx.search('TokenRevTres').length > 0, 'índice final deve encontrar rev3');
+    assert.equal(idx.search('TokenRevDois').length, 0, 'índice final não pode manter rev2 obsoleta');
+  }
+
+  // Cenário (b): rev1 em voo + 2× ensure(rev2) idênticas -> single-flight real (syncCallsForRev2 === 1)
+  {
+    const idx = new SearchIndex();
+    await idx.ensure({ state: { tasks: [{ id: 't0', title: 'BaseSF' }] }, revision: 'rev0' });
+
+    let activeSyncs = 0;
+    let maxConcurrentSyncs = 0;
+    let syncCallsForRev2 = 0;
+    const origSync = idx.synchronize.bind(idx);
+    idx.synchronize = async (opts) => {
+      activeSyncs += 1;
+      maxConcurrentSyncs = Math.max(maxConcurrentSyncs, activeSyncs);
+      if (opts.revision === 'rev2') syncCallsForRev2 += 1;
+      try {
+        await new Promise(r => setTimeout(r, 20));
+        return await origSync(opts);
+      } finally {
+        activeSyncs -= 1;
+      }
+    };
+
+    const stateRev2 = { tasks: [{ id: 't2', title: 'SingleFlightRevDois' }] };
+    const p1 = idx.ensure({ state: { tasks: [{ id: 't1', title: 'SingleFlightRevUm' }] }, revision: 'rev1' });
+    const p2a = idx.ensure({ state: stateRev2, revision: 'rev2' });
+    const p2b = idx.ensure({ state: stateRev2, revision: 'rev2' });
+    await Promise.all([p1, p2a, p2b]);
+
+    assert.equal(maxConcurrentSyncs, 1, `Esperava maxConcurrentSyncs === 1, obteve ${maxConcurrentSyncs}`);
+    assert.equal(syncCallsForRev2, 1, `Esperava syncCallsForRev2 === 1 (single-flight), obteve ${syncCallsForRev2}`);
+  }
+
+  // Cenário (c): search() concorrente durante rebuild() nunca retorna []
+  {
+    let releaseOcr;
+    const ocrGate = new Promise(resolve => { releaseOcr = resolve; });
+    let holdOcr = false;
+    const idx = new SearchIndex({
+      loadOcrText: async () => {
+        if (holdOcr) await ocrGate;
+        return 'Texto OCR Sintetico';
+      }
+    });
+    const baseState = {
+      tasks: Array.from({ length: 30 }, (_, i) => ({ id: `tk-rb-${i}`, title: `Tarefa Rebuild Atomico ${i}` })),
+      documents: [{ id: 'doc-rb-1', ownerType: 'process', ownerId: 'p-rb-1', name: 'Peca.pdf', intelligence: { ocr: { checksum: 'chk-rb-1' } } }]
+    };
+    await idx.ensure({ state: baseState, revision: 'rev-1' });
+    const beforeHits = idx.search('Rebuild Atomico').length;
+    assert.ok(beforeHits > 0, 'busca antes do rebuild deve retornar resultados');
+
+    holdOcr = true;
+    const rebuildPromise = idx.rebuild({ state: baseState, revision: 'rev-2' });
+    await new Promise(r => setImmediate(r));
+    const duringRebuildHits = idx.search('Rebuild Atomico').length;
+    assert.ok(duringRebuildHits > 0, `search() durante rebuild() não pode retornar [] (obteve ${duringRebuildHits})`);
+
+    releaseOcr();
+    await rebuildPromise;
+    const afterHits = idx.search('Rebuild Atomico').length;
+    assert.ok(afterHits > 0, 'busca após rebuild deve retornar resultados');
+    assert.equal(idx.status.sourceRevision, 'rev-2');
+  }
+
+  // REV35B-OBS-01: alterar apenas processes[0].name (sem number/client) invalida cache de documents
+  {
+    const idx = new SearchIndex();
+    await idx.ensure({
+      state: {
+        processes: [{ id: 'p-only-name', name: 'ProcessoNomeAntigo' }],
+        documents: [{ id: 'd-only-name', ownerType: 'process', ownerId: 'p-only-name', name: 'Contrato.pdf' }]
+      },
+      revision: 'rev-name-1'
+    });
+    assert.ok(idx.search('ProcessoNomeAntigo').some(r => r.entityType === 'document' && r.id === 'd-only-name'));
+
+    await idx.ensure({
+      state: {
+        processes: [{ id: 'p-only-name', name: 'ProcessoNomeNovo' }],
+        documents: [{ id: 'd-only-name', ownerType: 'process', ownerId: 'p-only-name', name: 'Contrato.pdf' }]
+      },
+      revision: 'rev-name-2'
+    });
+    assert.ok(idx.search('ProcessoNomeNovo').some(r => r.entityType === 'document' && r.id === 'd-only-name'), 'documento deve refletir novo process.name');
+    assert.equal(idx.search('ProcessoNomeAntigo').some(r => r.entityType === 'document' && r.id === 'd-only-name'), false, 'nome antigo não deve permanecer no cache de documents');
+  }
+});
+
+test('REV35B-OBS-02: stripHtmlToText respeita aspas em atributos de tags ignoradas em O(n)', () => {
+  assert.equal(
+    stripHtmlToText('Antes<script title="a>b</script>">leaked</script>Depois'),
+    'Antes Depois'
+  );
+  assert.equal(
+    stripHtmlToText("Antes<script title='a>b</script>'>leaked</script>Depois"),
+    'Antes Depois'
+  );
+  assert.equal(
+    stripHtmlToText('Antes<script title="unclosed>leaked</script>Depois'),
+    'Antes'
+  );
+
+  const t0 = performance.now();
+  const res50k = stripHtmlToText('<script>'.repeat(50_000) + 'fim');
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res50k, '');
+  assert.ok(elapsedMs < 25, `50.000 <script> deveria completar em < 25 ms, levou ${elapsedMs.toFixed(2)} ms`);
 });
