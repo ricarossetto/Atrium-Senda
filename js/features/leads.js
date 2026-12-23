@@ -391,7 +391,7 @@ export function createLeadsFeature({
         },
         { name: 'estimatedFee', label: 'Honorários Estimados (R$)', type: 'number', placeholder: 'Ex: 5000' },
         { name: 'responsible', label: 'Responsável pelo Atendimento', placeholder: 'Ex: Dr. Ricardo' },
-        { name: 'notes', label: 'Observações e Relato do Caso', type: 'textarea', full: true, placeholder: 'Descreva a pretensão do cliente e próximos passos...' }
+        { name: 'notes', label: 'Observações e Relato do Caso', type: 'textarea', full: true, maxlength: 5000, placeholder: 'Descreva a pretensão do cliente e próximos passos...' }
       ];
 
       const initialStatus = typeof defaults.status === 'string' && VALID_LEAD_STATUSES.includes(defaults.status)

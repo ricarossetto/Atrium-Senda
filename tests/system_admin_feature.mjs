@@ -169,7 +169,7 @@ assert.match(elements.configurationList.innerHTML, /AES-256-GCM/);
 assert.equal(elements.btnCreateBackupNow.listeners.get('click')?.length, 1);
 assert.equal(elements.inputRestoreBackup.listeners.get('change')?.length, 1);
 
-const backupData = { format: 'atrium-encrypted-backup-v1', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) };
+const backupData = { format: 'atrium-encrypted-backup-v2', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) };
 secureResponses.set('/api/system/backup/create', { ok: true, async json() { return { ok: true, fileName: 'backup-synthetic.atrium-backup', backupData }; } });
 const createdBackup = await feature.createBackup();
 assert.equal(createdBackup.fileName, 'backup-synthetic.atrium-backup');
@@ -203,6 +203,11 @@ secureResponses.set('/api/system/backup/restore', { ok: true, async json() { ret
 assert.equal(await feature.restoreBackup(restoreFile, { value: 'selected' }), true);
 assert.equal(reloads, 1);
 assert.deepEqual(secureRequests.find(request => request.url.endsWith('/backup/restore')).body, { backupData });
+const legacyBackupData = { ...backupData, format: 'atrium-encrypted-backup-v1' };
+const legacyRestoreFile = { name: 'legado-synthetic.atrium-backup', async text() { return JSON.stringify(legacyBackupData); } };
+assert.equal(await feature.restoreBackup(legacyRestoreFile, { value: 'selected' }), true);
+assert.deepEqual(secureRequests.filter(request => request.url.endsWith('/backup/restore')).at(-1).body, { backupData: legacyBackupData, allowLegacyBackup: true }, 'backup v1 só é enviado com a confirmação explícita');
+reloads = 1;
 secureResponses.set('/api/system/backup/restore', { ok: false, async json() { return { message: 'Restore sintético rejeitado' }; } });
 assert.equal(await feature.restoreBackup(restoreFile, { value: 'selected' }), false);
 assert.equal(reloads, 1);

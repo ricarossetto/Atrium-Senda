@@ -392,11 +392,17 @@ export function createSystemAdminFeature({
       }
       try {
         const backupData = JSON.parse(await file.text());
+        // Formato antigo (versões 3.0.0 a 3.6.0): o servidor só aceita com confirmação explícita.
+        const legacyBackup = backupData?.format === 'atrium-encrypted-backup-v1';
+        if (legacyBackup && !windowRef.confirm('Este backup está no formato antigo (até a versão 3.6.0) e não comprova de qual escritório veio. Confirma que ele pertence a este escritório?')) {
+          if (input) input.value = '';
+          return false;
+        }
         showToast('Validando integridade e restaurando dados…', 'info');
         const response = await withReauth(stepUp => secureFetch('/api/system/backup/restore', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ backupData, ...stepUp })
+          body: JSON.stringify({ backupData, ...(legacyBackup ? { allowLegacyBackup: true } : {}), ...stepUp })
         }));
         if (response.reauthCancelled) {
           showToast('Restauração cancelada. Nenhuma mudança foi aplicada.', 'warning');

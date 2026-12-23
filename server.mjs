@@ -4,6 +4,8 @@ import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadshe
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
+import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isEmptyBackupState, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
+import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
 import { acquireInstanceLock as acquireManagedInstanceLock } from './lib/core/instance-lock.mjs';
 import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
 import https from 'node:https';
@@ -2042,7 +2044,19 @@ async function initServerState() {
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
-  if (foundVersion < CURRENT_SCHEMA_VERSION) {
+  // Schema corrente com registro fora da regra passa pelo mesmo caminho tolerante: cópia
+  // prévia, normalização e isolamento só do registro com problema.
+  let strictProblem = null;
+  if (foundVersion === CURRENT_SCHEMA_VERSION) {
+    try {
+      validateAppState(decryptedState, CURRENT_SCHEMA_VERSION);
+    } catch (error) {
+      strictProblem = error;
+      console.warn(`[ATRIUM Persistência]: Registro fora da regra ao abrir o acervo. ${error.message}`);
+    }
+  }
+
+  if (foundVersion < CURRENT_SCHEMA_VERSION || strictProblem) {
     try {
       await createPreMigrationBackup(envelope);
     } catch (backupErr) {
@@ -2057,11 +2071,22 @@ async function initServerState() {
     } catch (migErr) {
       const corruptFile = await quarantineCorruptState(rawText, 'MIGRATION_EXECUTION_ERROR');
       stateHealth().status = 'RECOVERY_REQUIRED';
-      stateHealth().recoveryDetails = { reason: 'MIGRATION_FAILED', file: corruptFile, error: migErr.message, at: new Date().toISOString() };
+      stateHealth().recoveryDetails = {
+        reason: strictProblem ? 'VALIDATION_FAILED' : 'MIGRATION_FAILED',
+        file: corruptFile,
+        error: migErr.message,
+        ...(migErr.collection ? { collection: migErr.collection, recordId: migErr.recordId } : {}),
+        at: new Date().toISOString()
+      };
       return { status: stateHealth().status, details: stateHealth().recoveryDetails };
     }
 
     try {
+      const isolatedFile = await writeIsolatedRecords(migrationResult.isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
+      if (migrationResult.adjustments.length > 0) {
+        console.warn(`[ATRIUM Persistência]: ${migrationResult.adjustments.length} ajuste(s) em registros antigos ao abrir o acervo: ${summarizeNormalization(migrationResult, 50)}.`
+          + (isolatedFile ? ` ${migrationResult.isolatedRecords.length} registro(s) separado(s) em recovery/${path.basename(isolatedFile)}.` : ''));
+      }
       const aiMigration = await extractLegacyAiKeyForStartup(migrationResult.state, legacyAiKeyBeforeStateMigration);
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
       stateHealth().lastMigrationAt = aiMigration.state.migratedAt;
@@ -2079,15 +2104,6 @@ async function initServerState() {
       stateHealth().recoveryDetails = { reason: 'STARTUP_MIGRATION_SAVE_FAILED', at: new Date().toISOString() };
       return { status: stateHealth().status, details: stateHealth().recoveryDetails };
     }
-  }
-
-  try {
-    validateAppState(decryptedState, CURRENT_SCHEMA_VERSION);
-  } catch (valErr) {
-    const corruptFile = await quarantineCorruptState(rawText, 'VALIDATION_FAILED');
-    stateHealth().status = 'RECOVERY_REQUIRED';
-    stateHealth().recoveryDetails = { reason: 'VALIDATION_FAILED', file: corruptFile, error: valErr.message, at: new Date().toISOString() };
-    return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
   try {
@@ -3024,6 +3040,9 @@ const AI_ATTACHMENT_MAX_BYTES = 20_000_000;
 // limite seguro de persistência"). É limite de transporte, não de conteúdo: cada coleção
 // continua validada por `validateAppState` (máx. 100k itens e caps por domínio).
 const MAX_CLIENT_STATE_BYTES = 16_000_000;
+// O backup embute o estado cifrado em base64 (4/3 do tamanho). A folga cobre o envelope, os
+// campos de confirmação e o que o servidor acrescenta ao estado ao salvar.
+const MAX_BACKUP_RESTORE_BYTES = Math.ceil(MAX_CLIENT_STATE_BYTES * 4 / 3) + 2 * 1024 * 1024;
 const AI_ATTACHMENT_TTL_MS = Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS) > 0
   ? Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS)
   : 60 * 60 * 1000;
@@ -5517,8 +5536,6 @@ function activeDocumentFromState(state, id) {
 }
 const JUDICIAL_ADMIN_FORBIDDEN_MESSAGE = 'Você não possui permissão para administrar a integração judicial.';
 
-const ENCRYPTED_BACKUP_FORMAT = 'atrium-encrypted-backup-v1';
-
 function canonicalEmptyBackupState() {
   return applySafeDefaults({
     appVersion: APP_VERSION,
@@ -5527,32 +5544,13 @@ function canonicalEmptyBackupState() {
   });
 }
 
-function backupAadForWorkspace(workspaceId) {
-  return Buffer.from(`atrium-backup-v1:${String(workspaceId || '')}`, 'utf8');
-}
-
-function createEncryptedBackupPayload(state, { createdBy, purpose, sourceRevision, workspaceId } = {}) {
-  const resolvedWorkspaceId = String(workspaceId || currentWorkspaceId() || '').trim();
-  const payloadToEncrypt = {
-    ...(state && typeof state === 'object' && !Array.isArray(state) ? state : {}),
-    __backupWorkspaceId: resolvedWorkspaceId
-  };
-  const plaintext = JSON.stringify(payloadToEncrypt);
-  return {
-    format: ENCRYPTED_BACKUP_FORMAT,
-    createdAt: new Date().toISOString(),
-    createdBy: createdBy || 'system',
+function createEncryptedBackupPayload(state, { workspaceId, ...options } = {}) {
+  return buildEncryptedBackup(state, {
+    ...options,
+    security,
     appVersion: APP_VERSION,
-    workspaceId: resolvedWorkspaceId,
-    ...(purpose ? { purpose } : {}),
-    ...(sourceRevision ? { sourceRevision } : {}),
-    encryptedState: security.encrypt(plaintext, { aad: backupAadForWorkspace(resolvedWorkspaceId) }),
-    checksum: createHash('sha256').update(plaintext).digest('hex')
-  };
-}
-
-function invalidBackup(message) {
-  return Object.assign(new Error(message), { statusCode: 400 });
+    workspaceId: workspaceId || currentWorkspaceId()
+  });
 }
 
 const BACKUP_RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -5568,11 +5566,11 @@ function stripReservedKeysDeep(value) {
   return clean;
 }
 
-function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
+function decryptAndValidateBackup(backup, targetWorkspaceId = null, { allowLegacyBackup = false } = {}) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
     throw invalidBackup('Formato de arquivo de backup inválido.');
   }
-  if (backup.format !== ENCRYPTED_BACKUP_FORMAT) {
+  if (!isSupportedBackupFormat(backup.format)) {
     throw invalidBackup('Formato ou versão do arquivo de backup não é suportado.');
   }
   const declaredWorkspaceId = typeof backup.workspaceId === 'string' ? backup.workspaceId.trim() : '';
@@ -5591,18 +5589,27 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
     throw invalidBackup('O arquivo de backup não declara o escritório de origem e não pode ser restaurado.');
   }
 
-  let plaintext;
+  const { plaintext, bound } = decryptBackupPlaintext(backup, {
+    security,
+    workspaceId: declaredWorkspaceId || targetWorkspaceId || '',
+    allowLegacy: allowLegacyBackup === true,
+    workspaceCount: (security.state.workspaces || []).length
+  });
   let restoredState;
   try {
-    const aadWorkspaceId = declaredWorkspaceId || targetWorkspaceId || '';
-    plaintext = security.decrypt(encrypted, { aad: backupAadForWorkspace(aadWorkspaceId) });
     restoredState = JSON.parse(plaintext);
   } catch {
-    throw invalidBackup('Falha ao descriptografar o backup. Verifique se a chave do escritório é a mesma.');
+    throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
   }
 
   if (!restoredState || typeof restoredState !== 'object' || Array.isArray(restoredState)) {
     throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
+  }
+
+  // Sem vínculo autenticado, o conteúdo precisa provar que é um acervo: outros arquivos
+  // cifrados com a mesma chave (cofres, sessões) não podem entrar pela restauração.
+  if (!bound && (!backup.checksum || !Number.isInteger(restoredState.schemaVersion) || !Array.isArray(restoredState.terms))) {
+    throw invalidBackup('O conteúdo do backup antigo não corresponde a um acervo do ATRIUM.');
   }
 
   if (backup.checksum) {
@@ -5619,10 +5626,13 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
 
   restoredState = stripReservedKeysDeep(restoredState);
 
+  let isolatedRecords = [];
   const foundVersion = Number(restoredState.schemaVersion ?? restoredState.version ?? 1);
   if (foundVersion < CURRENT_SCHEMA_VERSION) {
     try {
-      restoredState = runStateMigrations(restoredState, APP_VERSION).state;
+      const migration = runStateMigrations(restoredState, APP_VERSION);
+      restoredState = migration.state;
+      isolatedRecords = migration.isolatedRecords;
     } catch (error) {
       throw invalidBackup(`O estado contido no backup não pôde ser migrado: ${error.message}`);
     }
@@ -5636,7 +5646,7 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   }
   // O vínculo de escritório é autenticado pela AAD da cifra GCM e confirmado
   // pelo marcador embutido dentro do payload cifrado (preserva 422 de schema futuro).
-  if (targetWorkspaceId) {
+  if (targetWorkspaceId && (bound || embeddedWorkspaceId)) {
     if (!declaredWorkspaceId || !embeddedWorkspaceId) {
       throw invalidBackup('O arquivo de backup não declara o escritório de origem autenticado e não pode ser restaurado.');
     }
@@ -5644,7 +5654,7 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
       throw invalidBackup('Este arquivo de backup pertence a outro escritório e não pode ser restaurado neste ambiente.');
     }
   }
-  return restoredState;
+  return { restoredState, isolatedRecords, legacy: backup.format === LEGACY_ENCRYPTED_BACKUP_FORMAT };
 }
 
 async function writePrivateJsonAtomically(targetPath, payload) {
@@ -7138,6 +7148,12 @@ const server = http.createServer(async (req, res) => {
       const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
       await assertReauthentication(req, stepUpBody, session);
 
+      const health = stateHealth();
+      if (health.status === 'RECOVERY_REQUIRED' || health.status === 'FUTURE_SCHEMA_ERROR') {
+        const preserved = health.recoveryDetails?.file ? ` O arquivo original está preservado em ${health.recoveryDetails.file}.` : '';
+        throw Object.assign(new Error(`O acervo está em modo de recuperação e não pode ser copiado agora: o backup sairia vazio.${preserved}`), { statusCode: 423 });
+      }
+
       const appEnv = await readAppStateEnvelope();
       const state = appEnv.state || canonicalEmptyBackupState();
       const backupDir = path.join(workspaceDataDirectory(), 'backups');
@@ -7150,6 +7166,7 @@ const server = http.createServer(async (req, res) => {
       const backupFileName = `atrium-backup-${timestamp}-${suffix}.atrium-backup`;
       const backupFilePath = path.join(backupDir, backupFileName);
       await writePrivateJsonAtomically(backupFilePath, backupPayload);
+      await appendServerAudit('Backup criado', `Arquivo: ${backupFileName}`, session.displayName || session.username);
 
       return json(res, 200, {
         ok: true,
@@ -7165,14 +7182,30 @@ const server = http.createServer(async (req, res) => {
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode restaurar backups.'), { statusCode: 403 });
       let body;
       try {
-        body = await readJson(req, 10_000_000);
+        body = await readJson(req, MAX_BACKUP_RESTORE_BYTES);
       } catch (error) {
         if (error instanceof SyntaxError) throw invalidBackup('JSON do arquivo de backup é inválido.');
         throw error;
       }
       await assertReauthentication(req, body, session);
       const backup = body && Object.prototype.hasOwnProperty.call(body, 'backupData') ? body.backupData : body;
-      const restoredState = decryptAndValidateBackup(backup, session?.workspaceId || currentWorkspaceId());
+      const { restoredState, isolatedRecords, legacy } = decryptAndValidateBackup(backup, session?.workspaceId || currentWorkspaceId(), {
+        allowLegacyBackup: body?.allowLegacyBackup === true
+      });
+      const recovering = ['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateHealth().status);
+      if (recovering && isEmptyBackupState(restoredState) && body?.confirmEmptyRestore !== true) {
+        throw invalidBackup('Este backup não tem processos, contatos nem tarefas, e o acervo atual está em modo de recuperação. Restaurá-lo substitui o acervo por um vazio. Se for essa a intenção, confirme a restauração vazia (confirmEmptyRestore).');
+      }
+      const isolatedFile = await writeIsolatedRecords(isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
+      const backupCreatedAt = String(backup?.createdAt || '').slice(0, 40) || 'data não informada';
+      restoredState.audit = [{
+        id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        at: new Date().toISOString(),
+        action: 'Backup restaurado',
+        detail: `Backup de ${backupCreatedAt}${legacy ? ' · formato antigo (v1)' : ''}${isolatedFile ? ` · ${isolatedRecords.length} registro(s) separado(s) em recovery/${path.basename(isolatedFile)}` : ''}`.slice(0, 500),
+        actor: String(session.displayName || session.username || 'Sistema').slice(0, 100),
+        source: 'server'
+      }, ...(Array.isArray(restoredState.audit) ? restoredState.audit : [])];
 
       // Leitura, snapshot e commit na MESMA seção crítica da fila de mutações. Ler o
       // envelope fora dela fazia o restore competir com outro write em curso: o

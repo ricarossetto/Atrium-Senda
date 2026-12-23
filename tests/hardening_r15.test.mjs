@@ -529,7 +529,7 @@ test('R15B-P1-05: Backup/Restore rejeita null e coleções não-array com 400 e 
     }
     return {
       ...legitBackup.backupData,
-      encryptedState: secHelper.encrypt(payloadString, { aad: Buffer.from(`atrium-backup-v1:${workspaceId}`, 'utf8') }),
+      encryptedState: secHelper.encrypt(payloadString, { aad: Buffer.from(`atrium-backup-v2:${workspaceId}`, 'utf8') }),
       checksum: createHash('sha256').update(payloadString).digest('hex')
     };
   };

@@ -2,6 +2,18 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
+## Não publicado
+
+### Corrigido
+
+- **Atualização de versões anteriores**: dados gravados pelas versões 3.0 a 3.6 com textos longos, situações antigas de lead ou valores fora do formato atual abrem normalmente. O valor anterior é preservado e o ajuste fica registrado na auditoria.
+- **Cópias de segurança**: a restauração aceita estados grandes, registra autoria na auditoria e pede confirmação antes de gravar uma cópia vazia durante a recuperação.
+- **Arquivo de contas danificado**: itens inválidos não impedem mais a partida. Se as contas existirem sem a configuração concluída, o ATRIUM para e preserva o arquivo.
+
+### Segurança
+
+- **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
+
 ## 3.6.0 — 2026-12-22
 
 ### Segurança

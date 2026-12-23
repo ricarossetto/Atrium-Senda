@@ -385,7 +385,7 @@ test('R20A-P1-01, P1-02, P2-05, P2-06 e P3-03: hardening HTTP multi-tenant, back
     const forgedBackup = {
       ...backupA,
       workspaceId: adminB.workspaceId,
-      encryptedState: cryptoManager.encrypt(forgedPlain, { aad: Buffer.from(`atrium-backup-v1:${adminB.workspaceId}`, 'utf8') }),
+      encryptedState: cryptoManager.encrypt(forgedPlain, { aad: Buffer.from(`atrium-backup-v2:${adminB.workspaceId}`, 'utf8') }),
       checksum: createHash('sha256').update(forgedPlain).digest('hex')
     };
     const forgedBRes = await postJson(`${server.baseUrl}/api/system/backup/restore`, {

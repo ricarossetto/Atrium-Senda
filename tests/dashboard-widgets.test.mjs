@@ -13,7 +13,7 @@ import {
   writeDashboardWidgetPreferences,
   writeDashboardWidgetPreferencesToState
 } from '../js/core/dashboard-widgets.js';
-import { validateAppState } from '../lib/state-migrations.mjs';
+import { CURRENT_SCHEMA_VERSION, validateAppState } from '../lib/state-migrations.mjs';
 
 console.log('\n===============================================================');
 console.log('  ATRIUM — PERSONALIZACAO DO PAINEL (EXPERIMENTAL, LOCAL)       ');
@@ -88,7 +88,7 @@ console.log('✓ Modo do grid derivado sem trilha vazia.');
   assert.deepEqual(state.settings.dashboardWidgets, { enabled: false, hidden: [] });
 
   const baseState = () => ({
-    schemaVersion: 12, terms: [], sources: [], intimations: [], tasks: [], processes: [], agenda: [],
+    schemaVersion: CURRENT_SCHEMA_VERSION, terms: [], sources: [], intimations: [], tasks: [], processes: [], agenda: [],
     audit: [], contacts: [], documents: [], customPrompts: [], customLinks: [], officeExpenses: [], calculations: [],
     communications: [], settings: { officeName: 'Escritorio Sintetico' }
   });

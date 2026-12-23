@@ -299,7 +299,7 @@ export function createMonitoringFeature({
         { name: 'oabNumber', label: 'Número da OAB (somente números)', placeholder: 'Ex: 123456', note: 'Digite somente os números da sua OAB, preservando o zero à esquerda quando existir.' },
         { name: 'oabUf', label: 'Estado / Seccional (UF)', type: 'select', required: true, value: defaultUf, options: ufOptions },
         { name: 'document', label: 'CPF ou CNPJ', placeholder: 'Ex: 000.000.000-00 ou 00.000.000/0001-00' },
-        { name: 'processNumber', label: 'Número do processo (CNJ)', full: true, placeholder: 'Ex: 5001620-76.2024.8.21.0028', note: 'O ATRIUM busca no DJEN as publicações deste processo, mesmo sem você estar habilitado. Movimentações sem publicação não aparecem.' }
+        { name: 'processNumber', label: 'Número do processo (CNJ)', full: true, placeholder: 'Ex: 5000123-40.2026.8.21.0001', note: 'O ATRIUM busca no DJEN as publicações deste processo, mesmo sem você estar habilitado. Movimentações sem publicação não aparecem.' }
       ], { type: 'oab', scope: defaults.scope || 'office', oabNumber: defaultOab, oabUf: defaultUf, ...defaults, ...(isProcessTerm(defaults) ? { processNumber: formatProcess(defaults.processNumber) } : {}) });
 
       const typeSelect = byId('field-type');
@@ -363,7 +363,7 @@ export function createMonitoringFeature({
       }
       const processNumber = data.type === 'process' ? String(data.processNumber || '').replace(/\D/g, '') : '';
       if (data.type === 'process' && processNumber.length !== 20) {
-        showToast('Informe o número completo do processo, com 20 dígitos. Exemplo: 5001620-76.2024.8.21.0028.', 'error');
+        showToast('Informe o número completo do processo, com 20 dígitos. Exemplo: 5000123-40.2026.8.21.0001.', 'error');
         return null;
       }
       if (data.type === 'process') registration = `Processo ${formatProcess(processNumber)}`;

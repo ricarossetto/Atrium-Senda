@@ -46,11 +46,11 @@ try {
   assert.equal(createResponse.status, 200, 'Master com CSRF deve conseguir criar backup.');
   const createPayload = await createResponse.json();
   assert.equal(createPayload.ok, true);
-  assert.equal(createPayload.backupData.format, 'atrium-encrypted-backup-v1');
+  assert.equal(createPayload.backupData.format, 'atrium-encrypted-backup-v2');
   testWorkspaceId = createPayload.backupData.workspaceId;
   assert.equal(typeof testWorkspaceId, 'string', 'Backup criado deve declarar o escritório de origem.');
   const emptyBackupPlaintext = cryptoManager.decrypt(createPayload.backupData.encryptedState, {
-    aad: Buffer.from(`atrium-backup-v1:${testWorkspaceId}`, 'utf8')
+    aad: Buffer.from(`atrium-backup-v2:${testWorkspaceId}`, 'utf8')
   });
   const emptyBackupState = JSON.parse(emptyBackupPlaintext);
   assert.equal(emptyBackupState.schemaVersion, CURRENT_SCHEMA_VERSION, 'Backup vazio deve ser restaurável no schema corrente.');
@@ -113,7 +113,7 @@ try {
     server,
     headers: master.headers,
     request: () => restore(server.baseUrl, {
-      format: 'atrium-encrypted-backup-v1',
+      format: 'atrium-encrypted-backup-v2',
       checksum: candidateB.checksum
     }, master.headers)
   });
@@ -123,7 +123,7 @@ try {
     expectedStatus: 400,
     server,
     headers: master.headers,
-    request: () => restore(server.baseUrl, { ...candidateB, format: 'atrium-encrypted-backup-v2' }, master.headers)
+    request: () => restore(server.baseUrl, { ...candidateB, format: 'atrium-encrypted-backup-v99' }, master.headers)
   });
 
   await expectRejectedWithoutMutation({
@@ -220,12 +220,12 @@ try {
     assert.equal(safetyText.includes(marker), false, `Snapshot não pode conter ${marker} em plaintext.`);
   }
   const safetyEnvelope = JSON.parse(safetyText);
-  assert.equal(safetyEnvelope.format, 'atrium-encrypted-backup-v1');
+  assert.equal(safetyEnvelope.format, 'atrium-encrypted-backup-v2');
   assert.equal(safetyEnvelope.purpose, 'pre-restore-safety-snapshot');
   assert.equal(safetyEnvelope.sourceRevision, stateBeforeRace.revision);
   assert.ok(safetyEnvelope.encryptedState, 'Snapshot deve conter payload cifrado.');
   const safetyPlaintext = cryptoManager.decrypt(safetyEnvelope.encryptedState, {
-    aad: Buffer.from(`atrium-backup-v1:${safetyEnvelope.workspaceId}`, 'utf8')
+    aad: Buffer.from(`atrium-backup-v2:${safetyEnvelope.workspaceId}`, 'utf8')
   });
   assert.equal(safetyEnvelope.checksum, sha256(safetyPlaintext), 'Snapshot deve ser recuperável com o checksum vigente.');
   const safetyState = JSON.parse(safetyPlaintext);
@@ -318,12 +318,12 @@ function makeState(label, { sensitive = false } = {}) {
 function encryptedBackup(manager, state, workspaceId = testWorkspaceId) {
   const plaintext = JSON.stringify({ ...state, __backupWorkspaceId: workspaceId });
   return {
-    format: 'atrium-encrypted-backup-v1',
+    format: 'atrium-encrypted-backup-v2',
     createdAt: new Date().toISOString(),
     createdBy: 'backup-restore-test',
     appVersion: '2.0.0',
     workspaceId,
-    encryptedState: manager.encrypt(plaintext, { aad: Buffer.from(`atrium-backup-v1:${workspaceId}`, 'utf8') }),
+    encryptedState: manager.encrypt(plaintext, { aad: Buffer.from(`atrium-backup-v2:${workspaceId}`, 'utf8') }),
     checksum: sha256(plaintext)
   };
 }

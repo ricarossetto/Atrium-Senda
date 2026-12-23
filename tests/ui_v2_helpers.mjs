@@ -437,7 +437,7 @@ export async function prepareUiV2ConfigurationAdminFixture(page, {
       if (url === '/api/system/backup/create') return response({
         ok: true,
         fileName: 'atrium-synthetic.atrium-backup',
-        backupData: { format: 'atrium-encrypted-backup-v1', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) }
+        backupData: { format: 'atrium-encrypted-backup-v2', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) }
       });
       if (url === '/api/system/backup/restore') return response({ ok: true });
       if (url === '/api/system/feedback') return response({ ok: true, received: request.body });
