@@ -1135,7 +1135,7 @@ const sendCalcBinary = (res, status, bytes, headers = {}) => {
   });
   res.end(bytes);
 };
-const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary, readAppStateEnvelope });
+const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary, readAppStateEnvelope, withDocumentProcessingSlot });
 // Perfil previdenciário LC 142/2013 de grau constante: rotas NOVAS, montadas antes
 // das rotas genéricas de cálculo para que o prefixo específico prevaleça.
 const handleLc142Request = createLc142HttpHandler({
@@ -3236,10 +3236,12 @@ async function saveAiAttachment({ binary, name, session }) {
   const extractionStartedAt = Date.now();
   let extraction;
   try {
-    extraction = await documentIntelligence.extractText(binary, {
-      mime: kind === 'pdf' ? 'application/pdf' : 'text/plain',
-      name: safeName
-    });
+    extraction = await withDocumentProcessingSlot(session?.workspaceId || currentWorkspaceId(), () =>
+      documentIntelligence.extractText(binary, {
+        mime: kind === 'pdf' ? 'application/pdf' : 'text/plain',
+        name: safeName
+      })
+    );
   } catch (error) {
     await recordAiUsage({ kind: 'ocr', operation: 'anexo-assistente', ok: false, durationMs: Date.now() - extractionStartedAt, errorCategory: classifyAiUsageError(error?.message) });
     throw error;
@@ -5210,7 +5212,8 @@ function isSendaAutomatedTestRun() {
 }
 const SENDA_BASIC_ALLOWED_STATUS_GET_PATHS = new Set([
   '/api/ai/status',
-  '/api/ai-classifier/status'
+  '/api/ai-classifier/status',
+  '/api/legal-intelligence/status'
 ]);
 function assertSendaBasicAllows(req, session) {
   if (isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1') return;
