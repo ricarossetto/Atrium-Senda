@@ -4660,15 +4660,27 @@ function normalizeSpreadsheetKey(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+const MAX_SAFE_SPREADSHEET_MONEY = 1e12;
+
 function parseSpreadsheetNumber(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  const clean = String(value || '').trim().replace(/[^\d,.-]/g, '');
-  if (!clean) return null;
-  const normalized = clean.includes(',')
-    ? clean.replace(/\./g, '').replace(',', '.')
-    : clean;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= MAX_SAFE_SPREADSHEET_MONEY ? value : null;
+  }
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const stripped = raw.replace(/^(?:R\$\s*|\$\s*)/i, '').replace(/\s+/g, '');
+  if (!stripped || !/^-?[\d.,]+$/.test(stripped)) return null;
+  let normalized = stripped;
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(stripped)) {
+    normalized = stripped.replace(/\./g, '');
+  } else if (stripped.includes(',')) {
+    if (!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(stripped)) return null;
+    normalized = stripped.replace(/\./g, '').replace(',', '.');
+  } else if (!/^-?\d+(?:\.\d+)?$/.test(stripped)) {
+    return null;
+  }
   const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= MAX_SAFE_SPREADSHEET_MONEY ? parsed : null;
 }
 
 function normalizeSpreadsheetFeeType(value) {

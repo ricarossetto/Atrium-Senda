@@ -263,21 +263,21 @@ export function createFinancialFeature({
         const isPaid = proc.feeStatus === 'pago' || proc.feeStatus === 'quitado' || proc.feeStatus === 'repassado' || proc.requisitionStatus === 'repassado' || proc.requisitionStatus === 'pago';
         const feeInstallments = Array.isArray(proc.feeInstallments) ? proc.feeInstallments : [];
         const receipts = Array.isArray(proc.receipts) ? proc.receipts : [];
-        const pendingInstallmentTotal = feeInstallments
+        const pendingInstallmentTotal = roundCents(feeInstallments
           .filter(installment => !isSettledFinancialStatus(installment.status))
-          .reduce((total, installment) => total + finiteAmount(installment.amount), 0);
+          .reduce((total, installment) => total + finiteAmount(installment.amount), 0));
         const hasInstallmentSchedule = feeInstallments.length > 0;
-        if (hasInstallmentSchedule) totalHonorariosAFaturar += pendingInstallmentTotal;
-        totalReceipts += receipts
+        if (hasInstallmentSchedule) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + pendingInstallmentTotal);
+        totalReceipts = roundCents(totalReceipts + receipts
           .filter(receipt => receipt.status !== 'estornado')
-          .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0);
+          .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0));
         const hasRequisitionAmount = proc.requisitionAmount !== '' && proc.requisitionAmount !== null && proc.requisitionAmount !== undefined;
         const hasRpvAmount = proc.rpvAmount !== '' && proc.rpvAmount !== null && proc.rpvAmount !== undefined;
 
         const processExpenses = Array.isArray(proc.expenses) ? proc.expenses : [];
-        pendingExpenses += processExpenses
+        pendingExpenses = roundCents(pendingExpenses + processExpenses
           .filter(expense => (expense.status || 'pendente') === 'pendente')
-          .reduce((total, expense) => total + finiteAmount(expense.amount), 0);
+          .reduce((total, expense) => total + finiteAmount(expense.amount), 0));
         if (filter === 'all' || filter === 'despesas') {
           processExpenses.forEach(expense => {
             const amount = finiteAmount(expense.amount);
@@ -366,7 +366,7 @@ export function createFinancialFeature({
           };
 
           if (!hasInstallmentSchedule && !isPaid && !statusInfo.isFinal) {
-            totalHonorariosAFaturar += feeAmount;
+            totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + feeAmount);
           }
 
           if (filter === 'all' || filter === 'rpv') {
@@ -403,9 +403,9 @@ export function createFinancialFeature({
           const hasFeeMonthly = proc.feeMonthly !== '' && proc.feeMonthly !== null && proc.feeMonthly !== undefined;
           if (hasFeeAmount || hasFeeMonthly) {
             const feeVal = proc.feeType === 'misto'
-              ? finiteAmount(proc.feeAmount) + finiteAmount(proc.feeMonthly)
-              : Number(hasFeeAmount ? proc.feeAmount : proc.feeMonthly);
-            if (!hasInstallmentSchedule && !isPaid) totalHonorariosAFaturar += feeVal;
+              ? roundCents(finiteAmount(proc.feeAmount) + finiteAmount(proc.feeMonthly))
+              : roundCents(finiteAmount(hasFeeAmount ? proc.feeAmount : proc.feeMonthly));
+            if (!hasInstallmentSchedule && !isPaid) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + feeVal);
             if ((filter === 'all' || filter === 'honorarios') && (!needle || normalizeText(`${proc.number} ${proc.client} ${proc.feeType}`).includes(needle))) {
               pushRecord({
                 id: proc.id || proc.number,
@@ -444,7 +444,7 @@ export function createFinancialFeature({
       for (const owner of directOwners) {
         for (const expense of (Array.isArray(owner.expenses) ? owner.expenses : [])) {
           const amount = finiteAmount(expense.amount);
-          if ((expense.status || 'pendente') === 'pendente') pendingExpenses += amount;
+          if ((expense.status || 'pendente') === 'pendente') pendingExpenses = roundCents(pendingExpenses + amount);
           if ((filter === 'all' || filter === 'despesas') && (!needle || normalizeText(owner.name + ' ' + expense.description).includes(needle))) {
             pushRecord({ id: expense.id, processId: '', contactId: owner.office ? '' : owner.id,
               kind: 'despesa', processNumber: owner.office ? 'Escritório' : 'Contato', client: owner.office ? 'Despesa operacional — sem vínculo' : owner.name,
@@ -456,8 +456,8 @@ export function createFinancialFeature({
         for (const [key, kind, filterName] of [['receipts', 'recebimento', 'recebimentos'], ['feeInstallments', 'parcela', 'honorarios']]) {
           for (const entry of (Array.isArray(owner[key]) ? owner[key] : [])) {
             const amount = finiteAmount(entry.amount);
-            if (kind === 'recebimento' && entry.status !== 'estornado') totalReceipts += amount;
-            if (kind === 'parcela' && !isSettledFinancialStatus(entry.status)) totalHonorariosAFaturar += amount;
+            if (kind === 'recebimento' && entry.status !== 'estornado') totalReceipts = roundCents(totalReceipts + amount);
+            if (kind === 'parcela' && !isSettledFinancialStatus(entry.status)) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + amount);
             if ((filter === 'all' || filter === filterName) && (!needle || normalizeText(owner.name + ' ' + entry.description).includes(needle))) {
               pushRecord({ id: entry.id, processId: '', contactId: owner.id, kind,
                 processNumber: 'Contato', client: owner.name, typeLabel: entry.description,
@@ -777,10 +777,10 @@ export function createFinancialFeature({
       const descriptionField = byId('finDescriptionInput');
       if (descriptionField) descriptionField.dataset.suggestExpense = isExpense ? 'true' : '';
       if (dateLabel) dateLabel.textContent = isInstallment ? 'Vencimento' : isReceipt ? 'Data do recebimento' : 'Data da despesa';
-      const gross = parseFloat(byId('finGrossInput')?.value) || 0;
-      const feePct = parseFloat(byId('finFeePctInput')?.value) || 0;
-      const fee = isDetailEntry ? 0 : (gross * feePct) / 100;
-      const net = isDetailEntry ? 0 : Math.max(0, gross - fee);
+      const gross = roundCents(finiteAmount(parseFloat(byId('finGrossInput')?.value)));
+      const feePct = finiteAmount(parseFloat(byId('finFeePctInput')?.value));
+      const fee = isDetailEntry ? 0 : roundCents((gross * feePct) / 100);
+      const net = isDetailEntry ? 0 : Math.max(0, roundCents(gross - fee));
       const sumGross = byId('finSumGross');
       const sumFee = byId('finSumFee');
       const sumNet = byId('finSumNet');
@@ -988,8 +988,10 @@ function finiteAmount(value) {
 
 function isPastDate(value) {
   if (!value) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const dueDate = new Date(`${value}T00:00:00`);
-  return Number.isFinite(dueDate.getTime()) && dueDate < today;
+  const iso = String(value).trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [year, month, day] = iso.split('-').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return false;
+  return iso < todayIsoSaoPaulo();
 }

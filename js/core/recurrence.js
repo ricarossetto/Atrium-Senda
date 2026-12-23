@@ -192,20 +192,33 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
       ...master,
       recurrence: { ...master.recurrence, rule: { ...master.recurrence.rule, until: previousUntil, count: undefined } }
     };
+    const masterStart = normalizeDateOnly(master.recurrence.startDate) || date;
+    let splitRule = normalizeRecurrence(newRule);
+    if (!splitRule) {
+      splitRule = { ...master.recurrence.rule, until: undefined };
+      if (master.recurrence.rule?.count) {
+        const priorOccurrences = expandOccurrences(master.recurrence.rule, {
+          startDate: masterStart,
+          to: previousUntil,
+          limit: RECURRENCE_MAX_OCCURRENCES
+        });
+        const remaining = master.recurrence.rule.count - priorOccurrences.length;
+        splitRule.count = remaining > 0 ? remaining : 1;
+      }
+    }
     const seriesId = nextId('series');
     const splitMaster = {
       ...master,
       ...patch,
       id: seriesId,
       recurrence: {
-        rule: normalizeRecurrence(newRule) || { ...master.recurrence.rule, until: undefined },
+        rule: splitRule,
         seriesId,
         startDate: date
       },
       ...(master.date !== undefined ? { date } : {}),
       ...(master.deadline !== undefined ? { deadline: date } : {})
     };
-    delete splitMaster.recurrence.count;
     for (let i = 0; i < list.length; i += 1) {
       const entry = list[i];
       if (entry?.recurrence?.exceptionOf === master.id && normalizeDateOnly(entry.recurrence.occurrenceDate) >= date) {
