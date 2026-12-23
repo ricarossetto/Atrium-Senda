@@ -183,6 +183,7 @@ import {
   CURRENT_DATA_VERSION,
   CURRENT_RUNTIME_SCHEMA_VERSION,
   CURRENT_UI_SCHEMA_VERSION,
+  resolveStrictSchemaVersion,
   runStateMigrations,
   validateAppState,
   applySafeDefaults,
@@ -2033,8 +2034,10 @@ async function initServerState() {
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
-  const rawVersion = decryptedState.schemaVersion ?? decryptedState.version ?? 1;
-  const foundVersion = Number(rawVersion);
+  const rawVersion = Object.prototype.hasOwnProperty.call(decryptedState, 'schemaVersion') && decryptedState.schemaVersion !== undefined
+    ? decryptedState.schemaVersion
+    : (Object.prototype.hasOwnProperty.call(decryptedState, 'version') && decryptedState.version !== undefined ? decryptedState.version : 1);
+  const foundVersion = resolveStrictSchemaVersion(decryptedState);
   const legacyAiKeyBeforeStateMigration = String(decryptedState?.settings?.geminiApiKey || '').trim();
 
   if (!Number.isInteger(foundVersion) || foundVersion < 0) {
@@ -5633,7 +5636,13 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null, { allowLegac
   restoredState = stripReservedKeysDeep(restoredState);
 
   let isolatedRecords = [];
-  const foundVersion = Number(restoredState.schemaVersion ?? restoredState.version ?? 1);
+  const foundVersion = resolveStrictSchemaVersion(restoredState);
+  if (!Number.isInteger(foundVersion) || foundVersion < 0) {
+    const rawVersion = Object.prototype.hasOwnProperty.call(restoredState, 'schemaVersion') && restoredState.schemaVersion !== undefined
+      ? restoredState.schemaVersion
+      : restoredState.version;
+    throw invalidBackup(`O estado contido no backup possui versão de schema inválida (${String(rawVersion)}).`);
+  }
   if (foundVersion < CURRENT_SCHEMA_VERSION) {
     try {
       const migration = runStateMigrations(restoredState, APP_VERSION);

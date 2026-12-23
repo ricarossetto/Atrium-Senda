@@ -26,7 +26,7 @@ import { decryptBackupPlaintext } from '../lib/state-backup.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { createRequestGuard, parseHostHeader } from '../lib/http/request-guard.mjs';
 import { parseLegacyMoney } from '../lib/legacy-state-normalizer.mjs';
-import { CURRENT_SCHEMA_VERSION, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
+import { CURRENT_SCHEMA_VERSION, resolveStrictSchemaVersion, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -242,9 +242,21 @@ test('R30A: atualização, recuperação e cópias de segurança pela API', { co
     assert.ok(backupsOnDisk.length >= LEGACY_VERSIONS.length, 'Cada atualização guarda cópia prévia.');
 
     })),
-    t.test('REV30B-BLK-02: schemaVersion inválido (corrupt, NaN ou negativo) vai para RECOVERY_REQUIRED', () => withSeededOffice('invalid-schema', async ({ dataDirectory, master }) => {
+    t.test('REV30B-BLK-02: schemaVersion inválido vai para RECOVERY_REQUIRED e upgrades legítimos sobem em READY', () => withSeededOffice('invalid-schema', async ({ dataDirectory, master }) => {
       const manager = await openSecurity(dataDirectory);
-      for (const badVersion of ['corrupt', 'v12', -1]) {
+      const invalidVersions = ['corrupt', 'v12', -1, 1.5, null, {}, '', false, true, []];
+
+      assert.equal(resolveStrictSchemaVersion({ version: 1 }), 1);
+      assert.equal(resolveStrictSchemaVersion({}), 1);
+      assert.equal(resolveStrictSchemaVersion({ schemaVersion: 12 }), 12);
+      assert.equal(resolveStrictSchemaVersion({ schemaVersion: '12' }), 12);
+      assert.ok(Number.isNaN(resolveStrictSchemaVersion({ schemaVersion: null, version: 1 })), 'schemaVersion null não pode cair no fallback version.');
+
+      for (const badVersion of invalidVersions) {
+        assert.ok(Number.isNaN(resolveStrictSchemaVersion({ schemaVersion: badVersion })), `resolveStrictSchemaVersion deve rejeitar ${JSON.stringify(badVersion)}.`);
+        assert.throws(() => validateAppState({ schemaVersion: badVersion }), /Versão de schema inválida/);
+        assert.throws(() => runStateMigrations({ schemaVersion: badVersion }), /Versão de schema inválida/);
+
         const corruptPayload = {
           schemaVersion: badVersion,
           terms: 'NAO_E_ARRAY',
@@ -255,20 +267,72 @@ test('R30A: atualização, recuperação e cópias de segurança pela API', { co
           version: 2,
           schemaVersion: badVersion,
           algorithm: 'aes-256-gcm',
-          revision: `rev-bad-${String(badVersion)}`,
+          revision: `rev-bad-${JSON.stringify(badVersion)}`,
           updatedAt: '2026-12-01T12:00:00.000Z',
           encrypted: manager.encrypt(JSON.stringify(corruptPayload))
         }), { mode: 0o600 });
         await withServer(dataDirectory, async server => {
           const session = await login(server, master);
           const { body } = await readState(server, session);
-          assert.equal(body.stateStatus, 'RECOVERY_REQUIRED', `schemaVersion=${String(badVersion)} nunca deve subir como READY.`);
+          assert.equal(body.stateStatus, 'RECOVERY_REQUIRED', `schemaVersion=${JSON.stringify(badVersion)} nunca deve subir como READY.`);
           assert.equal(body.recoveryDetails?.reason, 'INVALID_SCHEMA_VERSION');
           assert.ok(body.recoveryDetails?.file, 'Detalhes de recuperação devem informar o arquivo em quarentena.');
         });
       }
       const recoveryFiles = await readdir(path.join(dataDirectory, 'recovery'));
-      assert.ok(recoveryFiles.length >= 3, `Estados com schemaVersion inválido devem ser movidos para quarentena (${recoveryFiles.join(', ')}).`);
+      assert.ok(recoveryFiles.length >= invalidVersions.length, `Estados com schemaVersion inválido devem ser movidos para quarentena (${recoveryFiles.join(', ')}).`);
+
+      // Upgrades legítimos: version: 1 sem schemaVersion, pré-v1 sem nenhuma chave, e 3.5.1 (schemaVersion 12) -> v13.
+      const legitimateCases = [
+        { label: 'version-1', payload: { version: 1, terms: [], processes: [], contacts: [], tasks: [] } },
+        { label: 'pre-v1', payload: { terms: [], processes: [], contacts: [], tasks: [] } },
+        { label: 'v12-3.5.1', payload: { ...legacyState(), appVersion: '3.5.1', schemaVersion: 12, dataVersion: 12 } }
+      ];
+      for (const item of legitimateCases) {
+        await writeFile(path.join(dataDirectory, 'app-state.json'), JSON.stringify({
+          version: 2,
+          algorithm: 'aes-256-gcm',
+          revision: `rev-ok-${item.label}`,
+          updatedAt: '2026-12-01T12:00:00.000Z',
+          encrypted: manager.encrypt(JSON.stringify(item.payload))
+        }), { mode: 0o600 });
+        await withServer(dataDirectory, async server => {
+          const session = await login(server, master);
+          const { status, body } = await readState(server, session);
+          assert.equal(status, 200);
+          assert.equal(body.stateStatus, 'READY', `Caso legítimo ${item.label} deve subir em READY.`);
+          assert.equal(body.state.schemaVersion, CURRENT_SCHEMA_VERSION);
+        });
+      }
+
+      // Restore com schemaVersion inválido (null, "", false, []) deve ser rejeitado com HTTP 400.
+      await withServer(dataDirectory, async server => {
+        const session = await login(server, master);
+        const created = await postJson(`${server.baseUrl}/api/system/backup/create`, await session.stepUp(), session.headers);
+        assert.equal(created.status, 200);
+        const validBackup = (await created.json()).backupData;
+        for (const badVersion of [null, '', false, []]) {
+          const badPlaintext = JSON.stringify({
+            schemaVersion: badVersion,
+            terms: [],
+            processes: [],
+            contacts: [],
+            tasks: [],
+            __backupWorkspaceId: validBackup.workspaceId
+          });
+          const badBackup = {
+            ...validBackup,
+            encryptedState: manager.encrypt(badPlaintext, { aad: `atrium-backup-v2:${validBackup.workspaceId}` }),
+            checksum: createHash('sha256').update(badPlaintext).digest('hex')
+          };
+          const denied = await postJson(`${server.baseUrl}/api/system/backup/restore`, {
+            backupData: badBackup,
+            confirmEmptyRestore: true,
+            ...(await session.stepUp())
+          }, session.headers);
+          assert.equal(denied.status, 400, `Restore com schemaVersion=${JSON.stringify(badVersion)} deve retornar 400.`);
+        }
+      });
     })),
     t.test('P1-01, P1-02 e P3-04: cópia v2 de estado com mais de 8 MB é criada, restaurada e auditada', () => withSeededOffice('grande', async ({ dataDirectory, master }) => {
     // Estado grande: antes, o corpo da restauração estourava o limite de leitura.
