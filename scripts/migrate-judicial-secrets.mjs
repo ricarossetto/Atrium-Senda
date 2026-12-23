@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareCliEnvironment } from '../lib/core/cli-environment.mjs';
 import { SecurityManager } from '../lib/security.mjs';
 import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
 import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
@@ -9,7 +10,7 @@ import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const baseEnvFile = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
 const collectorEnvFile = path.join(ROOT, '.env.collector');
-const dataDirectory = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
+const { dataDirectory } = await prepareCliEnvironment(ROOT);
 const integrationFile = path.join(dataDirectory, 'judicial-integrations.json');
 
 assertInstanceNotRunning(dataDirectory, 'Migração de credenciais judiciais');

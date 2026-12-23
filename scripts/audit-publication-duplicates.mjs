@@ -6,7 +6,7 @@
  *   node scripts/audit-publication-duplicates.mjs [--data-dir=<dir>] [--masked-out=<arquivo>] [--help]
  *
  * Data dir (primeiro que existir):
- *   --data-dir=<dir> | ATRIUM_DATA_DIR | JURISFLOW_DATA_DIR | KELLER_DATA_DIR | <raiz>/data
+ *   --data-dir=<dir> | JURISFLOW_DATA_DIR | KELLER_DATA_DIR | ATRIUM_DATA_DIR | <raiz>/data
  *
  * Chaves (lidas do ambiente ou de <raiz>/.env):
  *   AUTH_ENCRYPTION_KEY  — obrigatória, base64 de 32 bytes (AES-256-GCM).
@@ -34,6 +34,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager } from '../lib/security.mjs';
+import { resolveDataDirectory } from '../lib/core/cli-environment.mjs';
 import { groupDuplicateCandidates, DATE_TOLERANCE_DAYS } from '../lib/publications/intimation-identity.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,13 +130,7 @@ function usage() {
 }
 
 function resolveDataDir(parsed) {
-  return path.resolve(
-    parsed.dataDir
-    || process.env.ATRIUM_DATA_DIR
-    || process.env.JURISFLOW_DATA_DIR
-    || process.env.KELLER_DATA_DIR
-    || path.join(ROOT, 'data')
-  );
+  return parsed.dataDir ? path.resolve(parsed.dataDir) : resolveDataDirectory(ROOT);
 }
 
 async function loadEnv(file) {

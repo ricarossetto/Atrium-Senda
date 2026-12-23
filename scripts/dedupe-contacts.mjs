@@ -1,7 +1,7 @@
 // ATRIUM — deduplicação de contatos (offline, por workspace).
 //
 // Uso (no servidor, com o serviço PARADO):
-//   node scripts/dedupe-contacts.mjs --data-dir <diretório-de-dados> [--tenant <id|slug>] [--execute] [--json]
+//   node scripts/dedupe-contacts.mjs [--data-dir <diretório>] [--env-file <arquivo>] [--tenant <id|slug>] [--execute] [--json]
 //
 // Sem --execute: somente diagnóstico (dry-run), sem tocar em nada.
 // Com --execute: backup automático do workspace (cp -a), fusão dos grupos
@@ -12,14 +12,28 @@
 // (processo, telefone ou e-mail). Homônimos sem vínculo vão para revisão
 // humana e NÃO são tocados.
 
-import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { contactGroupKey, mergeDuplicateGroup, normalizeContactDocument, normalizeContactName, pickKeeperIndex, rewireContactReferences } from '../js/core/contact-identity.js';
-import { ensurePrivateDirSync, PRIVATE_FILE_MODE } from '../lib/core/private-fs.mjs';
+import { listOfficeDirectories, prepareCliEnvironment } from '../lib/core/cli-environment.mjs';
+import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
+import { ensurePrivateDirSync } from '../lib/core/private-fs.mjs';
+import { contar } from '../lib/plural.mjs';
 import { SecurityManager } from '../lib/security.mjs';
-import { TenantManager } from '../lib/tenant/tenant-manager.mjs';
-import { CURRENT_SCHEMA_VERSION, validateAppState } from '../lib/state-migrations.mjs';
+import { writeIsolatedRecords } from '../lib/state-backup.mjs';
+import { readStateFile, writeStateFile } from '../lib/state-file.mjs';
+import { runStateMigrations } from '../lib/state-migrations.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { version: APP_VERSION } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+function valueOf(argv, index, flag) {
+  const value = argv[index];
+  if (!value || value.startsWith('--')) throw new Error(`Informe um valor para ${flag}.`);
+  return value;
+}
 
 function parseArgs(argv) {
   const args = { dataDir: null, envFile: null, tenants: [], execute: false, json: false };
@@ -27,9 +41,9 @@ function parseArgs(argv) {
     const flag = argv[i];
     if (flag === '--execute') args.execute = true;
     else if (flag === '--json') args.json = true;
-    else if (flag === '--data-dir') args.dataDir = argv[++i];
-    else if (flag === '--env-file') args.envFile = argv[++i];
-    else if (flag === '--tenant') args.tenants.push(argv[++i]);
+    else if (flag === '--data-dir') args.dataDir = valueOf(argv, ++i, flag);
+    else if (flag === '--env-file') args.envFile = valueOf(argv, ++i, flag);
+    else if (flag === '--tenant') args.tenants.push(valueOf(argv, ++i, flag));
     else throw new Error(`Flag desconhecida: ${flag}`);
   }
   return args;
@@ -150,40 +164,38 @@ export function applyPlan(state, plan) {
 
 async function main() {
   const args = parseArgs(process.argv);
-  if (args.envFile) process.loadEnvFile(args.envFile);
-  else if (existsSync(path.resolve('.env'))) process.loadEnvFile(path.resolve('.env'));
+  const environment = await prepareCliEnvironment(ROOT, { envFile: args.envFile || '' });
   if (!process.env.AUTH_ENCRYPTION_KEY) throw new Error('AUTH_ENCRYPTION_KEY ausente: informe --env-file com o .env do servidor.');
+  const dataDir = args.dataDir ? path.resolve(args.dataDir) : environment.dataDirectory;
+  if (args.execute) assertInstanceNotRunning(dataDir, 'Deduplicação de contatos');
 
-  const dataDir = path.resolve(args.dataDir || path.join(process.cwd(), 'data'));
-  const manager = new TenantManager({ dataDirectory: dataDir });
-  await manager.init();
-  let tenants = manager.listTenants();
+  let offices = await listOfficeDirectories(dataDir);
   if (args.tenants.length) {
     const wanted = new Set(args.tenants.map(String));
-    tenants = tenants.filter(t => wanted.has(t.id) || wanted.has(t.slug));
-    if (!tenants.length) throw new Error('Nenhum tenant corresponde ao filtro.');
+    offices = offices.filter(office => wanted.has(office.id) || wanted.has(office.slug));
   }
+  if (!offices.length) throw new Error(args.tenants.length ? 'Nenhum escritório corresponde ao filtro.' : `Nenhum escritório encontrado em ${dataDir}.`);
 
+  // Só cifra e decifra. `init()` criaria ou regravaria security.json, inclusive no diagnóstico.
+  const security = new SecurityManager({
+    dataDirectory: dataDir,
+    sessionSecret: process.env.AUTH_SESSION_SECRET || randomBytes(48).toString('base64url'),
+    encryptionKey: process.env.AUTH_ENCRYPTION_KEY
+  });
   const report = { mode: args.execute ? 'execute' : 'dry-run', tenants: [] };
-  for (const tenant of tenants) {
-    const workspaceDir = manager.getTenantDataDir(tenant.id);
-    const security = new SecurityManager({
-      dataDirectory: workspaceDir,
-      sessionSecret: process.env.AUTH_SESSION_SECRET || randomBytes(48).toString('base64url'),
-      encryptionKey: process.env.AUTH_ENCRYPTION_KEY
-    });
-    await security.init();
-    const file = path.join(workspaceDir, 'app-state.json');
-    if (!existsSync(file)) {
-      report.tenants.push({ id: tenant.id, slug: tenant.slug, skipped: 'sem app-state.json' });
+  for (const office of offices) {
+    const file = path.join(office.directory, 'app-state.json');
+    const stored = await readStateFile(file, security);
+    if (!stored) {
+      report.tenants.push({ id: office.id, slug: office.slug, skipped: 'sem app-state.json' });
       continue;
     }
-    const envelope = JSON.parse(readFileSync(file, 'utf8'));
-    const state = JSON.parse(security.decrypt(envelope.encrypted));
+    const migration = runStateMigrations(stored.state, APP_VERSION);
+    const { state } = migration;
     const plan = planWorkspace(state);
-    const entry = { id: tenant.id, slug: tenant.slug, total: plan.total, autoGroups: plan.autoGroups.length, autoRemoveCount: plan.autoRemoveCount, reviewGroups: plan.reviewGroups.length, reviewCount: plan.reviewCount, refsToMove: plan.refsToMove, backup: null, applied: null };
+    const entry = { id: office.id, slug: office.slug, total: plan.total, autoGroups: plan.autoGroups.length, autoRemoveCount: plan.autoRemoveCount, reviewGroups: plan.reviewGroups.length, reviewCount: plan.reviewCount, refsToMove: plan.refsToMove, backup: null, applied: null };
     if (!args.json) {
-      console.log(`\n== ${tenant.slug} (${tenant.id}): ${plan.total} contatos ==`);
+      console.log(`\n== ${office.slug}: ${plan.total} contatos ==`);
       console.log(`Automáticos: ${plan.autoGroups.length} grupos, ${plan.autoRemoveCount} registros, ${plan.refsToMove} referências.`);
       for (const group of plan.autoGroups.slice(0, 20)) {
         console.log(`  - [${group.basis}] ${group.size}x <- ${group.sample.join(' | ')}`);
@@ -195,9 +207,8 @@ async function main() {
       const backupsRoot = path.join(dataDir, 'backups');
       const backupDir = path.join(backupsRoot, `dedupe-${Date.now()}`);
       ensurePrivateDirSync(backupDir, { ancestors: [dataDir, backupsRoot] });
-      const backupTarget = path.join(backupDir, tenant.id);
-      cpSync(workspaceDir, backupTarget, { recursive: true });
-      ensurePrivateDirSync(backupTarget);
+      const backupTarget = path.join(backupDir, office.id);
+      copyOfficeDirectory(office.directory, backupTarget, dataDir);
       entry.backup = backupTarget;
       const applied = applyPlan(state, plan);
       state.audit = Array.isArray(state.audit) ? state.audit : [];
@@ -205,30 +216,31 @@ async function main() {
         id: `aud-dedupe-${Date.now()}-${randomBytes(4).toString('hex')}`,
         at: new Date().toISOString(),
         action: 'Deduplicação de contatos',
-        detail: `${applied.removed} duplicado(s) fundidos em ${applied.keepers} registro(s); ${applied.moved} referência(s) religada(s).`,
+        detail: `${contar(applied.removed, 'duplicado fundido', 'duplicados fundidos')} em ${contar(applied.keepers, 'registro', 'registros')}; ${contar(applied.moved, 'referência religada', 'referências religadas')}.`,
         actor: 'Sistema'
       });
-      state.schemaVersion = CURRENT_SCHEMA_VERSION;
-      validateAppState(state, CURRENT_SCHEMA_VERSION);
-      const nextRevision = randomBytes(12).toString('hex');
-      const next = { version: CURRENT_SCHEMA_VERSION, encrypted: security.encrypt(JSON.stringify(state)), updatedAt: new Date().toISOString(), revision: nextRevision };
-      ensurePrivateDirSync(path.dirname(file));
-      const tmpFile = `${file}.tmp-${randomBytes(6).toString('hex')}`;
-      writeFileSync(tmpFile, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-      if (process.platform !== 'win32') {
-        try { chmodSync(tmpFile, PRIVATE_FILE_MODE); } catch {}
-      }
-      renameSync(tmpFile, file);
-      if (process.platform !== 'win32') {
-        try { chmodSync(file, PRIVATE_FILE_MODE); } catch {}
-      }
-      entry.applied = { ...applied, revision: nextRevision };
-      if (!args.json) console.log(`Aplicado: ${applied.removed} removidos, ${applied.moved} religados. Backup: ${entry.backup}. Revisão: ${nextRevision}.`);
+      assertInstanceNotRunning(dataDir, 'Deduplicação de contatos');
+      await writeIsolatedRecords(migration.isolatedRecords, { security, directory: path.join(office.directory, 'recovery'), appVersion: APP_VERSION });
+      const { revision } = await writeStateFile(file, state, { security, appVersion: APP_VERSION });
+      entry.applied = { ...applied, revision };
+      if (!args.json) console.log(`Aplicado: ${applied.removed} removidos, ${applied.moved} religados. Backup: ${entry.backup}. Revisão: ${revision}.`);
     }
     report.tenants.push(entry);
   }
   if (args.json) console.log(JSON.stringify(report, null, 2));
-  if (!args.execute) console.log('\nDry-run: nada foi alterado. Rode com --execute para aplicar (com backup automático).');
+  if (report.tenants.every(entry => entry.skipped)) throw new Error('Nenhum escritório com dados foi encontrado; nada foi analisado.');
+  if (!args.execute && !args.json) console.log('\nDry-run: nada foi alterado. Rode com --execute para aplicar (com backup automático).');
+}
+
+// O escritório padrão mora na raiz do diretório de dados: as cópias e os outros escritórios
+// ficam de fora para a cópia não conter a si mesma nem misturar dados.
+function copyOfficeDirectory(source, target, dataDir) {
+  const skipped = source === dataDir ? new Set(['backups', 'workspaces', 'tenants', 'system'].map(name => path.join(dataDir, name))) : new Set();
+  ensurePrivateDirSync(target);
+  for (const name of readdirSync(source)) {
+    const from = path.join(source, name);
+    if (!skipped.has(from)) cpSync(from, path.join(target, name), { recursive: true });
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));

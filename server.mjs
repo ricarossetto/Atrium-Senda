@@ -6,6 +6,8 @@ import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
 import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isEmptyBackupState, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
 import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
+import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
+import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
 import { acquireInstanceLock as acquireManagedInstanceLock } from './lib/core/instance-lock.mjs';
 import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
 import https from 'node:https';
@@ -252,7 +254,7 @@ if (!BUILD_ID) BUILD_ID = GIT_SHA.slice(0, 7);
 // Fora do beta, o estado efetivo é sempre desligado; ver lib/beta/feature-flags.mjs.
 const BETA_STATUS = publicBetaStatus(process.env);
 
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = resolveDataDirectory(ROOT);
 const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.json')) ? path.join(ROOT, 'collector', 'portals.json') : path.join(ROOT, 'collector', 'portals.example.json');
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
@@ -3855,42 +3857,17 @@ async function resetJudicialConnections() {
     throw Object.assign(new Error('Encerre a primeira conexão em andamento antes de zerar os acessos.'), { statusCode: 409 });
   }
   const orchestrator = await judicialOrchestratorForCurrentWorkspace();
-  let certificatePreserved = false;
-  await orchestrator.credentialManager.updateSecrets(secrets => {
-    certificatePreserved = Boolean(secrets.certificate?.path && secrets.certificate?.passphrase);
-    secrets.totpSecrets = {};
-    secrets.portalCredentials = {};
-    secrets.managedIdentities = {};
-    secrets.workspaces = {};
-    secrets.lastTotpValidation = {};
-    secrets.allowAutomatedTotp = false;
-    secrets.connectionsResetAt = new Date().toISOString();
-  });
+  const { certificatePreserved } = await orchestrator.credentialManager.updateSecrets(clearConnectionSecrets);
   await updatePortalCoverage([]);
 
   // H3: perfil/sessões de navegador são do workspace — nunca globais.
-  await rm(path.join(workspaceDataDirectory(workspaceId), 'browser-profiles'), { recursive: true, force: true });
+  await removeBrowserProfiles(workspaceDataDirectory(workspaceId));
 
   // Artefatos legados do coletor raiz só pertencem ao workspace default.
   if (workspaceId === security.state.defaultWorkspaceId) {
     process.env.ALLOW_AUTOMATED_PORTAL_TOTP = 'false';
     delete process.env.PJE_TOTP_SECRET;
-    if (existsSync(COLLECTOR_ENV_FILE)) {
-      const source = await readFile(COLLECTOR_ENV_FILE, 'utf8');
-      const sanitized = source.split(/\r?\n/)
-        .filter(line => !/^(?:PJE_TOTP_SECRET|ALLOW_AUTOMATED_PORTAL_TOTP)=/.test(line))
-        .filter((line, index, values) => line || index < values.length - 1);
-      sanitized.push('ALLOW_AUTOMATED_PORTAL_TOTP=false');
-      await writeFile(COLLECTOR_ENV_FILE, `${sanitized.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
-    }
-
-    const collectorDirectory = path.resolve(ROOT, 'collector');
-    const profileDirectory = path.resolve(collectorDirectory, '.profile');
-    if (path.dirname(profileDirectory) !== collectorDirectory || path.basename(profileDirectory) !== '.profile') {
-      throw new Error('O diretório de sessão judicial não passou na validação de segurança.');
-    }
-    await rm(profileDirectory, { recursive: true, force: true });
-    await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
+    await resetCollectorArtifacts(ROOT);
   }
   return { certificatePreserved, totpRemoved: true, sessionsRemoved: true, enabled: [] };
 }

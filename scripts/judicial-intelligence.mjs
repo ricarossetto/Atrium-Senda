@@ -96,7 +96,7 @@ async function runPdpjProbe(argv) {
   try {
     const health = await provider.health();
     const found = await provider.findProcesses(cnj, { limit: 5 });
-    const process = found.candidates.length > 0 ? await provider.getProcess(cnj) : null;
+    const foundProcess = found.candidates.length > 0 ? await provider.getProcess(cnj) : null;
     const output = {
       health,
       verificationState: health.verificationState ?? 'UNVERIFIED',
@@ -111,14 +111,14 @@ async function runPdpjProbe(argv) {
           isSecret: found.candidates[0].isSecret
         }
         : null,
-      process: process
+      process: foundProcess
         ? {
-          judicialUnit: process.metadata?.judicialUnit ?? null,
-          subject: process.metadata?.subject ?? null,
-          parties: process.parties.length,
-          movements: process.movements.length,
-          documents: process.documents.length,
-          provenance: { source: process.provenance.source, collectedAt: process.provenance.collectedAt }
+          judicialUnit: foundProcess.metadata?.judicialUnit ?? null,
+          subject: foundProcess.metadata?.subject ?? null,
+          parties: foundProcess.parties.length,
+          movements: foundProcess.movements.length,
+          documents: foundProcess.documents.length,
+          provenance: { source: foundProcess.provenance.source, collectedAt: foundProcess.provenance.collectedAt }
         }
         : null
     };
@@ -157,20 +157,20 @@ async function runDatajudCheck(argv) {
   let errorCount = 0;
   for (const cnj of cnjs) {
     try {
-      const process = await provider.getProcess(cnj);
+      const foundProcess = await provider.getProcess(cnj);
       if (!process) {
         missing += 1;
         results.push({ cnj, status: 'NOT_FOUND', verificationState: VERIFICATION_STATES.UNVERIFIED });
         continue;
       }
       const methods = { tpu: 0, lexicon: 0, other: 0 };
-      for (const movement of process.movements) {
+      for (const movement of foundProcess.movements) {
         const method = movement.classification?.method ?? 'none';
         if (method.startsWith('tpu')) methods.tpu += 1;
         else if (method === 'lexicon') methods.lexicon += 1;
         else methods.other += 1;
       }
-      const lastMovement = [...process.movements]
+      const lastMovement = [...foundProcess.movements]
         .map(movement => movement.date)
         .filter(Boolean)
         .sort()
@@ -178,13 +178,13 @@ async function runDatajudCheck(argv) {
       results.push({
         cnj: process.cnj,
         status: 'FOUND',
-        court: process.metadata?.court ?? null,
-        judicialUnit: process.metadata?.judicialUnit ?? null,
-        processClass: process.metadata?.processClass ?? null,
-        subject: process.metadata?.subject ?? null,
-        distributionDate: process.metadata?.distributionDate ?? null,
-        isSecret: process.metadata?.isSecret ?? null,
-        movementCount: process.movements.length,
+        court: foundProcess.metadata?.court ?? null,
+        judicialUnit: foundProcess.metadata?.judicialUnit ?? null,
+        processClass: foundProcess.metadata?.processClass ?? null,
+        subject: foundProcess.metadata?.subject ?? null,
+        distributionDate: foundProcess.metadata?.distributionDate ?? null,
+        isSecret: foundProcess.metadata?.isSecret ?? null,
+        movementCount: foundProcess.movements.length,
         lastMovementAt: lastMovement,
         classificationMethods: methods,
         verificationState: VERIFICATION_STATES.LIVE_PARTIAL,

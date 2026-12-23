@@ -9,6 +9,9 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Atualização de versões anteriores**: dados gravados pelas versões 3.0 a 3.6 com textos longos, situações antigas de lead ou valores fora do formato atual abrem normalmente. O valor anterior é preservado e o ajuste fica registrado na auditoria.
 - **Cópias de segurança**: a restauração aceita estados grandes, registra autoria na auditoria e pede confirmação antes de gravar uma cópia vazia durante a recuperação.
 - **Arquivo de contas danificado**: itens inválidos não impedem mais a partida. Se as contas existirem sem a configuração concluída, o ATRIUM para e preserva o arquivo.
+- **Importação de planilha pelo terminal**: preserva os registros existentes, mantém homônimos separados, faz uma cópia antes de gravar e não roda com o servidor ligado. Para remover a importação anterior, use `--replace-previous`.
+- **Scripts de manutenção**: diagnóstico, remoção de contatos duplicados e redefinição das conexões judiciais usam o mesmo `.env` e a mesma pasta de dados do servidor, alcançam todos os escritórios e não gravam nada no modo de diagnóstico.
+- **Auditoria de privacidade**: nível desconhecido em `--fail-on` agora é erro, em vez de aprovação silenciosa.
 
 ### Segurança
 

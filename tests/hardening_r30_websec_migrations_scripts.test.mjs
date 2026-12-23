@@ -3,14 +3,21 @@
  * Todos os dados são sintéticos. Nenhum teste abre navegador.
  */
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ExcelJS from 'exceljs';
+import { resolveDataDirectory } from '../lib/core/cli-environment.mjs';
+import { resolveInstanceLockPaths } from '../lib/core/instance-lock.mjs';
+import { exitCodeFor, parseFailOn } from '../lib/judicial-intelligence/security/report.mjs';
+import { JudicialCredentialManager } from '../lib/judicial/credential-manager.mjs';
+import { decryptBackupPlaintext } from '../lib/state-backup.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { createRequestGuard, parseHostHeader } from '../lib/http/request-guard.mjs';
 import { parseLegacyMoney } from '../lib/legacy-state-normalizer.mjs';
@@ -536,3 +543,254 @@ test('R30A-P3-07: convite volta a valer se o cadastro expirar e some só quando 
   await manager.revokeTeamInvitation(second.invitation.id);
   await assert.rejects(manager.verifyRegisteredUser({ setupToken: started.setupToken, code: '000000' }), error => error.statusCode === 401, 'Convite revogado encerra o cadastro em curso.');
 }));
+
+// ---------------------------------------------------------------------------
+// Lote 3 — scripts de manutenção
+// ---------------------------------------------------------------------------
+
+const EMOJI = /\p{Extended_Pictographic}/u;
+
+/** Ambiente sem variáveis herdadas de diretório de dados nem arquivo `.env` do repositório. */
+function scriptEnv(overrides = {}) {
+  const env = { ...process.env, KELLER_SKIP_COLLECTOR_ENV: 'true', ATRIUM_ENV_FILE: path.join(tmpdir(), 'senda-r30b-sem-env'), AUTH_SESSION_SECRET: SESSION_SECRET, AUTH_ENCRYPTION_KEY: ENCRYPTION_KEY, ...overrides };
+  for (const key of ['JURISFLOW_DATA_DIR', 'KELLER_DATA_DIR', 'ATRIUM_DATA_DIR']) if (!(key in overrides)) delete env[key];
+  for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
+  return env;
+}
+
+function runScript(script, args = [], { env = scriptEnv(), input = '', root = ROOT } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(root, 'scripts', script), ...args], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('exit', code => resolve({ code, stdout, stderr, output: stdout + stderr }));
+    child.stdin.end(input);
+  });
+}
+
+async function writeWorkbook(file, headers, rows) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Dados');
+  sheet.addRow(headers);
+  for (const row of rows) sheet.addRow(row);
+  await workbook.xlsx.writeFile(file);
+}
+
+function cipher(dataDirectory) {
+  return new SecurityManager({ dataDirectory, sessionSecret: SESSION_SECRET, encryptionKey: ENCRYPTION_KEY, secureCookies: false });
+}
+
+async function writeOfficeState(directory, dataDirectory, state) {
+  await mkdir(directory, { recursive: true });
+  const { state: current } = runStateMigrations({ schemaVersion: 1, terms: [], ...state }, '3.6.1');
+  const file = path.join(directory, 'app-state.json');
+  await writeFile(file, JSON.stringify({ version: 1, revision: 'rev-sintetica', encrypted: cipher(dataDirectory).encrypt(JSON.stringify(current)) }), { mode: 0o600 });
+  return file;
+}
+
+async function readOfficeState(file, dataDirectory) {
+  return JSON.parse(cipher(dataDirectory).decrypt(JSON.parse(await readFile(file, 'utf8')).encrypted));
+}
+
+/** Ocupa a trava de instância como o servidor faria, com um processo vivo que não é este. */
+async function withRunningInstance(dataDirectory, run) {
+  const { lockFile } = resolveInstanceLockPaths(dataDirectory);
+  const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  await writeFile(lockFile, String(holder.pid), { mode: 0o600 });
+  try {
+    return await run();
+  } finally {
+    holder.kill('SIGKILL');
+    await rm(lockFile, { force: true });
+  }
+}
+
+test('R30A-P1-03: importação respeita a trava, copia antes, valida e preserva registros e homônimos', () => withDataDirectory('import', async dataDirectory => {
+  const file = await writeOfficeState(dataDirectory, dataDirectory, {
+    contacts: [
+      { id: 'cont-manual', name: 'Cliente Homônimo Teste', document: '000.000.001-91', email: 'manual@example.test', notes: 'Observação manual' },
+      { id: 'cont-planilha', name: 'Cliente Planilha Teste', origin: 'Planilha', mobile: '(51) 90000-0001', favorite: true }
+    ],
+    processes: [{ id: 'proc-manual', number: '0000001-00.2026.8.21.0001', client: 'Cliente Homônimo Teste', stage: 'Recurso', source: 'Planilha', feeAmount: 100 }],
+    tasks: [{ id: 'task-antiga', title: 'Tarefa de planilha anterior', status: 'concluida', source: 'Planilha' }]
+  });
+  const contacts = path.join(dataDirectory, 'contatos.xlsx');
+  const processes = path.join(dataDirectory, 'processos.xlsx');
+  await writeWorkbook(contacts, ['Nome', 'CPF/CNPJ', 'E-mail', 'Celular'], [
+    ['Cliente Homônimo Teste', '000.000.002-72', 'outro@example.test', '(51) 90000-0009'],
+    ['Outro Nome na Planilha', '00000000191', 'novo@example.test', '(51) 90000-0002'],
+    ['Cliente Planilha Teste', '', 'planilha@example.test', '(51) 98888-0000']
+  ]);
+  await writeWorkbook(processes, ['Nome do cliente', 'Número do processo', 'Fase', 'Tribunal'], [['Cliente Planilha Teste', '00000010020268210001', 'Inicial', 'TJRS']]);
+  const env = scriptEnv({ ATRIUM_DATA_DIR: dataDirectory });
+  const before = await readFile(file, 'utf8');
+
+  const blocked = await withRunningInstance(dataDirectory, () => runScript('import-spreadsheet.mjs', [contacts], { env }));
+  assert.notEqual(blocked.code, 0);
+  assert.match(blocked.output, /servidor ATRIUM está em execução/);
+  const unknown = path.join(dataDirectory, 'desconhecida.xlsx');
+  await writeWorkbook(unknown, ['Coluna qualquer'], [['valor']]);
+  assert.notEqual((await runScript('import-spreadsheet.mjs', [contacts, unknown], { env })).code, 0);
+  assert.equal(await readFile(file, 'utf8'), before, 'Falha não altera o estado.');
+
+  const imported = await runScript('import-spreadsheet.mjs', [contacts, processes], { env });
+  assert.equal(imported.code, 0, imported.output);
+  const summary = JSON.parse(imported.stdout);
+  const state = await readOfficeState(file, dataDirectory);
+  assert.equal(state.schemaVersion, CURRENT_SCHEMA_VERSION);
+  const contact = id => state.contacts.find(item => item.id === id);
+  assert.deepEqual([contact('cont-manual').name, contact('cont-manual').email, contact('cont-manual').notes, contact('cont-manual').mobile],
+    ['Cliente Homônimo Teste', 'manual@example.test', 'Observação manual', '(51) 90000-0002'], 'Casado pelo documento: completa só o que faltava.');
+  assert.deepEqual([contact('cont-planilha').mobile, contact('cont-planilha').favorite, contact('cont-planilha').email], ['(51) 90000-0001', true, 'planilha@example.test']);
+  const homonym = state.contacts.find(item => item.document === '000.000.002-72');
+  assert.ok(homonym && homonym.id !== 'cont-manual', 'Homônimo com outro documento vira contato próprio.');
+  assert.equal(state.contacts.length, 3);
+  assert.deepEqual(state.processes.map(item => [item.id, item.stage, item.feeAmount, item.court]), [['proc-manual', 'Recurso', 100, 'TJRS']]);
+  assert.ok(state.tasks.some(item => item.id === 'task-antiga'), 'Importação anterior não é apagada.');
+
+  assert.equal((await stat(summary.backup)).mode & 0o777, 0o600);
+  const backup = JSON.parse(await readFile(summary.backup, 'utf8'));
+  assert.equal(backup.format, 'atrium-encrypted-backup-v2');
+  const { plaintext } = decryptBackupPlaintext(backup, { security: cipher(dataDirectory), workspaceId: 'ws-default' });
+  assert.equal(JSON.parse(plaintext).contacts.length, 2, 'A cópia guarda o acervo anterior.');
+
+  await runScript('import-spreadsheet.mjs', [contacts, processes], { env });
+  assert.equal((await readOfficeState(file, dataDirectory)).contacts.length, 3, 'Repetir a importação não duplica.');
+  const replaced = await runScript('import-spreadsheet.mjs', ['--replace-previous', processes], { env });
+  assert.equal(replaced.code, 0, replaced.output);
+  assert.equal((await readOfficeState(file, dataDirectory)).tasks.length, 0, 'A troca só ocorre a pedido.');
+  assert.equal(existsSync(path.join(dataDirectory, 'security.json')), false);
+}));
+
+test('R30A-P2-05: redefinição judicial usa o .env, confere pré-requisitos e limpa todas as conexões', () => withDataDirectory('reset', async sandbox => {
+  // O script altera a pasta do projeto; por isso roda em uma cópia descartável.
+  const root = path.join(sandbox, 'projeto');
+  for (const name of ['lib', 'js', 'scripts', 'package.json']) await cp(path.join(ROOT, name), path.join(root, name), { recursive: true });
+  await symlink(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+  await mkdir(path.join(root, 'collector', '.profile'), { recursive: true });
+  await writeFile(path.join(root, 'collector', '.profile', 'sessao'), 'sintetica');
+  const dataDirectory = path.join(sandbox, 'dados');
+  await mkdir(path.join(dataDirectory, 'browser-profiles', 'usuario', 'portal'), { recursive: true });
+  const envFile = path.join(sandbox, 'instalacao.env');
+  await writeFile(envFile, `AUTH_SESSION_SECRET="${SESSION_SECRET}"\nAUTH_ENCRYPTION_KEY='${ENCRYPTION_KEY}'\nJURISFLOW_DATA_DIR=${dataDirectory}\n`);
+  const env = scriptEnv({ ATRIUM_ENV_FILE: envFile, AUTH_SESSION_SECRET: undefined, AUTH_ENCRYPTION_KEY: undefined, KELLER_SKIP_COLLECTOR_ENV: undefined });
+  const vault = new JudicialCredentialManager({ dataDirectory, securityManager: cipher(dataDirectory), workspaceId: 'ws-default', allowLegacyRootFallback: false, allowEnvironmentFallback: false });
+  const filled = {
+    certificate: { path: '/caminho/sintetico.pfx', passphrase: 'sintetica' }, totpSecrets: { portal: 'x' }, portalCredentials: { portal: { user: 'x' } },
+    managedIdentities: { a: {} }, workspaces: { b: {} }, lastTotpValidation: { portal: 'ontem' }, allowAutomatedTotp: true, processAccessKeys: { mantida: 'sim' }
+  };
+  await vault.saveRawSecrets({ ...filled, certificate: null });
+  const denied = await runScript('reset-judicial-connections.mjs', [], { env, root });
+  assert.notEqual(denied.code, 0);
+  assert.match(denied.output, /certificado A1 não está configurado/);
+  assert.equal((await vault.readRawSecrets()).allowAutomatedTotp, true, 'Pré-requisito ausente não altera o cofre.');
+
+  await vault.saveRawSecrets(filled);
+  const portals = path.join(root, 'collector', 'portals.json');
+  await writeFile(portals, '{ inválido');
+  assert.notEqual((await runScript('reset-judicial-connections.mjs', [], { env, root })).code, 0);
+  assert.deepEqual((await vault.readRawSecrets()).totpSecrets, { portal: 'x' }, 'A lista de portais é lida antes do cofre.');
+  await rm(portals);
+
+  const done = await runScript('reset-judicial-connections.mjs', [], { env, root });
+  assert.equal(done.code, 0, done.output);
+  const secrets = await vault.readRawSecrets();
+  for (const field of ['totpSecrets', 'portalCredentials', 'managedIdentities', 'workspaces', 'lastTotpValidation']) assert.deepEqual(secrets[field], {}, field);
+  assert.equal(secrets.allowAutomatedTotp, false);
+  assert.ok(secrets.connectionsResetAt);
+  assert.deepEqual(secrets.certificate, filled.certificate);
+  assert.deepEqual(secrets.processAccessKeys, filled.processAccessKeys);
+  assert.equal(existsSync(path.join(dataDirectory, 'browser-profiles')), false);
+  assert.deepEqual(await readdir(path.join(root, 'collector', '.profile')), []);
+  const preferences = JSON.parse(await readFile(path.join(dataDirectory, 'judicial-portal-preferences.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(cipher(dataDirectory).decrypt(preferences.encrypted)).enabledIds, []);
+  assert.equal(existsSync(path.join(dataDirectory, 'security.json')), false);
+}));
+
+test('R30A-P2-06: state-doctor lê o .env, segue a precedência do servidor e não grava no diagnóstico', () => withDataDirectory('doctor', async sandbox => {
+  const dataDirectory = path.join(sandbox, 'dados');
+  await writeOfficeState(dataDirectory, dataDirectory, { contacts: [{ id: 'cont-1', name: 'Cliente Teste' }] });
+  const envFile = path.join(sandbox, 'instalacao.env');
+  await writeFile(envFile, `AUTH_ENCRYPTION_KEY=${ENCRYPTION_KEY}\nATRIUM_DATA_DIR=${path.join(sandbox, 'errado')}\nJURISFLOW_DATA_DIR=${dataDirectory}\n`);
+  const env = scriptEnv({ ATRIUM_ENV_FILE: envFile, AUTH_ENCRYPTION_KEY: undefined, AUTH_SESSION_SECRET: undefined });
+  for (const command of ['status', 'validate', 'list-profiles']) {
+    const result = await runScript('state-doctor.mjs', [command], { env });
+    assert.equal(result.code, 0, result.output);
+    assert.doesNotMatch(result.output, EMOJI);
+    assert.deepEqual(await readdir(dataDirectory), ['app-state.json'], `${command} não cria arquivos.`);
+  }
+  assert.match((await runScript('state-doctor.mjs', ['status'], { env })).stdout, /contacts\s+1/);
+
+  await writeLegacyEnvelope(dataDirectory, legacyState(), LEGACY_VERSIONS[1]);
+  await rm(path.join(dataDirectory, 'security.json'), { force: true });
+  const invalid = await runScript('state-doctor.mjs', ['validate'], { env });
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stdout, /proc-neg|lead-notes/, 'O registro com problema é identificado.');
+  const migrated = await runScript('state-doctor.mjs', ['migrate'], { env });
+  assert.equal(migrated.code, 0, migrated.output);
+  assert.equal((await runScript('state-doctor.mjs', ['validate'], { env })).code, 0);
+  assert.equal(existsSync(path.join(dataDirectory, 'security.json')), false);
+  assert.equal((await runScript('state-doctor.mjs', ['inexistente'], { env })).code, 1);
+  assert.equal(resolveDataDirectory('/raiz', { ATRIUM_DATA_DIR: '/a', KELLER_DATA_DIR: '/k', JURISFLOW_DATA_DIR: '/j' }), path.resolve('/j'));
+}));
+
+test('R30A-P2-07: deduplicação encontra os escritórios atuais, não grava no diagnóstico e respeita a trava', () => withDataDirectory('dedupe', async dataDirectory => {
+  const env = scriptEnv({ ATRIUM_DATA_DIR: dataDirectory });
+  const empty = await runScript('dedupe-contacts.mjs', ['--json'], { env });
+  assert.notEqual(empty.code, 0, 'Sem escritório, o comando falha.');
+  assert.deepEqual(await readdir(dataDirectory), []);
+
+  const second = 'ws-00000000-0000-4000-8000-000000000002';
+  const duplicated = prefix => [1, 2].map(index => ({ id: `${prefix}-${index}`, name: 'Cliente Duplicado Teste', document: '000.000.001-91' }));
+  const files = {
+    'ws-default': await writeOfficeState(dataDirectory, dataDirectory, { contacts: duplicated('a') }),
+    [second]: await writeOfficeState(path.join(dataDirectory, 'workspaces', second), dataDirectory, { contacts: duplicated('b') })
+  };
+  await writeFile(path.join(dataDirectory, 'security.json'), JSON.stringify({ configured: true, defaultWorkspaceId: 'ws-default', workspaces: [{ id: 'ws-default' }, { id: second }, { id: '../fora' }] }));
+  const listing = async () => (await readdir(dataDirectory, { recursive: true })).sort();
+  const before = await listing();
+  const contents = await Promise.all(Object.values(files).map(file => readFile(file, 'utf8')));
+  const dryRun = await runScript('dedupe-contacts.mjs', ['--json'], { env });
+  assert.equal(dryRun.code, 0, dryRun.output);
+  assert.deepEqual(JSON.parse(dryRun.stdout).tenants.map(item => [item.id, item.autoRemoveCount]), [['ws-default', 1], [second, 1]]);
+  assert.deepEqual(await listing(), before);
+  assert.deepEqual(await Promise.all(Object.values(files).map(file => readFile(file, 'utf8'))), contents);
+
+  const blocked = await withRunningInstance(dataDirectory, () => runScript('dedupe-contacts.mjs', ['--execute'], { env }));
+  assert.notEqual(blocked.code, 0);
+  assert.match(blocked.output, /servidor ATRIUM está em execução/);
+
+  const executed = await runScript('dedupe-contacts.mjs', ['--execute', '--json'], { env });
+  assert.equal(executed.code, 0, executed.output);
+  for (const entry of JSON.parse(executed.stdout).tenants) {
+    assert.equal(entry.applied.removed, 1);
+    assert.ok(existsSync(path.join(entry.backup, 'app-state.json')));
+    assert.equal(existsSync(path.join(entry.backup, 'workspaces')), false, 'A cópia de um escritório não leva outro.');
+    assert.equal((await readOfficeState(files[entry.id], dataDirectory)).contacts.length, 1);
+  }
+  assert.notEqual((await runScript('dedupe-contacts.mjs', ['--tenant', 'ws-inexistente'], { env })).code, 0);
+}));
+
+test('R30A-P3-10: --fail-on recusa nível desconhecido e aceita valor separado por espaço', () => withDataDirectory('audit', async project => {
+  assert.throws(() => parseFailOn('hihg'), /desconhecido/);
+  assert.throws(() => exitCodeFor({ findings: [] }, { failOn: 'tudo' }), /desconhecido/);
+  assert.deepEqual([parseFailOn('HIGH'), parseFailOn(undefined), parseFailOn('none')], ['high', 'never', 'never']);
+  await writeFile(path.join(project, '.gitignore'), '.env\ndata/\n');
+  await writeFile(path.join(project, 'config.mjs'), ['const ', 'pass', "word = 'credencial-", "sintetica-999';\n"].join(''));
+  const run = (...args) => runScript('audit-privacy.mjs', [`--root=${project}`, ...args]);
+  assert.equal((await run('--fail-on', 'high')).code, 1);
+  assert.equal((await run('--fail-on=high')).code, 1);
+  assert.equal((await run()).code, 0);
+  const [unknown, missing] = await Promise.all([run('--fail-on=hihg'), run('--fail-on')]);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /hihg/);
+  assert.equal(missing.code, 2);
+}));
+
+test('R30A-P3-11: pdpj-probe não oculta o objeto global process', async () => {
+  const source = await readFile(path.join(ROOT, 'scripts', 'judicial-intelligence.mjs'), 'utf8');
+  assert.doesNotMatch(source, /(?:const|let|var)\s+process\s*=/);
+});

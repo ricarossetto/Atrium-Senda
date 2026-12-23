@@ -26,6 +26,7 @@ Preservar autenticação forte, autorização, criptografia, isolamento de arqui
 - Ativar a verificação em duas etapas troca o identificador da sessão e o token CSRF; o cookie anterior e as demais sessões deixam de valer.
 - Login de conta inexistente executa a mesma derivação de senha da conta existente. Trocar o e-mail invalida links de redefinição pendentes, e concluir a redefinição libera os bloqueios da conta, sem zerar a contagem por endereço de origem.
 - Convite aceito fica reservado até o cadastro terminar: volta a valer se o prazo de 10 minutos vencer e some só na conclusão. Revogar o convite encerra o cadastro em curso.
+- **Scripts de manutenção** (`lib/core/cli-environment.mjs`): leem o mesmo `.env` e seguem a mesma precedência de diretório do servidor (`JURISFLOW_DATA_DIR`, `KELLER_DATA_DIR`, `ATRIUM_DATA_DIR`, `data/`). Os que gravam o estado exigem a trava de instância única, e diagnóstico não grava. `scripts/reset-judicial-connections.mjs` atua em um escritório por vez (`--workspace`) e limpa as mesmas conexões da redefinição feita pela tela.
 
 ## Allowed operations
 
