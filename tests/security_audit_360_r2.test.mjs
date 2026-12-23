@@ -233,7 +233,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
       userId: pendingMember.id,
       status: 'active',
       password: principalPassword,
-      code: generateTotp(principalSecret)
+      code: await freshTotp(principalSecret)
     }, principalHeaders);
     assert.equal(memberRes.status, 200, JSON.stringify(await memberRes.json()));
 
@@ -318,7 +318,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
     await offboardBtn.click();
     await page.locator('#modalBackdrop:not(.hidden)').waitFor({ state: 'visible' });
     await page.locator('#field-password').fill(principalPassword);
-    await page.locator('#field-code').fill(generateTotp(principalSecret));
+    await page.locator('#field-code').fill(await freshTotp(principalSecret));
     await page.locator('#modalForm footer .button.gold').click();
     await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
     await page.locator('#toastRegion').getByText('Membro desligado com segurança.').waitFor({ state: 'visible', timeout: 10000 });
