@@ -5,12 +5,14 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import http from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
+import { createRequestGuard, parseHostHeader } from '../lib/http/request-guard.mjs';
 import { parseLegacyMoney } from '../lib/legacy-state-normalizer.mjs';
 import { CURRENT_SCHEMA_VERSION, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
@@ -373,3 +375,164 @@ test('R30A-P3-05: etiqueta GCM encurtada é recusada mesmo quando seria válida'
     assert.throws(() => manager.decrypt({ iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') }), /[Ee]tiqueta/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Lote 2 — segurança web e autenticação
+// ---------------------------------------------------------------------------
+
+/** Requisição crua: `fetch` não deixa escolher `Host`. */
+function rawRequest(server, { method = 'GET', url = '/api/auth/status', headers = {}, body = '' }) {
+  const { port } = new URL(server.baseUrl);
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port, method, path: url, headers: { ...headers, ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}) } }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+test('R30A-P2-04: lista de hosts por modo de instalação', () => {
+  assert.deepEqual(parseHostHeader('[::1]:4173'), { hostname: '::1', port: '4173' });
+  assert.deepEqual(parseHostHeader('::1'), { hostname: '::1', port: '' });
+  for (const bad of ['', 'a b', 'host:99999', 'user@host', 'host/x', '[::1', 'a:b:c', '%zz', '[abc]:1']) assert.equal(parseHostHeader(bad), null, bad);
+
+  const allowed = (guard, host) => {
+    try { guard.assertHost({ headers: { host } }); return true; } catch { return false; }
+  };
+  const local = createRequestGuard({ bindHost: '127.0.0.1', env: {} });
+  for (const host of ['127.0.0.1:4173', 'localhost', 'LOCALHOST:80', '[::1]:4173', '::1']) assert.equal(allowed(local, host), true, host);
+  for (const host of ['evil.example', '127.0.0.1.evil.example', '192.0.2.10']) assert.equal(allowed(local, host), false, host);
+  const lan = createRequestGuard({ bindHost: '0.0.0.0', env: { ATRIUM_ALLOWED_HOSTS: 'atrium.lan:4173' } });
+  assert.deepEqual(['192.0.2.10:4173', 'atrium.lan', 'evil.example'].map(host => allowed(lan, host)), [true, true, false]);
+  const cloud = createRequestGuard({ bindHost: '0.0.0.0', cloudMode: true, env: { ATRIUM_APP_URL: 'https://app.example.test' } });
+  assert.deepEqual(['app.example.test', 'evil.example'].map(host => allowed(cloud, host)), [true, false]);
+  const undeclared = createRequestGuard({ bindHost: '0.0.0.0', cloudMode: true, env: {} });
+  assert.equal(undeclared.enforceHost, false, 'Nuvem sem endereço declarado continua no ar e avisa na partida.');
+});
+
+test('R30A-P2-04 e P3-09: Host, Origin, Sec-Fetch-Site e Content-Type antes do login', () => withDataDirectory('guard', dataDirectory => withServer(dataDirectory, async server => {
+  const { host } = new URL(server.baseUrl);
+  const { port } = new URL(server.baseUrl);
+  const setupBody = JSON.stringify({ username: 'invasor', password: PASSWORD });
+  const json = { 'Content-Type': 'application/json' };
+  const post = (headers, body = setupBody, url = '/api/auth/setup') => rawRequest(server, { method: 'POST', url, headers: { Host: host, ...json, ...headers }, body });
+
+  for (const Host of [host, `localhost:${port}`, `[::1]:${port}`]) assert.equal((await rawRequest(server, { headers: { Host } })).status, 200, Host);
+  for (const url of ['/api/auth/status', '/', '/api/health']) assert.equal((await rawRequest(server, { url, headers: { Host: 'evil.example' } })).status, 403, url);
+  for (const Host of ['a b', '[::1', 'host:99999', 'user@host']) assert.equal((await rawRequest(server, { headers: { Host } })).status, 400, Host);
+
+  assert.equal((await post({ Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post({ Origin: 'null' })).status, 403);
+  assert.equal((await post({ Origin: 'http://127.0.0.1:1' })).status, 403, 'Outra porta local é outra origem.');
+  assert.equal((await post({ 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await post({ Origin: 'https://evil.example' }, '{}', '/api/auth/login')).status, 403);
+  for (const method of ['PUT', 'PATCH', 'DELETE']) {
+    assert.equal((await rawRequest(server, { method, url: '/api/state', headers: { Host: host, Origin: 'https://evil.example' } })).status, 403, method);
+  }
+  assert.equal((await post({ 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await rawRequest(server, { method: 'POST', url: '/api/auth/setup', headers: { Host: host }, body: setupBody })).status, 415, 'Sem tipo declarado também é recusado.');
+  assert.equal(JSON.parse((await rawRequest(server, { headers: { Host: host } })).body).configured, false);
+
+  const legitimate = await post({ Origin: server.baseUrl, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json; charset=utf-8' }, JSON.stringify({
+    username: 'titular_r30b', displayName: 'Titular Sintético', email: 'titular.r30b@example.test', workspaceName: 'Escritório Sintético', password: PASSWORD
+  }));
+  assert.equal(legitimate.status, 200, legitimate.body);
+}, { ATRIUM_BASE_URL: '', ATRIUM_APP_URL: '' })));
+
+test('R30A-P2-04: origem de ATRIUM_FRONTEND_ORIGINS continua aceita', () => {
+  const guard = createRequestGuard({ bindHost: '127.0.0.1', env: {}, allowedOrigins: new Set(['https://app.example.test']) });
+  const headers = { host: '127.0.0.1:4173', origin: 'https://app.example.test', 'sec-fetch-site': 'cross-site' };
+  assert.doesNotThrow(() => guard.assertMutationOrigin({ method: 'POST', headers }));
+  assert.doesNotThrow(() => guard.assertMutationOrigin({ method: 'POST', headers: { host: 'app.example.test', origin: 'https://app.example.test' } }));
+  assert.throws(() => guard.assertMutationOrigin({ method: 'POST', headers: { ...headers, origin: 'https://evil.example' } }), error => error.statusCode === 403);
+});
+
+test('R30A-P3-06 e P3-09: ativar a MFA troca a sessão; modelo do CNIS leva política restritiva', () => withSeededOffice('mfa-http', ({ dataDirectory, master }) => withServer(dataDirectory, async server => {
+  const session = await login(server, master);
+  const template = await fetch(`${server.baseUrl}/api/calc/cnis/template`, { headers: { Cookie: session.cookie } });
+  assert.equal(template.status, 200);
+  assert.equal(template.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+  await template.arrayBuffer();
+
+  const started = await postJson(`${server.baseUrl}/api/auth/mfa/enroll`, { password: PASSWORD }, session.headers);
+  const setup = await started.json();
+  assert.equal(started.status, 200, JSON.stringify(setup));
+  const enabled = await postJson(`${server.baseUrl}/api/auth/mfa/enable`, { password: PASSWORD, code: generateTotp(setup.manualSecret || setup.secret) }, session.headers);
+  const payload = await enabled.json();
+  assert.equal(enabled.status, 200, JSON.stringify(payload));
+  assert.equal('token' in payload, false, 'O identificador da sessão só vai no cookie HttpOnly.');
+  const next = sessionFrom(enabled, payload);
+  assert.notEqual(next.cookie, session.cookie);
+  const statusFor = async cookie => (await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: cookie } })).json()).authenticated;
+  assert.equal(await statusFor(session.cookie), false, 'O cookie anterior à ativação deixa de valer.');
+  assert.equal(await statusFor(next.cookie), true);
+  assert.equal((await postJson(`${server.baseUrl}/api/auth/logout`, {}, next.headers)).status, 200, 'O novo token CSRF acompanha a sessão.');
+})));
+
+async function managerWithMaster(dataDirectory) {
+  const { content } = await seededSecurity();
+  await writeFile(path.join(dataDirectory, 'security.json'), content, { mode: 0o600 });
+  return openSecurity(dataDirectory);
+}
+
+test('R30A-P2-02: conta inexistente custa o mesmo cálculo de senha', () => withDataDirectory('timing', async dataDirectory => {
+  const manager = await managerWithMaster(dataDirectory);
+  const measure = async (username, address) => {
+    const started = performance.now();
+    await assert.rejects(manager.login({ username, password: 'Senha-Errada-R30B-2026!' }, address), error => error.statusCode === 401);
+    return performance.now() - started;
+  };
+  const samples = { known: [], unknown: [] };
+  for (let index = 0; index < 4; index += 1) {
+    samples.unknown.push(await measure(`ninguem_${index}`, `192.0.2.${index}`));
+    samples.known.push(await measure(manager.state.users[0].username, `198.51.100.${index}`));
+  }
+  const best = values => Math.min(...values);
+  assert.ok(best(samples.unknown) > best(samples.known) * 0.5, `inexistente ${best(samples.unknown).toFixed(1)} ms, existente ${best(samples.known).toFixed(1)} ms`);
+}));
+
+test('R30A-P2-03 e P3-08: troca de e-mail invalida o link pendente; redefinição libera a conta bloqueada', () => withDataDirectory('reset', async dataDirectory => {
+  const manager = await managerWithMaster(dataDirectory);
+  const user = manager.state.users[0];
+  const oldLink = await manager.requestPasswordReset({ identifier: user.username }, '192.0.2.1');
+  assert.equal(oldLink.delivered, true);
+  await manager.updateCurrentUserProfile(user.username, { displayName: user.displayName, email: 'novo.titular@example.test', currentPassword: PASSWORD });
+  await assert.rejects(manager.completePasswordReset({ token: oldLink.token, password: 'Outra-Senha-R30B-2026!' }, '192.0.2.1'), error => error.statusCode === 401);
+
+  for (let index = 0; index < 30; index += 1) await manager.login({ username: user.username, password: 'errada' }, `192.0.2.${20 + index}`).catch(() => {});
+  await assert.rejects(manager.login({ username: user.username, password: PASSWORD }, '192.0.2.10'), error => error.statusCode === 429, 'A conta precisa estar bloqueada para a prova valer.');
+  const link = await manager.requestPasswordReset({ identifier: user.username }, '192.0.2.1');
+  await manager.completePasswordReset({ token: link.token, password: 'Outra-Senha-R30B-2026!' }, '192.0.2.1');
+  const session = await manager.login({ username: user.username, password: 'Outra-Senha-R30B-2026!' }, '192.0.2.10');
+  assert.ok(session.token, 'Quem redefiniu a senha entra sem esperar o bloqueio.');
+  assert.ok([...manager.loginAttempts.keys()].some(key => key.startsWith('address:192.0.2.2')), 'A contagem por endereço permanece.');
+}));
+
+test('R30A-P3-07: convite volta a valer se o cadastro expirar e some só quando termina', () => withDataDirectory('invite', async dataDirectory => {
+  let manager = await managerWithMaster(dataDirectory);
+  const { inviteToken, invitation } = await manager.createTeamInvitation({ displayName: 'Integrante Teste', email: 'integrante@example.test' });
+  const accept = username => manager.acceptTeamInvitation({ inviteToken, username, password: PASSWORD });
+  await accept('integrante_um');
+  await assert.rejects(accept('integrante_dois'), error => error.statusCode === 401, 'Enquanto o cadastro corre, o link não abre outro.');
+  assert.equal(manager.listTeamInvitations().length, 0);
+
+  manager = await openSecurity(dataDirectory);
+  assert.equal(manager.state.teamInvitations.length, 1, 'A reserva sobrevive ao reinício.');
+  manager.state.pendingRegistrations[0].expiresAt = Date.now() - 1;
+  manager.state.teamInvitations[0].pendingUntil = Date.now() - 1;
+  assert.equal(manager.listTeamInvitations()[0].id, invitation.id);
+  const retry = await accept('integrante_dois');
+  const pending = manager.state.pendingRegistrations.find(item => item.username === 'integrante_dois');
+  const done = await manager.verifyRegisteredUser({ setupToken: retry.setupToken, code: generateTotp(manager.decrypt(pending.encryptedTotp)) });
+  assert.equal(done.status, 'active');
+  assert.equal(manager.state.teamInvitations.length, 0);
+  await assert.rejects(accept('integrante_tres'), error => error.statusCode === 401);
+
+  const second = await manager.createTeamInvitation({ displayName: 'Integrante Revogado', email: 'revogado@example.test' });
+  const started = await manager.acceptTeamInvitation({ inviteToken: second.inviteToken, username: 'integrante_rev', password: PASSWORD });
+  await manager.revokeTeamInvitation(second.invitation.id);
+  await assert.rejects(manager.verifyRegisteredUser({ setupToken: started.setupToken, code: '000000' }), error => error.statusCode === 401, 'Convite revogado encerra o cadastro em curso.');
+}));

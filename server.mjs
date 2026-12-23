@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { plural } from './lib/plural.mjs';
+import { contar, plural } from './lib/plural.mjs';
 import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
@@ -54,6 +54,7 @@ import { createLc142HttpHandler } from './lib/http/calc-lc142-routes.mjs';
 import { createFabricaClient } from './lib/calc/fabrica.mjs';
 import { InpiService } from './lib/inpi/inpi-service.mjs';
 import { createInpiHttpHandler } from './lib/http/inpi-routes.mjs';
+import { assertJsonContentType, createRequestGuard } from './lib/http/request-guard.mjs';
 import { createHealthHttpHandler, isHealthRoute } from './lib/http/health-routes.mjs';
 import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
@@ -2084,8 +2085,8 @@ async function initServerState() {
     try {
       const isolatedFile = await writeIsolatedRecords(migrationResult.isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
       if (migrationResult.adjustments.length > 0) {
-        console.warn(`[ATRIUM Persistência]: ${migrationResult.adjustments.length} ajuste(s) em registros antigos ao abrir o acervo: ${summarizeNormalization(migrationResult, 50)}.`
-          + (isolatedFile ? ` ${migrationResult.isolatedRecords.length} registro(s) separado(s) em recovery/${path.basename(isolatedFile)}.` : ''));
+        console.warn(`[ATRIUM Persistência]: ${contar(migrationResult.adjustments.length, 'ajuste', 'ajustes')} em registros antigos ao abrir o acervo: ${summarizeNormalization(migrationResult, 50)}.`
+          + (isolatedFile ? ` ${contar(migrationResult.isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}.` : ''));
       }
       const aiMigration = await extractLegacyAiKeyForStartup(migrationResult.state, legacyAiKeyBeforeStateMigration);
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
@@ -4143,6 +4144,9 @@ const allowedFrontendOrigins = new Set(String(process.env.ATRIUM_FRONTEND_ORIGIN
   .map(value => value.trim().replace(/\/$/, ''))
   .filter(Boolean));
 
+const requestGuard = createRequestGuard({ bindHost: HOST, cloudMode: CLOUD_MODE, allowedOrigins: allowedFrontendOrigins });
+if (!requestGuard.enforceHost) console.warn('[ATRIUM Segurança] ATRIUM_BASE_URL ou ATRIUM_ALLOWED_HOSTS não definido: o cabeçalho Host não será conferido no modo nuvem.');
+
 function applyCorsHeaders(req, res) {
   const origin = String(req.headers.origin || '').trim().replace(/\/$/, '');
   if (!origin || !allowedFrontendOrigins.has(origin)) return false;
@@ -4206,6 +4210,7 @@ async function readJson(req, limit = 1_000_000, { allowNonObject = false, maxDep
     if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
     chunks.push(chunk);
   }
+  if (size > 0) assertJsonContentType(req);
   let body;
   try {
     body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
@@ -6539,6 +6544,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     req._atriumResponse = res;
+    requestGuard.assertHost(req);
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const corsAllowed = applyCorsHeaders(req, res);
     if (req.method === 'OPTIONS') {
@@ -6547,6 +6553,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204);
       return res.end();
     }
+    requestGuard.assertMutationOrigin(req);
     const rawRequestPath = String(req.url || '').split(/[?#]/)[0];
     if ((url.pathname.startsWith('/api/') || /^\/api(?:\/|%2f|%5c)/i.test(rawRequestPath)) && hasDotPathSegment(req.url)) {
       return json(res, 400, { message: 'Caminho da requisição inválido.' });
@@ -6801,7 +6808,10 @@ const server = http.createServer(async (req, res) => {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
       const result = await security.enableUserMfa(session.username, { password: body?.password, code: body?.code }, publicClientAddress(req), req);
-      return json(res, 200, result, { 'Set-Cookie': security.clearTrustedDeviceCookie() });
+      const { token, ...payload } = result;
+      return json(res, 200, payload, {
+        'Set-Cookie': [...(token ? [security.clearCookie('atrium_session'), security.sessionCookie(token)] : []), security.clearTrustedDeviceCookie()]
+      });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/disable') {
       const session = assertAuthenticated(req, true);
@@ -7202,7 +7212,7 @@ const server = http.createServer(async (req, res) => {
         id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
         at: new Date().toISOString(),
         action: 'Backup restaurado',
-        detail: `Backup de ${backupCreatedAt}${legacy ? ' · formato antigo (v1)' : ''}${isolatedFile ? ` · ${isolatedRecords.length} registro(s) separado(s) em recovery/${path.basename(isolatedFile)}` : ''}`.slice(0, 500),
+        detail: `Backup de ${backupCreatedAt}${legacy ? ' · formato antigo (v1)' : ''}${isolatedFile ? ` · ${contar(isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}` : ''}`.slice(0, 500),
         actor: String(session.displayName || session.username || 'Sistema').slice(0, 100),
         source: 'server'
       }, ...(Array.isArray(restoredState.audit) ? restoredState.audit : [])];

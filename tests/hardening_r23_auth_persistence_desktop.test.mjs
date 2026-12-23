@@ -410,8 +410,12 @@ test('R23A-P1-04: POST /api/auth/mfa/enable recusa segredo fraco do cliente e re
     }, master.headers);
     assert.equal(enableRes.status, 200);
 
-    const currentStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: master.cookie } })).json();
+    // R30B: a sessão atual continua, com identificador novo; o anterior deixa de valer.
+    const rotatedCookie = cookieValue(enableRes, 'keller_session');
+    const currentStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: rotatedCookie } })).json();
     assert.equal(currentStatus.authenticated, true);
+    const previousStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: master.cookie } })).json();
+    assert.equal(previousStatus.authenticated, false, 'O identificador anterior à ativação deve ser revogado');
     const otherStatus = await (await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: otherSession } })).json();
     assert.equal(otherStatus.authenticated, false, 'Outra sessão pré-MFA deve ser revogada ao ativar 2FA');
 

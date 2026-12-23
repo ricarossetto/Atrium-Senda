@@ -479,20 +479,24 @@ test('R20A-P1-01, P1-02, P2-05, P2-06 e P3-03: hardening HTTP multi-tenant, back
     assert.equal(goodLogoRes.status, 200, 'officeLogo PNG base64 válido deve ser aceito.');
 
     // --- R20A-P2-06: redirect_uri do Google Agenda não confia em Host arbitrário ---
-    const gcalRaw = await rawHttpRequest(server.baseUrl, {
+    // O Host externo é barrado antes da rota (R30B). O nome `localhost` é aceito e, ainda
+    // assim, não pode aparecer no redirect_uri, que vem só do endereço de bind.
+    const connectWithHost = Host => rawHttpRequest(server.baseUrl, {
       method: 'POST',
       path: '/api/google-calendar/connect',
       headers: {
-        Host: 'attacker.example.test',
+        Host,
         Cookie: adminA.cookie,
         'Content-Type': 'application/json',
         'X-CSRF-Token': adminA.csrf
       },
       body: '{}'
     });
+    assert.equal((await connectWithHost('attacker.example.test')).status, 403, 'Host externo deve ser recusado.');
+    const gcalRaw = await connectWithHost('localhost:1');
     assert.equal(gcalRaw.status, 200, `POST /api/google-calendar/connect deve responder 200 (recebido ${gcalRaw.status}: ${gcalRaw.body}).`);
     const gcalPayload = JSON.parse(gcalRaw.body);
-    assert.equal(String(gcalPayload.authorizationUrl || '').includes('attacker.example.test'), false, 'redirect_uri não pode usar Host arbitrário.');
+    assert.equal(String(gcalPayload.authorizationUrl || '').includes('localhost'), false, 'redirect_uri não pode usar Host arbitrário.');
     const authUrl = new URL(gcalPayload.authorizationUrl);
     const redirectUri = authUrl.searchParams.get('redirect_uri') || '';
     assert.match(redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/api\/google-calendar\/callback$/, 'redirect_uri deve usar o endereço real de bind do servidor.');
