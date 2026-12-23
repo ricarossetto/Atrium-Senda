@@ -3,6 +3,19 @@ import { computeProductivityReport, buildProductivityCsv } from '../core/task-pe
 import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.5.0';
 import { officeScopeItems } from '../core/office-scope.js?v=3.5.0';
 
+const todayIsoSaoPaulo = (now = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(now);
+  } catch {
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+};
+
 /**
  * ATRIUM — Feature de Relatórios (produtividade de tarefas)
  *
@@ -83,7 +96,7 @@ export function createReportsFeature({
         const url = globalThis.URL.createObjectURL(blob);
         const anchor = documentRef.createElement('a');
         anchor.href = url;
-        anchor.download = `atrium-produtividade-${new Date().toISOString().slice(0, 10)}.csv`;
+        anchor.download = `atrium-produtividade-${todayIsoSaoPaulo()}.csv`;
         anchor.click();
         globalThis.URL.revokeObjectURL(url);
         showToast?.('Relatório exportado em CSV.', 'success');

@@ -10,6 +10,7 @@ import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
 import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
 import { acquireInstanceLock as acquireManagedInstanceLock } from './lib/core/instance-lock.mjs';
 import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
+import { todayIsoInSaoPaulo } from './lib/core/strict-date.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -1133,7 +1134,7 @@ const sendCalcBinary = (res, status, bytes, headers = {}) => {
   });
   res.end(bytes);
 };
-const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary });
+const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary, readAppStateEnvelope });
 // Perfil previdenciário LC 142/2013 de grau constante: rotas NOVAS, montadas antes
 // das rotas genéricas de cálculo para que o prefixo específico prevaleça.
 const handleLc142Request = createLc142HttpHandler({
@@ -4863,9 +4864,9 @@ async function parseUploadedSpreadsheet(input) {
         feePercentage: feePct === null ? '' : feePct,
         economicValue: causeValue === null ? '' : causeValue,
         feeStatus: (feeType || feePct !== null) ? 'pendente' : '',
-        registeredAt: distribDate || new Date().toISOString().slice(0, 10),
+        registeredAt: distribDate || todayIsoInSaoPaulo(),
         lastMovement: lastEvent || 'Importado do eproc',
-        lastMovementAt: lastEventDate || new Date().toISOString().slice(0, 10),
+        lastMovementAt: lastEventDate || todayIsoInSaoPaulo(),
         monitoring: 'active',
         source: filename.toLowerCase().includes('eproc') || filename.toLowerCase().includes('relatorio') ? 'eproc TJRS' : 'Planilha'
       });
@@ -4880,7 +4881,7 @@ async function parseUploadedSpreadsheet(input) {
         email,
         city: locality,
         origin: filename.toLowerCase().includes('eproc') || filename.toLowerCase().includes('relatorio') ? 'eproc TJRS' : 'Planilha',
-        registeredAt: distribDate || new Date().toISOString().slice(0, 10)
+        registeredAt: distribDate || todayIsoInSaoPaulo()
       });
     }
 

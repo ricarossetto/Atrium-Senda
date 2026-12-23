@@ -260,8 +260,10 @@ test('R20A-P2-04 e P3-01: conferenceDeadline (calendar vs suspensionsApplied + s
     suspensions: [{ from: '2026-12-20', to: '2027-01-20' }]
   });
   assert.equal(calendarWithRecess.ok, true);
-  assert.equal(calendarWithRecess.proposedDate, '2027-01-02');
-  assert.equal(calendarWithRecess.suspensionsApplied, 0, 'Modo calendar não aplica suspensões e deve reportar 0.');
+  assert.equal(calendarWithRecess.rawDate, '2027-01-02');
+  assert.equal(calendarWithRecess.proposedDate, '2027-01-21', 'Vencimento em sábado/recesso prorroga para o primeiro dia útil seguinte (CPC art. 224 §1º).');
+  assert.equal(calendarWithRecess.prorrogated, true);
+  assert.equal(calendarWithRecess.suspensionsApplied, 0, 'Modo calendar não aplica suspensões na contagem e deve reportar 0.');
   assert.match(String(calendarWithRecess.warning || ''), /dias corridos/i, 'Deve informar aviso claro quando suspensões forem enviadas em dias corridos.');
   assert.equal(calendarWithRecess.stepsTruncated, false);
 

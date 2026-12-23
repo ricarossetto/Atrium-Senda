@@ -5,6 +5,18 @@ import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-tra
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const todayIsoSaoPaulo = (now = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(now);
+  } catch {
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+};
 
 export const FINANCIAL_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const FINANCIAL_DEFAULT_PAGE_SIZE = 25;
@@ -692,7 +704,7 @@ export function createFinancialFeature({
       }
       const form = byId('financialEntryForm');
       if (form) form.reset();
-      if (byId('finDateInput')) byId('finDateInput').value = new Date().toISOString().slice(0, 10);
+      if (byId('finDateInput')) byId('finDateInput').value = todayIsoSaoPaulo();
       this.updateModalSummary();
       if (isV2()) {
         lastFocusedElement = documentRef.activeElement;
@@ -873,7 +885,7 @@ export function createFinancialFeature({
           description,
           amount: grossAmount,
           status,
-          date: entryDate || new Date().toISOString().slice(0, 10),
+          date: entryDate || todayIsoSaoPaulo(),
           createdAt: new Date().toISOString()
         });
       } else if (entryType === 'parcela') {
@@ -898,7 +910,7 @@ export function createFinancialFeature({
           description: description || 'Recebimento de honorários',
           amount: grossAmount,
           status: status || 'recebido',
-          date: entryDate || new Date().toISOString().slice(0, 10),
+          date: entryDate || todayIsoSaoPaulo(),
           createdAt: new Date().toISOString()
         });
       } else {

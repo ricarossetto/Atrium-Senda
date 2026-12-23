@@ -105,8 +105,8 @@ try {
   assert.equal(adminAfterRev.status, 200, 'mudança de revisão deve invalidar ETag e responder 200');
   assert.notEqual(adminAfterRev.headers.get('etag'), etagBeforeRev, 'ETag deve mudar após nova revisão');
 
-  // Fast-path 304: não executa projeção pesada e invalida na virada de dia UTC.
-  mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T23:59:50.000Z').getTime() });
+  // Fast-path 304: não executa projeção pesada e invalida na virada de dia em America/Sao_Paulo.
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T23:59:50-03:00').getTime() });
   try {
     let projectionCalls = 0;
     const makeRes = () => {
@@ -157,19 +157,19 @@ try {
     const day1Etag = res200.getHeader('etag');
     assert.ok(day1Etag && projectionCalls > 0);
 
-    // 304 no mesmo dia UTC não pode executar projeção
+    // 304 no mesmo dia BRT não pode executar projeção
     projectionCalls = 0;
     const res304 = makeRes();
     await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, res304, url);
     assert.equal(res304.statusCode, 304);
     assert.equal(projectionCalls, 0, 'fast-path 304 não deve executar projeção de acesso ou officeStats');
 
-    // Virada de dia UTC (2026-10-21) deve invalidar ETag e responder 200
+    // Virada de dia BRT (2026-10-21 00:00:10 -03:00) deve invalidar ETag e responder 200
     mock.timers.tick(20_000);
     const resNextDay = makeRes();
     await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, resNextDay, url);
-    assert.equal(resNextDay.statusCode, 200, 'virada de dia UTC deve invalidar ETag para atualizar overdueTasks');
-    assert.notEqual(resNextDay.getHeader('etag'), day1Etag, 'ETag deve mudar na virada de dia UTC');
+    assert.equal(resNextDay.statusCode, 200, 'virada de dia BRT deve invalidar ETag para atualizar overdueTasks');
+    assert.notEqual(resNextDay.getHeader('etag'), day1Etag, 'ETag deve mudar na virada de dia BRT');
   } finally {
     mock.timers.reset();
   }

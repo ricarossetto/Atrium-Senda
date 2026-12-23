@@ -1441,8 +1441,21 @@ const setBriefTaskBlocked = value => {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || 'Não foi possível conferir a contagem.');
         const conference = data.conference;
+        const suspensionsInfo = conference.suspensionsApplied > 0
+          ? ` · ${pluralize(conference.suspensionsApplied, 'dia de suspensão aplicado', 'dias de suspensão aplicados')}`
+          : '';
+        const prorrogatedInfo = conference.prorrogated && conference.rawDate
+          ? `<small>${conference.direction === 'before' ? 'Ajustado' : 'Prorrogado'} de ${escapeHtml(formatDate(conference.rawDate))} para o dia útil ${conference.direction === 'before' ? 'anterior' : 'seguinte'}.</small>`
+          : '';
+        const recessInfo = conference.recessNotice
+          ? `<small>${escapeHtml(conference.recessNotice)}</small>`
+          : '';
+        const warningInfo = conference.warning
+          ? `<small>${escapeHtml(conference.warning)}</small>`
+          : '';
         const summary = `<strong>Data proposta: ${escapeHtml(formatDate(conference.proposedDate))}</strong>
-            <span>${conference.counting === 'business' ? 'Dias úteis' : 'Dias corridos'} · ${pluralize(conference.countedDays, 'dia', 'dias')} ${conference.direction === 'after' ? 'após' : 'antes'} ${escapeHtml(formatDate(conference.startDate))}</span>
+            <span>${conference.counting === 'business' ? 'Dias úteis' : 'Dias corridos'} · ${pluralize(conference.countedDays, 'dia', 'dias')} ${conference.direction === 'after' ? 'após' : 'antes'} ${escapeHtml(formatDate(conference.startDate))}${suspensionsInfo}</span>
+            ${prorrogatedInfo}${recessInfo}${warningInfo}
             <small>1º dia útil após o início: ${escapeHtml(formatDate(conference.firstBusinessDayAfter))} · Último dia útil anterior: ${escapeHtml(formatDate(conference.lastBusinessDayBefore))}</small>
             <small>${escapeHtml(conference.note)}</small>`;
         conferenceResult = {
