@@ -1207,16 +1207,32 @@ async function omniServicesForCurrentWorkspace() {
   return omniServiceInstances.get(workspaceId);
 }
 await omniServicesForCurrentWorkspace();
+const canUseOmniJudicialLookup = session => (
+  !isInternWorkspaceRestricted(session)
+  && !isSecretaryWorkspaceRestricted(session)
+  && (
+    ['admin', 'master_admin'].includes(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'processes.create')
+    || security.hasOfficePermission(session, 'processes.update')
+    || security.hasOfficePermission(session, 'integrations.manage')
+  )
+);
 const handleOmniRequest = createOmniHttpHandler({
   resolveServices: omniServicesForCurrentWorkspace,
   assertAuthenticated,
   assertAdmin,
   canManageWatchlist: session => (
-    ['admin', 'master_admin'].includes(session?.role)
-    || security.hasOfficePermission(session, 'office.manage')
-    || security.hasOfficePermission(session, 'processes.create')
-    || security.hasOfficePermission(session, 'processes.update')
+    !isInternWorkspaceRestricted(session)
+    && !isSecretaryWorkspaceRestricted(session)
+    && (
+      ['admin', 'master_admin'].includes(session?.role)
+      || security.hasOfficePermission(session, 'office.manage')
+      || security.hasOfficePermission(session, 'processes.create')
+      || security.hasOfficePermission(session, 'processes.update')
+    )
   ),
+  canUseExternalLookup: canUseOmniJudicialLookup,
   readJson,
   readStateEnvelope: readAppStateEnvelope,
   saveState: saveAppStateDirect,
@@ -6872,6 +6888,7 @@ const server = http.createServer(async (req, res) => {
         assertAuthenticated,
         json,
         readJson,
+        publicClientAddress,
         appUrl: GOOGLE_CALENDAR_TEST_MODE ? '' : String(process.env.ATRIUM_APP_URL || 'http://127.0.0.1:4173').replace(/\/+$/, ''),
         redirect: (response, location) => { applySecurityHeaders(response); response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); response.end(); }
       }, req, res, url);

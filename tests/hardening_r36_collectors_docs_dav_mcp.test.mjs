@@ -35,8 +35,11 @@ import { parseCnisPlanilha } from '../lib/calc/cnis-planilha.mjs';
 import { createTjrsSidecarHttpHandler } from '../lib/http/tjrs-sidecar-routes.mjs';
 import { createLegalIntelligenceService } from '../lib/legal-intelligence/index.mjs';
 import { createLegalIntelligenceHttpHandler } from '../lib/http/legal-intelligence-routes.mjs';
+import { researchCacheKey } from '../lib/legal-intelligence/research-service.mjs';
 import { DavIntegrationService } from '../lib/dav/dav-integration-service.mjs';
-import { SecurityManager } from '../lib/security.mjs';
+import { SecurityManager, generateTotp } from '../lib/security.mjs';
+import { isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted } from '../lib/office/access-control.mjs';
+import { sanitizeTelemetryPayload } from '../lib/judicial/eproc/telemetry.mjs';
 import { createGoogleCalendarService } from '../lib/calendar-sync/google-calendar-service.mjs';
 import { handleGoogleCalendarRoute } from '../lib/http/google-calendar-routes.mjs';
 
@@ -424,21 +427,65 @@ test('R36A-P2-03: DataJud prepend sem falsos changedMovements, panel-parser sem 
   assert.equal(extractEprocAccessKey('<div>Chave de acesso: 778899001122</div>'), '778899001122');
 });
 
-test('R36A-P2-05: DjenAdapter separa CloudFront 403 GeoIP de HUMAN_ACTION_REQUIRED e DataJud limita autoRefreshKey a 1 tentativa com diagnóstico claro', async () => {
-  // 1. DjenAdapter GeoIP CloudFront 403
-  const adapter = new DjenAdapter({
-    fetch: async () => ({
-      ok: false,
-      status: 403,
-      headers: new Headers({ server: 'CloudFront', 'x-cache': 'Error from cloudfront' })
-    })
+test('R36A-P2-05 / REV36B-BLK-05: DjenAdapter usa customFetch offline separando GEO_BLOCKED, HUMAN_ACTION_REQUIRED e RATE_LIMITED, e DataJud limita autoRefreshKey', async () => {
+  // 1. DjenAdapter 403 CloudFront -> GEO_BLOCKED (geoBlocked: true)
+  let cloudFrontCalls = 0;
+  const geoAdapter = new DjenAdapter({
+    customFetch: async () => {
+      cloudFrontCalls += 1;
+      return {
+        ok: false,
+        status: 403,
+        headers: new Headers({ server: 'CloudFront', 'x-cache': 'Error from cloudfront' }),
+        text: async () => 'Request blocked by CloudFront'
+      };
+    }
   });
   await assert.rejects(
-    () => adapter.queryPublications({ oab: '000000', uf: 'RS' }),
+    () => geoAdapter.queryPublications({ oab: '000000', uf: 'RS' }),
     err => err.statusCode === 403 && err.challengeStatus === CHALLENGE_STATUS.GEO_BLOCKED && err.geoBlocked === true
   );
+  assert.equal(cloudFrontCalls, 1, 'DjenAdapter deve usar customFetch sem chamada de rede real');
 
-  // 2. DataJud 401 + falha/timeout na wiki tenta refresh no máximo 1 vez e orienta DATAJUD_API_KEY
+  // 2. DjenAdapter 403 nginx -> HUMAN_ACTION_REQUIRED (geoBlocked: false)
+  let nginxCalls = 0;
+  const challengeAdapter = new DjenAdapter({
+    customFetch: async () => {
+      nginxCalls += 1;
+      return {
+        ok: false,
+        status: 403,
+        headers: new Headers({ server: 'nginx' }),
+        text: async () => 'Access denied'
+      };
+    }
+  });
+  await assert.rejects(
+    () => challengeAdapter.queryPublications({ oab: '000000', uf: 'RS' }),
+    err => err.statusCode === 403 && err.challengeStatus === CHALLENGE_STATUS.HUMAN_ACTION_REQUIRED && err.geoBlocked === false
+  );
+  assert.equal(nginxCalls, 1);
+
+  // 3. DjenAdapter 429 -> RATE_LIMITED
+  let rateLimitCalls = 0;
+  const rateAdapter = new DjenAdapter({
+    customFetch: async () => {
+      rateLimitCalls += 1;
+      return {
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'retry-after': '60' }),
+        text: async () => 'Too Many Requests'
+      };
+    }
+  });
+  await assert.rejects(
+    () => rateAdapter.queryPublications({ oab: '000000', uf: 'RS' }),
+    err => err.statusCode === 429 && err.challengeStatus === CHALLENGE_STATUS.RATE_LIMITED
+  );
+  assert.equal(rateLimitCalls, 1);
+
+  // 4. DataJud 401 + falha/timeout na wiki tenta refresh no máximo 1 vez e orienta DATAJUD_API_KEY
   let wikiCalls = 0;
   const result = await collectDatajud(
     { id: 'datajud', name: 'DataJud', autoRefreshKey: true, requestSpacingMs: 0, keyRefreshTimeoutMs: 1000 },
@@ -866,4 +913,378 @@ test('R36A-P3-02 (Google Agenda) e R36A-P3-03: caps nos Maps OAuth, rate limit 4
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+// ============================================================================
+// RODADA 36B-R2 — FECHAMENTO REV36B-BLK-01..05 e REV36B-OBS-01..06
+// ============================================================================
+
+test('REV36B-BLK-01 e REV36B-OBS-05: RBAC real com sessões SecurityManager em omni/processes/preview e omni/discover/oab + propagação GEO_BLOCKED', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'senda-r36b-r2-rbac-'));
+  try {
+    const security = await makeSecurity(dir);
+    const wsId = security.state.defaultWorkspaceId;
+    security.state.configured = true;
+    security.state.username = 'admin.teste';
+    security.state.displayName = 'Admin Teste';
+    security.state.email = 'admin@example.test';
+    const customRole = await security.createOfficeRole({
+      name: 'Leitura Clientes Teste',
+      permissions: ['clients.read_all']
+    }, wsId);
+
+    const password = 'SenhaForte!2026Synthetic';
+    const createRealSession = async ({ username, displayName, officeRoleId }) => {
+      const { inviteToken } = await security.createTeamInvitation({
+        displayName,
+        email: `${username}@example.test`,
+        officeRoleId
+      }, wsId);
+      const started = await security.acceptTeamInvitation({
+        inviteToken,
+        username,
+        password
+      });
+      const verified = await security.verifyRegisteredUser({
+        setupToken: started.setupToken,
+        code: generateTotp(started.manualSecret)
+      });
+      const token = verified.token || security.createSession(username, displayName, 'collaborator', `${username}@example.test`, '', '', '', '', false, wsId, true).token;
+      const session = security.requireSession({ headers: { cookie: security.sessionCookie(token).split(';')[0] } });
+      assert.ok(session, `Sessão real esperada para ${username}`);
+      return session;
+    };
+
+    const internSession = await createRealSession({ username: 'estagiario.teste', displayName: 'Estagiário Teste', officeRoleId: 'intern' });
+    const secretarySession = await createRealSession({ username: 'secretaria.teste', displayName: 'Secretária Teste', officeRoleId: 'secretary' });
+    const financeSession = await createRealSession({ username: 'financeiro.teste', displayName: 'Financeiro Teste', officeRoleId: 'finance' });
+    const customRestrictedSession = await createRealSession({ username: 'custom.teste', displayName: 'Custom Restrito Teste', officeRoleId: customRole.id });
+    const associateSession = await createRealSession({ username: 'associado.teste', displayName: 'Advogado Teste', officeRoleId: 'associate' });
+    const adminIssued = security.createSession('admin.teste', 'Admin Teste', 'master_admin', 'admin@example.test', '', '', '', '', false, wsId, true);
+    const adminSession = security.requireSession({ headers: { cookie: security.sessionCookie(adminIssued.token).split(';')[0] } });
+
+    assert.equal(internSession.role, 'collaborator');
+    assert.equal(internSession.officeRoleId, 'intern');
+    assert.equal(secretarySession.officeRoleId, 'secretary');
+    assert.equal(financeSession.officeRoleId, 'finance');
+    assert.equal(customRestrictedSession.officeRoleId, customRole.id);
+
+    const { formatted: cnj, digits: cnjDigits } = validTjrsCnj('5000011');
+    let activeSession = internSession;
+    let simulateGeoBlock = false;
+    const hub = {
+      isKnownCourt: () => true,
+      discoverByOab: async () => ({ success: true, cnjs: [] }),
+      syncProcess: async () => {
+        if (simulateGeoBlock) {
+          throw Object.assign(new Error('CloudFront 403 GeoIP'), {
+            statusCode: 403,
+            challengeStatus: CHALLENGE_STATUS.GEO_BLOCKED,
+            geoBlocked: true
+          });
+        }
+        return {
+          source: 'DATAJUD',
+          diff: { newMovements: [], changedMovements: [] },
+          canonical: {
+            cnj: cnjDigits,
+            metadata: { court: 'TJRS' },
+            parties: [],
+            movements: []
+          }
+        };
+      }
+    };
+
+    // Testa tanto com callback (ligação de server.mjs) quanto no fallback sem callback
+    for (const withCallback of [true, false]) {
+      const handler = createOmniHttpHandler({
+        hub,
+        assertAuthenticated: () => activeSession,
+        ...(withCallback ? {
+          canUseExternalLookup: session => (
+            !isInternWorkspaceRestricted(session)
+            && !isSecretaryWorkspaceRestricted(session)
+            && (
+              ['admin', 'master_admin'].includes(session?.role)
+              || security.hasOfficePermission(session, 'office.manage')
+              || security.hasOfficePermission(session, 'processes.create')
+              || security.hasOfficePermission(session, 'processes.update')
+              || security.hasOfficePermission(session, 'integrations.manage')
+            )
+          )
+        } : {}),
+        readJson: async (req) => req._body,
+        json: makeJsonResponder()
+      });
+
+      for (const deniedSession of [internSession, secretarySession, financeSession, customRestrictedSession]) {
+        activeSession = deniedSession;
+        await assert.rejects(
+          () => handler({ method: 'POST', _body: { processNumber: cnj } }, mockRes(), new URL('http://127.0.0.1/api/integrations/omni/processes/preview')),
+          err => err.statusCode === 403,
+          `preview deve negar 403 para ${deniedSession.officeRoleId} (withCallback=${withCallback})`
+        );
+        await assert.rejects(
+          () => handler({ method: 'POST', _body: { oab: '000000', uf: 'RS' } }, mockRes(), new URL('http://127.0.0.1/api/integrations/omni/discover/oab')),
+          err => err.statusCode === 403,
+          `discover/oab deve negar 403 para ${deniedSession.officeRoleId} (withCallback=${withCallback})`
+        );
+      }
+
+      for (const allowedSession of [associateSession, adminSession]) {
+        activeSession = allowedSession;
+        const previewRes = mockRes();
+        await handler({ method: 'POST', _body: { processNumber: cnj } }, previewRes, new URL('http://127.0.0.1/api/integrations/omni/processes/preview'));
+        assert.equal(previewRes.state.status, 200);
+        const oabRes = mockRes();
+        await handler({ method: 'POST', _body: { oab: '000000', uf: 'RS' } }, oabRes, new URL('http://127.0.0.1/api/integrations/omni/discover/oab'));
+        assert.equal(oabRes.state.status, 200);
+      }
+
+      // REV36B-OBS-05: GEO_BLOCKED deve ser propagado (não colapsado para NONE)
+      activeSession = associateSession;
+      simulateGeoBlock = true;
+      const geoRes = mockRes();
+      await handler({ method: 'POST', _body: { processNumber: cnj } }, geoRes, new URL('http://127.0.0.1/api/integrations/omni/processes/preview'));
+      assert.equal(geoRes.state.status, 403);
+      assert.equal(geoRes.state.body.challengeStatus, 'GEO_BLOCKED');
+      assert.equal(geoRes.state.body.state, 'GEO_BLOCKED');
+      assert.equal(geoRes.state.body.geoBlocked, true);
+      simulateGeoBlock = false;
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('REV36B-BLK-02: auditLegacyHtmSheet bloqueia bypasses de <meta> com ">" em atributo entre aspas, entidade nomeada &Tab;, sem aspas e <base>', () => {
+  const maliciousHtml = `
+    <html>
+      <head>
+        <meta charset="utf-8">
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+        <meta name="a>b" http-equiv="refresh" content="0;url=javascript:alert(1)">
+        <meta name="a>b" http-equiv="&#x72;efresh" content="0;url=javascript:alert(1)">
+        <meta http-equiv="re&Tab;fresh" content="0;url=javascript:alert(1)">
+        <meta http-equiv="re&#x09;fresh" content="0;url=javascript:alert(1)">
+        <meta http-equiv=refresh content="0;url=https://evil.example.test">
+        <base href="https://evil.example.test/">
+      </head>
+      <frameset><frame src="https://evil.example.test/phish"></frameset>
+      <body><table><tr><td>Parcela 1</td><td>01/02/2025</td><td>1.000,00</td></tr></table></body>
+    </html>
+  `;
+  const result = auditLegacyHtmSheet(maliciousHtml);
+  const repaired = String(result.repairedHtml || '');
+  assert.equal(/refresh/i.test(repaired), false, 'Nenhum meta refresh pode sobreviver');
+  assert.equal(/javascript:/i.test(repaired), false, 'Nenhuma URL javascript: pode sobreviver');
+  assert.equal(/evil\.example\.test/i.test(repaired), false, 'Nenhuma URL externa de meta/base/frame pode sobreviver');
+  assert.equal(/<base\b/i.test(repaired), false, '<base> deve ser removido');
+  assert.equal(/<frameset\b/i.test(repaired), false, '<frameset> deve ser removido');
+  assert.equal(/<frame\b/i.test(repaired), false, '<frame> deve ser removido');
+  assert.match(repaired, /<meta charset="utf-8">/i, 'meta charset seguro deve ser preservado');
+  assert.match(repaired, /http-equiv="Content-Type"/i, 'meta Content-Type seguro deve ser preservado');
+});
+
+test('REV36B-BLK-03: DavIntegrationService bloqueia %2e%2e%2f traversal sem rede e XXE em UTF-16LE/BE sem BOM com não-ASCII e UTF-32LE com BOM', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'senda-r36b-r2-dav-'));
+  try {
+    const security = await makeSecurity(dir);
+    let fetchCalls = 0;
+    let nextResponse = () => ({ ok: true, status: 207, headers: new Headers(), body: [Buffer.from('<ok/>')] });
+    const dav = new DavIntegrationService({
+      dataDirectory: path.join(dir, 'ws-a'),
+      workspaceId: 'ws-a',
+      securityManager: security,
+      allowLocalTestEndpoints: true,
+      lookupFn: async () => [{ address: '127.0.0.1' }],
+      fetchFn: async () => {
+        fetchCalls += 1;
+        return nextResponse();
+      }
+    });
+    await dav.configure('caldav', {
+      baseUrl: 'http://127.0.0.1:4555/calendars/userA/',
+      username: 'userA',
+      password: 'SYNTHETIC-DAV-PASSWORD'
+    });
+
+    // 1. Traversal com barra percent-encoded bloqueado ANTES de qualquer chamada de rede
+    await assert.rejects(() => dav.propfind('caldav', 'sub/%2e%2e%2f%2e%2e/userB/'), err => err.statusCode === 400);
+    await assert.rejects(() => dav.propfind('caldav', 'sub/%2e%2e%5c%2e%2e/userB/'), err => err.statusCode === 400);
+    await assert.rejects(() => dav.propfind('caldav', 'sub/%E0%A4%A/'), err => err.statusCode === 400);
+    assert.equal(fetchCalls, 0, 'Traversal DAV não pode disparar nenhuma requisição de rede');
+
+    // 2. XXE em UTF-16LE sem BOM com caractere não-ASCII inicial (<!-- Ā -->)
+    const xxeLatinExt = '<!-- \u0100 --><!DOCTYPE x [<!ENTITY a "b">]><d:multistatus/>';
+    nextResponse = () => ({
+      ok: true,
+      status: 207,
+      headers: new Headers({ 'content-type': 'application/xml' }),
+      body: [Buffer.from(xxeLatinExt, 'utf16le')]
+    });
+    await assert.rejects(() => dav.propfind('caldav', 'events/'), /XML DAV insegura/);
+
+    // 3. XXE em UTF-16BE sem BOM com 32 travessões (—) antes do DOCTYPE
+    const xxeDashes = `<!-- ${'\u2014'.repeat(32)} --><!DOCTYPE x [<!ENTITY a "b">]><d:multistatus/>`;
+    const utf16beDashes = Buffer.from(xxeDashes, 'utf16le');
+    utf16beDashes.swap16();
+    nextResponse = () => ({
+      ok: true,
+      status: 207,
+      headers: new Headers({ 'content-type': 'application/xml' }),
+      body: [utf16beDashes]
+    });
+    await assert.rejects(() => dav.propfind('caldav', 'events/'), /XML DAV insegura/);
+
+    // 4. XXE em UTF-32LE com BOM (FF FE 00 00)
+    const xxePlain = '<!DOCTYPE x [<!ENTITY a "b">]><d:multistatus/>';
+    const utf32leBody = Buffer.alloc(xxePlain.length * 4);
+    for (let i = 0; i < xxePlain.length; i += 1) {
+      utf32leBody.writeUInt32LE(xxePlain.codePointAt(i), i * 4);
+    }
+    const utf32leBom = Buffer.concat([Buffer.from([0xFF, 0xFE, 0x00, 0x00]), utf32leBody]);
+    nextResponse = () => ({
+      ok: true,
+      status: 207,
+      headers: new Headers({ 'content-type': 'application/xml' }),
+      body: [utf32leBom]
+    });
+    await assert.rejects(() => dav.propfind('caldav', 'events/'), /XML DAV insegura/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('REV36B-BLK-04: POST /api/legal-intelligence/research multi-fonte com tools: null não gera HTTP 500 e researchCacheKey blinda tools null', async () => {
+  assert.equal(researchCacheKey({ claim: 'dano moral', tools: null, providerIds: ['p1', 'p2'] }), 'dano moral||p1,p2');
+
+  const providersConfig = JSON.stringify([
+    { id: 'mcp-a', label: 'Fonte A', baseUrl: 'https://mcp-a.example.test/api', tools: ['jurisprudencia_buscar'] },
+    { id: 'mcp-b', label: 'Fonte B', baseUrl: 'https://mcp-b.example.test/api', tools: ['jurisprudencia_buscar'] }
+  ]);
+  const service = await createLegalIntelligenceService({
+    rootDir: process.cwd(),
+    env: {
+      ATRIUM_LEGAL_MCP_ENABLED: 'true',
+      ATRIUM_LEGAL_MCP_BASE_URL: 'https://mcp-a.example.test/api',
+      ATRIUM_LEGAL_MCP_PROVIDERS: providersConfig
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: async () => JSON.stringify({ items: [] })
+    })
+  });
+
+  // Chamada direta ao serviço com tools: null
+  const directRes = await service.research({ claim: 'dano moral', tools: null });
+  assert.equal(directRes.provider.multi, true);
+
+  // Chamada HTTP com tools: null -> 200 (nunca 500)
+  const httpHandler = createLegalIntelligenceHttpHandler({
+    service,
+    assertAuthenticated: () => ({ id: 'u1', role: 'admin', workspaceId: 'ws-1' }),
+    readJson: async () => ({ claim: 'dano moral', tools: null }),
+    json: makeJsonResponder()
+  });
+  const res = mockRes();
+  await httpHandler(
+    { method: 'POST', socket: { remoteAddress: '127.0.0.1' } },
+    res,
+    new URL('http://127.0.0.1/api/legal-intelligence/research')
+  );
+  assert.equal(res.state.status, 200);
+});
+
+test('REV36B-OBS-01..04 e REV36B-OBS-06: report-sync data inválida, scheduler workspaceId, sweep/status RBAC, Bearer redaction e OAuth publicClientAddress', async () => {
+  // REV36B-OBS-01: report-sync não grava "invalid" em lastEventAt/lastMovementAt
+  const state = {
+    processes: [{
+      id: 'proc-obs1',
+      number: '5000001-11.2026.8.21.0001',
+      portalId: 'tjrs-eproc-1g',
+      lastEvent: '',
+      lastEventAt: null,
+      lastMovement: '',
+      lastMovementAt: null
+    }]
+  };
+  mergeEprocReportInventory(state, {
+    portalId: 'tjrs-eproc-1g',
+    collectedAt: '2026-12-23T15:00:00Z',
+    records: [{
+      number: '5000001-11.2026.8.21.0001',
+      cnj: '50000011120268210001',
+      lastEvent: 'Evento sem data válida',
+      lastEventAt: 'invalid'
+    }]
+  });
+  assert.equal(state.processes[0].lastEvent, 'Evento sem data válida');
+  assert.equal(state.processes[0].lastEventAt, null, 'lastEventAt nunca deve receber string "invalid"');
+  assert.equal(state.processes[0].lastMovementAt, null, 'lastMovementAt nunca deve receber string "invalid"');
+
+  // REV36B-OBS-02: sync-scheduler isola slotKey sem prefixo quando workspaceId é fornecido
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'senda-r36b-r2-obs2-'));
+  let sched;
+  try {
+    sched = new EprocSyncScheduler({ dataDirectory: dir, logger: { info() {}, warn() {}, error() {} } });
+    sched.markSlotExecuted('2026-12-23:07:00', { workspaceId: 'ws-x' });
+    sched.markSlotExecuted('2026-12-23:07:00', { workspaceId: 'ws-y' });
+    assert.equal(sched.hasSlotExecuted('2026-12-23:07:00', { workspaceId: 'ws-x' }), true);
+    assert.equal(sched.hasSlotExecuted('2026-12-23:07:00', { workspaceId: 'ws-y' }), true);
+    assert.equal(sched.hasSlotExecuted('2026-12-23:07:00', { workspaceId: 'ws-z' }), false);
+  } finally {
+    if (sched?.sqliteDb) sched.sqliteDb.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+
+  // REV36B-OBS-03: GET /api/integrations/eproc/sweep/status bloqueia secretary e intern com 403
+  for (const restricted of [
+    { id: 'u-sec', role: 'collaborator', officeRoleId: 'secretary', workspaceId: 'ws-1', permissions: [] },
+    { id: 'u-int', role: 'collaborator', officeRoleId: 'intern', workspaceId: 'ws-1', permissions: [] }
+  ]) {
+    const res = mockRes();
+    await handleJudicialRoute(
+      {
+        assertAuthenticated: () => restricted,
+        currentWorkspaceId: () => 'ws-1',
+        json: makeJsonResponder()
+      },
+      { method: 'GET' },
+      res,
+      new URL('http://127.0.0.1/api/integrations/eproc/sweep/status')
+    );
+    assert.equal(res.state.status, 403, `sweep/status deve bloquear ${restricted.officeRoleId} com 403`);
+  }
+
+  // REV36B-OBS-04: sanitizeTelemetryPayload redige Bearer <jwt> em strings livres
+  const sanitized = sanitizeTelemetryPayload({ error: 'Falha HTTP Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig_123' });
+  assert.equal(sanitized.error.includes('eyJhbGciOiJIUzI1NiJ9'), false, 'JWT Bearer deve ser redigido');
+  assert.match(sanitized.error, /Bearer \[REDACTED_TOKEN\]/);
+
+  // REV36B-OBS-06: google-calendar-routes usa publicClientAddress(req) para o rate limit OAuth
+  const rateStore = new Map();
+  const gcalDeps = {
+    service: { finishAuthorization: async () => 'conn-1' },
+    assertAuthenticated: () => ({ id: 'u1', workspaceId: 'ws-1' }),
+    json: makeJsonResponder(),
+    readJson: async () => ({}),
+    appUrl: 'http://127.0.0.1:4173',
+    redirect: (res, loc) => { res.writeHead(302, { Location: loc }); res.end(); },
+    publicClientAddress: req => req._clientIp || '127.0.0.1',
+    oauthRateLimit: { max: 1, windowMs: 60_000, store: rateStore }
+  };
+  await handleGoogleCalendarRoute(gcalDeps, { method: 'GET', socket: { remoteAddress: '127.0.0.1' }, _clientIp: '198.51.100.10' }, mockRes(), new URL('http://127.0.0.1/api/google-calendar/callback?error=access_denied'));
+  // Outro IP real atrás do mesmo proxy 127.0.0.1 não deve colidir com o balde do primeiro IP
+  const resOtherIp = mockRes();
+  await handleGoogleCalendarRoute(gcalDeps, { method: 'GET', socket: { remoteAddress: '127.0.0.1' }, _clientIp: '198.51.100.20' }, resOtherIp, new URL('http://127.0.0.1/api/google-calendar/callback?error=access_denied'));
+  assert.equal(resOtherIp.state.status, 302);
+  // Segunda tentativa do primeiro IP deve receber 429
+  await assert.rejects(
+    () => handleGoogleCalendarRoute(gcalDeps, { method: 'GET', socket: { remoteAddress: '127.0.0.1' }, _clientIp: '198.51.100.10' }, mockRes(), new URL('http://127.0.0.1/api/google-calendar/callback?error=access_denied')),
+    err => err.statusCode === 429
+  );
 });
