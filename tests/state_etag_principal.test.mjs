@@ -80,14 +80,20 @@ try {
   const etagMemberAfterTeam = memberAfterTeam.headers.get('etag');
   assert.notEqual(etagMemberAfterTeam, etagMember, 'ETag deve mudar após alteração de teamIds');
 
-  // Mudança de memberKind/papel deve alterar ETag e nunca devolver 304 stale.
+  // Mudança de memberKind/papel revoga a sessão anterior (R33A-P1-03) e, após novo login,
+  // deve alterar o ETag e nunca devolver 304 stale.
   const roleRes = await fetch(`${server.baseUrl}/api/office/members/${member.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...adminAuth, 'X-CSRF-Token': adminCsrf },
     body: JSON.stringify({ memberKind: 'staff', officeRoleId: 'paralegal' })
   });
   assert.equal(roleRes.status, 200, `admin deve alterar memberKind/papel do membro (${roleRes.status}: ${await roleRes.text()})`);
-  const memberAfterKind = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMemberAfterTeam } });
+  const staleSessionRes = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMemberAfterTeam } });
+  assert.equal(staleSessionRes.status, 401, 'mudança de papel deve revogar a sessão anterior do membro');
+  const reloginRes = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_etag', password: 'Senha-Membro-2026!' });
+  assert.equal(reloginRes.status, 200, 'membro deve conseguir autenticar novamente após mudança de papel');
+  const memberAuthAfterRole = { Cookie: reloginRes.headers.get('set-cookie').split(';')[0] };
+  const memberAfterKind = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuthAfterRole, 'If-None-Match': etagMemberAfterTeam } });
   assert.equal(memberAfterKind.status, 200, 'mudança de memberKind/papel deve invalidar ETag e responder 200');
   assert.notEqual(memberAfterKind.headers.get('etag'), etagMemberAfterTeam, 'ETag deve mudar após alteração de memberKind');
 

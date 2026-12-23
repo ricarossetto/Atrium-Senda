@@ -61,12 +61,12 @@ import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-prese
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
-import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r33b.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
 import { createConfigurationFeature } from './features/configuration.js?v=3.6.1-r25b.1';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r27b.2';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r27b.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r33b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -82,7 +82,7 @@ import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r32b.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r33b.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.2';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
