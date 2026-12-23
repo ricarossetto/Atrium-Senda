@@ -26,7 +26,7 @@ function lookupReturning(addresses) {
   return async () => addresses.map(address => ({ address, family: net.isIP(address) }));
 }
 
-async function withService(lookupFn, run) {
+async function withService(lookupFn, run, extraOptions = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'atrium-smtp-pin-'));
   try {
     const security = new SecurityManager({
@@ -35,7 +35,7 @@ async function withService(lookupFn, run) {
       encryptionKey: Buffer.alloc(32, 0x0c).toString('base64')
     });
     await security.init();
-    const service = new EmailService({ dataDirectory: dir, securityManager: security, lookupFn });
+    const service = new EmailService({ dataDirectory: dir, securityManager: security, workspaceId: security.state?.defaultWorkspaceId, lookupFn, ...extraOptions });
     return await run(service, dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -102,6 +102,7 @@ test('aceita host público sintético, fixa o IP e preserva o nome para TLS', as
 
     assert.equal(transporter.options.host, '93.184.216.34', 'a conexão deve usar o IP já validado');
     assert.equal(transporter.options.servername, 'smtp.publico.example.test', 'SNI e verificação do certificado devem manter o nome original');
+    assert.equal(transporter.options.requireTLS, true, 'porta com secure:false deve exigir STARTTLS (requireTLS:true)');
     assert.equal(transporter.options.auth.user, 'usuario@example.test');
   });
 });
@@ -194,7 +195,7 @@ test('a conexão SMTP usa o IP fixado e não resolve o nome outra vez', async ()
       assert.equal(transporter.options.host, '127.0.0.1', 'o transporte deve receber o IP já validado');
       const verified = await transporter.verify();
       assert.equal(verified, true, 'verify() deveria falar SMTP com o IP fixado');
-    });
+    }, { allowInsecureSmtpForTest: true });
   } finally {
     for (const socket of sockets) socket.destroy();
     await new Promise(resolve => server.close(resolve));

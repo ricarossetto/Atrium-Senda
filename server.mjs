@@ -821,7 +821,7 @@ async function emailServiceForCurrentWorkspace() {
   const workspaceId = currentWorkspaceId();
   if (!emailServiceInstances.has(workspaceId)) {
     emailServiceInstances.set(workspaceId, (async () => {
-      const instance = new EmailService({ dataDirectory: workspaceDataDirectory(workspaceId), securityManager: security });
+      const instance = new EmailService({ dataDirectory: workspaceDataDirectory(workspaceId), securityManager: security, workspaceId });
       await instance.init();
       return instance;
     })());
