@@ -22,7 +22,7 @@ import { contar } from '../lib/plural.mjs';
 import { SecurityManager } from '../lib/security.mjs';
 import { ENCRYPTED_BACKUP_FORMAT, writeIsolatedRecords } from '../lib/state-backup.mjs';
 import { readStateFile, writeStateBackup, writeStateFile } from '../lib/state-file.mjs';
-import { CURRENT_SCHEMA_VERSION, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
+import { CURRENT_SCHEMA_VERSION, resolveStrictSchemaVersion, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { version: APP_VERSION } = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
@@ -54,7 +54,14 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-const schemaOf = state => Number(state.schemaVersion ?? state.version ?? 1);
+const schemaOf = state => resolveStrictSchemaVersion(state);
+
+function invalidSchemaMessage(state) {
+  const raw = Object.prototype.hasOwnProperty.call(state || {}, 'schemaVersion') && state.schemaVersion !== undefined
+    ? state.schemaVersion
+    : state?.version;
+  return `Versão de schema inválida no estado: ${JSON.stringify(raw)}.`;
+}
 
 async function countFiles(directory, extension) {
   if (!existsSync(directory)) return 0;
@@ -91,7 +98,7 @@ async function cmdStatus() {
     const found = schemaOf(state);
     console.log(`Schema do envelope:   ${envelope.schemaVersion || '(não declarado)'}`);
     console.log(`Revisão:              ${envelope.revision || envelope.updatedAt || '?'}`);
-    console.log(`Schema interno:       v${found}`);
+    console.log(`Schema interno:       ${Number.isInteger(found) && found >= 0 ? `v${found}` : 'inválido'}`);
     console.log(`Versão dos dados:     ${state.dataVersion || '?'}`);
     console.log(`Versão do ATRIUM:     ${state.appVersion || '?'}`);
     console.log(`Última migração:      ${state.migratedAt || 'nunca'}`);
@@ -101,9 +108,15 @@ async function cmdStatus() {
       console.log(`  ${name.padEnd(16)} ${Array.isArray(state[name]) ? state[name].length : 0}`);
     }
     console.log('');
-    if (found < CURRENT_SCHEMA_VERSION) warn(`Migração pendente: v${found} para v${CURRENT_SCHEMA_VERSION}. O servidor a aplica ao abrir, com cópia prévia.`);
-    else if (found > CURRENT_SCHEMA_VERSION) fail(`O estado é da versão v${found}, mais nova que v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
-    else ok(`Schema atual (v${CURRENT_SCHEMA_VERSION}), sem migrações pendentes.`);
+    if (!Number.isInteger(found) || found < 0) {
+      fail(invalidSchemaMessage(state));
+    } else if (found < CURRENT_SCHEMA_VERSION) {
+      warn(`Migração pendente: v${found} para v${CURRENT_SCHEMA_VERSION}. O servidor a aplica ao abrir, com cópia prévia.`);
+    } else if (found > CURRENT_SCHEMA_VERSION) {
+      fail(`O estado é da versão v${found}, mais nova que v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
+    } else {
+      ok(`Schema atual (v${CURRENT_SCHEMA_VERSION}), sem migrações pendentes.`);
+    }
   } catch (error) {
     fail(error.message);
   }
@@ -116,6 +129,7 @@ async function cmdValidate() {
   const stored = await readStateFile(APP_STATE_FILE, openCipher());
   if (!stored) return fail('Arquivo de estado não encontrado. Nada a validar.');
   const found = schemaOf(stored.state);
+  if (!Number.isInteger(found) || found < 0) return fail(invalidSchemaMessage(stored.state));
   if (found > CURRENT_SCHEMA_VERSION) return fail(`O estado é da versão v${found}, mais nova que v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
   try {
     validateAppState(stored.state, null);
@@ -155,6 +169,7 @@ async function cmdMigrate() {
   const stored = await readStateFile(APP_STATE_FILE, security);
   if (!stored) return fail('Nenhum estado para migrar.');
   const found = schemaOf(stored.state);
+  if (!Number.isInteger(found) || found < 0) return fail(invalidSchemaMessage(stored.state));
   if (found === CURRENT_SCHEMA_VERSION && isValid(stored.state)) return ok(`Já na versão atual (v${found}). Sem migrações pendentes.`);
 
   const result = runStateMigrations(stored.state, APP_VERSION);
