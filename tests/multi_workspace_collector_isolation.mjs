@@ -85,7 +85,7 @@ try {
   // 4b. Omni não pode servir o snapshot do sidecar compartilhado a um workspace
   // não-default sem a chave de acesso do processo.
   console.log('[Teste 4b] Omni exige chave de acesso para o cache compartilhado...');
-  const cnjOmniB = '5009999-16.2026.8.21.0002';
+  const cnjOmniB = '5000317-37.2026.8.21.0002';
   response = await postJson(`${server.baseUrl}/api/integrations/omni/processes/preview`, {
     processNumber: cnjOmniB
   }, { Cookie: secondCookie });

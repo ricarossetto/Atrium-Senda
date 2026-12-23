@@ -360,7 +360,7 @@ assert.match(incompleteDjen, /publication-quality-notice/, 'Intimação DJEN inc
 assert.match(incompleteDjen, /Res\. CNJ 455\/2022, art\. 12, §1º/);
 assert.match(incompleteDjen, /número único do processo ausente/);
 const completeDjen = renderPublicationDetail({
-  item: { ...unitItem, type: 'djen', externalId: 'djen:completa', process: '5001111-61.2026.8.21.0001', court: 'TJRS · 1ª Vara', client: 'Cliente Sintético', publishedAt: '2026-09-21', disponibilizadoEm: '2026-09-18' },
+  item: { ...unitItem, type: 'djen', externalId: 'djen:completa', process: '5000306-11.2026.8.21.0001', court: 'TJRS · 1ª Vara', client: 'Cliente Sintético', publishedAt: '2026-09-21', disponibilizadoEm: '2026-09-18' },
   act: unitAct, parties: 'Cliente Sintético', linkedTasks: [], privileged: true,
   escapeHtml, formatDate, formatDateTime, formatAge
 });

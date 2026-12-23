@@ -6,10 +6,10 @@ console.log('\n===============================================================')
 console.log('  ATRIUM - TEXTO DE PUBLICAÇÃO: ENTIDADES E DEEP LINK         ');
 console.log('===============================================================\n');
 
-const example = 'RECURSO DE MEDIDA CAUTELAR N&ordm; 5009754-74.2026.8.21.9000/RS TIPO DE A&Ccedil;&Atilde;O: CNH';
+const example = 'RECURSO DE MEDIDA CAUTELAR N&ordm; 5000316-24.2026.8.21.9000/RS TIPO DE A&Ccedil;&Atilde;O: CNH';
 assert.equal(
   decodeHtmlEntities(example),
-  'RECURSO DE MEDIDA CAUTELAR Nº 5009754-74.2026.8.21.9000/RS TIPO DE AÇÃO: CNH',
+  'RECURSO DE MEDIDA CAUTELAR Nº 5000316-24.2026.8.21.9000/RS TIPO DE AÇÃO: CNH',
   'Entidades HTML 4 do PJe/Domicílio devem ser decodificadas.'
 );
 assert.equal(decodeHtmlEntities('&amp;ordm;'), 'º', 'Entidade duplamente codificada deve ser decodificada.');

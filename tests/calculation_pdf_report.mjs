@@ -42,9 +42,9 @@ const IPCA = normalizeSgsRows(monthlyRows([
 ]), 'fixture-ipca');
 
 const OFFICE_FIXTURE = {
-  officeName: 'Rossetto & Associados Advocacia',
+  officeName: 'Escritório Teste Advocacia',
   officeSlogan: 'Advocacia Cível e Previdenciária · Desde 1983',
-  lawyerName: 'Dr. Ricardo Rossetto',
+  lawyerName: 'Dr. Advogado Teste',
   lawyerOab: 'OAB/SP 123.456',
   lawyerAddress: 'Av. Paulista, 1000 — São Paulo/SP',
   city: 'São Paulo/SP'
@@ -96,7 +96,7 @@ const pdfJudicial = renderCalcReportPdf({
   geradoEm: '2026-11-20T15:00:00Z'
 });
 assertValidPdf(pdfJudicial, [
-  'Rossetto & Associados Advocacia',
+  'Escritório Teste Advocacia',
   'OAB/SP 123.456',
   '0001234-56.2025.8.26.0100',
   'PLANILHA JUDICIAL',
@@ -219,7 +219,7 @@ if (pdftotext) {
     const f = path.join(tmpDir, 'judicial.pdf');
     fs.writeFileSync(f, pdfJudicial.bytes);
     const extracted = execFileSync(pdftotext, [f, '-'], { encoding: 'utf8' });
-    assert.ok(extracted.includes('Rossetto & Associados Advocacia'));
+    assert.ok(extracted.includes('Escritório Teste Advocacia'));
     assert.ok(extracted.includes('0001234-56.2025.8.26.0100'));
     assert.ok(extracted.includes('Página 1 de'));
     assert.ok(extracted.includes('Juros compensatórios'));

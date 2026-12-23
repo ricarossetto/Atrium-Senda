@@ -402,7 +402,7 @@ test('REV27B-OBS-02: discardedFinanceCollections reporta officeImportRules quand
 
 test('R27A-P3-01: redactErrorReportText corrige grupo de captura e mascara caminhos, otpauth e CPF sem pontuação', () => {
   const input = [
-    'Erro em /home/orca/segredo/app-state.json e C:\\Users\\Teste\\cert.pfx',
+    'Erro em /home/usuario/segredo/app-state.json e C:\\Users\\Teste\\cert.pfx',
     'otpauth://totp/ATRIUM:usuario?secret=JBSWY3DPEHPK3PXP&issuer=ATRIUM',
     'token=ABC123456 bearer: XYZ987654 CPF 12345678900 cpf: 123.456.789-00 email teste@example.test'
   ].join('\n');
@@ -410,7 +410,7 @@ test('R27A-P3-01: redactErrorReportText corrige grupo de captura e mascara camin
   assert.ok(!redacted.includes('$1:'), 'Não pode gravar literal $1: na saída.');
   assert.ok(redacted.includes('token: [removido]'));
   assert.ok(redacted.includes('bearer: [removido]'));
-  assert.ok(!redacted.includes('/home/orca/segredo'));
+  assert.ok(!redacted.includes('/home/usuario/segredo'));
   assert.ok(!redacted.includes('C:\\Users\\Teste'));
   assert.ok(!redacted.includes('otpauth://'));
   assert.ok(!redacted.includes('JBSWY3DPEHPK3PXP'));

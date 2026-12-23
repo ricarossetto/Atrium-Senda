@@ -6,7 +6,7 @@ import { serverSourceText } from './server-source.mjs';
 console.log('--- Iniciando Testes Unitários: Fusão oficial de um par de publicações (confirmação humana) ---');
 
 const CNJ = '5001234-56.2026.8.21.0001';
-const INTIMATION_ID = 'intimation:eproc:50012345620268210001-20260911-962d77';
+const INTIMATION_ID = 'intimation:eproc:50003079020268210001-20260911-962d77';
 const EPROC_ID = 'eproc:tjrs-eproc-1g:deadbeefdeadbeefdeadbeefdeadbeef';
 
 function legacyRecord(overrides = {}) {

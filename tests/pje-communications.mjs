@@ -10,7 +10,7 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — JUDICIAL COMMUNICATION (EXPEDIENTE CANÔNICO)       ');
 console.log('===============================================================\n');
 
-const CNJ = '0020411-63.2026.5.04.0601';
+const CNJ = '5000303-25.2026.5.04.0601';
 
 function makeJtInventory(overrides = {}) {
   return {
@@ -159,7 +159,7 @@ function makeDuplicatedInventory(identities, situations, overrides = {}) {
       expedientes: identities.map((identity, index) => ({
         identity,
         processNumber: CNJ,
-        orgaoJulgador: 'Vara Única de Diamantino',
+        orgaoJulgador: 'Vara Única de Comarca Teste',
         dates: ['15/09/2026'],
         situation: situations[index],
         summary: `linha repetida da tabela ${index + 1} com link volátil`,

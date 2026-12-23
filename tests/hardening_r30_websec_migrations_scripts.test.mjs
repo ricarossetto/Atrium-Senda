@@ -16,6 +16,7 @@ import ExcelJS from 'exceljs';
 import { resolveDataDirectory } from '../lib/core/cli-environment.mjs';
 import { resolveInstanceLockPaths } from '../lib/core/instance-lock.mjs';
 import { exitCodeFor, parseFailOn } from '../lib/judicial-intelligence/security/report.mjs';
+import { hmacIdentifier, loadExternalBlocklist, looksLikeRealCnj, scanBlockedIdentifiers } from '../lib/judicial-intelligence/security/blocked-identifiers-scanner.mjs';
 import { JudicialCredentialManager } from '../lib/judicial/credential-manager.mjs';
 import { decryptBackupPlaintext } from '../lib/state-backup.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
@@ -793,4 +794,49 @@ test('R30A-P3-10: --fail-on recusa nível desconhecido e aceita valor separado p
 test('R30A-P3-11: pdpj-probe não oculta o objeto global process', async () => {
   const source = await readFile(path.join(ROOT, 'scripts', 'judicial-intelligence.mjs'), 'utf8');
   assert.doesNotMatch(source, /(?:const|let|var)\s+process\s*=/);
+});
+
+test('R30A-P2-08: scanner de identificadores não guarda hashes sem chave e usa lista externa HMAC', () => withDataDirectory('blocklist', async sandbox => {
+  const scannerSource = await readFile(path.join(ROOT, 'lib', 'judicial-intelligence', 'security', 'blocked-identifiers-scanner.mjs'), 'utf8');
+  assert.doesNotMatch(scannerSource, /[0-9a-f]{64}/i, 'Nenhum hash fixo pode constar do código público.');
+  assert.equal(await loadExternalBlocklist({}), null);
+
+  const key = 'S'.repeat(32);
+  const blocklistPath = path.join(sandbox, 'blocklist.json');
+  await writeFile(blocklistPath, JSON.stringify([
+    { id: 'oab-teste', length: 6, hmac: hmacIdentifier('998877', key) }
+  ]));
+  await assert.rejects(
+    () => loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: 'curta' }),
+    /ATRIUM_PRIVACY_HMAC_KEY/
+  );
+  const loaded = await loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: key });
+  const hits = scanBlockedIdentifiers({ file: 'tests/probe.mjs', blocklist: loaded, lines: ["const x = 'OAB/RS 998.877';"] });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].severity, 'CRITICAL');
+  assert.equal(hits[0].evidence.includes('998877'), false);
+}));
+
+test('R30A-P2-09 e P2-10: CNJ fora das faixas sintéticas é bloqueado e fixtures autenticadas são sintéticas', async () => {
+  const seq = '1234567';
+  const tail = '20268210001';
+  const dv = String(98 - Number(BigInt(`${seq}${tail}00`) % 97n)).padStart(2, '0');
+  const outsideSynthetic = `${seq}-${dv}.2026.8.21.0001`;
+  assert.equal(looksLikeRealCnj(outsideSynthetic), true);
+  assert.equal(looksLikeRealCnj('5000101-34.2026.8.21.7000'), false);
+  const findings = scanBlockedIdentifiers({ file: 'tests/probe.mjs', lines: [`const cnj = '${outsideSynthetic}';`] });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].id, 'real-cnj');
+  assert.equal(findings[0].evidence.includes(seq), false);
+
+  for (const rel of [
+    'tests/fixtures/authenticated/jfrs/process.html',
+    'tests/fixtures/authenticated/jfrs/relatorio.html',
+    'tests/fixtures/authenticated/trf4/process.html',
+    'tests/fixtures/authenticated/trf4/relatorio.html'
+  ]) {
+    const html = await readFile(path.join(ROOT, rel), 'utf8');
+    assert.ok(html.length > 100 && html.length < 70000, `${rel} deve ser fixture sintética mínima.`);
+    assert.equal(scanBlockedIdentifiers({ file: rel, content: html }).length, 0, `${rel} não pode conter CNJ real.`);
+  }
 });

@@ -11,21 +11,21 @@ const html = `<!doctype html><html><body>
   </tr></thead>
   <tbody>
     <tr>
-      <td>5324899-83.2026.8.21.7000<br>Juízo: FZ<br>Cadastrar Lembrete<br>Colegiado: 19ª Câmara Cível<br>PARTE TESTE LTDA<br>(00000000000000) - AGRAVANTE<br>OUTRA PARTE<br>(11111111111) - AGRAVADO</td>
+      <td>5000322-17.2026.8.21.7000<br>Juízo: JTU<br>Cadastrar Lembrete<br>Colegiado: 19ª Câmara Cível<br>PARTE TESTE LTDA<br>(00000000000000) - AGRAVANTE<br>OUTRA PARTE<br>(11111111111) - AGRAVADO</td>
       <td>Imissão</td>
-      <td>Expedida/certificada a comunicação eletrônica<br>Sessão Presencial<br>Data da sessão: 29/10/2026 09:00 - Sala de Sessão 503 - 5º Andar - TJ/RS - Porto Alegre/RS<br>Sequencial: 224<br>(19/10/2026 15:44:19)</td>
+      <td>Expedida/certificada a comunicação eletrônica<br>Sessão Presencial<br>Data da sessão: 29/10/2026 09:00 - Sala de Sessão 001 - Tribunal Teste<br>Sequencial: 224<br>(19/10/2026 15:44:19)</td>
       <td>29/10/2026 09:00:00</td>
       <td>224</td>
-      <td>FABIANA ZILLES (FZ)<br>RUTE DOS SANTOS ROSSATO (RSR)<br>SERGIO FUSQUINE GONCALVES (SFG)</td>
+      <td>JULGADORA TESTE UM (JTU)<br>JULGADORA TESTE DOIS (JTD)<br>JULGADOR TESTE TRES (JTT)</td>
       <td></td>
     </tr>
     <tr>
-      <td>5003144-81.2023.8.21.0016<br>Juízo: CMMR<br>Cadastrar Lembrete<br>Colegiado: 15ª Câmara Cível<br>PARTE TESTE<br>(22222222222) - APELANTE</td>
+      <td>5000310-08.2023.8.21.0016<br>Juízo: JTC<br>Cadastrar Lembrete<br>Colegiado: 15ª Câmara Cível<br>PARTE TESTE<br>(22222222222) - APELANTE</td>
       <td>Honorários Profissionais</td>
       <td>Expedida/certificada a comunicação eletrônica<br>Sessão Virtual Assíncrona<br>Período da sessão: 28/10/2026 00:00 a 30/10/2026 17:00<br>Sequencial: 341<br>(15/10/2026 18:56:12)</td>
       <td>28/10/2026 00:00:00 a 30/10/2026 17:00:00</td>
       <td>341</td>
-      <td>ROBERTO CARVALHO FRAGA (RCF)<br>CLOVIS MOACYR MATTANA RAMOS (CMMR)</td>
+      <td>JULGADOR TESTE QUATRO (JTQ)<br>JULGADOR TESTE CINCO (JTC)</td>
       <td></td>
     </tr>
     <tr>
@@ -45,15 +45,15 @@ const sessions = parseEprocSessions(html, { portalId: 'tjrs-eproc-2g' });
 assert.equal(sessions.length, 3, 'três sessões reconhecidas');
 
 const presencial = sessions[0];
-assert.equal(presencial.processNumber, '5324899-83.2026.8.21.7000');
-assert.equal(presencial.cnj, '53248998320268217000');
-assert.equal(presencial.courtUnit, 'FZ');
+assert.equal(presencial.processNumber, '5000322-17.2026.8.21.7000');
+assert.equal(presencial.cnj, '50003221720268217000');
+assert.equal(presencial.courtUnit, 'JTU');
 assert.equal(presencial.panel, '19ª Câmara Cível');
 assert.equal(presencial.sessionMode, 'PRESENCIAL');
 assert.equal(presencial.sessionStart, '2026-10-29T09:00:00');
 assert.equal(presencial.sessionEnd, '');
 assert.equal(presencial.sequential, '224');
-assert.match(presencial.location, /Sala de Sessão 503/);
+assert.match(presencial.location, /Sala de Sessão 001/);
 assert.equal(presencial.status, 'DESIGNADA');
 
 const assincrona = sessions[1];

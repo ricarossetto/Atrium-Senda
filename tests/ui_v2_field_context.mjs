@@ -8,8 +8,8 @@ import { fieldContextOptions, filterSuggestions } from '../js/core/field-context
 console.log('--- Iniciando Testes: sugestões de contexto e preenchimento do navegador ---');
 
 // Regra: toda palavra precisa aparecer, em qualquer ordem, sem depender de acento.
-const sample = [{ value: 'LEANDRO RICARDO ROSSETTO' }, { value: 'María Souza', label: 'Cliente · Porto Alegre' }, 'Araken'];
-assert.deepEqual(filterSuggestions(sample, 'rossetto leandro').map(item => item.value), ['LEANDRO RICARDO ROSSETTO']);
+const sample = [{ value: 'PARTE CADASTRADA SINTETICA' }, { value: 'María Souza', label: 'Cliente · Porto Alegre' }, 'Araken'];
+assert.deepEqual(filterSuggestions(sample, 'sintetica parte').map(item => item.value), ['PARTE CADASTRADA SINTETICA']);
 assert.deepEqual(filterSuggestions(sample, 'maria').map(item => item.value), ['María Souza']);
 assert.deepEqual(filterSuggestions(sample, 'porto').map(item => item.value), ['María Souza'], 'busca também na descrição');
 assert.deepEqual(filterSuggestions(sample, 'zzz'), []);
@@ -66,7 +66,7 @@ try {
       state: {
         ...(initial.state || {}),
         contacts: [
-          { id: 'c1', name: 'LEANDRO RICARDO ROSSETTO', contactRole: 'cliente', document: '123.456.789-00', city: 'Porto Alegre' },
+          { id: 'c1', name: 'PARTE CADASTRADA SINTETICA', contactRole: 'cliente', document: '123.456.789-00', city: 'Porto Alegre' },
           { id: 'c2', name: 'ARAKEN MAICA', contactRole: 'cliente' },
           { id: 'c3', name: 'VILSON DE LIMA', contactRole: 'parte contrária' }
         ],
@@ -104,9 +104,9 @@ try {
   assert.equal(await popup.isVisible(), false, 'abrir o painel não abre a lista');
 
   // Cliente principal busca nos contatos ao digitar, em qualquer ordem de palavras.
-  await page.locator('#field-client').pressSequentially('rossetto');
+  await page.locator('#field-client').pressSequentially('sintetica');
   await popup.waitFor();
-  assert.match(await popup.innerText(), /LEANDRO RICARDO ROSSETTO/);
+  assert.match(await popup.innerText(), /PARTE CADASTRADA SINTETICA/);
   assert.match(await popup.innerText(), /123\.456\.789-00/);
   assert.doesNotMatch(await popup.innerText(), /ARAKEN/);
   const inView = await popup.evaluate(element => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight && box.width > 200; });
@@ -114,7 +114,7 @@ try {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'cliente.png') });
   await page.locator('#field-client').press('ArrowDown');
   await page.locator('#field-client').press('Enter');
-  assert.equal(await page.locator('#field-client').inputValue(), 'LEANDRO RICARDO ROSSETTO');
+  assert.equal(await page.locator('#field-client').inputValue(), 'PARTE CADASTRADA SINTETICA');
   assert.equal(await popup.isVisible(), false);
 
   // Texto novo continua valendo: o campo é digitável.
@@ -161,13 +161,13 @@ try {
   assert.equal(await proxy.inputValue(), 'Autor(a)');
 
   // Salvar leva o cliente digitado e não cria campo extra.
-  await page.locator('#field-number').fill('0000002-97.2026.8.21.0001');
+  await page.locator('#field-number').fill('5000301-86.2026.8.21.0001');
   await page.locator('#modalForm footer .button.gold').click();
   await page.waitForFunction(() => document.getElementById('modalBackdrop')?.classList.contains('hidden'));
   const read = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers })).json()).state.processes;
   let created = null;
   for (let attempt = 0; attempt < 40 && !created; attempt += 1) {
-    created = (await read()).find(item => String(item.number).replace(/\D/g, '') === '00000029720268210001');
+    created = (await read()).find(item => String(item.number).replace(/\D/g, '') === '50003018620268210001');
     if (!created) await page.waitForTimeout(250);
   }
   assert.equal(created?.client, 'Cliente novo sem cadastro');

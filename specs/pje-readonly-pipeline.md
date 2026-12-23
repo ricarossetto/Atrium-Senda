@@ -110,7 +110,7 @@ nunca há contorno.    **Estado em 2026-10-04:** `pje-trt4-1g` validado em produ
 - O título da tarefa criada a partir de fonte oficial nomeia **o ato**, nunca uma data que
   possa ser confundida com o prazo. A data operacional continua apenas em `deadline`, com a
   origem em `deadlineSource`.
-- PJe: `Prazo PJe — <Ato> (<expediente>) · <classe>` (ex.: `Prazo PJe — Decisão (54342666) · CumSen`).
+- PJe: `Prazo PJe — <Ato> (<expediente>) · <classe>` (ex.: `Prazo PJe — Decisão (90000003) · CumSen`).
   O ato, o expediente e a classe são extraídos do texto do próprio painel.
 - eproc: `Prazo eproc — <assunto ou evento textual>`; quando o portal só oferece uma data de
   referência, o rótulo vira `intimação de DD/MM/AAAA`, nunca a data solta.

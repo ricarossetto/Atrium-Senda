@@ -46,22 +46,22 @@ console.log('✓ DV Módulo 97 Base 10 confere com implementação independente.
 
 assert.equal(isValidCnj('0000000-00.0000.0.00.0000'), false, 'Zeros não são número válido.');
 assert.equal(isValidCnj('5001111-61.2026.8.21'), false, 'Formato incompleto não é válido.');
-assert.equal(formatCnj('5001111-61.2026.8.21.0001'), '5001111-61.2026.8.21.0001');
+assert.equal(formatCnj('5000306-11.2026.8.21.0001'), '5000306-11.2026.8.21.0001');
 assert.equal(formatCnj('029/1.12.0001234-5'), '029/1.12.0001234-5', 'Número antigo permanece livre.');
-assert.equal(cleanCnj('5001111-61.2026.8.21.0001'), '50011116120268210001');
+assert.equal(cleanCnj('5000306-11.2026.8.21.0001'), '50003061120268210001');
 console.log('✓ Formatação oficial preservada para 20 dígitos e formatos antigos.');
 
-const invalid = '5001111-00.2026.8.21.0001';
+const invalid = '5000306-00.2026.8.21.0001';
 assert.equal(isValidCnj(invalid), false);
 const suggestion = suggestCnjCorrection(invalid);
 assert.ok(suggestion, 'Número com DV errado deve receber sugestão de correção.');
 assert.equal(isValidCnj(suggestion), true, 'Sugestão deve ter DV válido.');
-assert.equal(suggestion, '5001111-61.2026.8.21.0001');
-assert.equal(suggestCnjCorrection('5001111-61.2026.8.21.0001'), null, 'Número correto não gera sugestão.');
+assert.equal(suggestion, '5000306-11.2026.8.21.0001');
+assert.equal(suggestCnjCorrection('5000306-11.2026.8.21.0001'), null, 'Número correto não gera sugestão.');
 assert.equal(suggestCnjCorrection('029/1.12.0001234-5'), null, 'Formato antigo não gera sugestão.');
 console.log('✓ Sugestão de correção do DV funciona apenas para 20 dígitos.');
 
-const firstDegree = describeCnj('5001111-61.2026.8.21.0001');
+const firstDegree = describeCnj('5000306-11.2026.8.21.0001');
 assert.equal(firstDegree.court, 'TJRS');
 assert.equal(firstDegree.courtName, 'Tribunal de Justiça (RS)');
 assert.equal(firstDegree.segmentName, 'Justiça dos Estados e do Distrito Federal e Territórios');
@@ -93,16 +93,16 @@ assert.equal(describeCnj(withCheckDigits('5009999', '2026', '5', '90', '0001')).
 assert.equal(describeCnj(withCheckDigits('5009999', '2026', '7', '00', '0000')).court, 'STM');
 assert.equal(describeCnj(withCheckDigits('5009999', '2026', '7', '03', '0000')).court, 'CJM-3');
 assert.equal(describeCnj(withCheckDigits('5009999', '2026', '8', '07', '0001')).court, 'TJDFT');
-assert.equal(resolveCourtFromCnj('5001111-61.2026.8.21.0001'), 'TJRS');
-assert.equal(resolveCourtFromCnj('5009999-16.2026.8.21.0002'), 'TJRS');
+assert.equal(resolveCourtFromCnj('5000306-11.2026.8.21.0001'), 'TJRS');
+assert.equal(resolveCourtFromCnj('5000317-37.2026.8.21.0002'), 'TJRS');
 assert.equal(resolveCourtFromCnj('029/1.12.0001234-5'), null);
 console.log('✓ Tabela completa de segmentos e tribunais (TJs, TRFs, TRTs, TREs, militares, conselhos).');
 
 assert.equal(Object.keys(CNJ_SEGMENTS).length, 9);
 assert.ok(Object.keys(CNJ_TRIBUNALS).length >= 27 + 6 + 24 + 27 + 12 + 3 + 5);
-const parsed = parseCnjSegments('5001111-61.2026.8.21.0001');
+const parsed = parseCnjSegments('5000306-11.2026.8.21.0001');
 assert.equal(parsed.segment, '8.21');
-assert.equal(parsed.unmasked, '50011116120268210001');
+assert.equal(parsed.unmasked, '50003061120268210001');
 assert.equal(parseCnjSegments('123'), null);
 console.log('✓ Campos, segmento e tabelas oficiais estáveis.');
 

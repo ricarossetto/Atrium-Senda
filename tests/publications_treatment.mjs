@@ -215,14 +215,14 @@ try {
     {
       id: 'proc-1',
       number: '5001111-22.2026.8.21.0001',
-      client: 'Indústria Metalúrgica Sul Ltda',
+      client: 'Indústria Teste Ltda',
       opposingParty: 'Fazenda Nacional',
       court: 'TJRS · 1ª Vara Cível de Porto Alegre'
     },
     {
       id: 'proc-2',
-      number: '5002222-33.2026.4.04.7100',
-      client: 'Agropecuária Rio Grandense S/A',
+      number: '5000309-16.2026.4.04.7100',
+      client: 'Empresa Teste S/A',
       opposingParty: 'União Federal',
       court: 'TRF4 · 2ª Vara Federal de Porto Alegre'
     }
@@ -234,7 +234,7 @@ try {
       id: 'pub-test-1',
       title: 'Despacho com determinação de emenda à inicial',
       process: '5001111-22.2026.8.21.0001',
-      client: 'Indústria Metalúrgica Sul Ltda',
+      client: 'Indústria Teste Ltda',
       court: 'TJRS · 1ª Vara Cível de Porto Alegre',
       publishedAt: todayStr,
       source: 'DJEN',
@@ -247,8 +247,8 @@ try {
     {
       id: 'pub-test-2',
       title: 'Decisão interlocutória de tutela de urgência',
-      process: '5002222-33.2026.4.04.7100',
-      client: 'Agropecuária Rio Grandense S/A',
+      process: '5000309-16.2026.4.04.7100',
+      client: 'Empresa Teste S/A',
       court: 'TRF4 · 2ª Vara Federal de Porto Alegre',
       publishedAt: todayStr,
       source: 'DJEN',
@@ -262,7 +262,7 @@ try {
       id: 'pub-test-3',
       title: 'Despacho de mero expediente',
       process: '5001111-22.2026.8.21.0001',
-      client: 'Indústria Metalúrgica Sul Ltda',
+      client: 'Indústria Teste Ltda',
       court: 'TJRS · 1ª Vara Cível de Porto Alegre',
       publishedAt: todayStr,
       source: 'DJEN',
