@@ -88,7 +88,9 @@ async function main() {
   }
   if (isDefaultOffice) await resetCollectorArtifacts(ROOT);
 
-  console.log(`Redefinição concluída: certificado A1 preservado; ${contar(summary.removedTotpCount, 'vínculo 2FA removido', 'vínculos 2FA removidos')}; ${contar(summary.removedCredentialCount, 'credencial de portal removida', 'credenciais de portal removidas')}; ${contar(disabledPortalCount, 'portal desabilitado', 'portais desabilitados')}; sessões judiciais locais apagadas.`);
+  const removedTwoFactorLinks = summary.removedTotpCount;
+  const removedPortalAccessCount = summary.removedCredentialCount;
+  console.log(`Redefinição concluída: certificado A1 preservado; ${contar(removedTwoFactorLinks, 'vínculo 2FA removido', 'vínculos 2FA removidos')}; ${contar(removedPortalAccessCount, 'credencial de portal removida', 'credenciais de portal removidas')}; ${contar(disabledPortalCount, 'portal desabilitado', 'portais desabilitados')}; sessões judiciais locais apagadas.`);
 }
 
 main().catch(error => {

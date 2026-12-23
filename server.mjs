@@ -2033,8 +2033,21 @@ async function initServerState() {
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
-  const foundVersion = Number(decryptedState.schemaVersion ?? decryptedState.version ?? 1);
+  const rawVersion = decryptedState.schemaVersion ?? decryptedState.version ?? 1;
+  const foundVersion = Number(rawVersion);
   const legacyAiKeyBeforeStateMigration = String(decryptedState?.settings?.geminiApiKey || '').trim();
+
+  if (!Number.isInteger(foundVersion) || foundVersion < 0) {
+    const corruptFile = await quarantineCorruptState(rawText, 'INVALID_SCHEMA_VERSION');
+    stateHealth().status = 'RECOVERY_REQUIRED';
+    stateHealth().recoveryDetails = {
+      reason: 'INVALID_SCHEMA_VERSION',
+      file: corruptFile,
+      error: `Versão de schema inválida no estado persistido (${String(rawVersion)}).`,
+      at: new Date().toISOString()
+    };
+    return { status: stateHealth().status, details: stateHealth().recoveryDetails };
+  }
 
   if (foundVersion > CURRENT_SCHEMA_VERSION) {
     stateHealth().status = 'FUTURE_SCHEMA_ERROR';
@@ -2091,6 +2104,7 @@ async function initServerState() {
           + (isolatedFile ? ` ${contar(migrationResult.isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}.` : ''));
       }
       const aiMigration = await extractLegacyAiKeyForStartup(migrationResult.state, legacyAiKeyBeforeStateMigration);
+      validateAppState(aiMigration.state, CURRENT_SCHEMA_VERSION);
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
       stateHealth().lastMigrationAt = aiMigration.state.migratedAt;
       stateHealth().status = 'READY';
@@ -2110,7 +2124,17 @@ async function initServerState() {
   }
 
   try {
+    validateAppState(decryptedState, CURRENT_SCHEMA_VERSION);
+  } catch (valErr) {
+    const corruptFile = await quarantineCorruptState(rawText, 'VALIDATION_ERROR');
+    stateHealth().status = 'RECOVERY_REQUIRED';
+    stateHealth().recoveryDetails = { reason: 'VALIDATION_FAILED', file: corruptFile, error: valErr.message, at: new Date().toISOString() };
+    return { status: stateHealth().status, details: stateHealth().recoveryDetails };
+  }
+
+  try {
     const aiMigration = await extractLegacyAiKeyForStartup(decryptedState);
+    validateAppState(aiMigration.state, CURRENT_SCHEMA_VERSION);
     if (aiMigration.migrated) {
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
     }

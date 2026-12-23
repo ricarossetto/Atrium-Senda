@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { BETA_FLAGS, readBetaFlags, betaFlagsEnvironmentSummary, isBetaFlagEnabled } from '../lib/judicial-intelligence/beta/feature-flags.mjs';
 import { BetaStatusRegistry, MODULE_STATUS } from '../lib/judicial-intelligence/beta/beta-status.mjs';
 import { createDefaultHealthProbes } from '../lib/judicial-intelligence/beta/health-probes.mjs';
@@ -10,89 +12,94 @@ import { toPublicError } from '../lib/judicial-intelligence/core/errors.mjs';
 
 const COMMANDS = ['health', 'flags', 'version', 'pdpj-probe', 'datajud-check', 'help'];
 
-const args = process.argv.slice(2);
-const command = args[0] ?? 'help';
-const strict = args.includes('--strict');
-
-if (!COMMANDS.includes(command)) {
-  process.stderr.write(`Comando desconhecido: ${command}\n`);
-  printHelp(process.stderr);
-  process.exit(2);
+function isDirectExecution() {
+  return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 }
 
-if (command === 'help') {
-  printHelp(process.stdout);
-  process.exit(0);
-}
+async function main() {
+  const args = process.argv.slice(2);
+  const command = args[0] ?? 'help';
+  const strict = args.includes('--strict');
 
-if (command === 'version') {
-  process.stdout.write(`${JSON.stringify({
-    module: 'judicial-intelligence',
-    collectorVersion: COLLECTOR_VERSION,
-    isolation: 'beta-namespace',
-    automationPolicy: automationPolicy(process.env)
-  }, null, 2)}\n`);
-  process.exit(0);
-}
-
-if (command === 'flags') {
-  const flags = readBetaFlags(process.env);
-  for (const flag of flags) {
-    process.stdout.write(`${flag.enabled ? 'ON ' : 'OFF'}  ${flag.id.padEnd(28)} ${flag.surface.padEnd(10)} ${flag.label}\n`);
+  if (!COMMANDS.includes(command)) {
+    process.stderr.write(`Comando desconhecido: ${command}\n`);
+    printHelp(process.stderr);
+    process.exit(2);
   }
-  process.stdout.write(`\n${JSON.stringify({
-    ...betaFlagsEnvironmentSummary(process.env),
-    automation: automationPolicy(process.env)
-  }, null, 2)}\n`);
-  process.exit(0);
-}
 
-if (command === 'pdpj-probe') {
-  await runPdpjProbe(args);
-} else if (command === 'datajud-check') {
-  await runDatajudCheck(args);
-} else {
-  const registry = new BetaStatusRegistry({ env: process.env, modules: buildModules() });
-  const probes = strict ? createDefaultHealthProbes({ env: process.env }) : {};
-  const snapshot = {
-    ...await registry.snapshot({ probes }),
-    probeMode: strict ? 'strict' : 'declared',
-    automation: automationPolicy(process.env)
-  };
-  process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
+  if (command === 'help') {
+    printHelp(process.stdout);
+    process.exit(0);
+  }
 
-  if (strict) {
-    const troubled = Object.entries(snapshot.modules)
-      .filter(([, status]) => status === MODULE_STATUS.DEGRADED || status === MODULE_STATUS.UNAVAILABLE);
-    if (troubled.length > 0) {
-      process.stderr.write(`Módulos em estado degradado/indisponível: ${troubled.map(([id]) => id).join(', ')}\n`);
-      process.exitCode = 1;
+  if (command === 'version') {
+    process.stdout.write(`${JSON.stringify({
+      module: 'judicial-intelligence',
+      collectorVersion: COLLECTOR_VERSION,
+      isolation: 'beta-namespace',
+      automationPolicy: automationPolicy(process.env)
+    }, null, 2)}\n`);
+    process.exit(0);
+  }
+
+  if (command === 'flags') {
+    const flags = readBetaFlags(process.env);
+    for (const flag of flags) {
+      process.stdout.write(`${flag.enabled ? 'ON ' : 'OFF'}  ${flag.id.padEnd(28)} ${flag.surface.padEnd(10)} ${flag.label}\n`);
+    }
+    process.stdout.write(`\n${JSON.stringify({
+      ...betaFlagsEnvironmentSummary(process.env),
+      automation: automationPolicy(process.env)
+    }, null, 2)}\n`);
+    process.exit(0);
+  }
+
+  if (command === 'pdpj-probe') {
+    await runPdpjProbe(args);
+  } else if (command === 'datajud-check') {
+    await runDatajudCheck(args, { strict });
+  } else {
+    const registry = new BetaStatusRegistry({ env: process.env, modules: buildModules() });
+    const probes = strict ? createDefaultHealthProbes({ env: process.env }) : {};
+    const snapshot = {
+      ...await registry.snapshot({ probes }),
+      probeMode: strict ? 'strict' : 'declared',
+      automation: automationPolicy(process.env)
+    };
+    process.stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
+
+    if (strict) {
+      const troubled = Object.entries(snapshot.modules)
+        .filter(([, status]) => status === MODULE_STATUS.DEGRADED || status === MODULE_STATUS.UNAVAILABLE);
+      if (troubled.length > 0) {
+        process.stderr.write(`Módulos em estado degradado/indisponível: ${troubled.map(([id]) => id).join(', ')}\n`);
+        process.exitCode = 1;
+      }
     }
   }
 }
 
-async function runPdpjProbe(argv) {
-  if (!isBetaFlagEnabled('BETA_PDPJ_PROVIDER', process.env)) {
-    process.stderr.write('BETA_PDPJ_PROVIDER=false; defina a flag apenas para a execução local.\n');
+export async function runPdpjProbe(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr, provider: injectedProvider = null } = {}) {
+  if (!isBetaFlagEnabled('BETA_PDPJ_PROVIDER', env)) {
+    stderr.write('BETA_PDPJ_PROVIDER=false; defina a flag apenas para a execução local.\n');
     process.exitCode = 1;
     return;
   }
   try {
-    assertAutomationsEnabled(process.env, { operation: 'polling', provider: 'pdpj' });
+    assertAutomationsEnabled(env, { operation: 'polling', provider: 'pdpj' });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
+    stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
   const cnjIndex = argv.indexOf('--cnj');
   const cnj = cnjIndex >= 0 ? argv[cnjIndex + 1] : null;
   if (!cnj) {
-    process.stderr.write('Uso: node scripts/judicial-intelligence.mjs pdpj-probe --cnj <numero-cnj>\n');
+    stderr.write('Uso: node scripts/judicial-intelligence.mjs pdpj-probe --cnj <numero-cnj>\n');
     process.exitCode = 2;
     return;
   }
-  const { createPdpjProvider } = await import('../lib/judicial-intelligence/providers/pdpj/index.mjs');
-  const provider = createPdpjProvider({ env: process.env });
+  const provider = injectedProvider ?? (await import('../lib/judicial-intelligence/providers/pdpj/index.mjs')).createPdpjProvider({ env });
   try {
     const health = await provider.health();
     const found = await provider.findProcesses(cnj, { limit: 5 });
@@ -122,23 +129,23 @@ async function runPdpjProbe(argv) {
         }
         : null
     };
-    process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+    stdout.write(`${JSON.stringify(output, null, 2)}\n`);
   } catch (error) {
-    process.stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
+    stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
     process.exitCode = 1;
   }
 }
 
-async function runDatajudCheck(argv) {
-  if (!isBetaFlagEnabled('BETA_PROCESS_INTELLIGENCE', process.env)) {
-    process.stderr.write('BETA_PROCESS_INTELLIGENCE=false; defina a flag apenas para a execução local.\n');
+export async function runDatajudCheck(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr, provider: injectedProvider = null, strict = argv.includes('--strict') } = {}) {
+  if (!isBetaFlagEnabled('BETA_PROCESS_INTELLIGENCE', env)) {
+    stderr.write('BETA_PROCESS_INTELLIGENCE=false; defina a flag apenas para a execução local.\n');
     process.exitCode = 1;
     return;
   }
   try {
-    assertAutomationsEnabled(process.env, { operation: 'polling', provider: 'datajud' });
+    assertAutomationsEnabled(env, { operation: 'polling', provider: 'datajud' });
   } catch (error) {
-    process.stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
+    stderr.write(`${JSON.stringify(toPublicError(error), null, 2)}\n`);
     process.exitCode = 1;
     return;
   }
@@ -146,19 +153,18 @@ async function runDatajudCheck(argv) {
   const raw = cnjIndex >= 0 ? argv[cnjIndex + 1] : null;
   const cnjs = String(raw ?? '').split(',').map(value => value.trim()).filter(Boolean);
   if (cnjs.length === 0) {
-    process.stderr.write('Uso: node scripts/judicial-intelligence.mjs datajud-check --cnj <cnj1,cnj2,...> [--strict]\n');
+    stderr.write('Uso: node scripts/judicial-intelligence.mjs datajud-check --cnj <cnj1,cnj2,...> [--strict]\n');
     process.exitCode = 2;
     return;
   }
-  const { createDatajudProvider } = await import('../lib/judicial-intelligence/providers/datajud/index.mjs');
-  const provider = createDatajudProvider({ env: process.env });
+  const provider = injectedProvider ?? (await import('../lib/judicial-intelligence/providers/datajud/index.mjs')).createDatajudProvider({ env });
   const results = [];
   let missing = 0;
   let errorCount = 0;
   for (const cnj of cnjs) {
     try {
       const foundProcess = await provider.getProcess(cnj);
-      if (!process) {
+      if (!foundProcess) {
         missing += 1;
         results.push({ cnj, status: 'NOT_FOUND', verificationState: VERIFICATION_STATES.UNVERIFIED });
         continue;
@@ -176,7 +182,7 @@ async function runDatajudCheck(argv) {
         .sort()
         .at(-1) ?? null;
       results.push({
-        cnj: process.cnj,
+        cnj: foundProcess.cnj,
         status: 'FOUND',
         court: foundProcess.metadata?.court ?? null,
         judicialUnit: foundProcess.metadata?.judicialUnit ?? null,
@@ -195,7 +201,7 @@ async function runDatajudCheck(argv) {
       results.push({ cnj, status: 'ERROR', error: toPublicError(error, { provider: 'datajud', operation: 'getProcess' }) });
     }
   }
-  process.stdout.write(`${JSON.stringify({
+  stdout.write(`${JSON.stringify({
     provider: 'datajud',
     generatedAt: new Date().toISOString(),
     count: results.length,
@@ -248,4 +254,8 @@ function printHelp(stream) {
     'o token nunca é persistido, impresso ou enviado a log.',
     'datajud-check usa apenas a chave pública do CNJ e imprime métodos de classificação (TPU/léxico/outro) e o estado de verificação.'
   ].join('\n') + '\n');
+}
+
+if (isDirectExecution()) {
+  await main();
 }

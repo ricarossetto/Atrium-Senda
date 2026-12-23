@@ -17,6 +17,10 @@ import { resolveDataDirectory } from '../lib/core/cli-environment.mjs';
 import { resolveInstanceLockPaths } from '../lib/core/instance-lock.mjs';
 import { exitCodeFor, parseFailOn } from '../lib/judicial-intelligence/security/report.mjs';
 import { hmacIdentifier, loadExternalBlocklist, looksLikeRealCnj, scanBlockedIdentifiers } from '../lib/judicial-intelligence/security/blocked-identifiers-scanner.mjs';
+import { HttpTransport } from '../lib/judicial-intelligence/core/http.mjs';
+import { createDatajudProvider } from '../lib/judicial-intelligence/providers/datajud/index.mjs';
+import { createPdpjProvider } from '../lib/judicial-intelligence/providers/pdpj/index.mjs';
+import { runDatajudCheck, runPdpjProbe } from '../scripts/judicial-intelligence.mjs';
 import { JudicialCredentialManager } from '../lib/judicial/credential-manager.mjs';
 import { decryptBackupPlaintext } from '../lib/state-backup.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
@@ -238,6 +242,34 @@ test('R30A: atualização, recuperação e cópias de segurança pela API', { co
     assert.ok(backupsOnDisk.length >= LEGACY_VERSIONS.length, 'Cada atualização guarda cópia prévia.');
 
     })),
+    t.test('REV30B-BLK-02: schemaVersion inválido (corrupt, NaN ou negativo) vai para RECOVERY_REQUIRED', () => withSeededOffice('invalid-schema', async ({ dataDirectory, master }) => {
+      const manager = await openSecurity(dataDirectory);
+      for (const badVersion of ['corrupt', 'v12', -1]) {
+        const corruptPayload = {
+          schemaVersion: badVersion,
+          terms: 'NAO_E_ARRAY',
+          processes: [{ id: 'p-bad', feeAmount: -999 }],
+          leads: [{ id: 'l-bad', notes: 'x'.repeat(6000) }]
+        };
+        await writeFile(path.join(dataDirectory, 'app-state.json'), JSON.stringify({
+          version: 2,
+          schemaVersion: badVersion,
+          algorithm: 'aes-256-gcm',
+          revision: `rev-bad-${String(badVersion)}`,
+          updatedAt: '2026-12-01T12:00:00.000Z',
+          encrypted: manager.encrypt(JSON.stringify(corruptPayload))
+        }), { mode: 0o600 });
+        await withServer(dataDirectory, async server => {
+          const session = await login(server, master);
+          const { body } = await readState(server, session);
+          assert.equal(body.stateStatus, 'RECOVERY_REQUIRED', `schemaVersion=${String(badVersion)} nunca deve subir como READY.`);
+          assert.equal(body.recoveryDetails?.reason, 'INVALID_SCHEMA_VERSION');
+          assert.ok(body.recoveryDetails?.file, 'Detalhes de recuperação devem informar o arquivo em quarentena.');
+        });
+      }
+      const recoveryFiles = await readdir(path.join(dataDirectory, 'recovery'));
+      assert.ok(recoveryFiles.length >= 3, `Estados com schemaVersion inválido devem ser movidos para quarentena (${recoveryFiles.join(', ')}).`);
+    })),
     t.test('P1-01, P1-02 e P3-04: cópia v2 de estado com mais de 8 MB é criada, restaurada e auditada', () => withSeededOffice('grande', async ({ dataDirectory, master }) => {
     // Estado grande: antes, o corpo da restauração estourava o limite de leitura.
     await withServer(dataDirectory, async server => {
@@ -404,15 +436,15 @@ function rawRequest(server, { method = 'GET', url = '/api/auth/status', headers 
 
 test('R30A-P2-04: lista de hosts por modo de instalação', () => {
   assert.deepEqual(parseHostHeader('[::1]:4173'), { hostname: '::1', port: '4173' });
-  assert.deepEqual(parseHostHeader('::1'), { hostname: '::1', port: '' });
-  for (const bad of ['', 'a b', 'host:99999', 'user@host', 'host/x', '[::1', 'a:b:c', '%zz', '[abc]:1']) assert.equal(parseHostHeader(bad), null, bad);
+  assert.deepEqual(parseHostHeader('[::1]'), { hostname: '::1', port: '' });
+  for (const bad of ['', '::1', '2001:db8::1', 'a b', 'host:99999', 'user@host', 'host/x', '[::1', 'a:b:c', '%zz', '[abc]:1']) assert.equal(parseHostHeader(bad), null, bad);
 
   const allowed = (guard, host) => {
     try { guard.assertHost({ headers: { host } }); return true; } catch { return false; }
   };
   const local = createRequestGuard({ bindHost: '127.0.0.1', env: {} });
-  for (const host of ['127.0.0.1:4173', 'localhost', 'LOCALHOST:80', '[::1]:4173', '::1']) assert.equal(allowed(local, host), true, host);
-  for (const host of ['evil.example', '127.0.0.1.evil.example', '192.0.2.10']) assert.equal(allowed(local, host), false, host);
+  for (const host of ['127.0.0.1:4173', 'localhost', 'LOCALHOST:80', '[::1]:4173', '[::1]']) assert.equal(allowed(local, host), true, host);
+  for (const host of ['::1', 'evil.example', '127.0.0.1.evil.example', '192.0.2.10']) assert.equal(allowed(local, host), false, host);
   const lan = createRequestGuard({ bindHost: '0.0.0.0', env: { ATRIUM_ALLOWED_HOSTS: 'atrium.lan:4173' } });
   assert.deepEqual(['192.0.2.10:4173', 'atrium.lan', 'evil.example'].map(host => allowed(lan, host)), [true, true, false]);
   const cloud = createRequestGuard({ bindHost: '0.0.0.0', cloudMode: true, env: { ATRIUM_APP_URL: 'https://app.example.test' } });
@@ -429,8 +461,10 @@ test('R30A-P2-04 e P3-09: Host, Origin, Sec-Fetch-Site e Content-Type antes do l
   const post = (headers, body = setupBody, url = '/api/auth/setup') => rawRequest(server, { method: 'POST', url, headers: { Host: host, ...json, ...headers }, body });
 
   for (const Host of [host, `localhost:${port}`, `[::1]:${port}`]) assert.equal((await rawRequest(server, { headers: { Host } })).status, 200, Host);
+  assert.equal((await rawRequest(server, { url: '/api/health', headers: { Host: `[::1]:${port}` } })).status, 200, 'IPv6 com colchetes em /api/health deve retornar 200.');
+  assert.equal((await rawRequest(server, { url: '/api/health', headers: { Host: '::1' } })).status, 400, 'IPv6 sem colchetes em /api/health deve retornar 400 (nunca 500).');
   for (const url of ['/api/auth/status', '/', '/api/health']) assert.equal((await rawRequest(server, { url, headers: { Host: 'evil.example' } })).status, 403, url);
-  for (const Host of ['a b', '[::1', 'host:99999', 'user@host']) assert.equal((await rawRequest(server, { headers: { Host } })).status, 400, Host);
+  for (const Host of ['::1', 'a b', '[::1', 'host:99999', 'user@host']) assert.equal((await rawRequest(server, { headers: { Host } })).status, 400, Host);
 
   assert.equal((await post({ Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post({ Origin: 'null' })).status, 403);
@@ -791,9 +825,132 @@ test('R30A-P3-10: --fail-on recusa nível desconhecido e aceita valor separado p
   assert.equal(missing.code, 2);
 }));
 
-test('R30A-P3-11: pdpj-probe não oculta o objeto global process', async () => {
+test('R30A-P3-11: judicial-intelligence executa datajud-check e pdpj-probe sem shadowing de process', async () => {
   const source = await readFile(path.join(ROOT, 'scripts', 'judicial-intelligence.mjs'), 'utf8');
   assert.doesNotMatch(source, /(?:const|let|var)\s+process\s*=/);
+
+  const syntheticCnj = seq => {
+    const tail = '20268217000';
+    const dv = String(98 - Number(BigInt(`${seq}${tail}00`) % 97n)).padStart(2, '0');
+    return `${seq}-${dv}.2026.8.21.7000`;
+  };
+  const cnjFound = syntheticCnj('5000101');
+  const cnjFoundDigits = cnjFound.replace(/\D/g, '');
+  const cnjMissing = syntheticCnj('5000102');
+
+  const mockServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const bodyText = Buffer.concat(chunks).toString('utf8');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      if (req.method === 'POST' && req.url === '/api_publica_tjrs/_search') {
+        const parsed = JSON.parse(bodyText || '{}');
+        const queried = parsed?.query?.match?.numeroProcesso || parsed?.query?.term?.numeroProcesso || JSON.stringify(parsed);
+        const hits = String(queried).includes(cnjFoundDigits)
+          ? [{
+            _source: {
+              numeroProcesso: cnjFoundDigits,
+              tribunal: 'TJRS',
+              orgaoJulgador: { nome: '1ª Vara Sintética' },
+              classe: { nome: 'Procedimento Comum Cível' },
+              assuntos: [{ nome: 'Obrigação de Fazer' }],
+              dataAjuizamento: '20260115100000',
+              nivelSigilo: 0,
+              movimentos: [{ codigo: 26, nome: 'Distribuição', dataHora: '2026-01-15T10:00:00.000Z' }]
+            }
+          }]
+          : [];
+        res.writeHead(200);
+        res.end(JSON.stringify({ hits: { total: { value: hits.length }, hits } }));
+        return;
+      }
+      if (req.method === 'GET' && req.url?.startsWith('/v2/processos?')) {
+        res.writeHead(200);
+        res.end(JSON.stringify({
+          total: 1,
+          content: [{
+            numeroProcesso: cnjFound,
+            siglaTribunal: 'TJRS',
+            classe: { nome: 'Procedimento Comum Cível' },
+            nivelSigilo: 0
+          }]
+        }));
+        return;
+      }
+      if (req.method === 'GET' && req.url === `/v2/processos/${cnjFoundDigits}`) {
+        res.writeHead(200);
+        res.end(JSON.stringify({
+          numeroProcesso: cnjFound,
+          siglaTribunal: 'TJRS',
+          orgaoJulgador: { nome: '1ª Vara Sintética' },
+          assuntos: [{ nome: 'Obrigação de Fazer' }],
+          partes: [{ nome: 'Cliente Teste', polo: 'ATIVO' }],
+          movimentos: [{ nome: 'Distribuição', dataHora: '2026-01-15T10:00:00.000Z' }],
+          documentos: []
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end(JSON.stringify({ message: 'not found' }));
+    });
+  });
+
+  await new Promise(resolve => mockServer.listen(0, '127.0.0.1', resolve));
+  const { port } = mockServer.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    BETA_PROCESS_INTELLIGENCE: 'true',
+    BETA_PDPJ_PROVIDER: 'true',
+    BETA_DISABLE_AUTOMATIONS: 'false'
+  };
+  const transport = new HttpTransport({ allowLoopback: true, requireHttps: false, policy: { hostSpacingMs: 0, maxAttempts: 1 } });
+  const capture = () => {
+    let text = '';
+    return { write: chunk => { text += String(chunk); }, read: () => text };
+  };
+
+  try {
+    const datajudOut = capture();
+    const datajudErr = capture();
+    const datajudProvider = createDatajudProvider({ env, baseUrl, transport, apiKey: 'chave-sintetica-r30b' });
+    await runDatajudCheck(['datajud-check', '--cnj', `${cnjFound},${cnjMissing}`], {
+      env,
+      provider: datajudProvider,
+      stdout: datajudOut,
+      stderr: datajudErr
+    });
+    assert.equal(datajudErr.read(), '');
+    const datajudPayload = JSON.parse(datajudOut.read());
+    assert.equal(datajudPayload.count, 2);
+    assert.equal(datajudPayload.missing, 1);
+    assert.equal(datajudPayload.results[0].status, 'FOUND');
+    assert.equal(datajudPayload.results[0].cnj, cnjFoundDigits);
+    assert.equal(datajudPayload.results[0].movementCount, 1);
+    assert.equal(datajudPayload.results[1].status, 'NOT_FOUND');
+    assert.equal(datajudPayload.results[1].cnj, cnjMissing);
+
+    const jwtHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+    const jwtPayload = Buffer.from(JSON.stringify({ sub: 'sintetico', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+    const syntheticToken = `${jwtHeader}.${jwtPayload}.assinatura-sintetica`;
+    const pdpjOut = capture();
+    const pdpjErr = capture();
+    const pdpjProvider = createPdpjProvider({ env, baseUrl, transport, token: syntheticToken });
+    await runPdpjProbe(['pdpj-probe', '--cnj', cnjFound], {
+      env,
+      provider: pdpjProvider,
+      stdout: pdpjOut,
+      stderr: pdpjErr
+    });
+    assert.equal(pdpjErr.read(), '');
+    const pdpjPayload = JSON.parse(pdpjOut.read());
+    assert.equal(pdpjPayload.found, 1);
+    assert.equal(pdpjPayload.candidate.cnj, cnjFound);
+    assert.equal(pdpjPayload.process.parties, 1);
+    assert.equal(pdpjPayload.process.movements, 1);
+  } finally {
+    await new Promise(resolve => mockServer.close(resolve));
+  }
 });
 
 test('R30A-P2-08: scanner de identificadores não guarda hashes sem chave e usa lista externa HMAC', () => withDataDirectory('blocklist', async sandbox => {
@@ -802,15 +959,33 @@ test('R30A-P2-08: scanner de identificadores não guarda hashes sem chave e usa 
   assert.equal(await loadExternalBlocklist({}), null);
 
   const key = 'S'.repeat(32);
+  const paddedKey = `  ${key}\n`;
+  assert.throws(() => hmacIdentifier('998877', ' '.repeat(40)), /ATRIUM_PRIVACY_HMAC_KEY/);
+  assert.throws(() => hmacIdentifier('998877', `   ${'S'.repeat(31)}   `), /ATRIUM_PRIVACY_HMAC_KEY/);
+  assert.equal(hmacIdentifier('998877', paddedKey), hmacIdentifier('998877', key), 'hmacIdentifier normaliza espaços nas extremidades da chave.');
+
+  const hashedCli = await runScript('audit-privacy.mjs', ['--hash-identifiers'], {
+    env: scriptEnv({ ATRIUM_PRIVACY_HMAC_KEY: paddedKey }),
+    input: '998877\n'
+  });
+  assert.equal(hashedCli.code, 0, hashedCli.output);
+  const cliEntries = JSON.parse(hashedCli.stdout);
+  assert.equal(cliEntries.length, 1);
+  assert.equal(cliEntries[0].hmac, hmacIdentifier('998877', key));
+
   const blocklistPath = path.join(sandbox, 'blocklist.json');
   await writeFile(blocklistPath, JSON.stringify([
-    { id: 'oab-teste', length: 6, hmac: hmacIdentifier('998877', key) }
+    { id: 'oab-teste', length: 6, hmac: cliEntries[0].hmac }
   ]));
   await assert.rejects(
     () => loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: 'curta' }),
     /ATRIUM_PRIVACY_HMAC_KEY/
   );
-  const loaded = await loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: key });
+  await assert.rejects(
+    () => loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: ' '.repeat(40) }),
+    /ATRIUM_PRIVACY_HMAC_KEY/
+  );
+  const loaded = await loadExternalBlocklist({ ATRIUM_PRIVACY_BLOCKLIST_FILE: blocklistPath, ATRIUM_PRIVACY_HMAC_KEY: paddedKey });
   const hits = scanBlockedIdentifiers({ file: 'tests/probe.mjs', blocklist: loaded, lines: ["const x = 'OAB/RS 998.877';"] });
   assert.equal(hits.length, 1);
   assert.equal(hits[0].severity, 'CRITICAL');
