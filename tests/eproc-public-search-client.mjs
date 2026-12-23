@@ -101,7 +101,7 @@ async function run() {
     assert.equal(result.parties[0].name, 'CLIENTE TESTE');
     assert.equal(result.parties[1].oab, 'RS000000');
     assert.deepEqual(result.movements.map(m => m.sequence), [3, 2, 1]);
-    assert.equal(result.movements[0].occurredAt, '2026-09-15T14:30:00.000Z');
+    assert.equal(result.movements[0].occurredAt, '2026-09-15T14:30:00-03:00');
     assert.equal(result.documents.length, 3);
     assert.equal(result.provenance.transport, 'direct-http');
     assert.equal(result.provenance.validation.cnjMatched, true);
