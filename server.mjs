@@ -900,6 +900,7 @@ const notificationWorker = new NotificationWorker({
     }
     return Array.from(notificationDatabases.values());
   },
+  isWorkspaceFenced: wsId => factoryResetWorkspaces.has(wsId),
   provider: resendProvider,
   pollIntervalMs: 10000,
   claimBatchSize: 10
@@ -2184,7 +2185,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   value.dataVersion = CURRENT_DATA_VERSION;
 
   validateAppState(value, CURRENT_SCHEMA_VERSION);
-  value = applySafeDefaults(value);
+  value = applySafeDefaults(value, { inPlace: true });
   if (Array.isArray(value.processes)) value.processes = collapseDuplicateProcessRows(value.processes);
 
   const current = options.currentEnvelope ?? await readAppStateEnvelope();
@@ -2231,7 +2232,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   };
 
   const stateFile = appStateFile();
-  await writeFileAtomicDurable(stateFile, JSON.stringify(envelope, null, 2));
+  await writeFileAtomicDurable(stateFile, JSON.stringify(envelope));
 
   invalidatePublicAppStateCache(workspaceDataDirectory());
   stateHealth().status = 'READY';
@@ -2264,7 +2265,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       throw Object.assign(new Error('Estado da aplicação inválido.'), { statusCode: 400 });
     }
     if (value.settings && typeof value.settings === 'object') delete value.settings.geminiApiKey;
-    const current = await readAppStateEnvelope();
+    const current = options.currentEnvelope ?? await readAppStateEnvelope();
     // Financeiro segregado: `createdByUserId` é carimbado pelo servidor com o ator
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
@@ -2900,6 +2901,7 @@ const errorReportWindows = new Map();
 function enforceErrorReportRateLimit(workspaceId) {
   const key = String(workspaceId || 'local');
   const current = Date.now();
+  pruneRateLimitWindows(errorReportWindows, current, 3_600_000, 1000);
   const bucket = errorReportWindows.get(key);
   const window = !bucket || current - bucket.startedAt >= 3_600_000 ? { startedAt: current, count: 0 } : bucket;
   window.count += 1;
