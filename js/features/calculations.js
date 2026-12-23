@@ -34,8 +34,12 @@ function isSecretaryRestrictedUser(view) {
   return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
 }
 
+function isForcedNaoAplicavelTipo(tipoDesligamento) {
+  return tipoDesligamento === 'justa_causa' || tipoDesligamento === 'termino_contrato';
+}
+
 function normalizeTrabalhistaAviso(tipoDesligamento, aviso) {
-  if (tipoDesligamento === 'justa_causa' || tipoDesligamento === 'termino_contrato') {
+  if (isForcedNaoAplicavelTipo(tipoDesligamento)) {
     return 'nao_aplicavel';
   }
   if (tipoDesligamento === 'pedido_demissao' && aviso === 'indenizado') {
@@ -61,6 +65,7 @@ export function createCalculationsFeature({
   let catalog = null;
   let catalogAttempted = false;
   let atualizacaoAteTouched = false;
+  let trabalhistaAvisoAntesForcado = null;
   const seriesLatestPeriod = new Map();
   let loading = false;
   let error = '';
@@ -416,7 +421,8 @@ export function createCalculationsFeature({
 
   async function syncDefaultAtualizacaoAte(serieKey = form.correcao || 'IPCA') {
     if (atualizacaoAteTouched) return;
-    const key = String(serieKey || 'IPCA').trim() || 'IPCA';
+    const key = String(serieKey || '').trim();
+    if (!key || key === 'sem') return;
     const today = getIsoDate();
     let latestPeriod = catalog?.series?.find?.(s => s?.key === key)?.ultimaCompetencia
       || seriesLatestPeriod.get(key)
@@ -479,7 +485,7 @@ export function createCalculationsFeature({
       if (field && Object.hasOwn(form, field)) {
         form[field] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
         if (field === 'atualizacaoAte') atualizacaoAteTouched = true;
-        if (field === 'correcao' && event.type === 'change' && !atualizacaoAteTouched) {
+        if (field === 'correcao' && event.type === 'change' && !atualizacaoAteTouched && form.correcao && form.correcao !== 'sem') {
           void syncDefaultAtualizacaoAte(form.correcao);
         }
       }
@@ -512,9 +518,25 @@ export function createCalculationsFeature({
       }
       const trabField = event.target?.dataset?.trabField;
       if (trabField && Object.hasOwn(trabalhista, trabField)) {
-        trabalhista[trabField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        const prevTipo = trabalhista.tipoDesligamento;
+        const nextValue = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        trabalhista[trabField] = nextValue;
+        if (trabField === 'aviso') {
+          trabalhistaAvisoAntesForcado = null;
+        }
         if (trabField === 'tipoDesligamento') {
-          trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, trabalhista.aviso);
+          const wasForced = isForcedNaoAplicavelTipo(prevTipo);
+          const nowForced = isForcedNaoAplicavelTipo(trabalhista.tipoDesligamento);
+          if (!wasForced && nowForced) {
+            trabalhistaAvisoAntesForcado = trabalhista.aviso;
+            trabalhista.aviso = 'nao_aplicavel';
+          } else if (wasForced && !nowForced) {
+            const restored = trabalhistaAvisoAntesForcado ?? '';
+            trabalhistaAvisoAntesForcado = null;
+            trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, restored);
+          } else {
+            trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, trabalhista.aviso);
+          }
           render();
           return;
         }
@@ -769,6 +791,9 @@ export function createCalculationsFeature({
         }
         error = '';
         render();
+        if (!atualizacaoAteTouched && form.correcao && form.correcao !== 'sem') {
+          void syncDefaultAtualizacaoAte(form.correcao);
+        }
         return;
       }
       if (action === 'gerar-recorrentes') {
@@ -1456,7 +1481,10 @@ export function createCalculationsFeature({
         }
       } else {
         civelSub = 'judicial';
-        form.atualizacaoAte = entrada.atualizacaoAte || form.atualizacaoAte;
+        if (entrada.atualizacaoAte) {
+          form.atualizacaoAte = entrada.atualizacaoAte;
+          atualizacaoAteTouched = true;
+        }
         form.correcao = entrada.correcao?.serie ? entrada.correcao.serie : 'sem';
         form.juros = entrada.juros?.tipo || 'sem';
         form.jurosCapitalizacao = entrada.juros?.capitalizacao === 'composto' ? 'composto' : 'simples';
@@ -1489,6 +1517,7 @@ export function createCalculationsFeature({
       }
     }
     if (aba === 'trabalhista') {
+      trabalhistaAvisoAntesForcado = null;
       trabalhista.salario = entrada.salario || '';
       trabalhista.admissao = entrada.admissao || '';
       trabalhista.desligamento = entrada.desligamento || '';

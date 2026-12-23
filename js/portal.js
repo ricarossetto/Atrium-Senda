@@ -83,7 +83,7 @@ import { createEmailIntegrationFeature } from './features/email-integration.js?v
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r28b.1';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.1';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.2';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
