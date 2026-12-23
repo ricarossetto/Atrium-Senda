@@ -13,6 +13,7 @@ import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
 import { parseStrictDateOnly, todayIsoInSaoPaulo } from '../lib/core/strict-date.mjs';
 import { redactErrorReportText, buildErrorReportCode } from '../lib/admin/error-report.mjs';
 import { sanitizeDocumentFilename, validateDocumentUploadSignature, documentNamingValues } from '../lib/documents/document-service.mjs';
+import { resolveMaxWorkspaceStorageBytes } from '../lib/http/documents-routes.mjs';
 import { buildPjeCommunications } from '../lib/judicial/pje/sync/judicial-communications.mjs';
 import { officeStats } from '../lib/office/office-insights.mjs';
 import { SecurityManager, generateTotp } from '../lib/security.mjs';
@@ -86,7 +87,7 @@ test('R32A-P1-02 & R32A-P3-01: prorrogação legal em dias corridos, validação
   assert.equal(conferenceDeadline({ startDate: '2026-09-18', days: 5.9 }).reason, 'invalid-days');
   assert.equal(conferenceDeadline({ startDate: '2026-09-18', days: '10.5' }).reason, 'invalid-days');
 
-  // R32A-P3-01: rejeita suspensão invertida (from > to)
+  // R32A-P3-01: rejeita suspensão invertida (from > to) e from impossível (REV32B-OBS-03)
   const inverted = conferenceDeadline({
     startDate: '2026-12-18',
     days: 15,
@@ -95,6 +96,15 @@ test('R32A-P1-02 & R32A-P3-01: prorrogação legal em dias corridos, validação
   });
   assert.equal(inverted.ok, false);
   assert.equal(inverted.reason, 'invalid-suspension-range');
+
+  const impossibleFrom = conferenceDeadline({
+    startDate: '2026-12-18',
+    days: 15,
+    counting: 'business',
+    suspensions: [{ from: '2026-02-31', to: '2026-03-05' }]
+  });
+  assert.equal(impossibleFrom.ok, false);
+  assert.equal(impossibleFrom.reason, 'invalid-suspension-range');
 
   // R32A-P3-01: aviso de recesso Art. 220 CPC quando não há suspensão cobrindo o recesso
   const withoutRecessSuspension = conferenceDeadline({ startDate: '2026-12-18', days: 15, counting: 'business' });
@@ -200,17 +210,61 @@ test('R32A-P2-02, R32A-P3-02, R32A-P2-03 & R32A-P3-03: magic bytes, sanitizeDocu
     () => validateDocumentUploadSignature(Buffer.from('<script>alert(1)</script>'), { mime: 'text/plain', originalName: 'nota.txt' }),
     err => err?.statusCode === 415
   );
+  // REV32B-BLK-01 & REV32B-OBS-05: polyglots PDF/PNG com conteúdo ativo e MIMEs +xml
+  assert.throws(
+    () => validateDocumentUploadSignature(Buffer.from('%PDF-1.4\n<script>alert(1)</script>'), { mime: 'application/pdf', originalName: 'polyglot.pdf' }),
+    err => err?.statusCode === 415
+  );
+  assert.throws(
+    () => validateDocumentUploadSignature(Buffer.from('%PDF-1.4\n<html><script>alert(1)</script></html>'), { mime: 'application/pdf', originalName: 'polyglot-html.pdf' }),
+    err => err?.statusCode === 415
+  );
+  assert.throws(
+    () => validateDocumentUploadSignature(Buffer.concat([TINY_PNG, Buffer.from('<svg onload="alert(1)"/>')]), { mime: 'image/png', originalName: 'polyglot.png' }),
+    err => err?.statusCode === 415
+  );
+  assert.throws(
+    () => validateDocumentUploadSignature(Buffer.from('conteudo comum'), { mime: 'application/rss+xml', originalName: 'feed.txt' }),
+    err => err?.statusCode === 415
+  );
   assert.equal(validateDocumentUploadSignature(TINY_PDF, { mime: 'application/pdf', originalName: 'ok.pdf' }).kind, 'pdf');
   assert.equal(validateDocumentUploadSignature(TINY_PNG, { mime: 'image/png', originalName: 'ok.png' }).kind, 'png');
   assert.equal(validateDocumentUploadSignature(TINY_DOCX, { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', originalName: 'ok.docx' }).kind, 'zip');
   assert.equal(validateDocumentUploadSignature(Buffer.from('Texto simples seguro'), { mime: 'text/plain', originalName: 'ok.txt' }).kind, 'generic');
 
-  // R32A-P3-02: UTF-8 <= 240 bytes e normalização de backslash
+  // R32A-P3-02 & REV32B-BLK-02: UTF-8 <= 240 bytes, normalização de backslash e surrogates íntegros no radical e na extensão
   const longUtf8 = sanitizeDocumentFilename(`${'ã'.repeat(170)}.txt`);
   assert.ok(Buffer.byteLength(longUtf8, 'utf8') <= 240, `Esperado <= 240 bytes UTF-8, obtido ${Buffer.byteLength(longUtf8, 'utf8')}`);
   assert.ok(longUtf8.endsWith('.txt'));
   assert.equal(longUtf8.includes('\uFFFD'), false, 'Não pode cortar no meio de codepoint UTF-8.');
+  assert.equal(longUtf8.isWellFormed(), true);
   assert.equal(sanitizeDocumentFilename('..\\..\\windows\\system32\\cmd.exe'), 'cmd.exe');
+
+  const surrogateStem = sanitizeDocumentFilename(`${'a'.repeat(175)}\uD834\uDD1E.txt`);
+  assert.equal(surrogateStem.isWellFormed(), true, 'Truncagem no radical não pode deixar surrogate UTF-16 órfão.');
+  assert.ok(surrogateStem.length <= 180);
+  assert.ok(Buffer.byteLength(surrogateStem, 'utf8') <= 240);
+  assert.ok(surrogateStem.endsWith('.txt'));
+
+  const surrogateExt = sanitizeDocumentFilename(`${'x'.repeat(170)}.${'a'.repeat(18)}\uD834\uDD1E`);
+  assert.equal(surrogateExt.isWellFormed(), true, 'Truncagem na extensão não pode deixar surrogate UTF-16 órfão.');
+  assert.ok(surrogateExt.length <= 180);
+  assert.ok(Buffer.byteLength(surrogateExt, 'utf8') <= 240);
+
+  // REV32B-OBS-02: fração (0, 1) em ATRIUM_MAX_WORKSPACE_STORAGE_BYTES cai no padrão de 2 GiB
+  const prevQuotaEnv = process.env.ATRIUM_MAX_WORKSPACE_STORAGE_BYTES;
+  const twoGiB = 2 * 1024 * 1024 * 1024;
+  try {
+    for (const invalidQuota of ['0.5', '0', '-5', 'NaN']) {
+      process.env.ATRIUM_MAX_WORKSPACE_STORAGE_BYTES = invalidQuota;
+      assert.equal(resolveMaxWorkspaceStorageBytes(), twoGiB, `Valor ${invalidQuota} deve fazer fallback para 2 GiB.`);
+    }
+    process.env.ATRIUM_MAX_WORKSPACE_STORAGE_BYTES = '150.9';
+    assert.equal(resolveMaxWorkspaceStorageBytes(), 150);
+  } finally {
+    if (prevQuotaEnv === undefined) delete process.env.ATRIUM_MAX_WORKSPACE_STORAGE_BYTES;
+    else process.env.ATRIUM_MAX_WORKSPACE_STORAGE_BYTES = prevQuotaEnv;
+  }
 
   // R32A-P2-03: redação de Bearer, JWT, CNJ e telefone sem '(' residual
   const sample = 'Authorization: Bearer tok_curto_123456 | jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig_xyz | cookie=sess_abc | CNJ 5000000-00.2026.8.21.0001 | tel (51) 90000-0000';
@@ -373,14 +427,39 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
     }, auth.headers);
     assert.equal(res.status, 400);
 
-    // R32A-P1-04 via HTTP: tarefa com deadline impossível retorna 400
-    res = await postJson(`${server.baseUrl}/api/tasks/from-publication`, {
-      publicationId: 'int-r32',
-      taskDefinitionName: 'Petição intermediária',
-      deadline: '2026-02-31',
-      revision
+    // REV32B-OBS-03 via HTTP: suspensão com from impossível retorna 400
+    res = await postJson(`${server.baseUrl}/api/calc/deadline/conference`, {
+      startDate: '2026-12-18',
+      days: 15,
+      counting: 'business',
+      suspensions: [{ from: '2026-02-31', to: '2026-03-05' }]
     }, auth.headers);
     assert.equal(res.status, 400);
+
+    // R32A-P1-04 & REV32B-BLK-03 via HTTP: tarefa com deadline impossível retorna 400 com mensagem específica; bissexto válido retorna 201
+    for (const badDeadline of ['2026-02-31', '2026-02-29']) {
+      res = await postJson(`${server.baseUrl}/api/tasks/from-publication`, {
+        publicationId: 'int-r32',
+        action: 'peticao_intermediaria',
+        definitionName: 'Petição intermediária',
+        deadline: badDeadline,
+        revision
+      }, auth.headers);
+      assert.equal(res.status, 400, `Prazo impossível ${badDeadline} deve retornar 400.`);
+      const badTaskBody = await res.json();
+      assert.match(String(badTaskBody.message || ''), /Prazo da conferência inválido/i);
+    }
+
+    res = await postJson(`${server.baseUrl}/api/tasks/from-publication`, {
+      publicationId: 'int-r32',
+      action: 'peticao_intermediaria',
+      definitionName: 'Petição intermediária',
+      deadline: '2028-02-29',
+      revision
+    }, auth.headers);
+    assert.equal(res.status, 201, 'Ano bissexto válido (2028-02-29) deve retornar 201.');
+    const createdTaskBody = await res.json();
+    if (createdTaskBody.revision) revision = createdTaskBody.revision;
 
     // R32A-P1-04 via HTTP: documento com documentDate impossível retorna 400
     res = await postJson(`${server.baseUrl}/api/documents`, {
@@ -394,13 +473,17 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
     }, auth.headers);
     assert.equal(res.status, 400);
 
-    // R32A-P2-02 via HTTP: XML e PDF/PNG disfarçados com HTML/SVG bloqueados com 415
+    // R32A-P2-02, REV32B-BLK-01 & REV32B-OBS-05 via HTTP: XML, +xml, disfarçados e polyglots PDF/PNG bloqueados com 415
     const blockedUploads = [
-      { originalName: 'falso.pdf', mime: 'application/pdf', content: '<html><script>alert(1)</script></html>' },
-      { originalName: 'falso-svg.pdf', mime: 'application/pdf', content: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>' },
-      { originalName: 'falso.png', mime: 'image/png', content: '<script>alert(1)</script>not-a-png' },
-      { originalName: 'malicioso.xml', mime: 'application/xml', content: '<?xml version="1.0"?><svg onload="alert(1)"/>' },
-      { originalName: 'texto-xml.xml', mime: 'text/xml', content: '<?xml version="1.0"?><doc/>' }
+      { originalName: 'falso.pdf', mime: 'application/pdf', content: Buffer.from('<html><script>alert(1)</script></html>', 'utf8') },
+      { originalName: 'falso-svg.pdf', mime: 'application/pdf', content: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'utf8') },
+      { originalName: 'falso.png', mime: 'image/png', content: Buffer.from('<script>alert(1)</script>not-a-png', 'utf8') },
+      { originalName: 'malicioso.xml', mime: 'application/xml', content: Buffer.from('<?xml version="1.0"?><svg onload="alert(1)"/>', 'utf8') },
+      { originalName: 'texto-xml.xml', mime: 'text/xml', content: Buffer.from('<?xml version="1.0"?><doc/>', 'utf8') },
+      { originalName: 'polyglot-script.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4\n<script>alert(1)</script>', 'utf8') },
+      { originalName: 'polyglot-html.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4\n<html><script>alert(1)</script></html>', 'utf8') },
+      { originalName: 'polyglot-svg.png', mime: 'image/png', content: Buffer.concat([TINY_PNG, Buffer.from('<svg onload="alert(1)"/>', 'utf8')]) },
+      { originalName: 'feed.txt', mime: 'application/rss+xml', content: Buffer.from('texto comum sem tags', 'utf8') }
     ];
     for (const item of blockedUploads) {
       res = await postJson(`${server.baseUrl}/api/documents`, {
@@ -410,18 +493,20 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
         originalName: item.originalName,
         mime: item.mime,
         documentDate: '2026-12-18',
-        contentBase64: Buffer.from(item.content, 'utf8').toString('base64')
+        contentBase64: item.content.toString('base64')
       }, auth.headers);
       assert.equal(res.status, 415, `Upload malicioso (${item.originalName}) deve retornar 415.`);
     }
 
-    // R32A-P2-04 & R32A-P3-04: upload válido cabe na cota (150 bytes), segundo upload excede (413), purge libera cota e minimiza auditoria/FTS
-    const sensitiveFilename = 'laudo-sigiloso-r32-sentinela.pdf';
+    // R32A-P2-04, R32A-P3-04 & REV32B-OBS-01: upload válido cabe na cota (150 bytes), segundo upload excede (413), purge libera cota e minimiza auditoria/FTS sem redação parcial
+    const sensitiveOriginalName = 'laudo-sigiloso-r32-sentinela.pdf';
+    const sensitiveShortName = 'r32-sentinela';
     res = await postJson(`${server.baseUrl}/api/documents`, {
       revision,
       ownerType: 'contact',
       ownerId: 'c-r32',
-      originalName: sensitiveFilename,
+      originalName: sensitiveOriginalName,
+      namingTemplate: sensitiveShortName,
       mime: 'application/pdf',
       documentType: 'Laudo',
       documentDate: '2026-12-18',
@@ -432,8 +517,23 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
     const docId = uploaded.document.id;
     revision = uploaded.revision;
 
-    // Segundo upload (120 bytes) excede cota de 150 bytes (44 + 120 > 150) -> 413
-    const overQuotaPayload = Buffer.from('A'.repeat(120), 'utf8');
+    // Simula entrada de auditoria prévia citando tanto originalName quanto name (name é substring de originalName)
+    const stateBeforePurgeRes = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } });
+    const stateBeforePurge = (await stateBeforePurgeRes.json()).state;
+    stateBeforePurge.audit.unshift({
+      id: 'aud-r32-obs01',
+      at: new Date().toISOString(),
+      action: 'Documento renomeado',
+      detail: `De ${sensitiveOriginalName} para ${sensitiveShortName}.pdf`,
+      documentId: docId,
+      actor: 'Advogada Teste R32'
+    });
+    res = await postJson(`${server.baseUrl}/api/state`, { state: stateBeforePurge, revision }, auth.headers);
+    assert.equal(res.status, 200);
+    revision = (await res.json()).revision;
+
+    // Segundo upload (108 bytes) excede cota de 150 bytes (44 + 108 > 150) -> 413
+    const overQuotaPayload = Buffer.from('A'.repeat(108), 'utf8');
     res = await postJson(`${server.baseUrl}/api/documents`, {
       revision,
       ownerType: 'contact',
@@ -461,7 +561,7 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
     }, auth.headers);
     assert.equal(res.status, 413, 'Documentos na lixeira devem continuar contando na cota acumulada.');
 
-    // Purge definitiva libera cota e minimiza auditoria/FTS (LGPD)
+    // Purge definitiva libera cota e minimiza auditoria/FTS (LGPD + REV32B-OBS-01)
     res = await fetch(`${server.baseUrl}/api/documents/${docId}`, {
       method: 'DELETE',
       headers: { ...auth.headers, 'Content-Type': 'application/json' },
@@ -481,12 +581,44 @@ test('R32A HTTP integrado: suspensões do workspace em /api/calc/deadline/confer
       contentBase64: overQuotaPayload.toString('base64')
     }, auth.headers);
     assert.equal(res.status, 201);
+    const txtUploaded = await res.json();
+    revision = txtUploaded.revision;
 
-    // Verifica que o nome sensível purgado não aparece mais em state.audit nem no FTS
+    // REV32B-OBS-02: derivação de PDF em POST /api/documents/:id/pdf também respeita a cota acumulada (413)
+    res = await postJson(`${server.baseUrl}/api/documents/${txtUploaded.document.id}/pdf`, { revision }, auth.headers);
+    assert.equal(res.status, 413, 'Derivação de PDF acima da cota acumulada do workspace deve retornar 413.');
+
+    // REV32B-BLK-01: PNG e DOCX legítimos continuam sendo aceitos (108 + 16 + 26 = 150 bytes)
+    res = await postJson(`${server.baseUrl}/api/documents`, {
+      revision,
+      ownerType: 'contact',
+      ownerId: 'c-r32',
+      originalName: 'valido.png',
+      mime: 'image/png',
+      documentDate: '2026-12-18',
+      contentBase64: TINY_PNG.toString('base64')
+    }, auth.headers);
+    assert.equal(res.status, 201);
+    revision = (await res.json()).revision;
+
+    res = await postJson(`${server.baseUrl}/api/documents`, {
+      revision,
+      ownerType: 'contact',
+      ownerId: 'c-r32',
+      originalName: 'valido.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      documentDate: '2026-12-18',
+      contentBase64: TINY_DOCX.toString('base64')
+    }, auth.headers);
+    assert.equal(res.status, 201);
+
+    // Verifica que o nome sensível purgado (incluindo prefixo quando name é substring de originalName) não aparece mais em state.audit nem no FTS
     const finalStateRes = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } });
     const finalState = (await finalStateRes.json()).state;
     const auditBlob = JSON.stringify(finalState.audit || []);
-    assert.equal(auditBlob.includes(sensitiveFilename), false, 'Nome do documento purgado deve ser minimizado na auditoria.');
+    assert.equal(auditBlob.includes(sensitiveOriginalName), false, 'Nome original do documento purgado deve ser minimizado na auditoria.');
+    assert.equal(auditBlob.includes('laudo-sigiloso'), false, 'Prefixo do nome original não pode sobrar na auditoria após redação.');
+    assert.equal(auditBlob.includes(sensitiveShortName), false, 'Nome curto do documento purgado deve ser minimizado na auditoria.');
     assert.ok(auditBlob.includes(docId), 'Trilha de auditoria deve preservar o ID do documento purgado.');
 
     const searchRes = await fetch(`${server.baseUrl}/api/search?q=laudo-sigiloso-r32-sentinela`, { headers: { Cookie: auth.cookie } });

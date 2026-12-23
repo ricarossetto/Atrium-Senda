@@ -63,7 +63,7 @@ import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
 import { handleStateRoute, isStateRoute, STATE_ROUTE_MISS } from './lib/http/state-routes.mjs';
 import { handleIntegrationsRoute, isIntegrationsRoute, INTEGRATIONS_ROUTE_MISS } from './lib/http/integrations-routes.mjs';
-import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS } from './lib/http/documents-routes.mjs';
+import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS, resolveMaxWorkspaceStorageBytes } from './lib/http/documents-routes.mjs';
 import { GOOGLE_CALENDAR_ROUTE_MISS, handleGoogleCalendarRoute, isGoogleCalendarRoute } from './lib/http/google-calendar-routes.mjs';
 import { createGoogleCalendarApi } from './lib/calendar-sync/google-calendar-api.mjs';
 import { createGoogleCalendarService } from './lib/calendar-sync/google-calendar-service.mjs';
@@ -7695,6 +7695,14 @@ const server = http.createServer(async (req, res) => {
           if (state.documents.some(item => !item.deletedAt && item.ownerType === currentSource.ownerType && item.ownerId === currentSource.ownerId && normalizeDocumentFilename(item.name) === normalizeDocumentFilename(name))) {
             throw Object.assign(new Error('Já existe um PDF derivado com este nome para o proprietário selecionado.'), { statusCode: 409 });
           }
+          const maxWorkspaceBytes = resolveMaxWorkspaceStorageBytes();
+          const usedWorkspaceBytes = state.documents.reduce((sum, item) => sum + (Number(item?.size) || 0), 0);
+          if (usedWorkspaceBytes + conversion.binary.length > maxWorkspaceBytes) {
+            throw Object.assign(
+              new Error('Cota de armazenamento documental do escritório excedida. Exclua documentos permanentemente ou ajuste o limite configurado.'),
+              { statusCode: 413 }
+            );
+          }
           const nowIso = new Date().toISOString();
           const processIndex = buildProcessIndex(state.processes);
           const contactIndex = buildContactIndex(state.contacts);
@@ -7823,7 +7831,8 @@ const server = http.createServer(async (req, res) => {
         // Minimização LGPD: remove o nome sensível do documento purgado das entradas de auditoria
         // anteriores do mesmo documento e registra a exclusão apenas por ID e categoria.
         const redactedLabel = `[documento removido:${document.id}]`;
-        const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))];
+        const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))]
+          .sort((a, b) => b.length - a.length);
         if (Array.isArray(state.audit) && namesToRedact.length) {
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
