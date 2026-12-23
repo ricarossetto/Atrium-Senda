@@ -256,6 +256,18 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       officeRoleId: 'finance'
     });
 
+    // Semeia cálculo salvo real via /api/calc/civel/preview com atualizacaoAte = 2024-03-31 (para B-03)
+    const previewB03Res = await postJson(`${server.baseUrl}/api/calc/civel/preview`, {
+      atualizacaoAte: '2024-03-31',
+      correcao: { serie: 'IPCA' },
+      juros: { tipo: 'sem' },
+      itens: [
+        { id: 'item-1', especie: 'debito', descricao: 'Débito B-03', data: '2023-01-10', valor: '5000.00' }
+      ]
+    }, master.headers);
+    const previewB03Body = await previewB03Res.json();
+    assert.equal(previewB03Res.status, 200, JSON.stringify(previewB03Body));
+
     // Semeia processos (escritório + privado do adv), contato e documento do master
     const initial = await getState(server.baseUrl, master);
     const seededState = {
@@ -280,7 +292,7 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
           assignedTeamIds: [],
           accessGrants: [],
           status: 'Em andamento',
-          court: 'TJRS — 1ª Vara Cível Sintética',
+          court: 'TJRS Vara Teste',
           notes: 'NOTA_SENSIVEL_NAO_EXPOR_AO_FINANCEIRO',
           movements: [{ id: 'mov-1', date: '2026-01-10', description: 'MOVIMENTO_SENSIVEL_SIGILOSO' }],
           scope: 'office',
@@ -307,6 +319,25 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
           scope: 'private',
           privateOwnerUserId: adv.id,
           feeAmount: 99999
+        }
+      ],
+      calculations: [
+        {
+          id: 'calc-salvo-b03',
+          tipo: 'civel',
+          titulo: 'Cálculo Salvo B-03 · até 2024-03-31',
+          createdAt: '2024-04-01T12:00:00.000Z',
+          createdBy: 'Advogada Teste Titular',
+          schemaVersion: 1,
+          entrada: {
+            atualizacaoAte: '2024-03-31',
+            correcao: { serie: 'IPCA' },
+            juros: { tipo: 'sem' },
+            itens: [
+              { id: 'item-1', especie: 'debito', descricao: 'Débito B-03', data: '2023-01-10', valor: '5000.00' }
+            ]
+          },
+          resultado: previewB03Body.calculo
         }
       ]
     };
@@ -382,12 +413,78 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
     const officialProc = (masterAfterFinSave.state.processes || []).find(p => p.id === 'proc-off-1');
     assert.ok(officialProc, 'proc-off-1 deve permanecer intacto no estado oficial');
     assert.equal(officialProc.notes, 'NOTA_SENSIVEL_NAO_EXPOR_AO_FINANCEIRO', 'notes oficial deve ser 100% preservado');
-    assert.equal(officialProc.court, 'TJRS — 1ª Vara Cível Sintética', 'court oficial deve ser 100% preservado');
+    assert.equal(officialProc.court, 'TJRS Vara Teste', 'court oficial deve ser 100% preservado');
     assert.equal(officialProc.movements?.length, 1, 'movements oficial deve ser 100% preservado');
     assert.equal(officialProc.movements[0].description, 'MOVIMENTO_SENSIVEL_SIGILOSO');
     assert.deepEqual(officialProc.responsibleUserIds, [master.id], 'responsibleUserIds oficial deve ser 100% preservado');
     assert.equal(officialProc.feeNotes, 'Atualizado pelo financeiro R28B', 'campo financeiro legítimo deve persistir');
     assert.equal(officialProc.expenses?.length, 1, 'despesa financeira legítima deve persistir');
+
+    // =========================================================================
+    // 1B. BACKEND/HTTP: B-01 (rotas judiciais 404 para finance em enforced),
+    //     B-02 (busca sem vazamento de court), Obs 2 (sem clone por id com espaço)
+    // =========================================================================
+    // B-01: finance em enforced NÃO pode acionar A1 em processo apenas projetado para financeiro
+    for (const [label, endpoint, payload] of [
+      ['enrich-single por processId', '/api/integrations/eproc/processes/enrich-single', { processId: 'proc-off-1' }],
+      ['enrich-single por CNJ', '/api/integrations/eproc/processes/enrich-single', { processNumber: '5001234-56.2026.8.21.0001' }],
+      ['download-autos por processId', '/api/integrations/eproc/processes/download-autos', { processId: 'proc-off-1' }],
+      ['download-autos por CNJ', '/api/integrations/eproc/processes/download-autos', { processNumber: '5001234-56.2026.8.21.0001' }]
+    ]) {
+      const res = await postJson(`${server.baseUrl}${endpoint}`, payload, fin.headers);
+      const body = await res.json().catch(() => ({}));
+      assert.equal(res.status, 404, `[B-01] finance em enforced deve receber 404 (nunca 412) em ${label}; obtido ${res.status}: ${JSON.stringify(body)}`);
+    }
+
+    // B-02: GET /api/search como finance em enforced NÃO pode casar nem expor court, notes ou movements
+    {
+      const courtSearch = await fetch(`${server.baseUrl}/api/search?q=${encodeURIComponent('TJRS Vara Teste')}`, {
+        headers: { Cookie: fin.cookie, Accept: 'application/json' }
+      });
+      assert.equal(courtSearch.status, 200);
+      const courtBody = await courtSearch.json();
+      assert.equal((courtBody.results || []).length, 0, `[B-02] busca por court como finance em enforced deve retornar 0 resultados: ${JSON.stringify(courtBody.results)}`);
+
+      const clientSearch = await fetch(`${server.baseUrl}/api/search?q=${encodeURIComponent('Cliente Teste Alfa')}`, {
+        headers: { Cookie: fin.cookie, Accept: 'application/json' }
+      });
+      assert.equal(clientSearch.status, 200);
+      const clientBody = await clientSearch.json();
+      const serializedClientSearch = JSON.stringify(clientBody.results || []);
+      assert.equal(serializedClientSearch.includes('TJRS Vara Teste'), false, '[B-02] resultado de busca do financeiro NÃO pode expor court');
+
+      for (const sentinel of ['NOTA_SENSIVEL_NAO_EXPOR_AO_FINANCEIRO', 'MOVIMENTO_SENSIVEL_SIGILOSO']) {
+        const sRes = await fetch(`${server.baseUrl}/api/search?q=${encodeURIComponent(sentinel)}`, {
+          headers: { Cookie: fin.cookie, Accept: 'application/json' }
+        });
+        assert.equal(sRes.status, 200);
+        const sBody = await sRes.json();
+        assert.equal((sBody.results || []).length, 0, `[B-02] busca por ${sentinel} como finance deve retornar 0 resultados`);
+      }
+    }
+
+    // Obs 2: finance sem processes.create enviando { id: 'proc-off-1 ' } NÃO pode criar clone
+    {
+      const finReadBeforeClone = await getState(server.baseUrl, fin);
+      const cloneAttemptState = structuredClone(finReadBeforeClone.state);
+      cloneAttemptState.processes = [
+        ...(cloneAttemptState.processes || []),
+        {
+          id: 'proc-off-1 ',
+          number: '5001234-56.2026.8.21.0001',
+          client: 'Cliente Clone Espaco',
+          responsibleUserIds: [fin.id],
+          status: 'Em andamento',
+          scope: 'office'
+        }
+      ];
+      const cloneSave = await saveState(server.baseUrl, fin, cloneAttemptState, finReadBeforeClone.revision);
+      assert.ok(Array.isArray(cloneSave.discardedCollections) && cloneSave.discardedCollections.includes('processes'), '[Obs 2] tentativa de clone com espaço deve ser sinalizada em discardedCollections');
+      const masterAfterClone = await getState(server.baseUrl, master);
+      const matchingProcs = (masterAfterClone.state.processes || []).filter(p => String(p.id || '').trim() === 'proc-off-1');
+      assert.equal(matchingProcs.length, 1, '[Obs 2] nenhum clone de proc-off-1 pode ser criado via espaço à direita no id');
+      assert.equal(matchingProcs[0].id, 'proc-off-1');
+    }
 
     // =========================================================================
     // 2. CHROMIUM REAL: 5 Perfis x shadow/enforced + todos os 8 achados
@@ -436,13 +533,13 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
             }
           }
 
-          // R28A-P1-02: Documentos — botões de exclusão ocultos para adv/sec/fin em docs do master
+          // R28A-P1-02 + Obs 7: Documentos — botões de exclusão ocultos para adv/sec/estag/fin em docs do master
           await page.evaluate(() => window.portalApp.switchView('documents'));
           await page.waitForTimeout(200);
           const deleteButtonsCount = await page.locator(`[data-document-id="${masterDoc.id}"] [data-document-action="delete"]`).count();
           if (key === 'master') {
             assert.equal(deleteButtonsCount, 1, `[${mode}/master] deve ver botão Mover para lixeira`);
-          } else if (['adv', 'sec', 'fin'].includes(key)) {
+          } else if (['adv', 'sec', 'estag', 'fin'].includes(key)) {
             assert.equal(deleteButtonsCount, 0, `[${mode}/${key}] NÃO deve ver botão Mover para lixeira em doc do master`);
           }
 
@@ -492,6 +589,14 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
           assert.deepEqual(http403s, [], `[${mode}/${key}] não deve disparar HTTP 403 automático`);
           assert.deepEqual(consoleErrors, [], `[${mode}/${key}] não deve registrar console.error`);
           assert.deepEqual(pageErrors, [], `[${mode}/${key}] não deve registrar pageerror`);
+
+          // Obs 7: limpeza de dataset.officeRole no logout (testado na última sessão de estag)
+          if (mode === 'enforced' && key === 'estag') {
+            await page.evaluate(() => window.AtriumAuth.logout());
+            await page.waitForFunction(() => !document.documentElement.dataset.officeRole, null, { timeout: 10_000 });
+            const roleAfterLogout = await page.evaluate(() => document.documentElement.dataset.officeRole || '');
+            assert.equal(roleAfterLogout, '', '[Obs 7] dataset.officeRole deve ser limpo no logout');
+          }
         } finally {
           await session.context.close();
         }
@@ -507,11 +612,27 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       const { page } = masterSession;
 
       // R28A-P3-01: Planilha Judicial Cível ajusta atualizacaoAte para última competência publicada (2025-12-31)
+      const seriesSemCalls = [];
+      page.on('request', req => {
+        if (/\/api\/calc\/series\/sem(?:\?|$)/i.test(req.url())) {
+          seriesSemCalls.push(req.url());
+        }
+      });
+
       await page.evaluate(() => window.portalApp.switchView('calculations'));
       await page.waitForFunction(() => {
         const input = document.querySelector('[data-calc-field="atualizacaoAte"]');
         return Boolean(input && input.value === '2025-12-31');
       }, null, { timeout: 10_000 });
+
+      // Obs 3: selecionar 'sem' ou preset fazenda-ec113 NÃO dispara GET /api/calc/series/sem
+      await page.locator('[data-calc-field="correcao"]').selectOption('sem');
+      await page.waitForTimeout(200);
+      await page.locator('[data-calc-action="civel-preset"][data-preset="fazenda-ec113"]').click();
+      await page.waitForTimeout(200);
+      assert.deepEqual(seriesSemCalls, [], '[Obs 3] selecionar correção "sem" ou preset fazenda-ec113 não deve chamar /api/calc/series/sem');
+      await page.locator('[data-calc-action="civel-preset"][data-preset="lei-14905"]').click();
+      await page.waitForTimeout(150);
 
       await page.locator('[data-item-field="data"][data-item-index="0"]').fill('2024-06-01');
       await page.locator('[data-item-field="valor"][data-item-index="0"]').fill('10000,00');
@@ -521,11 +642,29 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       ]);
       assert.equal(civelResponse.status(), 200, 'Cível com data padrão publicada deve responder 200 OK na primeira execução');
 
-      // R28A-P3-02: Calculadora Trabalhista desabilita opções incompatíveis de aviso
+      // B-03 (caso 1): abrir cálculo salvo com 2024-03-31 e trocar índice (IPCA -> INPC) preserva 2024-03-31
       await page.locator('[data-calc-action="voltar-form"]').click();
+      await page.waitForSelector('[data-calc-action="abrir"][data-calc-id="calc-salvo-b03"]');
+      await page.locator('[data-calc-action="abrir"][data-calc-id="calc-salvo-b03"]').click();
+      await page.locator('[data-calc-action="voltar-form"]').click();
+      assert.equal(
+        await page.locator('[data-calc-field="atualizacaoAte"]').inputValue(),
+        '2024-03-31',
+        '[B-03] cálculo salvo deve restaurar atualizacaoAte = 2024-03-31'
+      );
+      await page.locator('[data-calc-field="correcao"]').selectOption('INPC');
+      await page.waitForTimeout(300);
+      assert.equal(
+        await page.locator('[data-calc-field="atualizacaoAte"]').inputValue(),
+        '2024-03-31',
+        '[B-03] trocar índice de IPCA para INPC em cálculo salvo NÃO pode sobrescrever 2024-03-31'
+      );
+
+      // R28A-P3-02 + B-04: Calculadora Trabalhista desabilita opções incompatíveis e restaura aviso ao voltar
       await page.locator('[data-calc-action="tab"][data-tab="trabalhista"]').click();
       await page.waitForSelector('[data-trab-field="tipoDesligamento"]');
 
+      // B-04 (caso 1): sem_justa_causa ('') -> justa_causa ('nao_aplicavel') -> sem_justa_causa ('')
       await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('justa_causa');
       const justaState = await page.evaluate(() => {
         const select = document.querySelector('[data-trab-field="aviso"]');
@@ -541,6 +680,16 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       assert.equal(justaState.indenizadoDisabled, true, 'justa_causa deve desabilitar indenizado');
       assert.equal(justaState.naoAplicavelDisabled, false, 'justa_causa deve manter nao_aplicavel habilitado');
 
+      await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('sem_justa_causa');
+      assert.equal(
+        await page.locator('[data-trab-field="aviso"]').inputValue(),
+        '',
+        '[B-04] voltar de justa_causa para sem_justa_causa deve restaurar "" (Padrão do tipo), não ficar preso em nao_aplicavel'
+      );
+
+      // B-04 (caso 2): escolha explícita ('indenizado') -> justa_causa -> termino_contrato -> sem_justa_causa restaura 'indenizado'
+      await page.locator('[data-trab-field="aviso"]').selectOption('indenizado');
+      await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('justa_causa');
       await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('termino_contrato');
       const terminoState = await page.evaluate(() => {
         const select = document.querySelector('[data-trab-field="aviso"]');
@@ -553,7 +702,12 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       assert.equal(terminoState.indenizadoDisabled, true, 'termino_contrato deve desabilitar indenizado');
 
       await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('sem_justa_causa');
-      await page.locator('[data-trab-field="aviso"]').selectOption('indenizado');
+      assert.equal(
+        await page.locator('[data-trab-field="aviso"]').inputValue(),
+        'indenizado',
+        '[B-04] voltar de justa_causa/termino_contrato para sem_justa_causa deve restaurar a escolha anterior (indenizado)'
+      );
+
       await page.locator('[data-trab-field="tipoDesligamento"]').selectOption('pedido_demissao');
       const pedidoState = await page.evaluate(() => {
         const select = document.querySelector('[data-trab-field="aviso"]');
@@ -586,6 +740,39 @@ test('Rodada 28B — Correção integral dos 8 achados da Rodada 28A (Backend + 
       await page.unroute('**/api/integrations/judicial');
     } finally {
       await masterSession.context.close();
+    }
+
+    // B-03 (caso 2): corrida assíncrona — abrir cálculo salvo ANTES da resposta de /api/calc/series/IPCA
+    const raceSession = await openAuthenticatedPage(browser, server.baseUrl, master);
+    try {
+      const { page } = raceSession;
+      let releaseSeries;
+      const seriesReleased = new Promise(resolve => { releaseSeries = resolve; });
+      let seriesIntercepted = false;
+      await page.route('**/api/calc/series/**', async route => {
+        seriesIntercepted = true;
+        await seriesReleased;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, ultimaCompetencia: '2025-12', pontos: [] })
+        });
+      });
+
+      await page.evaluate(() => window.portalApp.switchView('calculations'));
+      await page.waitForSelector('[data-calc-action="abrir"][data-calc-id="calc-salvo-b03"]');
+      await page.locator('[data-calc-action="abrir"][data-calc-id="calc-salvo-b03"]').click();
+      await page.locator('[data-calc-action="voltar-form"]').click();
+      releaseSeries();
+      await page.waitForTimeout(350);
+      assert.equal(
+        await page.locator('[data-calc-field="atualizacaoAte"]').inputValue(),
+        '2024-03-31',
+        `[B-03] resposta assíncrona tardia da série (interceptada=${seriesIntercepted}) NÃO pode sobrescrever 2024-03-31`
+      );
+      await page.unroute('**/api/calc/series/**');
+    } finally {
+      await raceSession.context.close();
     }
   } finally {
     if (browser) await browser.close();
