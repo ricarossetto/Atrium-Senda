@@ -561,19 +561,34 @@ export function createJudicialIntegrationsFeature({
     },
 
     async refreshStatus(showError = false) {
+      const chip = byId('certificateIntegrationStatus');
       try {
         const response = await secureFetch('/api/integrations/judicial', { headers: { Accept: 'application/json' } });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'Não foi possível verificar o certificado.');
+        if (response.status === 403) {
+          if (showError) showToast(data.message || 'Acesso restrito a perfis autorizados do escritório.', 'warning');
+          if (chip) {
+            chip.textContent = 'Acesso restrito';
+            chip.className = 'status-chip warning';
+          }
+          return null;
+        }
+        if (!response.ok) {
+          const error = new Error(data.message || 'Não foi possível verificar o certificado.');
+          error.status = response.status;
+          throw error;
+        }
         judicialStatus = data;
         feature.renderStatus();
         await feature.refreshEprocStatus();
         return data;
       } catch (error) {
         if (showError) showToast(error.message, 'error');
-        const chip = byId('certificateIntegrationStatus');
         if (chip) {
-          chip.textContent = 'Servidor precisa ser reiniciado';
+          const isServerOrNetworkError = !Number.isInteger(error?.status) || error.status >= 500;
+          chip.textContent = isServerOrNetworkError
+            ? 'Servidor precisa ser reiniciado'
+            : (error?.message || 'Indisponível');
           chip.className = 'status-chip warning';
         }
         return null;

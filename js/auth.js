@@ -912,6 +912,9 @@
     applyProfile(user) {
       if (!user) return;
       state.user = { ...(state.user || {}), ...user };
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.dataset.officeRole = String(state.user.officeRoleId || '');
+      }
       // Chip compacto: primeiro nome + papel curto (nome longo sempre truncava
       // no topbar). Identidade completa no tooltip e no modal de perfil.
       const displayName = user.displayName || user.username || 'Usuário';
@@ -1252,6 +1255,9 @@
       if (window.KellerCentral?.Store?.flush) await window.KellerCentral.Store.flush();
       try { await this.secureFetch('/api/auth/logout', { method: 'POST' }); } catch { /* a sessão será encerrada localmente mesmo assim */ }
       state.authenticated = false; state.csrfToken = null; state.trustedDevice = false; state.workspace = null; state.user = null; state.pendingUser = null; sessionStorage.clear();
+      if (typeof document !== 'undefined' && document.documentElement) {
+        delete document.documentElement.dataset.officeRole;
+      }
       broadcastAuthEvent('logout');
       closeAllAuthModals();
       // A tela de login tem URL oficial em /login; mantém o endereço coerente ao sair.
@@ -1311,6 +1317,9 @@
 
   function clearSessionIdentity() {
     state.authenticated = false; state.workspace = null; state.user = null; state.pendingUser = null; state.csrfToken = null; state.trustedDevice = false;
+    if (typeof document !== 'undefined' && document.documentElement) {
+      delete document.documentElement.dataset.officeRole;
+    }
   }
 
   function completeWorkspaceSession(result) {

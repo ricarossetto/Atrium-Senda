@@ -694,11 +694,26 @@ ${id.lawyerOab} - ${id.officeName}`;
       status.innerHTML = `<span>${plural(documents.length, 'documento', 'documentos')} ${statusLabel}${ownerFilterLabel ? ` · Filtrado por ${escapeHtml(ownerFilterLabel)} (ordem de eventos 0 a N)` : ''}</span>${clearBtn}`;
     }
     if (!list) return;
+    const canDeleteDocument = doc => {
+      const user = windowRef?.AtriumAuth?.currentUser || windowRef?.KellerAuth?.currentUser;
+      if (!user) return false;
+      const role = String(user.role || '').trim().toLowerCase();
+      if (role === 'admin' || role === 'master_admin') return true;
+      const perms = Array.isArray(user.permissions) ? user.permissions : [];
+      if (perms.includes('office.manage') || perms.includes('documents.delete')) return true;
+      if (doc?.scope === 'private') {
+        const owner = String(doc.privateOwnerUserId || doc.ownerUserId || '').trim();
+        const userIds = [user.id, user.userId, user.username].filter(Boolean).map(String);
+        if (owner && userIds.includes(owner)) return true;
+      }
+      return false;
+    };
     list.innerHTML = pageRecords.length ? pageRecords.map(document => {
       const evNum = extractEventNumber(document);
       const evBadge = evNum < 999999 ? `<span class="process-doc-event-badge" style="display:inline-block; margin-right:6px; font-size:11px; padding:2px 6px; border-radius:4px; background:var(--accent-soft, #eef2ff); color:var(--primary, #3730a3); font-weight:700;">Ev. ${String(evNum).padStart(3, '0')}</span>` : '';
       const isA1 = (document.metadata?.origin || '').includes('eproc') || (document.metadata?.tags || []).includes('a1-oficial');
       const a1Badge = isA1 ? `<span class="process-doc-a1-badge" style="display:inline-block; margin-right:6px; font-size:11px; padding:2px 6px; border-radius:4px; background:var(--success-soft, #ecfdf5); color:var(--success, #059669); font-weight:700;">Oficial A1</span>` : '';
+      const allowDelete = canDeleteDocument(document);
 
       return `
       <article class="document-record${document.deletedAt ? ' is-deleted' : ''}" data-document-id="${escapeHtml(document.id)}" tabindex="-1">
@@ -719,8 +734,10 @@ ${id.lawyerOab} - ${id.officeName}`;
         </div>
         <div class="document-record-actions">
           ${document.deletedAt
-            ? `<button class="button ghost" type="button" data-document-action="restore">Restaurar</button><button class="button danger" type="button" data-document-action="purge">Excluir definitivamente</button>`
-            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button><button class="button ghost" type="button" data-document-action="preview">Preview</button><button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>${canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}<button class="button ghost" type="button" data-document-action="download">Baixar</button><button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>`}
+            ? (allowDelete
+              ? `<button class="button ghost" type="button" data-document-action="restore">Restaurar</button><button class="button danger" type="button" data-document-action="purge">Excluir definitivamente</button>`
+              : '')
+            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button><button class="button ghost" type="button" data-document-action="preview">Preview</button><button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>${canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}<button class="button ghost" type="button" data-document-action="download">Baixar</button>${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
         </div>
       </article>`;
     }).join('')
@@ -992,6 +1009,11 @@ ${id.lawyerOab} - ${id.officeName}`;
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ revision: store.revision, confirm: action === 'purge' })
         });
+        if (response.status === 403) {
+          const denied = await response.json().catch(() => ({}));
+          showToast(denied.message || 'Seu perfil não tem permissão para excluir ou restaurar documentos.', 'error');
+          return false;
+        }
         const payload = await responsePayload(response);
         syncDocumentState(payload);
         renderArchive();
