@@ -20,7 +20,7 @@ import {
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { publicationReadableText } from '../core/html-text.js?v=3.5.0';
 import { buildPublicationBrief, isHumanDeadlineSource, publicationTodayReason } from '../core/publication-brief.js?v=3.5.0';
-import { sanitizeRichHtml } from '../core/html-safety.js?v=3.5.0';
+import { sanitizeRichHtml } from '../core/html-safety.js?v=3.6.1-r35b.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r30b.1';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { publicationLawyersList } from '../core/publication-lawyers.js?v=3.5.0';
