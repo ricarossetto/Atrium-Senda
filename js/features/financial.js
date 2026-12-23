@@ -22,6 +22,15 @@ function financeWriteDiscarded(flushed) {
     && flushed.discardedCollections.some(name => FINANCE_WRITE_COLLECTIONS.includes(name));
 }
 
+function canReadFinancialSuggestions(view) {
+  const user = view?.AtriumAuth?.currentUser || view?.KellerAuth?.currentUser;
+  if (!user) return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'master_admin') return true;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('finance.read') || perms.includes('finance.write') || perms.includes('office.manage');
+}
+
 export function createFinancialFeature({
   store = Store,
   documentRef = globalThis.document,
@@ -88,7 +97,10 @@ export function createFinancialFeature({
     init() {
       if (initialized) return false;
       initialized = true;
-      void this.loadFinancialSuggestions();
+      const view = documentRef?.defaultView || globalThis.window;
+      if (canReadFinancialSuggestions(view)) {
+        void this.loadFinancialSuggestions();
+      }
       byId('financialSuggestButton')?.addEventListener('click', () => this.runFinancialTriage());
       byId('financialFilters')?.addEventListener('click', event => {
         const button = event.target.closest('button[data-fin-filter]');
@@ -135,7 +147,11 @@ export function createFinancialFeature({
     async loadFinancialSuggestions() {
       const view = documentRef?.defaultView || globalThis.window;
       if (!isProFeatureIncluded('classifier', view)) return financialSuggestions;
-      const auth = view?.KellerAuth;
+      if (!canReadFinancialSuggestions(view)) {
+        financialSuggestions = new Map();
+        return financialSuggestions;
+      }
+      const auth = view?.AtriumAuth || view?.KellerAuth;
       const fetchImpl = typeof auth?.secureFetch === 'function'
         ? auth.secureFetch.bind(auth)
         : view?.fetch;
