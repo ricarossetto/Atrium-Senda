@@ -7,6 +7,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import { auditLegacyHtmSheet, MAX_HTM_CARACTERES } from '../lib/calc/civel-htm-import.mjs';
 import { parseCnisText } from '../lib/calc/cnis.mjs';
@@ -15,7 +19,8 @@ import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
 import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
 import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { SecurityManager } from '../lib/security.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const ADMIN_PASSWORD = 'Senha-Titular-R38B-2026!';
 const MEMBER_PASSWORD = 'Senha-Membro-R38B-2026!';
@@ -426,5 +431,123 @@ test('R38A-P2-03: enrich-single recusa secretaria e estágio sem acionar o A1 e 
       assert.equal(coletas, 0, `${papel} não pode acionar o certificado do escritório`);
       for (const campo of CAMPOS_FINANCEIROS) assert.doesNotMatch(JSON.stringify(resposta.payload), new RegExp(campo), `${papel}: ${campo}`);
     }
+  }
+});
+
+// ============================================================================
+// LOTE 3 — R38A-P2-04
+// ============================================================================
+
+async function assertManagerAccess(baseUrl, session, label) {
+  const esperado = {
+    'GET /api/admin/overview': () => fetch(`${baseUrl}/api/admin/overview`, { headers: session.headers }),
+    'POST /api/auth/register': () => postJson(`${baseUrl}/api/auth/register`, {
+      username: `novo.${label}`, displayName: 'Pessoa Nova Teste', email: `novo.${label}@example.test`, password: MEMBER_PASSWORD, officeRoleId: 'associate'
+    }, session.headers)
+  };
+  for (const [rota, chamar] of Object.entries(esperado)) {
+    const res = await chamar();
+    assert.equal(res.status, 200, `${label} em ${rota}: ${(await res.text()).slice(0, 200)}`);
+  }
+}
+
+test('R38A-P2-04: gestor chega às rotas administrativas por cadastro, convite e conta já existente', async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r38b-gestor-'));
+  const env = { AUTH_SESSION_SECRET: randomBytes(48).toString('base64url'), AUTH_ENCRYPTION_KEY: randomBytes(32).toString('base64') };
+  const start = () => startTestServer({ dataDirectory, preserveDataDirectory: true, env });
+  const securityFile = path.join(dataDirectory, 'security.json');
+  const readUsers = async () => JSON.parse(await readFile(securityFile, 'utf8')).users;
+  const roleOf = async username => (await readUsers()).find(user => user.username === username)?.role;
+  let server = await start();
+  try {
+    const master = await setupMaster(server.baseUrl);
+
+    // Cadastro pela tela.
+    const manager = await createMember(server.baseUrl, master, 'gestora.cadastro', 'office_manager');
+    assert.equal(await roleOf('gestora.cadastro'), 'admin');
+    await assertManagerAccess(server.baseUrl, manager, 'cadastro');
+    const associate = await createMember(server.baseUrl, master, 'associada.lote3', 'associate');
+    assert.equal(await roleOf('associada.lote3'), 'collaborator');
+    assert.equal((await fetch(`${server.baseUrl}/api/admin/overview`, { headers: associate.headers })).status, 403);
+
+    // Convite: a conta entra direto como ativa, com verificação em duas etapas. Esta edição
+    // não expõe rota de convite, então o aceite usa a autoridade de contas com o servidor parado.
+    await server.stop();
+    const security = new SecurityManager({
+      dataDirectory, sessionSecret: env.AUTH_SESSION_SECRET, encryptionKey: env.AUTH_ENCRYPTION_KEY, secureCookies: false
+    });
+    await security.init();
+    const { inviteToken } = await security.createTeamInvitation({
+      displayName: 'Gestora Convidada Teste', email: 'gestora.convite@example.test', officeRoleId: 'office_manager'
+    });
+    const aceite = await security.acceptTeamInvitation({ inviteToken, username: 'gestora.convite', password: MEMBER_PASSWORD });
+    const segredo = security.decrypt(security.state.pendingRegistrations.at(-1).encryptedTotp);
+    const conclusao = await security.verifyRegisteredUser({ setupToken: aceite.setupToken, code: await freshTotp(segredo) });
+    assert.equal(conclusao.status, 'active');
+    assert.equal(await roleOf('gestora.convite'), 'admin');
+    server = await start();
+    const res = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'gestora.convite', password: MEMBER_PASSWORD, code: await freshTotp(segredo)
+    });
+    const logada = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(logada));
+    await assertManagerAccess(server.baseUrl, sessionFrom(res, logada), 'convite');
+
+    // Conta gravada pela versão anterior: a carga corrige e a segunda carga não muda nada.
+    await server.stop();
+    const legado = JSON.parse(await readFile(securityFile, 'utf8'));
+    for (const user of legado.users) if (user.username.startsWith('gestora.')) user.role = 'collaborator';
+    await writeFile(securityFile, JSON.stringify(legado));
+    server = await start();
+    assert.equal(await roleOf('gestora.cadastro'), 'admin');
+    assert.equal(await roleOf('gestora.convite'), 'admin');
+    assert.equal(await roleOf('associada.lote3'), 'collaborator');
+    assert.equal(await roleOf('titular.r38'), 'master_admin');
+    await assertManagerAccess(server.baseUrl, await login(server.baseUrl, 'gestora.cadastro'), 'existente');
+  } finally {
+    await server.stop();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('R38A-P2-04: correção na carga é idempotente, respeita permissão avulsa e não rebaixa ninguém', async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r38b-carga-'));
+  const options = { dataDirectory, sessionSecret: randomBytes(32).toString('base64url'), encryptionKey: randomBytes(32).toString('base64'), secureCookies: false };
+  try {
+    const conta = (username, extra) => ({ id: `usr-${username}`, username, displayName: `Pessoa ${username}`, email: `${username}@example.test`, status: 'active', permissionOverrides: [], ...extra });
+    await writeFile(path.join(dataDirectory, 'security.json'), JSON.stringify({
+      configured: true,
+      username: 'titular',
+      users: [
+        conta('titular', { role: 'master_admin', officeRoleId: 'office_principal' }),
+        conta('gestora', { role: 'collaborator', officeRoleId: 'office_manager' }),
+        conta('avulsa', { role: 'collaborator', officeRoleId: 'operations', permissionOverrides: ['office.manage'] }),
+        conta('legada', { role: 'admin', officeRoleId: 'associate' }),
+        conta('inativa', { role: 'collaborator', officeRoleId: 'office_manager', status: 'inactive' }),
+        conta('estagio', { role: 'collaborator', officeRoleId: 'intern' })
+      ]
+    }));
+    const papeis = manager => Object.fromEntries(manager.state.users.map(user => [user.username, `${user.role}/${user.status}`]));
+    const primeira = new SecurityManager(options);
+    await primeira.init();
+    const esperado = {
+      titular: 'master_admin/active', gestora: 'admin/active', avulsa: 'admin/active',
+      legada: 'admin/active', inativa: 'admin/inactive', estagio: 'collaborator/active'
+    };
+    assert.deepEqual(papeis(primeira), esperado);
+    assert.deepEqual(primeira.hydrateOfficeAccess(), { changed: false });
+    const gravado = await readFile(path.join(dataDirectory, 'security.json'), 'utf8');
+    const segunda = new SecurityManager(options);
+    await segunda.init();
+    assert.deepEqual(papeis(segunda), esperado);
+    assert.equal(await readFile(path.join(dataDirectory, 'security.json'), 'utf8'), gravado, 'a segunda carga não regrava o arquivo');
+
+    // Administrar o escritório não é herdar a titularidade: sem promoção feita por alguém, o
+    // titular continua sem poder se excluir. `legada` já era administradora e sai do cenário.
+    segunda.state.users = segunda.state.users.filter(user => user.username !== 'legada');
+    await assert.rejects(segunda.deleteCurrentUserAccount('titular'), error => error.statusCode === 409);
+    assert.equal(papeis(segunda).titular, 'master_admin/active');
+  } finally {
+    await rm(dataDirectory, { recursive: true, force: true });
   }
 });

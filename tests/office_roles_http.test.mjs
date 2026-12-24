@@ -135,8 +135,18 @@ try {
     officeRoleId: 'office_manager'
   }, auth(manager.cookie, manager.csrf));
   const escalatedInvite = await response.json();
-  assert.equal(response.status, 403, JSON.stringify(escalatedInvite));
-  console.log('  ✓ 403 — cadastro de membro reservado a administradores.');
+  // O gestor administra o cadastro (R38A-P2-04), mas não concede papel de gestor.
+  assert.equal(response.status, 409, JSON.stringify(escalatedInvite));
+  assert.equal(escalatedInvite.code, 'ROLE_ESCALATION');
+  response = await postJson(`${server.baseUrl}/api/auth/register`, {
+    username: 'associado_cadastro',
+    displayName: 'Advogado Teste',
+    email: 'associado.convidado@example.test',
+    password: 'Senha-Associado-Cadastro-2026!',
+    officeRoleId: 'associate'
+  }, auth(associate.cookie, associate.csrf));
+  assert.equal(response.status, 403, JSON.stringify(await response.json()));
+  console.log('  ✓ 409 ROLE_ESCALATION ao gestor que cadastra gestor; 403 a quem não administra o cadastro.');
 
   console.log('[C2] Associado concede financeiro sem ter financeiro...');
   response = await fetch(`${server.baseUrl}/api/office/members/${encodeURIComponent(manager.id)}`, {
