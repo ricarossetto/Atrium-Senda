@@ -2318,6 +2318,33 @@ test('R38D-F-02: o painel do CNIS continua aberto depois da leitura, com os avis
   assert.equal(parseCnisPlanilha({ content: 'Competência;Remuneração\n01/2020;1.000,00\n02/2020;' }).linhasDeFora, 1);
 });
 
+test('REV38B-R5-OBS-04: no celular, a rolagem até os avisos do CNIS desconta a barra inferior fixa', async () => {
+  const ler = arquivo => readFile(new URL(`../css/views/ui-v2/${arquivo}`, import.meta.url), 'utf8').then(css => css.replace(/\/\*[\s\S]*?\*\//g, ''));
+  const [calculos, shell, tokens] = await Promise.all(['calculations.css', 'shell.css', 'tokens.css'].map(ler));
+  // Blocos `@media` de até 860 px, com as chaves equilibradas.
+  const ate860 = css => [...css.matchAll(/@media \(max-width: 860px\) \{/g)].map(({ index }) => {
+    let fim = css.indexOf('{', index) + 1;
+    for (let abertas = 1; abertas > 0; fim += 1) abertas += css[fim] === '{' ? 1 : css[fim] === '}' ? -1 : 0;
+    return css.slice(index, fim);
+  }).join('\n');
+  const regra = (css, seletor) => css.split('}').filter(bloco => bloco.split('{').at(-2)?.trim().endsWith(seletor)).map(bloco => bloco.split('{').at(-1)).join(';');
+  // Altura em px sem safe area, que entra somada dos dois lados.
+  const px = expressao => [...expressao.replace(/var\((--v2-space-[\w-]+)\)/g, (_, nome) => new RegExp(`${nome}:\\s*(\\d+px)`).exec(tokens)[1]).matchAll(/(\d+)px/g)].reduce((soma, [, valor]) => soma + Number(valor), 0);
+
+  const reserva = /scroll-margin-bottom:\s*([^;]+);/.exec(regra(ate860(calculos), '.calc-import [data-prev-import-avisos]'))?.[1];
+  assert.ok(reserva, 'a lista de avisos reserva a barra inferior até 860 px');
+  assert.match(reserva, /--atrium-safe-bottom/);
+  const barra = regra(ate860(shell), '.v2-mobile-nav');
+  assert.match(barra, /position: fixed;[\s\S]*bottom: 0;/, 'a barra continua fixa no rodapé');
+  const respiro = px('var(--v2-space-1-5)');
+  const altura = respiro * 2 + Number(/min-height: (\d+)px/.exec(regra(ate860(shell), '.v2-mobile-nav button'))[1]) + 1;
+  assert.ok(altura >= 60, `altura da barra: ${altura}px`);
+  assert.ok(px(reserva) >= altura, `reserva de ${px(reserva)}px para barra de ${altura}px`);
+  // Fora do celular não há barra, e a rolagem fica como estava. O seletor é o que a tela procura.
+  assert.equal(calculos.split('data-prev-import-avisos').length - 1, 1, 'a regra existe só na faixa do celular');
+  assert.match(await readFile(new URL('../js/features/calculations.js', import.meta.url), 'utf8'), /querySelector\?\.\('\[data-prev-import-avisos\]'\)\?\.scrollIntoView\?\.\(\{ block: 'nearest'/);
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
