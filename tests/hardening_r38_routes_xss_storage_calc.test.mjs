@@ -1440,6 +1440,12 @@ test('REV38B-OBS-01: planilha .htm avisa sobre campos, listas e imagens que fica
   assert.ok(avisos(`<input value="${'9'.repeat(5_000)}">`)[0].length < 260);
 });
 
+test('REV38B-R2-OBS-06: cada descrição da importação .htm fica acima da própria função', async () => {
+  const fonte = await lerFonte('lib/calc/civel-htm-import.mjs');
+  assert.match(fonte, /\/\*\*\n \* Audita e repara arquivos \.htm\/\.html(?:(?!\*\/)[\s\S])*\*\/\nexport function auditLegacyHtmSheet\(/);
+  assert.match(fonte, /\/\*\* O HTML reparado leva só texto e tabelas[^\n]*\*\/\nfunction avisosDeConteudoDescartado\(/);
+});
+
 test('REV38B-OBS-02: CNIS avisa cada valor não reconhecido e não lê "1.500" como 1,50', () => {
   const texto = ['01/2020 1.000,00', '02/2020 1234.567,89', '03/2020.1.500,00', '04/2020 1.500', '05/2020 1500'].join('\n');
   const esperados = [['02/2020', '1234.567,89'], ['03/2020', '1.500,00'], ['04/2020', '1.500'], ['05/2020', '1500']]
