@@ -2952,6 +2952,11 @@ test('REV38B-R9-OBS-03: dias, empréstimo, nível, turma e outros números comun
       const lido = ler(linha);
       assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita, ...bem)], 1], `${modo}: ${linha}`);
     }
+    // Sem competência na linha, não há valor a resgatar: a palavra nova não cala o aviso que já existia.
+    for (const [antes, escrita] of [['recebido', '09/11'], ['depósito', '10/03'], ['pagamento -', '10/03'], ['parcela 1 de', '2/20'], ['nível', '2/20'], ['dias trabalhados', '04/20'], ['turma', '2020/2'], ['acordo coletivo n.', '5/2019'], ['13º sal.', '10/12']]) {
+      const lido = ler(`${antes} ${escrita} 1.500,00`);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita)], 1], `${modo}: ${antes} ${escrita}`);
+    }
     // Número de documento emitido não é remuneração; valor com centavos continua avisado.
     for (const linha of ['emitido 2/2020 12345', 'Emitido em 2/2020 12345', 'emissão: 2/2020 1500', 'expedida em 2/2020 123']) assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha)), ler(linha).linhasDeFora], [[], [], 0], `${modo}: ${linha}`);
     for (const linha of ['emitido 2/2020 1.500,00', 'emitido 2/2020 1.500', '2/2020 12345']) assert.deepEqual(avisosDaLinha(ler(linha)), [avisoMalEscrita('2/2020')], `${modo}: ${linha}`);
