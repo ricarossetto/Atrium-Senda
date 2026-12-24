@@ -2270,6 +2270,37 @@ test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois
   }
 });
 
+test('REV38B-R7-OBS-03: "nº" colado ao número continua sendo palavra de documento', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão: as duas primeiras ficavam de fora, e a terceira citava 05/1234 no aviso.
+    const lidas = {
+      'Benefício nº05/1234 01/2020 1.000,00': ['2020-01 1000.00'], '01/2020 1.000,00 Acordo nº05/1234 02/2020 1.100,00': ['2020-01 1000.00', '2020-02 1100.00'], '01/2020 1.000,00 nº05/1234': ['2020-01 1000.00'],
+      'Benefício N°05/1234 01/2020 1.000,00': ['2020-01 1000.00'], 'contrato nº05/1234 01/2020 1.000,00': ['2020-01 1000.00'], '01/2020 nº05/1234 1.000,00': ['2020-01 1000.00'], 'nº05/1234 a nº06/1234 01/2020 1.000,00': ['2020-01 1000.00'],
+      'Contrato nº12 05/1234 01/2020 1.000,00': ['2020-01 1000.00']
+    };
+    for (const [linha, esperado] of Object.entries(lidas)) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), esperado, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${linha}`);
+      assert.equal(lido.linhasDeFora, 0, `${modo}: ${linha}`);
+    }
+    // Estas duas não eram lidas nem avisadas.
+    for (const linha of ['1.500 nº05/1234 a 03/2020', '1.500 01/2020 EC 103/2019 nº05/1234']) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoForaDoFormato(linha.match(/0[13]\/2020/)[0], '1.500')], `${modo}: ${linha}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${linha}`);
+    }
+  }
+  // Colado a outro número, "nº" é dele. As demais palavras só valem separadas do número.
+  assert.deepEqual(lerLinhaCnis('nº12 05/1234 1.000,00 01/2020').ambigua, ['05/1234', '01/2020']);
+  assert.deepEqual(lerLinhaCnis('nºEmpresa 05/1234 1.000,00 01/2020').ambigua, ['05/1234', '01/2020']);
+  for (const trecho of ['nº01/0012 ', 'nº1 01/0012 ', 'fl nº12 01/0012 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 390)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira sinal negativo', () => {
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     // Reproduções da revisão, com cada traço, colado ou não à primeira data.
