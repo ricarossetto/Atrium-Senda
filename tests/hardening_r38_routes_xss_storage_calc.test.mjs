@@ -1225,6 +1225,44 @@ test('REV38B-R2-OBS-05: teto de tamanho vale para todo o modelo e nome disfarça
   assert.ok(ms < MAX_BLOCK_MS, `${Math.round(ms)} ms`);
 });
 
+test('REV38B-R3-OBS-05: letra sozinha de outro alfabeto e versalete não passam por nome novo', () => {
+  const base = [{ name: 'Conferir o prazo' }, { name: 'Medir 10 \u00b5g' }];
+  const recusado = { taskDefinitions: base, reverted: true };
+  const incluir = name => protectTaskDefinitions(base, [...base, { name }]);
+
+  // O "o" sozinho em outros alfabetos: reproduções da revisão e letras fora da tabela de mesmo desenho.
+  const letrasO = {
+    'armênia': '\u0585', 'armênia maiúscula': '\u0555', 'copta': '\u2c9f', 'copta maiúscula': '\u2c9e', 'lisu': '\ua4f3', 'georgiana': '\u10ff', 'cirílica': '\u043e', 'grega': '\u03bf', 'sigma grego': '\u03c3',
+    'versalete': '\u1d0f', 'versalete deitado': '\u1d11', 'fonética': '\u2c7a', 'gótica': '\uab3d', 'mianmar': '\u101d', 'hebraica': '\u05e1', 'árabe': '\u0647', 'tifinague': '\u2d54', 'deseret': '\u{1042c}', 'osage': '\u{104ea}',
+    'zero devanágari': '\u0966', 'zero árabe': '\u0665', 'zero tailandês': '\u0e50', 'zero ideográfico': '\u3007', 'coreana': '\u3147', 'malaiala': '\u0d20'
+  };
+  for (const [caso, letra] of Object.entries(letrasO)) assert.deepEqual(incluir(`Conferir ${letra} prazo`), recusado, caso);
+  // Cherokee não tem "o"; as letras de mesmo desenho entram nas outras posições.
+  const palavras = {
+    'cherokee': 'Conferir o p\u13a1azo', 'cherokee minúscula': 'Conferir o p\uab71azo', 'versalete O': 'C\u1d0fnferir o prazo', 'versalete Z': 'Conferir o pra\u1d22o', 'versalete em toda a palavra': '\u1d04\u1d0f\u0274\ua730\u1d07\u0280\u026a\u0280 o prazo',
+    'georgiana na palavra': 'C\u10ffnferir o prazo', 'armênia na palavra': 'C\u0585nferir o prazo', 'nome inteiro em lisu': '\ua4da\ua4f3\ua4e0\ua4dd\ua4f0\ua4e3\ua4f2\ua4e3 \ua4f3 \ua4d1\ua4e3\ua4ee\ua4dc\ua4f3',
+    'mi grego': 'Medir 10 \u03bcg', 'unidade com u': 'Medir 10 ug'
+  };
+  for (const [caso, name] of Object.entries(palavras)) assert.deepEqual(incluir(name), recusado, caso);
+  // Letra de outro alfabeto no lugar da latina é recusada mesmo sem outro nome igual no catálogo.
+  for (const name of ['Revisar \u0585 contrato', 'Revisar \u0435 assinar', 'Revisar c\u10ffntrato', 'Revisar \u{1042c}\u{1045d} contratos', 'Rever \u3007 contrato']) assert.deepEqual(incluir(name), recusado, JSON.stringify(name));
+
+  const legitimos = [
+    'Dosagem 10 \u03bcg', 'Dosagem 20 \u00b5g', 'Laudo: 5 \u03bcmol/L e 3 \u03bcm', '10\u03bcg por dia', 'Fator \u03b2', 'Perícia – partícula \u03b1', 'Procuração (доверенность)', 'Procuração (доверенность в суд)', 'Reunião 確認', 'Tradução עברית', 'Contrato Ελλάδα',
+    'Conferir os prazos', 'Petição nº 2 (1ª via)', 'Audiência às 14h30', 'Cópia d\u02bcágua', 'Etapa ① – triagem', 'Honorários: 30% s/ êxito', 'Ação c/c indenização', 'Διαδικασία', 'Հայաստան', 'საქართველო', 'Возражение'
+  ];
+  for (const name of legitimos) {
+    const aceito = incluir(name);
+    assert.equal(aceito.reverted, false, `nome legítimo: ${name}`);
+    assert.equal(aceito.taskDefinitions.at(-1).name, name, 'o nome é gravado como foi escrito');
+  }
+  // A lista de fábrica continua sem repetição pela chave nova, e quem inclui pela tela vê a mesma chave.
+  const seed = officeDefaultData().taskDefinitions;
+  assert.equal(new Set(seed.map(item => taskModelNameKey(item.name))).size, new Set(seed.map(item => item.name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())).size);
+  assert.equal(protectTaskDefinitions([], structuredClone(seed), { seed }).reverted, false);
+  assert.equal(taskModelNameKey('C\u1d0fnferir \u0585 pra\u1d22o'), taskModelNameKey('Conferir o prazo'));
+});
+
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
   const montar = flush => {
     const avisos = [];

@@ -7,7 +7,7 @@ import { findProcessForRecord, userInvolvedInProcess } from '../core/office-invo
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
-import { MAX_TASK_MODEL_NAME, taskModelNameKey, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b3.3';
+import { MAX_TASK_MODEL_NAME, taskModelNameKey, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b4.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
 import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
