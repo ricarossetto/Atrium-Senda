@@ -2698,6 +2698,59 @@ test('REV38B-R8-OBS-01: só "LC" e "EC" antes de três algarismos são indicador
   }
 });
 
+test('REV38B-R8-OBS-03: data, escala, fração, lote e acordo coletivo não são competência mal escrita, e hora vai até 23', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão e variações: a linha ficava de fora, e o valor é da única competência dela.
+    const contextos = [
+      'pago 10/03', 'Pago: 10/03', 'pago dia 10/03', 'pagamento 10/03', 'pgto. 10/03', 'data pagto 10/03', 'quitado 10/03', 'vencimento 10/03', 'venc. 10/03', 'data 10/03', 'escala 12/36', 'Escala de revezamento 12/36', 'jornada 12/36', 'regime de 12/36',
+      'plantão 12/24', '13º 10/12', '13o 10/12', '13º salário 10/12', 'décimo terceiro 10/12', '10/12 avos', '10/12 de 13º', 'proporcional 10/12', 'dias 10/30', 'lote 02/12', 'Lote: 02/12', 'Acordo coletivo 5/2019', 'acordo coletivo de trabalho 5/2019',
+      'Convenção coletiva 5/2019', 'dissídio coletivo 5/2019', 'CCT 5/2019', 'ACT 2019/02'
+    ];
+    for (const contexto of contextos) {
+      for (const linha of [`02/2020 ${contexto} 1.500,00`, `${contexto} 02/2020 1.500,00`, `02/2020 1.500,00 ${contexto}`]) {
+        const lido = ler(linha);
+        assert.deepEqual(lidasNaLinha(lido), ['2020-02 1500.00'], `${modo}: ${linha}`);
+        assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${linha}`);
+        assert.equal(lido.linhasDeFora, 0, `${modo}: ${linha}`);
+      }
+    }
+    // Sem competência alguma, não há o que avisar.
+    for (const linha of ['Lote 02/12 1.000,00', 'Escala 12/36 1.000,00', 'pago 10/03 1.000,00', 'Acordo coletivo 5/2019 1.000,00']) assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha)), ler(linha).linhasDeFora], [[], [], 0], `${modo}: ${linha}`);
+    // As mal escritas de verdade continuam de fora: sem a palavra, com outra palavra, com ano que não é mês nem doze avos,
+    // e quando a palavra é de um número anterior.
+    const malEscritas = {
+      '02/20': '02/20', '10/03': '10/03', 'PREM-EXT 02/20': '02/20', 'ref. 02/20': '02/20', 'competência 02/20': '02/20', 'pago 02/20': '02/20', 'vencimento 02/20': '02/20', '13º 02/20': '02/20', 'pago 5/2019': '5/2019', 'escala 5/2019': '5/2019', 'lote 5/2019': '5/2019',
+      'Acordo 5/2019': '5/2019', 'pago 10/03 02/20': '02/20', 'lote 12 02/20': '02/20', 'repago 10/03': '10/03'
+    };
+    for (const [trecho, escrita] of Object.entries(malEscritas)) {
+      const lido = ler(`01/2020 ${trecho} 1.100,00`);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${trecho}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoMalEscrita(escrita, '01/2020')], `${modo}: ${trecho}`);
+    }
+    // Hora vai até 23. Fora disso, o número é valor: antes da competência e com outro depois, a linha fica de fora e os
+    // dois são citados, do mesmo modo com ponto ou vírgula nos centavos (decisão da R9).
+    for (const antes of ['85.50', '85,50', '24.00', '99.99', '100.50']) {
+      const lido = ler(`${antes} 01/2020 1.000,00`);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${antes}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoDosDoisLados('01/2020', antes, '1.000,00')], `${modo}: ${antes}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${antes}`);
+      const sobra = ler(`01/2020 1.000,00 ${antes}`);
+      assert.deepEqual(lidasNaLinha(sobra), ['2020-01 1000.00'], `${modo}: ${antes}`);
+      assert.deepEqual(avisosDaLinha(sobra), [avisoDeSobra('01/2020', '1.000,00', antes)], `${modo}: ${antes}`);
+    }
+    for (const horario of ['0.15', '08.30', '14.30', '23.59', 'v. 5.10']) {
+      for (const linha of [`${horario} 01/2020 1.000,00`, `01/2020 1.000,00 ${horario}`]) assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha))], [['2020-01 1000.00'], []], `${modo}: ${linha}`);
+    }
+  }
+  // Em linha só com data completa, vale a regra dos centavos com ponto: entra no texto simples e gera aviso no extrato.
+  assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto('10/12/2026 85.50')), ['2026-12 85.50']);
+  assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato('10/12/2026 85.50')), [avisoForaDoFormato('12/2026', '85.50')]);
+  for (const trecho of ['pago 10/03 ', 'escala 12/36 ', '10/12 avos ', '13º 10/12 ', 'acordo coletivo 5/2019 ', 'acordo coletivo ', '85.50 ', '10/03 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
