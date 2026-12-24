@@ -38,8 +38,8 @@ import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrati
 import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-retention.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from '../lib/office/configuration-guard.mjs';
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
-import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
-import { visibleTaskModelName } from '../js/core/task-model-name.js';
+import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUCTIONS, MAX_TASK_MODEL_TEXT, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
+import { taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
@@ -1179,6 +1179,52 @@ test('REV38B-OBS-05: inclusão tem teto por envio e nome visualmente repetido é
   assert.equal(globalThis.OFFICE_DEFAULT_DATA, undefined, 'a leitura dos dados de fábrica não cria variável global');
 });
 
+test('REV38B-R2-OBS-05: teto de tamanho vale para todo o modelo e nome disfarçado por caractere raro é recusado', () => {
+  const base = [{ name: 'Conferir prazo' }, { name: 'Réplica - JEC' }];
+  const recusado = { taskDefinitions: base, reverted: true };
+  const incluir = modelo => protectTaskDefinitions(base, [...base, modelo]);
+
+  // Reproduções da revisão: 3 MB em campo extra e um milhão de espaços à esquerda do nome.
+  const grandes = {
+    'campo extra': { name: 'Novo', extra: 'x'.repeat(3_000_000) }, 'nome com espaços': { name: `${' '.repeat(1_000_000)}Novo` }, 'nome com invisíveis': { name: `Novo${'\u200b'.repeat(200)}` },
+    'instruções': { name: 'Novo', instructions: 'x'.repeat(MAX_TASK_MODEL_INSTRUCTIONS + 1) }, 'área': { name: 'Novo', area: 'x'.repeat(MAX_TASK_MODEL_TEXT + 1) },
+    'lista dentro do modelo': { name: 'Novo', extra: Array(20_000).fill(1) }, 'nome do campo': { name: 'Novo', ['x'.repeat(20_000)]: 1 },
+    'muitos campos': { name: 'Novo', ...Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`c${i}`, 'x'.repeat(200)])) }, 'nome que não é texto': { name: { toString: 'x' } }
+  };
+  for (const [caso, modelo] of Object.entries(grandes)) assert.deepEqual(incluir(modelo), recusado, caso);
+  const completo = {
+    name: 'N'.repeat(120), points: 10, phase: 'Judicial', area: 'Cível', slaDays: 5, priority: 'normal', defaultRole: 'Advogado Titular', requireDocument: 'sim',
+    status: 'ativo', difficulty: 'normal', estimatedMinutes: 30, instructions: 'Conferir "autos"\n'.repeat(290)
+  };
+  assert.ok(completo.instructions.length <= MAX_TASK_MODEL_INSTRUCTIONS);
+  assert.equal(incluir(completo).reverted, false, 'formulário completo cabe nos limites');
+  // O que já está no catálogo oficial, mesmo grande, não impede uma inclusão comum.
+  const antigo = [{ name: 'Modelo antigo', instructions: 'x'.repeat(50_000) }];
+  assert.equal(protectTaskDefinitions(antigo, [...antigo, { name: 'Novo' }]).reverted, false);
+
+  const disfarces = {
+    'U+2065': 'Conferir\u2065 prazo', 'U+1D159': 'Conferir\u{1d159} prazo', 'uso privado': 'Conferir\ue000 prazo', 'uso privado, plano 15': 'Conferir\u{f0000} prazo', 'uso privado, plano 16': '\u{100000}Conferir prazo',
+    'etiqueta': 'Conferir\u{e0041} prazo', 'substituto solto': 'Conferir\ud800 prazo', 'sem caractere atribuído': 'Conferir\u0378 prazo', 'preenchedor khitan': 'Conferir\u{16fe4} prazo', 'hieróglifo vazio': 'Conferir\u{13441} prazo',
+    'marcador de objeto': 'Conferir\ufffc prazo', 'separador mongol': 'Conferir\u180b prazo', 'braile vazio': 'Conferir\u2800 prazo',
+    'С cirílico': '\u0421onferir prazo', 'о cirílico': 'C\u043enferir praz\u043e', 'omicron grego': 'C\u03bfnferir prazo', 'i sem pingo': 'Confer\u0131r prazo', 'meia-risca': 'Réplica \u2013 JEC', 'sinal de menos': 'Réplica \u2212 JEC'
+  };
+  for (const [caso, name] of Object.entries(disfarces)) assert.deepEqual(incluir({ name }), recusado, caso);
+  // Alfabeto misturado na palavra é recusado mesmo sem par conhecido; só invisíveis raros não formam nome.
+  for (const name of ['\u13dfonferir prazos', 'Confer\u0456r pr\u0430zos', '\u{1d159}\ue000\u2065']) assert.deepEqual(incluir({ name }), recusado, JSON.stringify(name));
+
+  for (const name of ['Conferir prazos', 'Conferência de prazo', 'Ação de usucapião', 'Impugnação à contestação', 'Análise de 1º grau', 'Réplica (JEC) — 2ª vara', 'Pós-audiência: ata & mídia', "Cópia d'água 10 µg", 'Contrarrazões / REsp', '確認', 'Возражение']) {
+    const aceito = incluir({ name });
+    assert.equal(aceito.reverted, false, `nome legítimo: ${name}`);
+    assert.equal(aceito.taskDefinitions.at(-1).name, name, 'o nome é gravado como foi escrito');
+  }
+  assert.notEqual(taskModelNameKey('Réplica JEC'), taskModelNameKey('Réplica JEF'));
+  assert.equal(visibleTaskModelName(' Ação\u2065 de\ue000 cobrança – 1º grau\n'), 'Ação de cobrança – 1º grau');
+
+  // Recusar não custa: nem o texto de 3 MB nem o nome de um milhão de espaços é percorrido na comparação.
+  const ms = elapsed(() => { for (let i = 0; i < 20; i += 1) { incluir(grandes['campo extra']); incluir(grandes['nome com espaços']); } });
+  assert.ok(ms < MAX_BLOCK_MS, `${Math.round(ms)} ms`);
+});
+
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
   const montar = flush => {
     const avisos = [];
@@ -1262,6 +1308,12 @@ test('R38A-P3-02/P3-03/P3-04: servidor real preserva catálogo, declara falha de
     const inclusao = await writeState(baseUrl, pessoas.estagio, { configuration: { ...aposTentativas.configuration, taskDefinitions: [...CATALOGO, daEquipe] } });
     assert.equal(inclusao.discardedCollections, undefined);
     assert.deepEqual(await catalogo(), [...CATALOGO, daEquipe]);
+    // REV38B-R2-OBS-05: modelo de 3 MB ou com um milhão de espaços no nome não entra no estado do escritório.
+    for (const modelo of [{ name: 'Grande', extra: 'x'.repeat(3_000_000) }, { name: `${' '.repeat(1_000_000)}Espaços` }]) {
+      const recusa = await writeState(baseUrl, pessoas.estagio, { configuration: { ...aposTentativas.configuration, taskDefinitions: [...CATALOGO, daEquipe, modelo] } });
+      assert.deepEqual(recusa.discardedCollections, ['configuration']);
+      assert.deepEqual(await catalogo(), [...CATALOGO, daEquipe]);
+    }
     await writeState(baseUrl, pessoas.operacoes, { configuration: { ...aposTentativas.configuration, taskDefinitions: CATALOGO } });
     assert.deepEqual(await catalogo(), CATALOGO, 'operações tem settings.manage');
 

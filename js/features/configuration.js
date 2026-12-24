@@ -231,7 +231,7 @@ function getDirectSetupTarget(name) {
 
 // O servidor mantém o catálogo quando a pessoa não administra as configurações e avisa pela
 // lista de descartes do envio; o Store já trouxe de volta a versão oficial.
-export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa, mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
+export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa (nome novo, de até 120 caracteres; instruções de até 5.000), mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
 export const configurationChangeRefused = store => Boolean(store?.lastFlush?.discardedCollections?.includes?.('configuration'));
 
 /** Toque duplo e clique repetido chegam antes disso; quem leu a pergunta e decidiu, depois. */
