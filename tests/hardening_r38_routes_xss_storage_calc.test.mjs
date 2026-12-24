@@ -3110,6 +3110,45 @@ test('REV38B-R10-BLK-01: no servidor real, /api/health responde durante o envio 
   }
 });
 
+test('REV38B-R10-OBS-03: "nível 02/20", "sala 2/2020" e "1/24" não calam o aviso de um possível mês vizinho, e escala, data e semestre voltam a ser lidos', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const deFora = {
+      // Reproduções da revisão.
+      '01/2020 nível 02/20': '02/20', '01/2020 classe 02/20': '02/20', '01/2020 faixa 02/20': '02/20', '01/2020 quadro 02/20': '02/20', '01/2020 trabalhado 02/20': '02/20', '01/2020 sala 2/2020': '2/2020', '01/2020 bloco O2/2020': 'O2/2020',
+      '01/2020 quadra 2/2020': '2/2020', '01/2020 conjunto 2/2020': '2/2020', '01/2020 semestre 2/2020': '2/2020', '01/2020 turma 2020/02': '2020/02', '12/2021 1/24': '1/24',
+      // Mesma família: as demais palavras, outras formas de escrever, e até doze meses para os dois lados.
+      '01/2020 dias trabalhados 02/20': '02/20', '01/2020 empréstimo 02/20': '02/20', '01/2020 consignado 02/20': '02/20', '01/2020 financiamento 02/20': '02/20', '01/2020 seq 02/20': '02/20', '01/2020 ano letivo 2020/2': '2020/2', '01/2020 sala 02/20': '02/20',
+      '01/2020 sala fev/2020': 'fev/2020', '01/2020 turma 2020-2': '2020-2', '01/2020 sala 1/2021': '1/2021', '01/2020 sala 1/2019': '1/2019', '03/2020 turma 2020/02': '2020/02', '01/2021 1/24': '1/24', '08/2020 turma 2020/1': '2020/1',
+      // Escala, data e semestre continuam em dúvida quando podem ser o mês ao lado.
+      '09/2020 escala 10/20': '10/20', '05/2018 regime 6/18': '6/18', '01/2020 S2/2020': 'S2/2020', '12/2019 S1/2020': 'S1/2020', '01/2021 S3/2020': 'S3/2020', '02/2020 pago 10/01': '10/01', '01/2020 código 2/20': '2/20', '01/2020 CNAE 02-20': '02-20'
+    };
+    for (const [inicio, escrita] of Object.entries(deFora)) {
+      const lido = ler(`${inicio} 1.100,00`);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita, inicio.slice(0, 7))], 1], `${modo}: ${inicio}`);
+    }
+    for (const [competencia, contexto] of [
+      // Reproduções da revisão: eram lidas antes da R10.
+      ['02/2020', 'escala 10/14'], ['02/2020', 'turno 10/20'], ['02/2020', 'regime 6/18'], ['02/2020', 'pago 10/08'], ['02/2020', 'S1/2020'], ['05/2015', 'CNAE 6-15'],
+      // Mesma família.
+      ['02/2020', 'plantão 11/13'], ['02/2020', 'jornada 12/20'], ['02/2020', 'regime de 8/16'], ['08/2020', 'S2/2020'], ['06/2020', 'S1/2020'], ['02/2020', 'vencimento 15/08'], ['05/2015', 'cód. 6-15'], ['05/2015', 'CBO 6-15'], ['03/2020', 'turma 2020/1'], ['08/2020', 'semestre 2/2020'],
+      // Longe da competência, no mesmo mês ou sem zero, continua sendo numeração.
+      ['02/2020', 'nível 02/12'], ['02/2020', 'nível 02/20'], ['01/2020', 'nível 2/20'], ['02/2020', 'sala 2/2020'], ['01/2020', 'sala 2/2022'], ['01/2020', 'sala 13/2020'], ['01/2020', 'parcela 02/20'], ['12/2020', '1/24']
+    ]) {
+      for (const linha of [`${competencia} ${contexto} 1.500,00`, `${contexto} ${competencia} 1.500,00`, `${competencia} 1.500,00 ${contexto}`]) {
+        const lido = ler(linha);
+        assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[`${competencia.slice(3)}-${competencia.slice(0, 2)} 1500.00`], [], 0], `${modo}: ${linha}`);
+      }
+    }
+    // Sem competência na linha, o aviso continua.
+    for (const [antes, escrita] of [['escala', '10/14'], ['regime', '6/18'], ['', 'S1/2020'], ['sala', '2/2020'], ['nível', '02/20']]) assert.deepEqual(avisosDaLinha(ler(`${antes} ${escrita} 1.500,00`)), [avisoMalEscrita(escrita)], `${modo}: ${antes} ${escrita}`);
+  }
+  for (const trecho of ['nível 02/20 ', 'sala 2/2020 ', 'turma 2020/1 ', 'S1/2020 ', 'escala 10/14 ', 'pago 10/08 ', 'CNAE 6-15 ', '01/2020 sala 2/2020 ']) {
+    const linhas = linhasRepetidas('02/2020 ', trecho, 395);
+    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
