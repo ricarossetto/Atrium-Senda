@@ -41,6 +41,7 @@ import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUCTIONS, MAX_TASK_MODEL_TEXT, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
+import { createCalculationsFeature } from '../js/features/calculations.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { renderCalculationsWorkspace, renderLc142Workspace } from '../js/views/ui-v2/calculations-presenter.js';
@@ -1982,6 +1983,77 @@ test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam
   // Nenhum aviso das leituras mostra a competência no formato interno (AAAA-MM).
   const variados = '11.111.111/0001-11 Empresa Teste\nRemunerações\n01/2020 1.000,00\n01/2020 1.000,00\n02/2020 -1,00\n03/2020 1.500\n04/2020\n05/2020 06/2020 1,00\n07/2020 0,00';
   for (const lido of [parseCnisText(variados), parseCnisExtrato(variados)]) assert.doesNotMatch(lido.avisos.join('\n'), /\b(?:19|20)\d{2}-\d{2}\b/);
+});
+
+test('R38D-F-02: o painel do CNIS continua aberto depois da leitura, com os avisos à vista', async () => {
+  const { importarCnisOficialOuLocal } = await import('../lib/http/calc-routes.mjs');
+  const montar = async () => {
+    const ouvintes = {};
+    const rolagens = [];
+    const avisos = [];
+    const workspace = {
+      innerHTML: '', dataset: {}, addEventListener: (tipo, ouvinte, captura) => { (ouvintes[tipo] ||= []).push({ ouvinte, captura }); }, querySelectorAll: () => [],
+      querySelector: seletor => (workspace.innerHTML.includes(seletor.slice(1, -1)) ? { scrollIntoView: opcoes => rolagens.push({ seletor, ...opcoes }) } : null)
+    };
+    const tela = createCalculationsFeature({
+      documentRef: { getElementById: id => (id === 'calculationsWorkspace' ? workspace : null), querySelector: () => null, querySelectorAll: () => [], defaultView: {}, addEventListener() {} },
+      escapeHtml: escapeHtmlTeste, formatCurrency: moedaTeste, renderWorkspace: renderCalculationsWorkspace, showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }),
+      secureFetch: async (rota, { body } = {}) => {
+        if (rota !== '/api/calc/cnis/importar') return { ok: true, json: async () => ({ series: [], tabelas: { resumo: { total: 0 } } }) };
+        try { const lido = await importarCnisOficialOuLocal({ body: JSON.parse(body) }); return { ok: true, json: async () => lido }; }
+        catch (erro) { return { ok: false, json: async () => ({ message: erro.message }) }; }
+      }
+    });
+    tela.init();
+    await tela.reloadCatalog();
+    tela.switchTab('previdenciario');
+    tela.abrirFluxoPrevidenciario('rmi');
+    const painel = () => /<details class="calc-import" data-prev-import( open)?>[\s\S]*?<\/details>/.exec(workspace.innerHTML);
+    // A pessoa abre ou fecha o painel: o navegador dispara "toggle" no próprio elemento, sem subir.
+    const alternar = open => ouvintes.toggle.filter(item => item.captura === true).forEach(({ ouvinte }) => ouvinte({ target: { open, matches: seletor => seletor === '[data-prev-import]' } }));
+    return { tela, painel, alternar, rolagens, avisos, workspace };
+  };
+
+  // Reprodução da conferência: 7 linhas, das quais 2 são aproveitáveis.
+  const pagina = await montar();
+  assert.equal(pagina.painel()[1], undefined, 'começa fechado');
+  pagina.alternar(true);
+  pagina.tela.state.previdenciario.textoCnis = ['Remunerações', '01/2020 1.000,00', '02/2020 1234.567,89', '03/2020 1.500', '04/2020 -1.000,00', '05/2020 PREM-EXT', '06/2020 07/2020 1.200,00', '08/2020 1.100,00'].join('\n');
+  const leitura = pagina.tela.importarCnis();
+  assert.equal(pagina.painel()[1], ' open', 'o painel não fecha enquanto lê');
+  assert.equal((await leitura).ok, true);
+  assert.equal(pagina.painel()[1], ' open');
+  assert.match(pagina.painel()[0], /<ul class="calc-memoria-lista" data-prev-import-avisos aria-label="Avisos da leitura do CNIS">/);
+  for (const trecho of ['02/2020: o valor &quot;1234.567,89&quot;', '03/2020: o valor &quot;1.500&quot;', 'Remuneração negativa (-1.000,00) na competência 04/2020', '1 competência está sem remuneração legível', 'Linha com várias competências (06/2020, 07/2020)']) {
+    assert.ok(pagina.painel()[0].includes(trecho), `aviso visível: ${trecho}\n${pagina.painel()[0]}`);
+  }
+  assert.deepEqual(pagina.rolagens, [{ seletor: '[data-prev-import-avisos]', block: 'nearest', behavior: 'auto' }]);
+  assert.deepEqual(pagina.avisos, [{ mensagem: '2 competências extraídas. 5 linhas ficaram de fora, no todo ou em parte: confira os avisos antes de calcular.', tipo: 'warning' }]);
+
+  // Quem fecha o painel não o vê reabrir sozinho; uma leitura nova mostra os avisos de novo.
+  pagina.alternar(false);
+  pagina.tela.abrirFluxoPrevidenciario('rmi');
+  assert.equal(pagina.painel()[1], undefined);
+  pagina.tela.state.previdenciario.textoCnis = '01/2020 1.000,00\n02/2020 -1.000,00';
+  await pagina.tela.importarCnis();
+  assert.equal(pagina.painel()[1], ' open');
+  assert.equal(pagina.avisos.at(-1).mensagem, '1 competência extraída. 1 linha ficou de fora, no todo ou em parte: confira os avisos antes de calcular.');
+
+  // Tudo aproveitado: a mensagem de antes. Leitura recusada: sem rolagem, com o erro na tela e o painel aberto.
+  pagina.tela.state.previdenciario.textoCnis = '01/2020 1.000,00\n02/2020 1.100,00';
+  await pagina.tela.importarCnis();
+  assert.deepEqual(pagina.avisos.at(-1), { mensagem: '2 competências extraídas; confira antes de calcular.', tipo: 'success' });
+  const rolagens = pagina.rolagens.length;
+  pagina.tela.state.previdenciario.textoCnis = 'nada';
+  assert.equal((await pagina.tela.importarCnis()).ok, false);
+  assert.equal(pagina.rolagens.length, rolagens);
+  assert.equal(pagina.painel()[1], ' open');
+  assert.match(pagina.workspace.innerHTML, /role="alert">Nenhuma competência/);
+
+  // A contagem é a mesma nas três leituras.
+  assert.equal(parseCnisText('01/2020 1.000,00\n02/2020 1.500\n03/2020 04/2020 1,00\n05/2020 0,00\ncabeçalho').linhasDeFora, 3);
+  assert.equal(parseCnisExtrato(`01/2020 1.000,00 02/2020 1.500\n${'x'.repeat(2_001)}\nEmitido em 10/12/2026`).linhasDeFora, 2);
+  assert.equal(parseCnisPlanilha({ content: 'Competência;Remuneração\n01/2020;1.000,00\n02/2020;' }).linhasDeFora, 1);
 });
 
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.

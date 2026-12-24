@@ -487,7 +487,7 @@ function renderPrevidenciarioForm(form, escapeHtml) {
       </label>
     </fieldset>
     <h3>Salários de contribuição</h3>
-    <details class="calc-import">
+    <details class="calc-import" data-prev-import${form.importAberto ? ' open' : ''}>
       <summary>Importar do CNIS (PDF, planilha ou texto)</summary>
       <label class="calc-field"><span>Texto do extrato</span>
         <textarea data-prev-field="textoCnis" rows="5" placeholder="Cole as linhas com mês/ano e remuneração">${escapeHtml(form.textoCnis || '')}</textarea>
@@ -500,7 +500,7 @@ function renderPrevidenciarioForm(form, escapeHtml) {
       </div>
       <p class="calc-hint">Extração assistida: confira cada competência e remuneração no extrato original. Indicadores de pendência continuam exigindo análise humana.${form.importFonte === 'fabrica' ? ' Extração oficial da Fábrica de Cálculos (TRF3).' : ''}</p>
       ${Array.isArray(form.importAvisos) && form.importAvisos.length > 0
-        ? `<ul class="calc-memoria-lista">${form.importAvisos.map(aviso => `<li>${escapeHtml(aviso)}</li>`).join('')}</ul>`
+        ? `<ul class="calc-memoria-lista" data-prev-import-avisos aria-label="Avisos da leitura do CNIS">${form.importAvisos.map(aviso => `<li>${escapeHtml(aviso)}</li>`).join('')}</ul>`
         : ''}
     </details>
     <div class="calc-items">
