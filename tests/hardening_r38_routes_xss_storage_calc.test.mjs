@@ -3503,6 +3503,8 @@ async function telaDoEscritorio(baseUrl, headers) {
   const html = { atual: '', botoes: new Map() };
   const marcadas = { atuais: [] };
   const campos = Object.fromEntries(['officeRoleName', 'officeRoleDescription', 'officeRoleFeedback', 'configurationCount', 'configurationHeading'].map(id => [id, { id, value: '', textContent: '', addEventListener() {}, classList: { toggle() {} } }]));
+  const rolagens = [];
+  campos.officeRoleFeedback.scrollIntoView = opcoes => rolagens.push({ ...opcoes, texto: campos.officeRoleFeedback.textContent });
   const caixa = { querySelectorAll: seletor => (seletor === '[data-office-role-permission]:checked' ? marcadas.atuais.map(value => ({ value })) : []) };
   const formulario = { addEventListener: (tipo, ouvinte) => { formulario[tipo] = ouvinte; } };
   const lista = { get innerHTML() { return html.atual; }, set innerHTML(valor) { html.atual = valor; html.botoes.clear(); }, addEventListener() {}, querySelector: () => null };
@@ -3549,7 +3551,7 @@ async function telaDoEscritorio(baseUrl, headers) {
     return { pedidos: pedidos.length, enviados: enviados.map(({ metodo, corpo }) => `${metodo} ${'password' in corpo ? 'com' : 'sem'} senha`), aviso: campos.officeRoleFeedback.textContent || avisos[0]?.mensagem || '' };
   };
   return {
-    headers, html, campos, escolhas, pedidos, marcar: permissoes => { marcadas.atuais = permissoes; },
+    headers, html, campos, escolhas, pedidos, rolagens, marcar: permissoes => { marcadas.atuais = permissoes; },
     criar: credenciais => acionar(() => formulario.submit({ preventDefault() {}, currentTarget: caixa }), credenciais),
     salvar: (id, credenciais) => acionar(() => botoes('[data-office-role-save]').find(botao => botao.dataset.officeRoleSave === id).click(), credenciais),
     desativar: (id, credenciais) => acionar(() => botoes('[data-office-role-deactivate]').find(botao => botao.dataset.officeRoleDeactivate === id).click(), credenciais),
@@ -3642,6 +3644,42 @@ test('R38D-F-03: criar, alterar e desativar papel com permissão crítica pede s
     await server.stop();
     if (cssAnterior === undefined) delete globalThis.CSS; else globalThis.CSS = cssAnterior;
   }
+});
+
+test('R38E-F-04: com vários papéis próprios, a tela rola até o aviso de erro do papel', async () => {
+  const cssAnterior = globalThis.CSS;
+  globalThis.CSS = { escape: String };
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    for (let numero = 1; numero <= 6; numero += 1) {
+      const res = await fetch(`${server.baseUrl}/api/office/roles`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...master.headers }, body: JSON.stringify({ name: `Papel Teste ${numero}`, permissions: ['tasks.read_all'] }) });
+      assert.ok(res.ok, await res.text());
+    }
+    const res = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.r38', password: ADMIN_PASSWORD });
+    const pagina = await telaDoEscritorio(server.baseUrl, sessionFrom(res, await res.json()).headers);
+    const [primeiro] = [...pagina.html.atual.matchAll(/data-office-role-save="([^"]+)"/g)].map(([, id]) => id);
+    assert.ok(primeiro);
+    // A mensagem vem depois de todos os papéis e do formulário: é por isso que nasce fora da tela.
+    assert.ok(pagina.html.atual.indexOf('id="officeRoleFeedback"') > pagina.html.atual.lastIndexOf('data-office-role-save='));
+    pagina.marcar(['roles.manage']);
+    const { aviso } = await pagina.salvar(primeiro, { password: 'Senha-Errada-R38E-2026!', code: '' });
+    assert.equal(aviso, 'Não foi possível salvar o papel. Confira a senha e o código do autenticador e tente de novo.');
+    assert.deepEqual(pagina.rolagens, [{ block: 'nearest', behavior: 'auto', texto: aviso }], 'rola uma vez, com a mensagem já escrita');
+    // Cancelar também explica o que houve; concluir não rola.
+    assert.equal((await pagina.salvar(primeiro, null)).aviso, 'Alteração cancelada. O papel continua como estava.');
+    assert.equal(pagina.rolagens.length, 2);
+    pagina.marcar(['tasks.read_all']);
+    await pagina.salvar(primeiro, null);
+    assert.equal(pagina.rolagens.length, 2);
+  } finally {
+    await server.stop();
+    if (cssAnterior === undefined) delete globalThis.CSS; else globalThis.CSS = cssAnterior;
+  }
+  // A rolagem desconta o topo e a barra inferior, que ficam por cima da página.
+  const [, topo, base] = /^(\d+)px calc\((\d+)px \+ var\(--atrium-safe-bottom, 0px\)\)$/.exec(estiloNaLargura(await lerFonte('css/views/ui-v2/configuration.css'), '#view-configuration #officeRoleFeedback', 390)['scroll-margin-block']);
+  assert.ok(Number(topo) >= 161 && Number(base) >= 66, `${topo}px e ${base}px`);
+  assert.ok(Number(topo) + Number(base) < 844 / 2, 'sobra tela para a mensagem em 390 × 844');
 });
 
 test('R38D-F-03: com a segunda etapa ativa, o papel crítico só é criado com o código válido', async () => {

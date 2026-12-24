@@ -841,7 +841,10 @@ export function createConfigurationFeature({
         || windowRef.confirm('Este papel dá controle administrativo do escritório. Conceda apenas a quem responde pela operação. Continuar?');
       const showRoleError = message => {
         const feedback = byId('officeRoleFeedback');
-        if (feedback) feedback.textContent = message;
+        if (!feedback) return;
+        feedback.textContent = message;
+        // Com vários papéis na lista, a mensagem nasce abaixo da dobra.
+        feedback.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
       };
       documentRef.querySelector('[data-office-audit-more]')?.addEventListener('click', async () => {
         const loaded = await feature.loadOfficeAccessAudit(Number(officeAccessAudit?.page || 1) + 1);

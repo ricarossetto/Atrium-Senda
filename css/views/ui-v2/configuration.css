@@ -1185,6 +1185,8 @@ html[data-ui="v2"] #view-configuration .office-note,
 html[data-ui="v2"] #view-configuration .office-muted { color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.5; }
 html[data-ui="v2"] #view-configuration .office-note { margin: 0; padding-top: var(--v2-space-2); border-top: 1px solid var(--v2-color-border-subtle); }
 html[data-ui="v2"] #view-configuration .office-feedback { min-height: 18px; margin: 0; color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+/* Ao rolar até a mensagem, ela não fica atrás do topo nem da barra de navegação inferior. */
+html[data-ui="v2"] #view-configuration #officeRoleFeedback { scroll-margin-block: 168px calc(96px + var(--atrium-safe-bottom, 0px)); }
 @media (max-width: 760px) {
   html[data-ui="v2"] #view-configuration .office-grid,
   html[data-ui="v2"] #view-configuration .office-form-grid { grid-template-columns: minmax(0, 1fr); }
