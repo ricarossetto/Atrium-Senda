@@ -3149,6 +3149,46 @@ test('REV38B-R10-OBS-03: "nível 02/20", "sala 2/2020" e "1/24" não calam o avi
   }
 });
 
+test('REV38B-R10-OBS-04: milhar com sinal dentro de coluna cercada fica de fora com aviso, e indicador com pontuação não esconde o inteiro', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const milhar = (linha, dito, competencia = '02/2020') => {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoForaDoFormato(competencia, dito)], 1], `${modo}: ${JSON.stringify(linha)}`);
+    };
+    // Reproduções da revisão e os demais pares de sinais: o que cerca a coluna é um, o que separa o milhar é outro.
+    for (const linha of ['02/2020 "1\u00b7500,00"', '02/2020 |1\u00b7500,00|', '02/2020 |1_500,00|', '02/2020 "R$ 1\u00b7500,00"', '"02/2020";"1\u00b7500,00"', '|02/2020|1\u00b7500,00|', '02/2020 \u201c1\u00b7500,00\u201d', "02/2020 '1_500,00'", '02/2020 _1\u00b7500,00_', '02/2020 \u00a81\u00b7500,00\u00a8',
+      '02/2020 |1"500,00|', '02/2020 "1|500,00"', "02/2020 '1\"500,00'", '02/2020 "PREM" 1\u00b7500,00']) milhar(linha, '1 500,00');
+    milhar('02/2020 "1\u00b7234\u00b7567,89"', '1 234 567,89');
+    milhar('02/2020 "-1\u00b7500,00"', '-1 500,00');
+    // Outros sinais, e três ou mais seguidos.
+    for (const separador of ['\u2022', '\u2027', '\u00b8', '~', '\u02dc', '\u30fb', '\u00b4\u00b4\u00b4', "'''", '\u00b7\u00b7\u00b7', '____', ' \u00b4\u00b4', '\u00b4 \u00b4 \u00b4 ']) {
+      milhar(`02/2020 1${separador}500,00`, '1 500,00');
+      milhar(`1${separador}500,00 02/2020`, '1 500,00');
+      milhar(`02/2020 |1${separador}500,00|`, '1 500,00');
+    }
+    // O mesmo tipo de sinal dos dois lados do número cerca a coluna, e sinal com espaço dos dois lados separa colunas.
+    for (const linha of ['02/2020 |1|500,00|', '02/2020 "1" 500,00', '02/2020 "1""500,00"', '02/2020 "1" "500,00"', '02/2020 \u201c1\u201d500,00', '02/2020 \u00a81\u00a8500,00', '02/2020 _1_500,00', '02/2020 |R$ 1|500,00|', '02/2020 1 \u00b7 500,00', '02/2020 \u2022 1 \u2022 500,00', '02/2020 \u2022500,00', '02/2020 ~500,00',
+      '"02/2020","1","500,00"', '"02/2020"|"1"|"500,00"']) {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [['2020-02 500.00'], [], 0], `${modo}: ${linha}`);
+    }
+
+    for (const linha of ['2/2020 PREM: 1500', '2/2020 (PREM) 1500', '2/2020 PREM - 1500', '2/2020 [PREM] 1500', '2/2020: PREM 1500', '2/2020 (PREM-EXT): R$ 1500', '2/2020 PREM \u2013 1500', '2/2020 PREM. 1500', '1500 - 2/2020', '1500 (PREM) 2/2020']) {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita('2/2020')], 1], `${modo}: ${linha}`);
+    }
+    for (const linha of ['2/2020 fl: 1500', '2/2020 (NIT) 12345', '2/2020 PREM: 2020', '2/2020 (PREM) 12', '2/2020 PREM - 1500/2019', '2/2020 PREM: 11,00%', '2/2020 (PREM)', 'emitido 2/2020 (PREM) 1500', '02/20 PREM: 1500']) {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [], 0], `${modo}: ${linha}`);
+    }
+  }
+  for (const [inicio, trecho] of [['02/2020 ', '"1\u00b7500,00" '], ['02/2020 ', '1\u00b4\u00b4\u00b4'], ['02/2020 ', '1\u00b7'], ['02/2020 ', '\u00b4'], ['02/2020 ', '|R$ '], ['02/2020 ', '~'], ['2/2020 ', '(PREM) - '], ['2/2020 ', 'PREM: '], ['2/2020 ', '- '], ['', '1500 - 2/2020 ']]) {
+    const linhas = linhasRepetidas(inicio, trecho, 395);
+    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
