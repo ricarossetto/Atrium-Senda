@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-24T20:11:08.212Z",
+  "generatedAt": "2026-12-24T20:11:47.567Z",
   "assets": {
     "assets/icons/atrium-logo-light.svg|3.5.0": "8ca4879d91c16b93",
     "assets/icons/atrium-logo.svg|3.5.0": "57aefeb535bb88fe",
@@ -13,7 +13,7 @@
     "css/views/ui-v2/audit.css|3.5.0": "64ee870a52c42196",
     "css/views/ui-v2/auth.css|3.5.1-ui.1": "359b0d1e385ada7b",
     "css/views/ui-v2/calculations.css|3.6.1-r38b6.1": "4ac50d50808bc050",
-    "css/views/ui-v2/configuration.css|3.6.1-r38b10.6": "80b6ba2daaac0812",
+    "css/views/ui-v2/configuration.css|3.6.1-r38b11.1": "f3499f0e4e18ff9a",
     "css/views/ui-v2/contacts.css|3.5.0": "580f713b2a1e3b49",
     "css/views/ui-v2/dashboard.css|3.6.1-r22a.1": "6aae42e202dda041",
     "css/views/ui-v2/documents.css|3.5.0": "57a8c3118c6303ef",

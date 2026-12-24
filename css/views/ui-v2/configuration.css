@@ -397,7 +397,14 @@ html[data-ui="v2"] #configurationList [data-delete-confirmation] { scroll-margin
 @media (min-width: 441px) and (max-width: 1240px) {
   html[data-ui="v2"] #configurationList > [data-config-index]:has(> [data-delete-confirmation]) { flex-wrap: wrap; }
   html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions[data-delete-confirmation] { flex: 1 0 100%; flex-wrap: wrap; align-items: center; }
-  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .configuration-delete-question { display: block; margin-right: auto; padding-inline: var(--v2-space-2); color: var(--v2-color-foreground); font-size: 13px; }
+  /* A pergunta fica com a largura que sobra e quebra dentro dela: nenhum botão desce sozinho para uma terceira linha. */
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .configuration-delete-question { display: block; flex: 1 1 0; min-width: 0; color: var(--v2-color-foreground); font-size: 12px; line-height: 1.4; }
+  /* Mesma letra e mesmo respiro do "Excluir" da linha. */
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .button { flex: 0 0 auto; padding-inline: var(--v2-space-3); font-size: 12px; font-weight: 700; white-space: nowrap; }
+}
+/* Menu lateral aberto e lista ao lado das seções: é onde a linha fica mais estreita. */
+@media (min-width: 901px) and (max-width: 960px) {
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .button { padding-inline: var(--v2-space-2); }
 }
 html[data-ui="v2"] .configuration-protected-access { color: var(--v2-color-muted-foreground); font-size: 12px; }
 

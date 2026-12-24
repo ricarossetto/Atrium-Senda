@@ -3725,6 +3725,89 @@ test('R38E-F-02: a confirmação de exclusão mostra o nome do item em qualquer 
   assert.match(linha, /<div class="configuration-row-actions"[^>]* data-delete-confirmation><span class="configuration-delete-question"[^>]*>[^<]+<\/span><button[^>]*data-confirm-delete-config[\s\S]*<\/button><\/div>\s*<\/article>$/);
 });
 
+/** Largura do texto em px, somando os avanços da fonte da interface (tabelas `cmap` formato 4 e `hmtx`). */
+async function medidorDeTexto(peso) {
+  const fonte = await readFile(new URL(`../assets/fonts/inter-${peso}.ttf`, import.meta.url));
+  const tabela = {};
+  for (let i = 0; i < fonte.readUInt16BE(4); i += 1) tabela[fonte.toString('latin1', 12 + i * 16, 16 + i * 16)] = fonte.readUInt32BE(20 + i * 16);
+  let mapa;
+  for (let i = 0; i < fonte.readUInt16BE(tabela.cmap + 2); i += 1) {
+    const inicio = tabela.cmap + fonte.readUInt32BE(tabela.cmap + 8 + i * 8);
+    if (fonte.readUInt16BE(inicio) === 4) mapa = inicio;
+  }
+  const trechos = fonte.readUInt16BE(mapa + 6) / 2;
+  const glifo = codigo => {
+    for (let i = 0; i < trechos; i += 1) {
+      if (codigo > fonte.readUInt16BE(mapa + 14 + i * 2)) continue;
+      const inicio = fonte.readUInt16BE(mapa + 16 + trechos * 2 + i * 2);
+      const soma = fonte.readInt16BE(mapa + 16 + trechos * 4 + i * 2);
+      const posicao = mapa + 16 + trechos * 6 + i * 2;
+      const desvio = fonte.readUInt16BE(posicao);
+      assert.ok(codigo >= inicio, `a fonte tem o caractere ${codigo}`);
+      return desvio ? (fonte.readUInt16BE(posicao + desvio + (codigo - inicio) * 2) + soma) & 0xffff : (codigo + soma) & 0xffff;
+    }
+    return 0;
+  };
+  const ultimo = fonte.readUInt16BE(tabela.hhea + 34) - 1;
+  const avanco = letra => fonte.readUInt16BE(tabela.hmtx + Math.min(glifo(letra.codePointAt(0)), ultimo) * 4);
+  return (texto, tamanho) => [...texto].reduce((total, letra) => total + avanco(letra), 0) / fonte.readUInt16BE(tabela.head + 18) * tamanho;
+}
+
+test('REV38B-R10-OBS-02: de 441 a 1240 px, a pergunta e os dois botões cabem na mesma linha', async () => {
+  const css = await lerFonte('css/views/ui-v2/configuration.css');
+  const tokens = Object.fromEntries([...(await lerFonte('css/views/ui-v2/tokens.css')).matchAll(/(--v2-space-\d+): (\d+)px/g)].map(([, nome, valor]) => [nome, Number(valor)]));
+  const px = valor => { const [, nome, numero] = /^(?:var\((--v2-space-\d+)\)|(\d+)(?:px)?)$/.exec(valor) || []; return nome ? tokens[nome] : Number(numero); };
+  const medir = { 400: await medidorDeTexto(400), 700: await medidorDeTexto(700) };
+  const { clicar, abrir, elementos } = telaDeConfiguracoes();
+  abrir('taskDefinitions');
+  clicar('data-delete-config', 0);
+  const bloco = /data-delete-confirmation>([\s\S]*?)<\/div>/.exec(elementos.configurationList.innerHTML)[1];
+  const pergunta = /configuration-delete-question"[^>]*>([^<]+)</.exec(bloco)[1];
+  const botoes = [...bloco.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(([, texto]) => texto);
+  assert.deepEqual([pergunta, botoes], ['Excluir este item?', ['Confirmar exclusão', 'Cancelar']]);
+
+  // O que sobra da janela para a linha, pelas larguras de lista da rodada 38E (medidas de 900 a 1180 px, calculadas nas demais): sem menu lateral até 860 px,
+  // com o menu até 900 px e, dali em diante, com as seções também ao lado.
+  const disponivel = largura => largura - (largura <= 860 ? 82 : largura <= 900 ? 349 : 616);
+  const espaco = px(estiloNaLargura(css, '#configurationList > [data-config-index] > .configuration-row-actions', 1000).gap);
+  const linhasDaPergunta = (tamanho, cabe) => {
+    let linhas = 1;
+    let atual = '';
+    for (const palavra of pergunta.split(' ')) {
+      if (medir[400](palavra, tamanho) > cabe) return Number.POSITIVE_INFINITY;
+      const junto = atual ? `${atual} ${palavra}` : palavra;
+      if (medir[400](junto, tamanho) <= cabe) atual = junto;
+      else { linhas += 1; atual = palavra; }
+    }
+    return linhas;
+  };
+  // O estilo só muda nos limites declarados no arquivo: uma leitura por faixa, e a conta em cada largura.
+  const limites = [...new Set([...css.matchAll(/\((min|max)-width: (\d+)px\)/g)].map(([, tipo, valor]) => Number(valor) + (tipo === 'max' ? 1 : 0)))];
+  const estilos = new Map();
+  const estilosEm = largura => {
+    const faixa = limites.filter(limite => largura >= limite).length;
+    if (!estilos.has(faixa)) estilos.set(faixa, ['.button', '.configuration-delete-question'].map(alvo => estiloNaLargura(css, `#configurationList [data-delete-confirmation] > ${alvo}`, largura)));
+    return estilos.get(faixa);
+  };
+  for (let largura = 441; largura <= 1240; largura += 1) {
+    const [botao, texto] = estilosEm(largura);
+    // Os botões não encolhem nem quebram o rótulo; a pergunta fica com o que sobra e não empurra ninguém para baixo.
+    assert.deepEqual([botao.flex, botao['white-space'], texto.flex, texto['min-width'], texto.display], ['0 0 auto', 'nowrap', '1 1 0', '0', 'block'], `${largura}px`);
+    for (const [estilo, propriedade] of [[texto, 'overflow'], [texto, 'text-overflow'], [texto, 'white-space'], [botao, 'overflow'], [botao, 'display']]) assert.equal(estilo[propriedade], undefined, `${largura}px: nada é cortado nem escondido`);
+    assert.ok(px(botao['font-size']) >= 12 && px(texto['font-size']) >= 12, `${largura}px: letra legível`);
+    const ocupado = botoes.reduce((total, rotulo) => total + espaco + 2 + 2 * px(botao['padding-inline']) + medir[botao['font-weight']](rotulo, px(botao['font-size'])), 0);
+    const sobra = disponivel(largura) - ocupado;
+    assert.ok(sobra > 0, `${largura}px: os dois botões cabem lado a lado`);
+    const linhas = linhasDaPergunta(px(texto['font-size']), sobra);
+    // Até duas linhas de texto não passam da altura do botão.
+    assert.ok(linhas <= 2 && linhas * px(texto['font-size']) * Number(texto['line-height']) <= 40, `${largura}px: pergunta em ${linhas} linhas, com ${sobra.toFixed(1)} px`);
+    if (largura <= 900 || largura > 960) assert.equal(linhas, 1, `${largura}px: a pergunta fica em uma linha`);
+  }
+  // Fora da faixa nada muda: até 440 px os botões descem e têm 44 px; acima de 1240 px, tudo fica na linha do item.
+  for (const largura of [390, 440, 1241, 1920]) assert.deepEqual(estiloNaLargura(css, '#configurationList [data-delete-confirmation] > .button', largura), {}, `${largura}px`);
+  assert.equal(estiloNaLargura(css, '#configurationList > [data-config-index] > .configuration-row-actions .button', 440)['min-height'], '44px');
+});
+
 test('R38E-F-03: de 768 a 1240 px, os filtros da lista de Tarefas não se sobrepõem nem passam da borda', async () => {
   const css = await lerFonte('css/views/ui-v2/tasks.css');
   const html = await lerFonte('index.html');
