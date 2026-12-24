@@ -2365,6 +2365,82 @@ test('REV38B-R5-OBS-02: valor negativo com espaços do formato contábil, outros
   }
 });
 
+test('REV38B-R6-OBS-03: sinal invisível e "(-)" não deixam entrar valor negativo como positivo', () => {
+  const negativo = ['Remuneração negativa (-1.000,00) na competência 02/2020 ignorada; confira no extrato.'];
+  const invisiveis = ['\u00ad', '\u200b', '\u200d', '\u2060', '\ufeff', '\u200e', '\u202a', '\ufe0e', '\u0001', '\u200b\u2060'];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // O hífen invisível vale como traço, e caractere invisível não separa o sinal do número nem do "R$".
+    const grafias = ['\u00ad1.000,00', '\u00adR$ 1.000,00', 'R$ \u00ad1.000,00', 'R$\u00ad 1.000,00', '"\u00ad1.000,00"'];
+    for (const traco of ['-', '\u2013', '\u2212', '\u00ad']) {
+      for (const invisivel of invisiveis) grafias.push(`${traco}${invisivel}1.000,00`, `${traco}${invisivel}R$ 1.000,00`, `R$ ${traco}${invisivel}1.000,00`, `R$${invisivel}${traco}1.000,00`, `${invisivel}${traco}1.000,00`);
+      grafias.push(`(${traco}) 1.000,00`, `(${traco})1.000,00`, `(${traco} 1.000,00)`, `(${traco}1.000,00)`, `( ${traco} ) 1.000,00`, `(${traco}) R$ 1.000,00`, `R$ (${traco}) 1.000,00`, `R$ (${traco} 1.000,00)`, `(${traco} R$ 1.000,00)`, `PREM (${traco})   1.000,00`);
+    }
+    for (const grafia of grafias) {
+      for (const linha of [`02/2020 ${grafia}`, `${grafia} 02/2020`]) {
+        assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${JSON.stringify(linha)}`);
+        assert.deepEqual(avisosDaLinha(ler(linha)), negativo, `${modo}: ${JSON.stringify(linha)}`);
+      }
+    }
+    // Valor legítimo: separador, notações declaradas como positivas, coluna vazia e caractere invisível sem sinal.
+    const positivas = [
+      '02/2020 \u00ad 1.000,00', 'Empre\u00adsa Teste 02/2020 1.000,00', '02/2020\u200b1.000,00', '02/2020 \u200b1.000,00', '02/2020 R$\u200b1.000,00', '02/2020 1.000,00\u200b', '02/2020 (1.000,00)', '02/2020 (R$ 1.000,00)', '02/2020 1.000,00-', '02/2020 1.000,00 (-)',
+      '02/2020 (ref. - 1.000,00)', '02/2020 (PREM) 1.000,00', `02/2020 -R$${' '.repeat(21)}1.000,00`, '01/03/2018 \u00ad31/12/2019 02/2020 1.000,00'
+    ];
+    for (const linha of positivas) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 1000.00'], `${modo}: ${JSON.stringify(linha)}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${JSON.stringify(linha)}`);
+    }
+    assert.deepEqual(lidasNaLinha(ler('01/2020 1.000,00 (-) 02/2020 1.100,00')), ['2020-01 1000.00', '2020-02 1100.00'], `${modo}: "(-)" de coluna vazia`);
+  }
+  const beneficio = parseCnisExtrato('01/2020 1.000,00\nBenefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 (-) 1.045,00');
+  assert.equal(beneficio.beneficios[0].valor, null);
+  assert.ok(beneficio.avisos.includes('Valor negativo (-1.045,00) na seção de benefícios ignorado; confira no extrato.'));
+  for (const trecho of ['\u00ad', '\u200b', '-\u00ad', '-\u200b', '(\u200b', '(-', '(-) ', `(${' '.repeat(20)}`, `(-${' '.repeat(20)})`, 'R$ (-) ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+test('REV38B-R6-OBS-03: milhar separado por espaço não entra só com os três últimos algarismos', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const foraDoFormato = {
+      '1 500,00': '1 500,00', '1\u00a0500,00': '1 500,00', '1\u202f500,00': '1 500,00', '1\u2009500,00': '1 500,00', '1\u200b500,00': '1 500,00', '10 500,00': '10 500,00', '1 234 567,89': '1 234 567,89', '1 500.00': '1 500.00', '1 234.567,89': '1 234.567,89',
+      'R$ 1 500,00': '1 500,00', '-1 500,00': '-1 500,00', '(-) 1 500,00': '-1 500,00', '1. 500,00': '1. 500,00', 'PREM 1 500,00': '1 500,00', 'Lei 1 500,00': '1 500,00'
+    };
+    for (const [escrito, valor] of Object.entries(foraDoFormato)) {
+      for (const linha of [`02/2020 ${escrito}`, `${escrito} 02/2020`]) {
+        const lido = ler(linha);
+        assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${JSON.stringify(linha)}`);
+        assert.deepEqual(avisosDaLinha(lido), [avisoForaDoFormato('02/2020', valor)], `${modo}: ${JSON.stringify(linha)}`);
+        assert.equal(lido.linhasDeFora, 1, `${modo}: ${JSON.stringify(linha)}`);
+      }
+    }
+    // Várias competências, data completa, sobra e valor antes da primeira competência.
+    assert.deepEqual(avisosDaLinha(ler('01/2020 1 500,00 02/2020 1 600,00')), [avisoForaDoFormato('01/2020', '1 500,00'), avisoForaDoFormato('02/2020', '1 600,00')], modo);
+    assert.deepEqual(avisosDaLinha(ler('10/12/2026 1 500,00')), [avisoForaDoFormato('12/2026', '1 500,00')], modo);
+    assert.deepEqual(avisosDaLinha(ler('02/2020 1.000,00 3/2020 1 100,00')), [avisoDeSobra('02/2020', '1.000,00', '1 100,00')], modo);
+    assert.deepEqual(avisosDaLinha(ler('02/2020 PREM 1 500,00 900,00')), [avisoDeSobra('02/2020', '900,00', '1 500,00')], modo);
+    assert.match(avisosDaLinha(ler('1 500,00 01/2020 1.100,00 02/2020 1.200,00')).join(), /^Linha com várias competências \(01\/2020, 02\/2020\)[^,]*$/, modo);
+    assert.match(avisosDaLinha(ler('01/2020 1.000,00 fl 05/1234 1 500,00')).join(), /^Linha com várias competências \(01\/2020, 05\/1234\)[^,]*$/, modo);
+    // Colunas legítimas ao lado do valor continuam sendo lidas.
+    const lidas = {
+      '1 02/2020 500,00': '500.00', '02/2020 500,00': '500.00', '02/2020  1  500,00': '500.00', '02/2020 1\t500,00': '500.00', '02/2020 001 500,00': '500.00', '02/2020 2019 500,00': '500.00', '02/2020 30 1.500,00': '1500.00', '02/2020 1 50,00': '50.00',
+      '02/2020 1.500,00 30': '1500.00', '02/2020 CPF 123.456.789-1 500,00': '500.00', '02/2020 fl 05/12 500,00': '500.00', '02/2020 1) 500,00': '500.00', '02/2020 1.500,00 1 500': '1500.00'
+    };
+    for (const [linha, salario] of Object.entries(lidas)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), [`2020-02 ${salario}`], `${modo}: ${JSON.stringify(linha)}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${JSON.stringify(linha)}`);
+    }
+  }
+  const beneficio = parseCnisExtrato('01/2020 1.000,00\nBenefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 1 045,00');
+  assert.equal(beneficio.beneficios[0].valor, null);
+  assert.ok(beneficio.avisos.includes('Valor (1 045,00) na seção de benefícios não reconhecido; confira no extrato.'));
+  for (const trecho of ['1 ', '1 1', '1 111', '1 111 111 111 ', '1 111,', '-1 111,', '1. ', '1 500,00 ', '1\u200b111', '01/2020-1 111,', '01/2020 1 500,00 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
