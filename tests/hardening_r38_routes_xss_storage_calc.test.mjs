@@ -13,12 +13,25 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { auditLegacyHtmSheet, MAX_HTM_CARACTERES } from '../lib/calc/civel-htm-import.mjs';
+import { buildAmortizacaoCalculation } from '../lib/calc/civel-amortizacao.mjs';
+import { buildCorrecaoCalculation } from '../lib/calc/civel-correcao.mjs';
+import { buildJurosTvmCalculation } from '../lib/calc/civel-juros-tvm.mjs';
+import { buildReajusteCalculation } from '../lib/calc/civel-reajuste.mjs';
+import { buildSfhCalculation } from '../lib/calc/civel-sfh.mjs';
+import { buildCivelCalculation } from '../lib/calc/civel.mjs';
+import { parseDec } from '../lib/calc/decimal.mjs';
+import { CalculationRecordError, validateCalculationRecord } from '../lib/calc/persistence.mjs';
+import { buildPrevidenciarioCalculation } from '../lib/calc/previdenciario.mjs';
+import { calcularPeriodoGraca, calcularTempoContribuicao } from '../lib/calc/tempo-contribuicao.mjs';
+import { buildTrabalhistaCalculation } from '../lib/calc/trabalhista.mjs';
 import { parseCnisText } from '../lib/calc/cnis.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
 import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
 import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
+import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
+import { renderCalculationsWorkspace } from '../js/views/ui-v2/calculations-presenter.js';
 import { SecurityManager } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
@@ -549,5 +562,143 @@ test('R38A-P2-04: correção na carga é idempotente, respeita permissão avulsa
     assert.equal(papeis(segunda).titular, 'master_admin/active');
   } finally {
     await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// LOTE 4 — R38A-P2-05: cálculo salvo não injeta HTML na tela
+// ---------------------------------------------------------------------------
+
+const INJECAO = '1<a class="x-inj" href="https://externo.example.test/entrar">Sessão expirada</a>';
+const escapeHtmlTeste = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const moedaTeste = value => `R$ ${Number(value).toFixed(2)}`;
+const serieTeste = () => ['2024-01', '2024-02', '2024-03', '2024-04'].map(period => ({ period, value: parseDec('0.50') }));
+
+function resultadosReais() {
+  const correcao = buildCorrecaoCalculation({ valor: '1000.00', dataInicial: '2024-01-01', dataFinal: '2024-04-01', serie: 'IPCA', proRata: true, expurgarDeflacao: false }, { seriesRows: serieTeste });
+  const amortizacao = buildAmortizacaoCalculation({ sistema: 'COMPARATIVO', valorBem: '1000.00', taxaJuros: '1.00', periodicidadeTaxa: 'mensal', prazoMeses: 3 });
+  const sfh = buildSfhCalculation({ sistema: 'SACRE', valorImovel: '120000.00', valorFinanciado: '100000.00', taxaJurosAnualNominalPct: '12.00', trMensalPct: '0.50', prazoAnos: 1, usarArredondamentoBancario: true });
+  const tvm = buildJurosTvmCalculation({ ratePct: '1', basis: 'mes', tvm: { solveFor: 'pmt', capitalizacao: 'composto', timing: 'vencido', pv: '1000', fv: '0', ratePct: '1', nper: '3' } });
+  const reajuste = buildReajusteCalculation({ valorInicial: '1000.00', competenciaInicio: '2024-01', competenciaFim: '2024-04', periodicidadeMeses: 2, serie: 'IPCA', congelarDeflacao: true }, { seriesRows: serieTeste });
+  const judicial = buildCivelCalculation({
+    atualizacaoAte: '2024-04-30', correcao: { tipo: 'sem' }, juros: { tipo: 'percentual-fixo', percentual: '0.5' },
+    jurosCompensatorios: { percentual: '0.5', incidirMoratoriosSobreCompensatorios: true },
+    multaContratual: { percentual: '2', base: 'debitos-atualizados' }, art523: 'multa_e_honorarios_10', custasFinais: '10.00',
+    itens: [{ id: 'item-1', especie: 'debito', descricao: 'Título', data: '2024-01-31', valor: '1000.00' }]
+  });
+  const trabalhista = buildTrabalhistaCalculation({ salario: '3000.00', admissao: '2024-03-10', desligamento: '2026-04-15', tipoDesligamento: 'sem_justa_causa', diasTrabalhados: 15, aviso: 'indenizado', feriasVencidas: 1, saldoFgts: '1000.00' });
+  const competencias = ['01', '02', '03', '04', '05', '06'].map(mes => ({ competencia: `2004-${mes}`, salario: '2000.00' }));
+  const previdenciario = buildPrevidenciarioCalculation({ sexo: 'feminino', corrigirSalarios: true, referenciaCorrecao: '2025-02', dataNascimento: '1965-05-10', dataReferencia: '2025-02-28', competencias });
+  return { civel: { correcao, amortizacao, sfh, tvm, reajuste, judicial }, trabalhista: { trabalhista }, previdenciario: { previdenciario } };
+}
+
+/** Caminhos de todos os valores finais do objeto, inclusive nulos. */
+function folhas(value, base = []) {
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, child]) => folhas(child, [...base, key]));
+  return [base];
+}
+
+function comValor(value, caminho, novo) {
+  const copia = structuredClone(value);
+  let alvo = copia;
+  for (const key of caminho.slice(0, -1)) alvo = alvo[key];
+  alvo[caminho.at(-1)] = novo;
+  return copia;
+}
+
+test('R38A-P2-05: texto em qualquer campo do resultado aparece como texto, sem criar elemento', () => {
+  let conferidos = 0;
+  let exibidos = 0;
+  const conferir = (html, onde) => {
+    assert.ok(!html.includes('<a class="x-inj"'), `${onde} criou um elemento na tela`);
+    conferidos += 1;
+    if (html.includes('&lt;a class=')) exibidos += 1;
+  };
+  for (const [aba, casos] of Object.entries(resultadosReais())) {
+    for (const [nome, resultado] of Object.entries(casos)) {
+      const render = result => renderCalculationsWorkspace({ aba, resultAba: aba, etapa: 'resultado', result, escapeHtml: escapeHtmlTeste, formatCurrency: moedaTeste });
+      assert.match(render(resultado), /<h3>(?:Resumo|Equivalência)/, `${nome} deve ser exibido`);
+      for (const caminho of folhas(resultado)) conferir(render(comValor(resultado, caminho, INJECAO)), `${nome}: ${caminho.join('.')}`);
+    }
+  }
+  // Os blocos que acompanham o resultado previdenciário seguem a mesma regra.
+  const acompanhamentos = {
+    tempo: { resultado: {
+      tempo: calcularTempoContribuicao({ dataReferencia: '2026-01-31', vinculos: [
+        { inicio: '2015-01-01', fim: '2024-12-31', empresa: 'Empresa Teste' },
+        { inicio: '2024-06-01', fim: '2025-03-31', tipo: 'contribuinte_individual' }
+      ] }),
+      qualidade: calcularPeriodoGraca({ ultimaContribuicao: '2025-06-15', contribuicoesMeses: 130, dataReferencia: '2026-01-31' })
+    } },
+    complementar: { resultado: { pcd: {
+      elegivel: false, tempoMinimoMeses: 300, carenciaMinimaMeses: 180, rmi: '1000.00', avisos: ['Aviso'],
+      requisitos: [{ requisito: 'Tempo', cumprido: false, faltamMeses: 10, atualMeses: 290, minimoMeses: 300 }]
+    } } }
+  };
+  const { previdenciario } = resultadosReais().previdenciario;
+  for (const [chave, estado] of Object.entries(acompanhamentos)) {
+    for (const caminho of folhas(estado)) {
+      conferir(renderCalculationsWorkspace({
+        aba: 'previdenciario', resultAba: 'previdenciario', etapa: 'resultado', result: previdenciario,
+        [chave]: comValor(estado, caminho, INJECAO), escapeHtml: escapeHtmlTeste, formatCurrency: moedaTeste
+      }), `${chave}: ${caminho.join('.')}`);
+    }
+  }
+  assert.ok(conferidos > 300, `cobertura de campos: ${conferidos}`);
+  assert.ok(exibidos > 150, `campos que chegam à tela como texto: ${exibidos}`);
+});
+
+const CAMPOS_NUMERICOS = [
+  ['correcao', ['diasCorridos']], ['correcao', ['passos', 0, 'diasCobertos']], ['correcao', ['passos', 0, 'diasNoMes']],
+  ['amortizacao', ['cronograma', 0, 'parcela']],
+  ['sfh', ['prazoMeses']], ['sfh', ['cronograma', 0, 'mes']], ['sfh', ['cronograma', 0, 'anoContrato']],
+  ['reajuste', ['ciclos', 0, 'ciclo']],
+  ['judicial', ['memoria', 0, 'meses', 0, 'dias']], ['judicial', ['memoria', 0, 'meses', 0, 'diasNoMes']]
+];
+
+test('R38A-P2-05: gravação exige número nos campos numéricos e aceita todo resultado real', () => {
+  const casos = resultadosReais();
+  const registro = (tipo, resultado) => ({ id: 'calc-r38', tipo, entrada: {}, resultado });
+  for (const [tipo, resultados] of Object.entries(casos)) {
+    for (const [nome, resultado] of Object.entries(resultados)) assert.equal(validateCalculationRecord(registro(tipo, resultado)), true, nome);
+  }
+  for (const [nome, caminho] of CAMPOS_NUMERICOS) {
+    const original = caminho.reduce((alvo, key) => alvo?.[key], casos.civel[nome]);
+    assert.equal(typeof original, 'number', `${nome}.${caminho.join('.')} vem do motor como número`);
+    for (const invalido of [INJECAO, 'doze', '', {}, [], true, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => validateCalculationRecord(registro('civel', comValor(casos.civel[nome], caminho, invalido))), CalculationRecordError, `${caminho.join('.')} = ${String(invalido)}`);
+    }
+    // Registro antigo com número em texto ou campo ausente continua válido.
+    for (const valido of [String(original), null, undefined]) {
+      assert.equal(validateCalculationRecord(registro('civel', comValor(casos.civel[nome], caminho, valido))), true);
+    }
+  }
+});
+
+test('R38A-P2-05: servidor recusa o cálculo adulterado; acervo antigo abre com o registro separado', async () => {
+  const { amortizacao } = resultadosReais().civel;
+  const registro = { id: 'calc-r38', tipo: 'civel', titulo: 'PRICE', entrada: {}, resultado: amortizacao };
+  const adulterado = { ...registro, id: 'calc-r38-adulterado', resultado: comValor(amortizacao, ['cronograma', 0, 'parcela'], INJECAO) };
+
+  // Acervo gravado antes da correção: só o registro adulterado sai, e a segunda abertura não muda nada.
+  const aberto = runStateMigrations({ schemaVersion: CURRENT_SCHEMA_VERSION, calculations: [adulterado, registro] }, 'teste');
+  assert.deepEqual(aberto.state.calculations.map(item => item.id), ['calc-r38']);
+  assert.equal(aberto.isolatedRecords.length, 1);
+  const reaberto = runStateMigrations(structuredClone(aberto.state), 'teste');
+  assert.deepEqual(reaberto.state.calculations, aberto.state.calculations);
+  assert.equal(reaberto.isolatedRecords.length, 0);
+
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const estagio = await createMember(server.baseUrl, master, 'estagio.calculo', 'intern');
+    const antes = await readState(server.baseUrl, estagio);
+    const recusado = await postJson(`${server.baseUrl}/api/state`, { state: { ...antes.state, calculations: [adulterado] }, revision: antes.revision }, estagio.headers);
+    assert.ok(recusado.status >= 400 && recusado.status < 500, `HTTP ${recusado.status}: ${await recusado.clone().text()}`);
+    assert.ok(!JSON.stringify((await readState(server.baseUrl, master)).state).includes('x-inj'));
+    await writeState(server.baseUrl, estagio, { calculations: [registro] });
+    assert.equal((await readState(server.baseUrl, master)).state.calculations.length, 1);
+  } finally {
+    await server.stop();
   }
 });

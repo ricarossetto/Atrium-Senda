@@ -87,7 +87,7 @@ O módulo de Cálculos do ATRIUM produz memória de cálculo auditável para dé
 
 ## Modelo de estado
 
-Cálculos salvos vivem na coleção opcional `calculations` do app-state do workspace, com `id`, `tipo` (`civel`, `trabalhista`, `previdenciario`), `titulo`, `entrada` (input oficial do motor), `resultado` (memória congelada), `createdAt`, `createdBy`, `schemaVersion` do registro. O servidor valida cada registro em `validateAppState` (máximo de 200 registros e 150k caracteres por registro); a sanitização remove chaves perigosas e, quando o resultado excede o teto, compacta a memória mensal dos juros sinalizando `memoriaCompactada` sem alterar totais. Não existe segundo Store nem arquivo paralelo.
+Cálculos salvos vivem na coleção opcional `calculations` do app-state do workspace, com `id`, `tipo` (`civel`, `trabalhista`, `previdenciario`), `titulo`, `entrada` (input oficial do motor), `resultado` (memória congelada), `createdAt`, `createdBy`, `schemaVersion` do registro. O servidor valida cada registro em `validateAppState` (máximo de 200 registros e 150k caracteres por registro); a sanitização remove chaves perigosas e, quando o resultado excede o teto, compacta a memória mensal dos juros sinalizando `memoriaCompactada` sem alterar totais. Nos resultados cíveis, os campos que o motor emite como número (dias, parcela, mês, ano do contrato, ciclo e prazo) só são aceitos como número: texto ou marcação é recusado na gravação, e um registro antigo fora da regra é separado em `recovery/` ao abrir o acervo, sem impedir a abertura. A tela escapa todo valor do resultado, inclusive os numéricos. Não existe segundo Store nem arquivo paralelo.
 
 ## Fronteira de segurança
 

@@ -2,7 +2,7 @@ import {
   renderCivelSubNav,
   renderCivelSuiteForm,
   renderCivelSuiteResult
-} from './calculations-civel-suite.js?v=3.6.1-r27b.1';
+} from './calculations-civel-suite.js?v=3.6.1-r38b.1';
 import { plural } from '../../core/plural.js?v=3.5.0';
 
 const SPECIES_LABELS = Object.freeze({
@@ -650,7 +650,7 @@ function memorialDetails(entry, escapeHtml, formatCurrency) {
   }
   if (entry.tipo === 'juros' || entry.tipo === 'juros-compensatorios') {
     const months = (entry.meses || []).map(month =>
-      `<div><dt>${escapeHtml(month.periodo)}</dt><dd>${month.dias}/${month.diasNoMes} dias · taxa ${escapeHtml(month.taxa)}% · aplicado ${escapeHtml(month.taxaAplicada)}%</dd></div>`).join('');
+      `<div><dt>${escapeHtml(month.periodo)}</dt><dd>${escapeHtml(month.dias)}/${escapeHtml(month.diasNoMes)} dias · taxa ${escapeHtml(month.taxa)}% · aplicado ${escapeHtml(month.taxaAplicada)}%</dd></div>`).join('');
     const compactada = entry.memoriaMensalRemovida ? '<div><dt>Memória mensal</dt><dd>Resumida no salvamento; totais preservados.</dd></div>' : '';
     const titulo = entry.tipo === 'juros-compensatorios' ? 'Juros compensatórios' : 'Juros';
     const capRotulo = entry.capitalizacao === 'composto' ? ' (composto)' : '';
@@ -665,7 +665,7 @@ function memorialDetails(entry, escapeHtml, formatCurrency) {
       'multa-art523': 'Multa art. 523 §1º CPC',
       'honorarios-art523': 'Honorários art. 523 §1º CPC'
     };
-    return `<details><summary>${labels[entry.tipo] || entry.tipo} — ${escapeHtml(entry.percentual)}% sobre ${escapeHtml(entry.base)} = ${escapeHtml(displayMoney(entry.valor, formatCurrency))}</summary>
+    return `<details><summary>${escapeHtml(labels[entry.tipo] || entry.tipo)} — ${escapeHtml(entry.percentual)}% sobre ${escapeHtml(entry.base)} = ${escapeHtml(displayMoney(entry.valor, formatCurrency))}</summary>
       <dl><div><dt>Base</dt><dd>${escapeHtml(entry.base)}</dd></div><div><dt>Valor</dt><dd>${escapeHtml(displayMoney(entry.valor, formatCurrency))}</dd></div></dl></details>`;
   }
   if (entry.tipo === 'custas-finais') {
@@ -895,7 +895,7 @@ function renderCorrecaoTable(correcao, escapeHtmlRaw, formatCurrency) {
         <tbody>${linhas}</tbody>
       </table>
     </div>
-    <p class="calc-hint">Referência ${escapeHtml(correcao.referencia)} · PBC de ${correcao.pbc} · ${correcao.consideradas} ${correcao.consideradas === 1 ? 'considerada' : 'consideradas'} · ${correcao.descartadas} ${correcao.descartadas === 1 ? 'descartada' : 'descartadas'} · soma considerada ${escapeHtml(displayMoney(correcao.somaConsiderada, formatCurrency))} · média ${escapeHtml(displayMoney(correcao.media, formatCurrency))}</p>`;
+    <p class="calc-hint">Referência ${escapeHtml(correcao.referencia)} · PBC de ${escapeHtml(correcao.pbc)} · ${escapeHtml(correcao.consideradas)} ${correcao.consideradas === 1 ? 'considerada' : 'consideradas'} · ${escapeHtml(correcao.descartadas)} ${correcao.descartadas === 1 ? 'descartada' : 'descartadas'} · soma considerada ${escapeHtml(displayMoney(correcao.somaConsiderada, formatCurrency))} · média ${escapeHtml(displayMoney(correcao.media, formatCurrency))}</p>`;
 }
 
 function renderPrevidenciarioResult(result, escapeHtmlRaw, formatCurrency) {
@@ -962,23 +962,23 @@ function renderTempoResultado(resultado, escapeHtmlRaw, formatCurrency) {
   const blocos = [];
   if (resultado.tempo) {
     const tempo = resultado.tempo;
-    const vinculos = tempo.vinculos.map(vinculo => `<tr class="${vinculo.sobreposto ? 'is-descartada' : ''}" data-vinculo-resultado="${vinculo.indice}">
-      <td>${vinculo.indice}</td>
+    const vinculos = tempo.vinculos.map(vinculo => `<tr class="${vinculo.sobreposto ? 'is-descartada' : ''}" data-vinculo-resultado="${escapeHtml(vinculo.indice)}">
+      <td>${escapeHtml(vinculo.indice)}</td>
       <td>${escapeHtml(vinculo.inicio)} a ${escapeHtml(vinculo.fim)}</td>
       <td>${escapeHtml((TEMPO_TIPOS.find(([value]) => value === vinculo.tipo) || [])[1] || vinculo.tipo)}</td>
       <td>${escapeHtml(String(vinculo.fator))}</td>
-      <td class="calc-money">${vinculo.dias}</td>
-      <td class="calc-money">${vinculo.diasEfetivos}</td>
+      <td class="calc-money">${escapeHtml(vinculo.dias)}</td>
+      <td class="calc-money">${escapeHtml(vinculo.diasEfetivos)}</td>
       <td>${vinculo.sobreposto ? 'Sobreposto' : vinculo.concomitante ? 'Concomitante (parcial)' : 'Integral'}</td>
     </tr>`).join('');
     blocos.push(`<h4>Tempo de contribuição</h4>
       <div class="calc-summary">
-        <div class="calc-tile"><span>Total</span><strong>${tempo.total.anos}a ${tempo.total.meses}m ${tempo.total.dias}d</strong></div>
-        <div class="calc-tile"><span>Dias efetivos</span><strong>${tempo.totalDiasEfetivos}</strong></div>
-        <div class="calc-tile"><span>Carência (meses)</span><strong>${tempo.carenciaMeses}</strong></div>
-        <div class="calc-tile"><span>Até EC 20 (dias)</span><strong>${tempo.marcos.ateEc20}</strong></div>
-        <div class="calc-tile"><span>Até EC 103 (dias)</span><strong>${tempo.marcos.ateEc103}</strong></div>
-        <div class="calc-tile"><span>Após EC 103 (dias)</span><strong>${tempo.marcos.aposEc103}</strong></div>
+        <div class="calc-tile"><span>Total</span><strong>${escapeHtml(tempo.total.anos)}a ${escapeHtml(tempo.total.meses)}m ${escapeHtml(tempo.total.dias)}d</strong></div>
+        <div class="calc-tile"><span>Dias efetivos</span><strong>${escapeHtml(tempo.totalDiasEfetivos)}</strong></div>
+        <div class="calc-tile"><span>Carência (meses)</span><strong>${escapeHtml(tempo.carenciaMeses)}</strong></div>
+        <div class="calc-tile"><span>Até EC 20 (dias)</span><strong>${escapeHtml(tempo.marcos.ateEc20)}</strong></div>
+        <div class="calc-tile"><span>Até EC 103 (dias)</span><strong>${escapeHtml(tempo.marcos.ateEc103)}</strong></div>
+        <div class="calc-tile"><span>Após EC 103 (dias)</span><strong>${escapeHtml(tempo.marcos.aposEc103)}</strong></div>
       </div>
       <div class="calc-result-table">
         <table>
@@ -1002,7 +1002,7 @@ function renderTempoResultado(resultado, escapeHtmlRaw, formatCurrency) {
     blocos.push(`<h4>Qualidade de segurado</h4>
       <div class="calc-summary">
         <div class="calc-tile"><span>Fim do período</span><strong>${escapeHtml(qualidade.fimPeriodo)}</strong></div>
-        <div class="calc-tile"><span>Meses de período</span><strong>${qualidade.mesesPeriodo}</strong></div>
+        <div class="calc-tile"><span>Meses de período</span><strong>${escapeHtml(qualidade.mesesPeriodo)}</strong></div>
         <div class="calc-tile"><span>Situação</span><strong>${qualidade.mantemQualidade === null ? '—' : qualidade.mantemQualidade ? 'Mantém' : 'Perdida'}</strong></div>
       </div>
       <ul class="calc-memoria-lista">${qualidade.avisos.map(aviso => `<li>${escapeHtml(aviso)}</li>`).join('')}</ul>`);
@@ -1087,7 +1087,7 @@ function renderAnalisesAvancadas(avancadas, escapeHtmlRaw, formatCurrency) {
   if (rPensao && !nPensao) {
     saidaPensao = `${blocoStatus(rPensao)}<p class="calc-feedback" role="status">A acumulação não produziu resultado para esta entrada.</p>${blocoAvisos(rPensao.warnings)}`;
   } else if (nPensao) {
-    const linhas = nPensao.incomes.map(item => `<li>Renda ${item.originalIndex + 1}: ${escapeHtml(displayMoney(item.originalAmount, formatCurrency))} → ${escapeHtml(displayMoney(item.receivedAmount, formatCurrency))}${item.integral ? ' (integral)' : item.receivedPercentage ? ` (${escapeHtml(item.receivedPercentage)}%)` : ''}</li>`).join('');
+    const linhas = nPensao.incomes.map(item => `<li>Renda ${escapeHtml(item.originalIndex + 1)}: ${escapeHtml(displayMoney(item.originalAmount, formatCurrency))} → ${escapeHtml(displayMoney(item.receivedAmount, formatCurrency))}${item.integral ? ' (integral)' : item.receivedPercentage ? ` (${escapeHtml(item.receivedPercentage)}%)` : ''}</li>`).join('');
     saidaPensao = `${blocoStatus(rPensao)}
       <div class="calc-summary">
         <div class="calc-tile"><span>Renda integral</span><strong>${escapeHtml(displayMoney(nPensao.integralIncome, formatCurrency))}</strong></div>
@@ -1229,12 +1229,12 @@ function renderComplementar(complementar, escapeHtmlRaw, formatCurrency) {
   const blocos = [];
   if (resultado.pcd) {
     const pcd = resultado.pcd;
-    const requisitos = pcd.requisitos.map(item => `<li>${escapeHtml(item.requisito)}: ${item.cumprido ? 'cumprido' : `faltam ${item.faltamMeses ?? item.minimoMeses - item.atualMeses} meses`} (${item.atualMeses} de ${item.minimoMeses} meses)</li>`).join('');
+    const requisitos = pcd.requisitos.map(item => `<li>${escapeHtml(item.requisito)}: ${item.cumprido ? 'cumprido' : `faltam ${escapeHtml(item.faltamMeses ?? item.minimoMeses - item.atualMeses)} meses`} (${escapeHtml(item.atualMeses)} de ${escapeHtml(item.minimoMeses)} meses)</li>`).join('');
     blocos.push(`<h5>Aposentadoria da PcD (LC 142/2013)</h5>
       <div class="calc-summary">
         <div class="calc-tile"><span>Situação</span><strong>${pcd.elegivel ? 'Elegível' : 'Não elegível'}</strong></div>
-        <div class="calc-tile"><span>Tempo mínimo</span><strong>${pcd.tempoMinimoMeses} meses</strong></div>
-        <div class="calc-tile"><span>Carência mínima</span><strong>${pcd.carenciaMinimaMeses} meses</strong></div>
+        <div class="calc-tile"><span>Tempo mínimo</span><strong>${escapeHtml(pcd.tempoMinimoMeses)} meses</strong></div>
+        <div class="calc-tile"><span>Carência mínima</span><strong>${escapeHtml(pcd.carenciaMinimaMeses)} meses</strong></div>
         <div class="calc-tile"><span>RMI (100%)</span><strong>${pcd.rmi ? escapeHtml(displayMoney(pcd.rmi, formatCurrency)) : '—'}</strong></div>
       </div>
       <ul class="calc-memoria-lista">${requisitos}</ul>
