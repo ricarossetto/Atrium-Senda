@@ -1350,7 +1350,7 @@ test('REV38B-R5-OBS-03: ideograma e letra que lembram letra latina e sigma final
   // Nomes aceitos continuam aceitos, com o ideograma sozinho, em palavra ou ao lado de palavra no mesmo alfabeto.
   const legitimos = [
     'Contato 李', 'Reunião 会', 'Contato 王', 'Contato 张', 'Contato 陈', 'Contato 林', 'Parecer 法', 'Contrato 約', 'Contato 田', 'Contato 金', '李 (contrato)', 'Reunião 確認 日', 'Contato 丁某', 'Contato 김',
-    'Contrato (и)', 'Visto Ш', 'Visto Я', 'Visto Ю', 'Fator β', 'Desvio σ', 'Fator Φ', 'Contrato ΛΟΓΟΣ', 'Minuta λόγος', 'Diligência Γιώργος'
+    'Contrato (и)', 'Visto Ш', 'Visto Я', 'Visto Ю', 'Fator β', 'Desvio σ', 'Fator Φ', 'Item 囬', 'Item 四', 'Item 円', 'Item 丆', 'Contrato ΛΟΓΟΣ', 'Minuta λόγος', 'Diligência Γιώργος'
   ];
   for (const name of legitimos) assert.equal(incluir(name).reverted, false, `nome legítimo: ${name}`);
   // Só a lista fechada fica de fora: todos os outros ideogramas de uso comum aparecem sozinhos.
