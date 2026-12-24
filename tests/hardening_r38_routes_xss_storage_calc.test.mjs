@@ -1272,6 +1272,25 @@ test('REV38B-R3-OBS-05: letra sozinha de outro alfabeto e versalete não passam 
   assert.equal(taskModelNameKey('C\u1d0fnferir \u0585 pra\u1d22o'), taskModelNameKey('Conferir o prazo'));
 });
 
+test('REV38B-R4-OBS-04: palavra que mistura alfabetos e palavra só de letras parecidas não disfarçam o nome', () => {
+  const base = [{ name: 'Conferir os prazos' }, { name: 'Conferir o prazo do AR' }];
+  const recusado = { taskDefinitions: base, reverted: true };
+  const incluir = name => protectTaskDefinitions(base, [...base, { name }]);
+
+  const disfarces = {
+    'zero ideográfico e ѕ cirílico': 'Conferir \u3007\u0455 prazos', 'samekh hebraico e ѕ cirílico': 'Conferir \u05e1\u0455 prazos', 'zero tailandês e ѕ cirílico': 'Conferir \u0e50\u0455 prazos',
+    'zero árabe e ѕ cirílico': 'Conferir \u0665\u0455 prazos', 'samekh hebraico e s armênio': 'Conferir \u05e1\u054f prazos', 'algarismo e letra tailandeses': 'Conferir \u0e50\u0e23 prazos', 'algarismo e letra devanágaris': 'Conferir \u0966\u093d prazos',
+    'letra sozinha e ԁо cirílico': 'Conferir \u3007 prazo \u0501\u043e AR', 'samekh sozinho e ԁо cirílico': 'Conferir \u05e1 prazo \u0501\u043e AR', 'palavra estrangeira de outro alfabeto': 'Conferir \u3007 prazo (договор)',
+    'letra sozinha longe da palavra do mesmo alfabeto': 'Revisar \u0435 assinar o договор'
+  };
+  for (const [caso, name] of Object.entries(disfarces)) assert.deepEqual(incluir(name), recusado, caso);
+
+  // Trecho inteiro em outro alfabeto continua aceito, inclusive com preposição de uma letra e escrita que mistura silabários.
+  for (const name of ['Procuração (доверенность в суд)', 'Minuta: договор о поставке', 'Reunião 確認する', 'Contrato サービス契約', 'Contato 김', 'Contrato СССР', 'Ata ٢٠٢٦', 'Tradução עברית', 'Fator β']) {
+    assert.equal(incluir(name).reverted, false, `nome legítimo: ${name}`);
+  }
+});
+
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
   const montar = flush => {
     const avisos = [];
