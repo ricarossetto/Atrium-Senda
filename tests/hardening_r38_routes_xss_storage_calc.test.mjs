@@ -1631,7 +1631,7 @@ test('REV38B-R2-OBS-02: vírgula de milhar não encolhe o valor e linha com vár
   }
   // Cada indicador fica na sua competência; a repetição na mesma linha é declarada.
   assert.deepEqual(lerExtrato('01/2019 1.000,00 02/2019 1.100,00 PEXT').indicadores.map(item => `${item.competencia} ${item.codigo}`), ['2019-02 PEXT']);
-  assert.ok(lerExtrato('01/2019 1.000,00 01/2019 1.100,00').avisos.some(aviso => /^Competência duplicada 2019-01/.test(aviso)));
+  assert.ok(lerExtrato('01/2019 1.000,00 01/2019 1.100,00').avisos.some(aviso => /^Competência duplicada 01\/2019 no vínculo/.test(aviso)));
   assert.equal(lerTexto('01/2019 1.000,00 01/2019 1.100,00').resumo.duplicadas, 1);
   assert.equal(lerExtrato('Benefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 1,045.00').beneficios[0].valor, '1045.00');
   // Só linhas ambíguas: o erro diz por quê. Muitas: o teto de avisos vale.
@@ -1840,15 +1840,15 @@ test('REV38B-R3-OBS-04: remuneração negativa nunca é importada como positiva'
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     const duas = ler('01/2020 -1.000,00 02/2020 -1.100,00');
     assert.deepEqual(lidasNaLinha(duas), [], modo);
-    assert.deepEqual(avisosDaLinha(duas), [negativa('2020-01', '-1.000,00'), negativa('2020-02', '-1.100,00')], modo);
+    assert.deepEqual(avisosDaLinha(duas), [negativa('01/2020', '-1.000,00'), negativa('02/2020', '-1.100,00')], modo);
     const mista = ler('01/2020 -1.000,00 02/2020 1.100,00');
     assert.deepEqual(lidasNaLinha(mista), ['2020-02 1100.00'], modo);
-    assert.deepEqual(avisosDaLinha(mista), [negativa('2020-01', '-1.000,00')], modo);
+    assert.deepEqual(avisosDaLinha(mista), [negativa('01/2020', '-1.000,00')], modo);
     // Outras grafias do sinal: antes de "R$" e com os traços que o PDF ou o editor de texto usam.
     const grafias = { '-R$ 1.000,00': '-1.000,00', '-R$1.000,00': '-1.000,00', 'R$ -1.000,00': '-1.000,00', '\u22121.000,00': '-1.000,00', '\u20131.000,00': '-1.000,00', '-1500.00': '-1500.00', '-1,500.00': '-1,500.00' };
     for (const [escrito, valor] of Object.entries(grafias)) {
       assert.deepEqual(lidasNaLinha(ler(`02/2020 ${escrito}`)), [], `${modo}: ${escrito}`);
-      assert.deepEqual(avisosDaLinha(ler(`02/2020 ${escrito}`)), [negativa('2020-02', valor)], `${modo}: ${escrito}`);
+      assert.deepEqual(avisosDaLinha(ler(`02/2020 ${escrito}`)), [negativa('02/2020', valor)], `${modo}: ${escrito}`);
     }
     // Traço separado do número é separador, não sinal.
     for (const linha of ['02/2020 - 1.000,00', 'Empresa Teste — 02/2020 — 1.000,00', '02/2020 – R$ 1.000,00', '02/2020 - R$ 1.000,00', '02/2020-R$ 1.000,00', '02-2020 R$ 1.000,00']) {
@@ -1935,7 +1935,7 @@ test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira 
 
 test('REV38B-R4-OBS-03: valor negativo entre aspas, depois de sinal ou com outros traços não entra como positivo', async () => {
   const tracos = ['-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\u2212', '\ufe58', '\ufe63', '\uff0d'];
-  const negativo = /^Remuneração negativa \(-1\.000,00\) na competência \S+ ignorada; confira no extrato\.$/;
+  const negativo = /^Remuneração negativa \(-1\.000,00\) na competência 02\/2020 ignorada; confira no extrato\.$/;
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     for (const traco of tracos) {
       const valor = `${traco}1.000,00`;
@@ -1965,6 +1965,23 @@ test('REV38B-R4-OBS-03: valor negativo entre aspas, depois de sinal ou com outro
     const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
+});
+
+test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
+  const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
+  for (const aviso of [
+    'Remuneração negativa (-1.000,00) na competência 06/2020 ignorada; confira no extrato.', 'Remuneração zerada ou não positiva (0,00) na competência 07/2020 ignorada; confira no extrato.',
+    'Competência duplicada 05/2020 no vínculo 1; mantida uma ocorrência.',
+    '1 indicador de pendência encontrado; a conferência é manual e nenhum período é corrigido automaticamente.'
+  ]) assert.ok(um.avisos.includes(aviso), `${aviso}\n${um.avisos.join('\n')}`);
+  assert.ok(parseCnisExtrato('05/2020 1.000,00').avisos.includes('1 competência sem vínculo identificado foi agrupada em "Vínculo não identificado".'));
+  // A contagem é a das competências agrupadas, não a de vínculos criados.
+  assert.ok(parseCnisExtrato('05/2020 1.000,00\n06/2020 1.000,00\n07/2020 1.000,00').avisos.includes('3 competências sem vínculo identificado foram agrupadas em "Vínculo não identificado".'));
+  assert.ok(parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 1.000,00 PEXT').avisos.some(aviso => /^2 indicadores de pendência encontrados;/.test(aviso)));
+  assert.ok(parseCnisPlanilha({ content: 'Competência;Remuneração\n01/2020;1.000,00\n02/2020;' }).avisos.includes('1 linha sem competência ou remuneração foi ignorada.'));
+  // Nenhum aviso das leituras mostra a competência no formato interno (AAAA-MM).
+  const variados = '11.111.111/0001-11 Empresa Teste\nRemunerações\n01/2020 1.000,00\n01/2020 1.000,00\n02/2020 -1,00\n03/2020 1.500\n04/2020\n05/2020 06/2020 1,00\n07/2020 0,00';
+  for (const lido of [parseCnisText(variados), parseCnisExtrato(variados)]) assert.doesNotMatch(lido.avisos.join('\n'), /\b(?:19|20)\d{2}-\d{2}\b/);
 });
 
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
