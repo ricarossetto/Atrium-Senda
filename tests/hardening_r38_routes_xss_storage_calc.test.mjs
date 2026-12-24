@@ -1587,6 +1587,61 @@ test('REV38B-OBS-03: só feedback aceito consome o limite da pessoa', async () =
   }
 });
 
+test('REV38B-OBS-04: descarte de par que falha não deixa o aprendizado gravado', async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r38b2-descarte-'));
+  const server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    const inicioComum = 'Fica intimada a parte para se manifestar sobre os documentos sintéticos juntados aos autos. '.repeat(3);
+    const publicacao = id => ({
+      id, externalId: `eproc:${id}`, title: `INTIMAÇÃO SINTÉTICA ${id}`, text: `${inicioComum}Final próprio de ${id}.`, source: 'eproc',
+      process: CNJ_TESTE, publishedAt: '2027-01-10', sourceReportedAt: '2027-01-10', treatmentStatus: 'untreated'
+    });
+    await writeState(baseUrl, master, {
+      settings: { aiClassifier: { enabled: true } },
+      intimations: ['pub-a', 'pub-b', 'pub-c'].map(publicacao),
+      tasks: ['a', 'b'].map(id => ({ id: `tarefa-${id}`, title: 'PROVIDENCIA SINTETICA', description: 'Conferir o processo sintético.', status: 'triagem', process: CNJ_TESTE }))
+    });
+    const lerJson = nome => readFile(path.join(dataDirectory, nome), 'utf8').then(JSON.parse, () => null);
+    const aprendizado = async () => {
+      const { overrides = {}, examples = [] } = await lerJson('ai-calibration.json') || {};
+      return { overrides: Object.fromEntries(Object.entries(overrides).filter(([, alvos]) => Object.keys(alvos).length)), examples };
+    };
+    const pares = {
+      '/api/ai-classifier/duplicate-dismiss': { arquivo: 'duplicate-review.json', corpo: { aId: 'pub-a', bId: 'pub-b' }, candidatos: '/api/ai-classifier/duplicate-candidates' },
+      '/api/ai-classifier/task-duplicate-dismiss': { arquivo: 'task-duplicate-review.json', corpo: { aId: 'tarefa-a', bId: 'tarefa-b' }, candidatos: '/api/ai-classifier/task-duplicate-candidates' }
+    };
+    // Um exemplo anterior do escritório precisa sobreviver à compensação.
+    assert.equal((await postJson(`${baseUrl}/api/ai-classifier/correct`, { schemaId: 'publication_triage', questionKey: 'area', label: 'trabalhista', intimationId: 'pub-c' }, master.headers)).status, 200);
+    for (const [rota, { arquivo, corpo, candidatos }] of Object.entries(pares)) {
+      const conferencia = async () => {
+        const res = await fetch(`${baseUrl}${candidatos}`, { headers: master.headers });
+        assert.equal(res.status, 200);
+        const chave = Object.values(corpo).sort().join('|');
+        return (await res.json()).pairs.some(par => par.key === chave && par.verdict !== 'diferente');
+      };
+      assert.equal(await conferencia(), true, `${rota}: o par está na conferência`);
+      const antes = await aprendizado();
+      const destino = path.join(dataDirectory, arquivo);
+      await rm(destino, { recursive: true, force: true });
+      await mkdir(destino);
+      const falhou = await postJson(`${baseUrl}${rota}`, corpo, master.headers);
+      assert.equal(falhou.status, 503, await falhou.clone().text());
+      assert.deepEqual(await aprendizado(), antes, `${rota}: 503 não deixa a decisão no aprendizado`);
+      await rm(destino, { recursive: true });
+      assert.equal(await conferencia(), true, `${rota}: o par continua na conferência`);
+
+      assert.equal((await postJson(`${baseUrl}${rota}`, corpo, master.headers)).status, 200);
+      assert.equal(await conferencia(), false);
+      assert.notDeepEqual(await aprendizado(), antes, 'a repetição grava as duas partes');
+    }
+  } finally {
+    await server.stop();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
 test('R38A-P3-03: falha na revisão de duplicatas também não responde sucesso e nada é confirmado pela metade', async () => {
   const fonte = await lerFonte('lib/http/ai-classifier-routes.mjs');
   assert.doesNotMatch(fonte, /calibrationStore\.write\([^)]*\)\.catch/, 'nenhuma gravação do aprendizado descarta a falha');
