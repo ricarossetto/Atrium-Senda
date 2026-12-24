@@ -1758,6 +1758,45 @@ test('REV38B-R3-OBS-02: horário e versão com ponto, ao lado de data completa, 
   }
 });
 
+test('REV38B-R3-OBS-03: palavra de norma antes do valor não apaga nem encurta o valor', () => {
+  const aviso = (...competencias) => [`${competencias.length} ${competencias.length === 1 ? 'competência está sem remuneração legível e não foi importada' : 'competências estão sem remuneração legível e não foram importadas'} (${competencias.join(', ')}).`];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Valor em formato aceito é valor, com qualquer separador.
+    for (const norma of ['Lei', 'LEI', 'TEMA', 'Decreto', 'Portaria nº', 'Comercial Lei Ltda', 'Súmula']) {
+      for (const [valor, salario] of Object.entries({ '1500.00': '1500.00', '1500,00': '1500.00', '1.500,00': '1500.00', '1,500.00': '1500.00', '1,234,567.89': '1234567.89', 'R$ 1500.00': '1500.00', '980.10': '980.10' })) {
+        const linha = `02/2020 ${norma} ${valor}`;
+        assert.deepEqual(lidasNaLinha(ler(linha)), [`2020-02 ${salario}`], `${modo}: ${linha}`);
+        assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+      }
+      // Fora dos formatos, o aviso traz o número inteiro, nunca um pedaço dele.
+      for (const valor of ['1234.567,89', '1,500', '1234,567', '1,500.0', '1.500,0', '1,50,000.00']) {
+        const linha = `02/2020 ${norma} ${valor}`;
+        assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${linha}`);
+        assert.deepEqual(avisosDaLinha(ler(linha)), [avisoForaDoFormato('02/2020', valor)], `${modo}: ${linha}`);
+      }
+    }
+    // Número de norma continua fora da leitura, antes ou depois do valor.
+    for (const linha of ['02/2020 1500.00 Lei 9.876', 'Lei 8.212/91 02/2020 1500.00', '02/2020 EC 103/2019 1500.00', '02/2020 Lei 8.212,8.213/91 1.500,00', '02/2020 Lei nº 9.876, de 26/11/1999 1.500,00', '02/2020 Portaria 12.34/2020 1.500,00']) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 1500.00'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    assert.deepEqual(lidasNaLinha(ler('02/2020 Tema 5.10')), [], `${modo}: número curto fica com a norma`);
+    // Competência da lista, com norma só na observação, continua no aviso.
+    assert.deepEqual(avisosDaLinha(ler('01/2020 1.000,00 02/2020 PREM-EXT EC 103/2019')), aviso('02/2020'), modo);
+    // Citação de norma não é competência da lista.
+    for (const linha of ['11/1999 pela Lei 9.876', '11/1999, alterada pela Lei 9.876', '11/1999 vigência da Lei 9.876', '11/2019 – vigência da EC 103/2019', 'desde 11/2019 (EC 103/2019)', 'alterada em 11/1999 pela Lei 9.876', 'EC 103/2019 - 11/2019', 'Portaria 12/2020', '01/2020 1.000,00 conforme Portaria 12/2020']) {
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+  }
+  for (const linha of ['02/2020 PREM-EXT EC 103/2019', '02/2020 EC 103/2019', '02/2020 PEXT (EC 103/2019)', '02/2020 recolhimento abaixo do mínimo, conforme EC 103/2019', 'Empresa Teste 02/2020 PREM-EXT EC 103/2019', 'EC 103/2019 02/2020 PSC-MEN-SM-EC103', '02/2020 PREM-EXT Portaria 12/2020']) {
+    assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato(linha)), aviso('02/2020'), linha);
+  }
+  for (const trecho of ['lei 1,1', 'lei 1.1,', '1.1,1.1,', 'EC 1/1 ', 'lei 1500.00 ', '02/2020 EC 1/1 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
