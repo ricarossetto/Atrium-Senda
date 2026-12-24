@@ -1878,6 +1878,39 @@ test('REV38B-R3-OBS-04: remuneração negativa nunca é importada como positiva'
   assert.ok(beneficio.avisos.includes('Valor negativo (-1.045,00) na seção de benefícios ignorado; confira no extrato.'));
 });
 
+test('REV38B-R4-OBS-01: número de documento MM/NNNN não deixa a remuneração de fora', () => {
+  const aviso = (...competencias) => [`Linha com várias competências (${competencias.join(', ')}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão e variações: a palavra antes do número diz que ele é de documento.
+    const documentos = {
+      'Filial 02/0001 01/2020 1.000,00': ['2020-01 1000.00'], 'Contrato 05/1234 01/2020 1.000,00 02/2020 1.100,00': ['2020-01 1000.00', '2020-02 1100.00'],
+      'Fl. 01/0012 02/2020 1.500,00': ['2020-02 1500.00'], '01/2020 1.000,00 contrato 05/1234': ['2020-01 1000.00'], 'Tel. 11-3456-7890 01/2020 1.000,00': ['2020-01 1000.00'],
+      'Contrato de trabalho nº 05/1234 - 01/2020 1.000,00': ['2020-01 1000.00'], 'Fls. 01/0012 a 01/0015 01/2020 1.000,00': ['2020-01 1000.00'], 'Telefone: (51) 11-3456-7890 01/2020 1.000,00': ['2020-01 1000.00'],
+      'FILIAL 02/0001 01/2020 1.000,00 02/2020 1.100,00 FL 03/0004': ['2020-01 1000.00', '2020-02 1100.00'], 'Matrícula 07/9999 01/2020 1.000,00': ['2020-01 1000.00'], '01/2020 contrato 05/1234 1.000,00': ['2020-01 1000.00']
+    };
+    for (const [linha, esperado] of Object.entries(documentos)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), esperado, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    // Lembra um ano, não vem depois dessas palavras ou há valor dos dois lados: continua fora, com aviso.
+    const duvidosas = {
+      '01/2109 1.000,00 02/2020 1.100,00': ['01/2109', '02/2020'], '05/1234 1.000,00 02/2020 1.100,00': ['05/1234', '02/2020'], 'Contrato 05/2109 1.000,00 02/2020 1.100,00': ['05/2109', '02/2020'],
+      'Filial 01/0219 1.000,00 02/2020 1.100,00': ['01/0219', '02/2020'], 'Contrato 05/2200 1.000,00 02/2020 1.100,00': ['05/2200', '02/2020'], 'Subcontrato 05/1234 1.000,00 02/2020 1.100,00': ['05/1234', '02/2020'],
+      'Filial 02/0001 1.000,00 01/2020 1.100,00': ['02/0001', '01/2020']
+    };
+    for (const [linha, competencias] of Object.entries(duvidosas)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), aviso(...competencias), `${modo}: ${linha}`);
+    }
+    // Ano provável depois de "contrato" é competência, como antes.
+    assert.deepEqual(lidasNaLinha(ler('Contrato 05/2019 1.000,00')), ['2019-05 1000.00'], modo);
+  }
+  for (const trecho of ['fl. 01/0012 ', '01/0012 ', 'nº 01/0012 a ', 'contrato social de trabalho n 01/0012']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
