@@ -1688,6 +1688,43 @@ test('REV38B-R3-BLK-01: no servidor real, /api/health responde durante os envios
   }
 });
 
+/** Texto e extrato com uma competência íntegra antes da linha testada; `lidas` e `avisos` só da linha. */
+const leiturasDoCnis = {
+  texto: linha => parseCnisText(`12/2017 1.000,00\n${linha}`),
+  extrato: linha => parseCnisExtrato(`11.111.111/0001-11 Empresa Teste 01/01/2017\nRemunerações\n12/2017 1.000,00\n${linha}`)
+};
+const lidasNaLinha = lido => lido.competencias.filter(item => item.competencia !== '2017-12').map(item => `${item.competencia} ${item.salario}`);
+const avisosDaLinha = lido => lido.avisos.filter(aviso => /^Competência |^Linha com várias|remuneração legível|^Remuneração negativa/.test(aviso));
+const avisoForaDoFormato = (competencia, valor) => `Competência ${competencia}: o valor "${valor}" não foi reconhecido e ficou de fora. Confira no extrato e inclua à mão, no formato 1.500,00.`;
+
+test('REV38B-R3-OBS-01: ano improvável e valor antes da primeira competência deixam a linha de fora, com aviso', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão, com variações: o valor nunca passa para a competência vizinha.
+    const ambiguas = {
+      '01/2109 1.000,00 02/2020 1.100,00': '01/2109, 02/2020', '01/2020 1.000,00 02/2200 1.100,00': '01/2020, 02/2200', '01/0219 1.000,00 02/2020 1.100,00 03/2020 1.200,00': '01/0219, 02/2020, 03/2020',
+      '01/2109 1.000,00 02/2109 1.100,00': '01/2109, 02/2109', '01/2109 02/2020 1.100,00': '01/2109, 02/2020', '01/2020 02/2109 1.100,00': '01/2020, 02/2109', '01/2109 1500 02/2020 1.100,00': '01/2109, 02/2020',
+      '2.000,00 01/2020 1.100,00 02/2020 1.200,00': '01/2020, 02/2020', 'R$ 2000.00 01/2020 1.100,00 02/2020 1.200,00': '01/2020, 02/2020', 'Empresa -2.000,00 01/2020 1.100,00 02/2020 1.200,00': '01/2020, 02/2020', '2.000,00 01/2020 02/2020': '01/2020, 02/2020'
+    };
+    for (const [linha, competencias] of Object.entries(ambiguas)) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), [`Linha com várias competências (${competencias}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`], `${modo}: ${linha}`);
+    }
+    // Ano improvável depois de tudo e sem valor não muda a leitura; é citado como competência sem valor.
+    assert.deepEqual(lidasNaLinha(ler('01/2020 1.000,00 02/2109')), ['2020-01 1000.00'], modo);
+    assert.deepEqual(avisosDaLinha(ler('01/2020 1.000,00 02/2109')), ['1 competência está sem remuneração legível e não foi importada (02/2109).'], modo);
+    // Documento, matrícula e linha com uma competência só continuam como estavam.
+    const inalteradas = {
+      '01/2019 1.000,00 NIT 123.45678.02-2109': ['2019-01 1000.00'], 'NIT 123.45678.90-1 01/2019 1.000,00 02/2019 1.100,00': ['2019-01 1000.00', '2019-02 1100.00'],
+      'Matrícula 12.345 01/2019 1.000,00 02/2019 1.100,00': ['2019-01 1000.00', '2019-02 1100.00'], '1.000,00 01/2019': ['2019-01 1000.00']
+    };
+    for (const [linha, esperado] of Object.entries(inalteradas)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), esperado, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
