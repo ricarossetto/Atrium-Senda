@@ -297,7 +297,7 @@ export function createConfigurationFeature({
   let initialized = false;
   // Exclusão à espera de confirmação: vale para o item, não para a posição na lista.
   let pendingDelete = null;
-  // Fim do redesenho em que uma exclusão mudou as linhas de lugar, e quantos ainda não apareceram na tela.
+  // Fim do redesenho em que uma exclusão, ou a desistência dela, mudou as linhas de lugar, e quantos ainda não apareceram na tela.
   let listMovedAt = Number.NEGATIVE_INFINITY;
   let unpaintedMoves = 0;
   let lastMetricsSig = '';
@@ -1644,6 +1644,8 @@ export function createConfigurationFeature({
       const index = pendingDelete?.index;
       pendingDelete = null;
       renderKeepingSearch();
+      // A linha encolhe e as de baixo sobem: o segundo clique de um clique duplo cairia nelas.
+      markListMoved();
       focusInList(`[data-delete-config="${index}"]`);
     },
 

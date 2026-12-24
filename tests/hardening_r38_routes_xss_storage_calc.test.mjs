@@ -3351,7 +3351,7 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
 }
 
 test('R38C-F-03: excluir item das configurações pede confirmação na própria linha', async () => {
-  const { store, elementos, focos, avisos, gravacoes, clicar, confirmar, abrir } = telaDeConfiguracoes();
+  const { store, elementos, focos, avisos, gravacoes, relogio, clicar, confirmar, abrir } = telaDeConfiguracoes();
   const lista = () => elementos.configurationList.innerHTML;
   const nomes = () => store.state.configuration.taskDefinitions.map(item => item.name);
   const originais = nomes();
@@ -3370,7 +3370,9 @@ test('R38C-F-03: excluir item das configurações pede confirmação na própria
   assert.equal(focos.at(-1), '[data-delete-config="0"]');
 
   // A confirmação vale para o item: lista alterada por outra pessoa cancela o pedido.
+  relogio.agora += LIST_SETTLE_DELAY_MS;
   clicar('data-delete-config', 0);
+  assert.match(lista(), /data-confirm-delete-config/);
   store.state.configuration.taskDefinitions.reverse();
   await confirmar();
   assert.deepEqual(nomes(), [...originais].reverse());
@@ -3607,6 +3609,66 @@ test('R38E-F-01: com a página lenta, vale o instante em que o clique foi dado, 
     outra.clicar('data-config-index', 0, carimbo);
     assert.equal(outra.modais.length, 1, `carimbo ${carimbo}: depois da espera`);
   }
+});
+
+test('REV38B-R10-OBS-01: clique duplo em "Cancelar" não alcança a linha que sobe para o lugar', async () => {
+  const terminar = () => new Promise(resolve => setImmediate(resolve));
+  const cancelar = pagina => {
+    pagina.abrir('taskDefinitions');
+    pagina.clicar('data-delete-config', 0);
+    pagina.relogio.agora += 5_000;
+    pagina.clicar('data-cancel-delete-config');
+    assert.doesNotMatch(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/, 'a pergunta fecha no primeiro clique');
+    return pagina.relogio.agora;
+  };
+  const intocado = (pagina, caso) => {
+    assert.deepEqual(pagina.store.state.configuration, CONFIGURACAO, caso);
+    assert.deepEqual([pagina.modais.length, pagina.gravacoes.length, pagina.avisos.length], [0, 0, 0], caso);
+    assert.doesNotMatch(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/, caso);
+  };
+  // O vizinho de baixo e o próprio item: exclusão, edição e situação.
+  const alvos = [1, 0].flatMap(linha => ['data-delete-config', 'data-config-index', 'data-toggle-status'].map(atributo => [atributo, linha]));
+  for (const redesenho of [0, 300]) {
+    for (const intervalo of [0, 180, 350, LIST_SETTLE_DELAY_MS - 1]) {
+      for (const [atributo, linha] of alvos) {
+        const pagina = telaDeConfiguracoes({ redesenho });
+        const fim = cancelar(pagina);
+        // Tratado bem depois: vale o instante em que o clique foi dado.
+        pagina.relogio.agora = fim + (redesenho ? 3_000 : intervalo);
+        await pagina.clicar(atributo, linha, fim + intervalo);
+        await terminar();
+        intocado(pagina, `${atributo}="${linha}", ${intervalo} ms depois, redesenho de ${redesenho} ms`);
+      }
+    }
+  }
+
+  // Passada a espera, "Excluir" do mesmo item volta a perguntar e a excluir; editar também funciona.
+  const pagina = telaDeConfiguracoes();
+  cancelar(pagina);
+  assert.equal(pagina.focos.at(-1), '[data-delete-config="0"]', 'o foco volta ao "Excluir" do item');
+  pagina.relogio.agora += LIST_SETTLE_DELAY_MS;
+  pagina.clicar('data-config-index', 1);
+  assert.equal(pagina.modais.length, 1);
+  pagina.clicar('data-delete-config', 0);
+  assert.match(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/);
+  await pagina.confirmar();
+  await terminar();
+  assert.deepEqual(pagina.store.state.configuration.taskDefinitions, CONFIGURACAO.taskDefinitions.slice(1));
+
+  // Enquanto o navegador não pinta as linhas, nenhum clique vale; a espera conta da pintura.
+  const quadros = [];
+  const lenta = telaDeConfiguracoes({ janela: { requestAnimationFrame: chamar => quadros.push(chamar), setTimeout: chamar => quadros.push(chamar) } });
+  cancelar(lenta);
+  lenta.relogio.agora += 5_000;
+  lenta.clicar('data-delete-config', 1);
+  intocado(lenta, 'antes de a tela ser pintada');
+  while (quadros.length) quadros.shift()();
+  lenta.relogio.agora += LIST_SETTLE_DELAY_MS - 1;
+  lenta.clicar('data-delete-config', 1);
+  intocado(lenta, 'logo depois de pintada');
+  lenta.relogio.agora += 1;
+  lenta.clicar('data-delete-config', 0);
+  assert.match(lenta.elementos.configurationList.innerHTML, /data-confirm-delete-config/, 'passada a espera, o clique vale');
 });
 
 /** Declarações que valem para o seletor nessa largura de janela, na ordem do arquivo (sem calcular especificidade). */
