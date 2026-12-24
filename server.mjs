@@ -74,6 +74,7 @@ import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { describesRevertedCatalogChange, protectTaskDefinitions } from './lib/tasks/task-catalog-guard.mjs';
+import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
@@ -2392,7 +2393,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       if (!value.configuration || typeof value.configuration !== 'object' || Array.isArray(value.configuration)) {
         value.configuration = structuredClone(officialConfiguration || {});
       } else {
-        const guarded = protectTaskDefinitions(officialConfiguration?.taskDefinitions, value.configuration.taskDefinitions);
+        const guarded = protectTaskDefinitions(officialConfiguration?.taskDefinitions, value.configuration.taskDefinitions, { seed: officeDefaultData().taskDefinitions });
         value.configuration.taskDefinitions = guarded.taskDefinitions;
         taskCatalogReverted = guarded.reverted;
       }

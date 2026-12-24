@@ -35,7 +35,9 @@ import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
 import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
 import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-retention.mjs';
-import { protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
+import { officeDefaultData } from '../lib/office/office-defaults.mjs';
+import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
+import { visibleTaskModelName } from '../js/core/task-model-name.js';
 import { configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
@@ -1078,6 +1080,75 @@ test('R38A-P3-02: catálogo aceita só inclusão pura de quem não administra o 
   for (const [caso, enviado] of Object.entries(barrados)) {
     assert.deepEqual(protectTaskDefinitions(CATALOGO, enviado), { taskDefinitions: CATALOGO, reverted: true }, caso);
   }
+});
+
+test('REV38B-OBS-05: inclusão tem teto por envio e nome visualmente repetido é recusado', () => {
+  const modelos = (total, prefixo = 'Modelo') => Array.from({ length: total }, (_, index) => ({ name: `${prefixo} ${index + 1}`, points: 1 }));
+  const recusado = { taskDefinitions: CATALOGO, reverted: true };
+  assert.equal(protectTaskDefinitions(CATALOGO, [...CATALOGO, ...modelos(MAX_TASK_MODEL_ADDITIONS)]).reverted, false, 'até o teto');
+  assert.deepEqual(protectTaskDefinitions(CATALOGO, [...CATALOGO, ...modelos(MAX_TASK_MODEL_ADDITIONS + 1)]), recusado);
+  assert.deepEqual(protectTaskDefinitions(CATALOGO, [...CATALOGO, ...modelos(5_000)]), recusado, 'reprodução da revisão');
+  const cheio = modelos(MAX_TASK_CATALOG_SIZE);
+  assert.equal(protectTaskDefinitions(cheio, [...cheio, { name: 'Mais um' }]).reverted, true, 'envios repetidos também param no teto do catálogo');
+  assert.equal(protectTaskDefinitions(cheio, structuredClone(cheio)).reverted, false, 'catálogo grande sem inclusão não é recusado');
+
+  const base = [{ name: 'Conferir prazo' }];
+  const disfarces = {
+    'espaço de largura zero': 'Conferir\u200b prazo', 'BOM no meio da palavra': 'Confe\ufeffrir prazo', 'juntor': 'Conferir\u200d prazo',
+    'hífen condicional': 'Con\u00adferir prazo', 'marca de direção': '\u202aConferir prazo\u202c', 'controle': 'Conferir\u0007 prazo',
+    'espaço inseparável': 'Conferir\u00a0prazo', 'espaço dobrado': 'Conferir  prazo', 'tabulação': 'Conferir\tprazo', 'quebra de linha': 'Conferir\nprazo',
+    'seletor de variação': 'Conferir\ufe0f prazo', 'preenchedor': 'Conferir\u3164 prazo', 'largura cheia': 'Ｃonferir prazo', 'acento combinado': 'Conferi\u0301r prazo'
+  };
+  for (const [caso, name] of Object.entries(disfarces)) {
+    assert.deepEqual(protectTaskDefinitions(base, [...base, { name }]), { taskDefinitions: base, reverted: true }, caso);
+  }
+  assert.equal(protectTaskDefinitions(base, [...base, { name: '\u200b\u2060' }]).reverted, true, 'nome só com caracteres invisíveis');
+  assert.equal(protectTaskDefinitions(base, [...base, { name: 'Novo' }, { name: 'No\u200bvo' }]).reverted, true, 'repetição dentro do próprio envio');
+  for (const name of ['Conferir prazos', 'Conferir prazo 2', 'Análise de 1º grau', 'Réplica (JEC)', '確認']) {
+    assert.equal(protectTaskDefinitions(base, [...base, { name }]).reverted, false, `nome legítimo: ${name}`);
+  }
+  assert.equal(visibleTaskModelName(' Conferir\u200b \u00a0 prazo\n'), 'Conferir prazo');
+
+  // Escritório ainda sem catálogo: o navegador envia o catálogo de fábrica inteiro.
+  const seed = officeDefaultData().taskDefinitions;
+  assert.ok(seed.length > MAX_TASK_MODEL_ADDITIONS, 'o catálogo de fábrica é maior que o teto por envio');
+  assert.equal(protectTaskDefinitions(undefined, [...seed, { name: 'Modelo da equipe' }], { seed }).reverted, false);
+  assert.equal(protectTaskDefinitions(undefined, modelos(5_000), { seed }).reverted, true);
+  assert.equal(globalThis.OFFICE_DEFAULT_DATA, undefined, 'a leitura dos dados de fábrica não cria variável global');
+});
+
+test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
+  const montar = flush => {
+    const avisos = [];
+    const aplicados = [];
+    const campos = { '#newTaskModelName': { value: '' } };
+    const store = {
+      state: { tasks: [], configuration: { taskDefinitions: [{ name: 'Conferir prazo' }] }, audit: [] }, lastFlush: null,
+      audit() { return null; }, save() {}, flush() { return flush(this); }
+    };
+    const tela = createTasksFeature({ store, documentRef: { getElementById: () => null }, windowRef: {}, escapeHtml: String, showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }) });
+    tela.applyTaskDefinitionToForm = record => aplicados.push(record.name);
+    const incluir = name => {
+      campos['#newTaskModelName'].value = name;
+      return tela.saveTaskModelDefinition({ querySelector: seletor => campos[seletor] || null, classList: { add() {} } }, null);
+    };
+    return { store, avisos, aplicados, incluir };
+  };
+  const aceito = montar(async store => { store.lastFlush = { ok: true, discardedCollections: [] }; return true; });
+  assert.equal(await aceito.incluir('Conferir\u200b prazo'), false);
+  assert.match(aceito.avisos.at(-1).mensagem, /Já existe um modelo/);
+  assert.equal(await aceito.incluir('Minutar\u200b  réplica'), true);
+  assert.deepEqual(aceito.aplicados, ['Minutar réplica']);
+
+  const recusado = montar(async store => {
+    store.lastFlush = { ok: true, discardedCollections: ['configuration'] };
+    store.state.configuration = { taskDefinitions: [{ name: 'Conferir prazo' }] };
+    return true;
+  });
+  assert.equal(await recusado.incluir('Modelo além do teto'), false);
+  assert.deepEqual(recusado.aplicados, []);
+  assert.equal(recusado.avisos.at(-1).tipo, 'warning');
+  assert.match(recusado.avisos.at(-1).mensagem, /não foi incluído/);
 });
 
 test('R38A-P3-02/P3-03/P3-04: servidor real preserva catálogo, declara falha de gravação e limita feedback', async () => {
