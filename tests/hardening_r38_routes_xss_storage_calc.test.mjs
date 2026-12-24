@@ -1613,6 +1613,81 @@ test('REV38B-R2-OBS-02: vírgula de milhar não encolhe o valor e linha com vár
   }
 });
 
+/** Linha de 2.000 caracteres com o trecho repetido depois de uma letra, `linhas` vezes. */
+const linhasRepetidas = (inicio, trecho, linhas) => `01/2020 1.000,00\n${`${fill(`${inicio}${fill(trecho, 1_999)}`, 1_998)}x\n`.repeat(linhas)}`;
+const beneficiosRepetidos = (trecho, linhas) => linhasRepetidas('10/12/2026 a', trecho, linhas).replace('\n', '\nBenefícios\n');
+
+test('REV38B-R3-BLK-01: números cercados de pontos e separadores repetidos não travam a leitura do CNIS', () => {
+  // Reproduções da revisão somadas: a busca antiga pela vírgula leva mais que o dobro do limite.
+  const somadas = elapsed(() => {
+    for (const linhas of [195, 395]) {
+      for (const trecho of ['..1', '1..']) {
+        const lido = parseCnisExtrato(linhasRepetidas('02/2020 a', trecho, linhas));
+        assert.deepEqual(lido.competencias.map(item => item.salario), ['1000.00']);
+      }
+    }
+  });
+  assert.ok(somadas < MAX_BLOCK_MS, `levou ${Math.round(somadas)} ms`);
+  // Mesma busca na seção de benefícios, e cada expressão da leitura contra repetições de um a três sinais.
+  const sinais = ['1', '.', ',', ' ', '\t', '-', '/', 'a', 'A', 'º', 'nº', 'lei ', 'R$'];
+  const trechos = new Set(['...1', '.1.', '1...', 'a..1..1', 'a1..1..', 'EC 1/', '01/2020 ', '10/12/2026 ', '14.30 ', `lei ${'nº'.repeat(8)}`]);
+  for (const a of sinais) for (const b of sinais) { trechos.add(a + b); trechos.add(`.${a}${b}`); trechos.add(`1${a}${b}`); }
+  // Por linha cheia, a leitura leva até 0,8 ms e a busca quadrática, de 2,2 ms para cima. Vale a menor de até 6 medidas.
+  const custaPouco = (rotulo, ler) => {
+    let ms = Infinity;
+    for (let i = 0; i < 6 && ms >= 60; i += 1) ms = Math.min(ms, elapsed(ler));
+    assert.ok(ms < 60, `${rotulo}, 40 linhas: ${Math.round(ms)} ms`);
+  };
+  const inicios = { 'depois da competência': '02/2020 a', 'colado à competência': '02/2020', 'data completa': '10/12/2026 1,50 a' };
+  for (const trecho of trechos) {
+    for (const [rotulo, inicio] of Object.entries(inicios)) {
+      const texto = linhasRepetidas(inicio, trecho, 40);
+      custaPouco(`${rotulo}, ${JSON.stringify(trecho)}`, () => parseCnisExtrato(texto));
+    }
+    const beneficios = beneficiosRepetidos(trecho, 40);
+    custaPouco(`benefícios, ${JSON.stringify(trecho)}`, () => parseCnisExtrato(beneficios));
+    const simples = linhasRepetidas('02/2020 a', trecho, 40);
+    custaPouco(`texto simples, ${JSON.stringify(trecho)}`, () => parseCnisText(simples));
+  }
+  // Nome do empregador com separadores repetidos: mesmo defeito, em linha de CNPJ.
+  for (const trecho of [';', '|', ';|']) {
+    const vinculos = Array.from({ length: 395 }, (_, i) => `11.${String(i).padStart(3, '0')}.111/0001-11 Empresa ${fill(trecho, 1_960)}x`).join('\n');
+    const ms = elapsed(() => assert.equal(parseCnisExtrato(`01/2020 1.000,00\n${vinculos}`).vinculos.length, 396));
+    assert.ok(ms < MAX_BLOCK_MS, `CNPJ com ${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+  assert.equal(parseCnisExtrato('11.111.111/0001-11 Empresa Teste; filial 2;| 01/01/2020\n01/2020 1.000,00').vinculos[0].empregador, 'Empresa Teste; filial 2');
+  // O maior valor aceito com vírgula continua sendo encontrado, inclusive depois de número com ponto.
+  for (const [linha, valor] of Object.entries({ 'cód. 5.10 999.999.999.999.999,99': '999.999.999.999.999,99', 'cód. 5.10 999999999999,99': '999999999999,99', 'cód. 5.10 1,234,567.89': '1,234,567.89' })) {
+    assert.equal(lerLinhaCnis(`02/2020 ${linha}`, { virgulaPrimeiro: true }).lidas[0].valor, valor, linha);
+  }
+});
+
+test('REV38B-R3-BLK-01: no servidor real, /api/health responde durante os envios da revisão', async () => {
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const intern = await createMember(server.baseUrl, master, 'estagio.r4', 'intern');
+    const beneficios = beneficiosRepetidos('..1', 395);
+    const casos = [
+      ['/api/calc/cnis/parse', [linhasRepetidas('02/2020 a', '..1', 395)]], ['/api/calc/cnis/importar', [linhasRepetidas('02/2020 a', '1..', 395)]],
+      ['/api/calc/cnis/parse', [beneficios]], ['/api/calc/cnis/parse', Array(8).fill(linhasRepetidas('02/2020 a', '..1', 195))], ['/api/calc/cnis/parse', Array(8).fill(linhasRepetidas('02/2020 a', '..1', 395))]
+    ];
+    for (const [rota, textos] of casos) {
+      const pendentes = textos.map(texto => postJson(`${server.baseUrl}${rota}`, { texto }, intern.headers));
+      const saudes = await Promise.all([0, 10, 30, 60, 120].map(async espera => {
+        await new Promise(resolve => setTimeout(resolve, espera));
+        const inicio = performance.now();
+        assert.equal((await fetch(`${server.baseUrl}/api/health`)).status, 200);
+        return performance.now() - inicio;
+      }));
+      for (const res of await Promise.all(pendentes)) assert.equal(res.status, 200, rota);
+      assert.ok(Math.max(...saudes) < MAX_BLOCK_MS, `/api/health esperou ${Math.round(Math.max(...saudes))} ms com ${textos.length} envio(s) em ${rota}`);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
