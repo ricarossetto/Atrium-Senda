@@ -773,19 +773,36 @@ export function createConfigurationFeature({
           showToast(error?.message || 'Não foi possível desligar o membro.', 'error');
         }
       }));
+      // Papel com permissão sensível exige senha e, se ativo, código: o pedido aparece na hora e a ação é
+      // repetida uma vez com esses dados. Cancelar ou errar não muda nada, e o formulário fica como está.
+      const changeRoles = async (path, method, body, { cancelled, failed, report }) => {
+        try {
+          const response = await withReauth(stepUp => secureFetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ ...body, ...stepUp })
+          }));
+          if (response.reauthCancelled) { report(cancelled, 'warning'); return false; }
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            report(payload.code === 'REAUTH_REQUIRED' ? `${failed} Confira a senha e o código do autenticador e tente de novo.` : payload.message || failed, 'error');
+            return false;
+          }
+        } catch {
+          report(failed, 'error');
+          return false;
+        }
+        await feature.loadOfficeData(true);
+        feature.render();
+        return true;
+      };
       documentRef.querySelectorAll('[data-office-member-save]').forEach(button => button.addEventListener('click', async () => {
         const memberId = button.dataset.officeMemberSave;
         const kind = documentRef.querySelector(`[data-office-member-kind="${CSS.escape(memberId)}"]`)?.value;
         const roleId = documentRef.querySelector(`[data-office-member-role="${CSS.escape(memberId)}"]`)?.value;
-        const response = await secureFetch(`/api/office/members/${encodeURIComponent(memberId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ memberKind: kind, officeRoleId: roleId })
+        await changeRoles(`/api/office/members/${encodeURIComponent(memberId)}`, 'PATCH', { memberKind: kind, officeRoleId: roleId }, {
+          cancelled: 'Alteração cancelada. O membro continua como estava.', failed: 'Não foi possível atualizar o membro.', report: showToast
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showToast(payload.message || 'Não foi possível atualizar o membro.', 'error'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
       }));
       const selectedPermissions = container => [...container.querySelectorAll('[data-office-role-permission]:checked')].map(input => input.value);
       const criticalSelected = permissions => permissions.some(id => officeRoleCatalog.permissions.find(permission => permission.id === id)?.risk === 'critico');
@@ -804,41 +821,25 @@ export function createConfigurationFeature({
         event.preventDefault();
         const permissions = selectedPermissions(event.currentTarget);
         if (!confirmCritical(permissions)) return;
-        const response = await secureFetch('/api/office/roles', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({
-            name: byId('officeRoleName')?.value.trim() || '',
-            description: byId('officeRoleDescription')?.value.trim() || '',
-            permissions
-          })
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível criar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
+        await changeRoles('/api/office/roles', 'POST', {
+          name: byId('officeRoleName')?.value.trim() || '',
+          description: byId('officeRoleDescription')?.value.trim() || '',
+          permissions
+        }, { cancelled: 'Criação cancelada. Nenhum papel foi criado.', failed: 'Não foi possível criar o papel.', report: showRoleError });
       });
       documentRef.querySelectorAll('[data-office-role-save]').forEach(button => button.addEventListener('click', async () => {
         const roleId = button.dataset.officeRoleSave;
         const permissions = selectedPermissions(button.closest('[data-office-role-id]'));
         if (!confirmCritical(permissions)) return;
-        const response = await secureFetch(`/api/office/roles/${encodeURIComponent(roleId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ permissions })
+        await changeRoles(`/api/office/roles/${encodeURIComponent(roleId)}`, 'PATCH', { permissions }, {
+          cancelled: 'Alteração cancelada. O papel continua como estava.', failed: 'Não foi possível salvar o papel.', report: showRoleError
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível salvar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
       }));
       documentRef.querySelectorAll('[data-office-role-deactivate]').forEach(button => button.addEventListener('click', async () => {
         if (!windowRef.confirm(`Desativar o papel "${button.dataset.officeRoleName}"? Quem usa esse papel precisa receber outro.`)) return;
-        const response = await secureFetch(`/api/office/roles/${encodeURIComponent(button.dataset.officeRoleDeactivate)}`, { method: 'DELETE', headers: { Accept: 'application/json' } });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível desativar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
+        await changeRoles(`/api/office/roles/${encodeURIComponent(button.dataset.officeRoleDeactivate)}`, 'DELETE', {}, {
+          cancelled: 'Desativação cancelada. O papel continua ativo.', failed: 'Não foi possível desativar o papel.', report: showRoleError
+        });
       }));
       byId('officeTeamForm')?.addEventListener('submit', async event => {
         event.preventDefault();

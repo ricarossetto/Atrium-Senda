@@ -540,7 +540,7 @@ Continua FUTURE: tela de permissões finas (B-3), tela da carteira do sócio (E-
 
 ## Atualização 6.63.9
 
-Configurações, Escritório, ganhou a tela de papéis (permissões por risco; papel padrão somente leitura; papel próprio com criar, editar e desativar) e a carteira por responsável, visível para `office.manage` e `finance.read`. O servidor continua decidindo quem concede o quê. Teste: `tests/ui_v2_office_roles_portfolio.mjs`.
+Configurações, Escritório, ganhou a tela de papéis (permissões por risco; papel padrão somente leitura; papel próprio com criar, editar e desativar) e a carteira por responsável, visível para `office.manage` e `finance.read`. O servidor continua decidindo quem concede o quê. Criar, alterar ou desativar papel com permissão sensível (`office.manage`, `roles.manage`, `settings.manage`, `integrations.manage`, `members.manage`), assim como mudar o papel de um membro nesses casos, exige reautenticação: a tela pede a senha e, se a segunda etapa estiver ativa, o código, e repete a ação uma vez. Cancelar ou errar não muda nada e mantém o que foi preenchido. Testes: `tests/ui_v2_office_roles_portfolio.mjs` e `tests/hardening_r38_routes_xss_storage_calc.test.mjs`.
 
 ## Atualização 6.63.11
 

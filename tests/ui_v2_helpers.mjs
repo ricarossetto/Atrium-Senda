@@ -1,6 +1,5 @@
 import { chromium } from 'playwright';
-import { generateTotp } from '../lib/security.mjs';
-import { postJson, startTestServer } from './helpers.mjs';
+import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 export const UI_V2_CANONICAL_VIEWS = Object.freeze([
   'dashboard', 'processes', 'inbox', 'kanban', 'agenda', 'contacts', 'leads',
@@ -69,7 +68,8 @@ export async function startUiV2Session({ viewport = { width: 1440, height: 900 }
   const setup = await response.json();
   response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    // Registra o passo gasto aqui: o próximo código da mesma suíte precisa ser de outro período.
+    code: await freshTotp(setup.manualSecret)
   });
   const sessionCookie = response.headers.get('set-cookie')?.split(';')[0];
   if (!sessionCookie) throw new Error('A sessão sintética da UI V2 não foi criada.');

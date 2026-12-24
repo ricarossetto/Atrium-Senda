@@ -42,10 +42,11 @@ import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUC
 import { taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createCalculationsFeature } from '../js/features/calculations.js';
+import { createReauthRunner } from '../js/core/reauth.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { renderCalculationsWorkspace, renderLc142Workspace } from '../js/views/ui-v2/calculations-presenter.js';
-import { SecurityManager } from '../lib/security.mjs';
+import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 const ADMIN_PASSWORD = 'Senha-Titular-R38B-2026!';
@@ -2254,6 +2255,174 @@ test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica
   assert.doesNotMatch(integra.abrir('stages'), controles);
   // O portal entrega a pessoa autenticada à tela.
   assert.match(await lerFonte('js/portal.js'), /getCurrentUser: \(\) => window\.AtriumAuth\?\.currentUser/);
+});
+
+/** Escritório em Configurações com o pedido de reautenticação da aplicação, ligado a um servidor real. */
+async function telaDoEscritorio(baseUrl, headers) {
+  const html = { atual: '', botoes: new Map() };
+  const marcadas = { atuais: [] };
+  const campos = Object.fromEntries(['officeRoleName', 'officeRoleDescription', 'officeRoleFeedback', 'configurationCount', 'configurationHeading'].map(id => [id, { id, value: '', textContent: '', addEventListener() {}, classList: { toggle() {} } }]));
+  const caixa = { querySelectorAll: seletor => (seletor === '[data-office-role-permission]:checked' ? marcadas.atuais.map(value => ({ value })) : []) };
+  const formulario = { addEventListener: (tipo, ouvinte) => { formulario[tipo] = ouvinte; } };
+  const lista = { get innerHTML() { return html.atual; }, set innerHTML(valor) { html.atual = valor; html.botoes.clear(); }, addEventListener() {}, querySelector: () => null };
+  // Cada redesenho cria botões novos, com os atributos que estão no HTML da tela.
+  const botoes = seletor => {
+    if (!/^\[data-[a-z-]+\]$/.test(seletor)) return [];
+    if (!html.botoes.has(seletor)) {
+      html.botoes.set(seletor, [...html.atual.matchAll(new RegExp(`<button[^>]*\\s${seletor.slice(1, -1)}="[^>]*>`, 'g'))].map(([marcacao]) => {
+        const dataset = Object.fromEntries([...marcacao.matchAll(/data-([a-z-]+)="([^"]*)"/g)].map(([, nome, valor]) => [nome.replace(/-(\w)/g, (_, letra) => letra.toUpperCase()), valor]));
+        const botao = { dataset, closest: () => caixa, addEventListener: (tipo, ouvinte) => { botao[tipo] = ouvinte; } };
+        return botao;
+      }));
+    }
+    return html.botoes.get(seletor);
+  };
+  const escolhas = {};
+  const pedidos = [];
+  const enviados = [];
+  const avisos = [];
+  const janela = { confirm: () => true, AtriumAuth: { currentWorkspace: { plan: 'basic' } } };
+  let responder = null;
+  const reautenticacao = createReauthRunner({
+    openModal: (modo, titulo, contexto, fields, defaults) => { pedidos.push({ modo, fields }); setImmediate(() => { if (responder) void defaults.onSubmit(responder); else reautenticacao.cancelPrompt(); }); }, closeModal() {}
+  });
+  const tela = createConfigurationFeature({
+    store: { state: { configuration: {}, processes: [], tasks: [], audit: [] } }, showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }), withReauth: reautenticacao.withReauth,
+    documentRef: {
+      defaultView: janela, documentElement: { dataset: { ui: 'v2' } }, getElementById: id => (id === 'configurationList' ? lista : id === 'officeRoleForm' && html.atual.includes('id="officeRoleForm"') ? formulario : campos[id] || null),
+      querySelectorAll: botoes, querySelector: seletor => escolhas[/^\[data-office-member-(kind|role)=/.exec(seletor)?.[1]] || null
+    },
+    secureFetch: async (rota, opcoes = {}) => {
+      if (opcoes.method) enviados.push({ metodo: opcoes.method, rota, corpo: JSON.parse(opcoes.body || '{}') });
+      return fetch(`${baseUrl}${rota}`, { ...opcoes, headers: { ...opcoes.headers, ...headers } });
+    }
+  });
+  tela.section = 'office';
+  await tela.loadOfficeData(true);
+  tela.render();
+  /** Aciona o controle e responde ao pedido de senha e código: `credenciais` nulas cancelam. */
+  const acionar = async (run, credenciais) => {
+    responder = credenciais;
+    pedidos.length = 0; enviados.length = 0; avisos.length = 0; campos.officeRoleFeedback.textContent = '';
+    await run();
+    return { pedidos: pedidos.length, enviados: enviados.map(({ metodo, corpo }) => `${metodo} ${'password' in corpo ? 'com' : 'sem'} senha`), aviso: campos.officeRoleFeedback.textContent || avisos[0]?.mensagem || '' };
+  };
+  return {
+    headers, html, campos, escolhas, pedidos, marcar: permissoes => { marcadas.atuais = permissoes; },
+    criar: credenciais => acionar(() => formulario.submit({ preventDefault() {}, currentTarget: caixa }), credenciais),
+    salvar: (id, credenciais) => acionar(() => botoes('[data-office-role-save]').find(botao => botao.dataset.officeRoleSave === id).click(), credenciais),
+    desativar: (id, credenciais) => acionar(() => botoes('[data-office-role-deactivate]').find(botao => botao.dataset.officeRoleDeactivate === id).click(), credenciais),
+    salvarMembro: (id, credenciais) => acionar(() => botoes('[data-office-member-save]').find(botao => botao.dataset.officeMemberSave === id).click(), credenciais)
+  };
+}
+
+test('R38D-F-03: criar, alterar e desativar papel com permissão crítica pede senha e código e conclui', async () => {
+  const cssAnterior = globalThis.CSS;
+  globalThis.CSS = { escape: String };
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const membro = await createMember(server.baseUrl, master, 'membro.papel', 'associate');
+    // Uma confirmação recente libera a sessão por alguns minutos: cada etapa usa uma sessão nova.
+    const novaSessao = async (extra = {}) => {
+      const res = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.r38', password: ADMIN_PASSWORD, ...extra });
+      const body = await res.json();
+      assert.equal(res.status, 200, JSON.stringify(body));
+      return telaDoEscritorio(server.baseUrl, sessionFrom(res, body).headers);
+    };
+    const papeis = async () => (await (await fetch(`${server.baseUrl}/api/office/roles`, { headers: master.headers })).json()).roles.filter(papel => papel.id.startsWith('role-'));
+    const certa = { password: ADMIN_PASSWORD, code: '' };
+    const errada = { password: 'Senha-Errada-R38B-2026!', code: '' };
+
+    // Criar com permissão crítica.
+    let pagina = await novaSessao();
+    Object.assign(pagina.campos.officeRoleName, { value: 'Controladoria' });
+    pagina.marcar(['roles.manage']);
+    assert.deepEqual(await pagina.criar(null), { pedidos: 1, enviados: ['POST sem senha'], aviso: 'Criação cancelada. Nenhum papel foi criado.' });
+    assert.deepEqual(await pagina.criar(errada), { pedidos: 1, enviados: ['POST sem senha', 'POST com senha'], aviso: 'Não foi possível criar o papel. Confira a senha e o código do autenticador e tente de novo.' });
+    assert.deepEqual(await papeis(), [], 'cancelar ou errar não cria nada');
+    assert.equal(pagina.campos.officeRoleName.value, 'Controladoria', 'o formulário fica como estava');
+    assert.deepEqual(await pagina.criar(certa), { pedidos: 1, enviados: ['POST sem senha', 'POST com senha'], aviso: '' });
+    const [criado] = await papeis();
+    assert.deepEqual([criado.name, criado.permissions], ['Controladoria', ['roles.manage']]);
+    assert.match(pagina.html.atual, new RegExp(`data-office-role-save="${criado.id}"`), 'a lista mostra o papel criado');
+    assert.doesNotMatch(await readFile(path.join(server.dataDirectory, 'security.json'), 'utf8'), /Senha-(?:Titular|Errada)-R38B/, 'a senha não é gravada');
+    // Confirmação recente: a ação seguinte não pede de novo.
+    pagina.marcar(['roles.manage', 'tasks.read_all']);
+    assert.deepEqual(await pagina.salvar(criado.id, null), { pedidos: 0, enviados: ['PATCH sem senha'], aviso: '' });
+
+    // Alterar e desativar.
+    pagina = await novaSessao();
+    pagina.marcar(['roles.manage', 'members.manage']);
+    assert.deepEqual(await pagina.salvar(criado.id, null), { pedidos: 1, enviados: ['PATCH sem senha'], aviso: 'Alteração cancelada. O papel continua como estava.' });
+    assert.deepEqual((await papeis())[0].permissions, ['roles.manage', 'tasks.read_all']);
+    assert.deepEqual(await pagina.salvar(criado.id, certa), { pedidos: 1, enviados: ['PATCH sem senha', 'PATCH com senha'], aviso: '' });
+    assert.deepEqual((await papeis())[0].permissions, ['roles.manage', 'members.manage']);
+
+    // Dar o papel crítico a um membro segue a mesma exigência, na mesma tela.
+    pagina = await novaSessao();
+    Object.assign(pagina.escolhas, { kind: { value: 'lawyer' }, role: { value: criado.id } });
+    assert.deepEqual(await pagina.salvarMembro(membro.id, null), { pedidos: 1, enviados: ['PATCH sem senha'], aviso: 'Alteração cancelada. O membro continua como estava.' });
+    assert.deepEqual(await pagina.salvarMembro(membro.id, certa), { pedidos: 1, enviados: ['PATCH sem senha', 'PATCH com senha'], aviso: '' });
+    pagina.escolhas.role.value = 'associate';
+    assert.equal((await pagina.salvarMembro(membro.id, null)).pedidos, 0);
+
+    pagina = await novaSessao();
+    assert.deepEqual(await pagina.desativar(criado.id, null), { pedidos: 1, enviados: ['DELETE sem senha'], aviso: 'Desativação cancelada. O papel continua ativo.' });
+    assert.deepEqual(await pagina.desativar(criado.id, errada), { pedidos: 1, enviados: ['DELETE sem senha', 'DELETE com senha'], aviso: 'Não foi possível desativar o papel. Confira a senha e o código do autenticador e tente de novo.' });
+    assert.equal((await papeis()).length, 1);
+    assert.deepEqual(await pagina.desativar(criado.id, certa), { pedidos: 1, enviados: ['DELETE sem senha', 'DELETE com senha'], aviso: '' });
+    assert.deepEqual(await papeis(), []);
+
+    // Sem permissão crítica não há pedido; outra recusa do servidor aparece com o motivo.
+    pagina = await novaSessao();
+    pagina.campos.officeRoleName.value = 'Apoio';
+    pagina.marcar(['tasks.read_all']);
+    assert.deepEqual(await pagina.criar(null), { pedidos: 0, enviados: ['POST sem senha'], aviso: '' });
+    assert.deepEqual(await pagina.criar(null), { pedidos: 0, enviados: ['POST sem senha'], aviso: 'Já existe um papel com este nome neste escritório.' });
+    // O pedido tem senha obrigatória e código só para quem ativou a segunda etapa.
+    pagina.marcar(['office.manage']);
+    pagina.campos.officeRoleName.value = 'Gestão';
+    await pagina.criar(null);
+    assert.deepEqual(pagina.pedidos[0].fields.map(({ name, type, required }) => [name, type, required]), [['password', 'password', true], ['code', 'text', false]]);
+
+    // O servidor não afrouxou, em sessão sem confirmação recente: sem senha, com senha errada e em cada rota, a resposta é a mesma.
+    const direto = (metodo, rota, corpo, sessao) => fetch(`${server.baseUrl}${rota}`, { method: metodo, headers: { 'Content-Type': 'application/json', ...sessao }, body: JSON.stringify(corpo) });
+    const [apoio] = await papeis();
+    const { headers: sessaoNova } = await novaSessao();
+    for (const [metodo, rota, corpo] of [['POST', '/api/office/roles', { name: 'Direto', permissions: ['settings.manage'] }], ['PATCH', `/api/office/roles/${apoio.id}`, { permissions: ['integrations.manage'] }]]) {
+      for (const credencial of [{}, { code: '000000' }, { password: errada.password }]) {
+        const res = await direto(metodo, rota, { ...corpo, ...credencial }, sessaoNova);
+        assert.deepEqual([res.status, res.headers.get('x-atrium-reauth'), (await res.json()).code], [403, 'required', 'REAUTH_REQUIRED'], `${metodo} ${JSON.stringify(credencial)}`);
+      }
+    }
+    assert.deepEqual((await papeis()).map(papel => [papel.name, papel.permissions]), [['Apoio', ['tasks.read_all']]]);
+  } finally {
+    await server.stop();
+    if (cssAnterior === undefined) delete globalThis.CSS; else globalThis.CSS = cssAnterior;
+  }
+});
+
+test('R38D-F-03: com a segunda etapa ativa, o papel crítico só é criado com o código válido', async () => {
+  const server = await startTestServer();
+  try {
+    let res = await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'titular.mfa', displayName: 'Advogada Titular Teste', email: 'titular.mfa@example.test', password: ADMIN_PASSWORD });
+    const setup = await res.json();
+    const passo = Math.floor(Date.now() / 30_000);
+    res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret, passo) });
+    const verificado = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(verificado));
+    const pagina = await telaDoEscritorio(server.baseUrl, sessionFrom(res, verificado).headers);
+    pagina.campos.officeRoleName.value = 'Controladoria';
+    pagina.marcar(['settings.manage']);
+    const recusa = 'Não foi possível criar o papel. Confira a senha e o código do autenticador e tente de novo.';
+    // Sem código, ou com o código já usado na entrada: o servidor recusa e a tela diz o que conferir.
+    for (const code of ['', generateTotp(setup.manualSecret, passo)]) assert.equal((await pagina.criar({ password: ADMIN_PASSWORD, code })).aviso, recusa, code ? 'código usado' : 'sem código');
+    assert.deepEqual(await pagina.criar({ password: ADMIN_PASSWORD, code: generateTotp(setup.manualSecret, passo + 1) }), { pedidos: 1, enviados: ['POST sem senha', 'POST com senha'], aviso: '' });
+    assert.match(pagina.html.atual, /<strong>Controladoria<\/strong>/);
+  } finally {
+    await server.stop();
+  }
 });
 
 test('REV38B-OBS-06: matriz papel × seção no servidor real', async () => {

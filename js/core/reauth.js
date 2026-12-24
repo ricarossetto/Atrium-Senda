@@ -29,13 +29,14 @@ export function createReauthRunner({ openModal, closeModal, getCurrentView = nul
 
     openModal('reauth', 'Confirme sua identidade', 'Reautenticação para ação sensível', [
       { name: 'password', label: 'Senha de acesso', type: 'password', required: true },
-      { name: 'code', label: 'Código do autenticador', type: 'text', required: true, placeholder: '000000' }
+      { name: 'code', label: 'Código do autenticador (se ativo)', type: 'text', required: false, placeholder: '000000' }
     ], {
       onSubmit: async values => {
         if (pending !== currentPrompt) return;
         const password = String(values?.password || '');
         const code = String(values?.code || '').trim();
-        if (!password || !code) throw new Error('Informe a senha e o código do autenticador.');
+        // Quem não ativou a segunda etapa não tem código; quem ativou recebe a recusa do servidor.
+        if (!password) throw new Error('Informe a senha e o código do autenticador, se ele estiver ativo.');
         pending = null;
         currentPrompt.resolvers.forEach(resolve => resolve({ password, code }));
         closeModal();
