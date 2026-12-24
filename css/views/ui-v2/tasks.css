@@ -3006,6 +3006,20 @@ html[data-ui="v2"] .task-check-text {
   }
 }
 
+/* Janela intermediária: a barra lateral toma 240px e os cinco controles não cabem em uma linha.
+   A caixa e o contador descem; de 861 a 960px, a busca também fica com uma linha só dela. */
+@media (min-width: 768px) and (max-width: 1240px) {
+  html[data-ui="v2"] .task-list-controls { grid-template-columns: minmax(0, 1fr) minmax(150px, auto) minmax(180px, auto); }
+  html[data-ui="v2"] .task-list-controls > .task-list-mine { grid-column: 1; justify-self: start; }
+  html[data-ui="v2"] .task-list-controls > .task-list-visible-count { grid-column: -2 / -1; justify-self: end; }
+  html[data-ui="v2"] .task-list-controls > .task-bulk-assign { grid-column: 1 / -1; }
+}
+
+@media (min-width: 861px) and (max-width: 960px) {
+  html[data-ui="v2"] .task-list-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-ui="v2"] .task-list-controls > .task-list-search { grid-column: 1 / -1; }
+}
+
 /* Atribuição em lote e celular: a lista de tarefas vem antes dos controles. */
 html[data-ui="v2"] .task-bulk-assign {
   display: flex;

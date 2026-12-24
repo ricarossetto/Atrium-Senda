@@ -3353,6 +3353,53 @@ test('R38E-F-02: a confirmação de exclusão mostra o nome do item em qualquer 
   assert.match(linha, /<div class="configuration-row-actions"[^>]* data-delete-confirmation><span class="configuration-delete-question"[^>]*>[^<]+<\/span><button[^>]*data-confirm-delete-config[\s\S]*<\/button><\/div>\s*<\/article>$/);
 });
 
+test('R38E-F-03: de 768 a 1240 px, os filtros da lista de Tarefas não se sobrepõem nem passam da borda', async () => {
+  const css = await lerFonte('css/views/ui-v2/tasks.css');
+  const html = await lerFonte('index.html');
+  // Larguras medidas na rodada 38E, com folga no contador para "1000 exibidas".
+  const MINIMO = { search: 200, situacao: 150, ordenar: 180, mine: 189, count: 100 };
+  const [folga, encaixe] = [12, 26];
+  const itens = [['search', '.task-list-search'], ['situacao', null], ['ordenar', null], ['mine', '.task-list-mine'], ['count', '.task-list-visible-count']];
+  const painel = /<div class="task-list-controls">([\s\S]*?)<\/div>\s*<div class="task-list"/.exec(html)[1];
+  assert.deepEqual(['task-list-search', 'taskListStatusFilter', 'taskListSort', 'task-list-mine', 'task-list-visible-count', 'task-bulk-assign'].map(nome => painel.indexOf(nome)).toSorted((a, b) => a - b),
+    ['task-list-search', 'taskListStatusFilter', 'taskListSort', 'task-list-mine', 'task-list-visible-count', 'task-bulk-assign'].map(nome => painel.indexOf(nome)), 'a ordem dos controles é a que a grade supõe');
+
+  /** Distribui os controles nas linhas da grade, como o navegador: cada um na próxima coluna livre ou na que a regra pede. */
+  const linhas = largura => {
+    const colunas = estiloNaLargura(css, '.task-list-controls', largura)['grid-template-columns'].replace(/repeat\((\d+), (minmax\([^)]*\))\)/, (_, vezes, faixa) => Array(Number(vezes)).fill(faixa).join(' ')).match(/minmax\([^)]*\)|auto/g);
+    const resultado = [[]];
+    let coluna = 0;
+    for (const [nome, seletor] of itens) {
+      const pedida = seletor && (estiloNaLargura(css, `.task-list-controls > ${seletor}`, largura)['grid-column'] ?? (largura <= 767 ? estiloNaLargura(css, seletor, largura)['grid-column'] : undefined));
+      const inicio = pedida === '1 / -1' || pedida === '1' ? 0 : pedida === '-2 / -1' ? colunas.length - 1 : coluna;
+      if (inicio < coluna || coluna >= colunas.length) { resultado.push([]); coluna = 0; }
+      const destino = pedida ? inicio : coluna;
+      resultado.at(-1).push({ nome, coluna: destino, toda: pedida === '1 / -1' });
+      coluna = pedida === '1 / -1' ? colunas.length : destino + 1;
+    }
+    return { colunas, linhas: resultado };
+  };
+  for (const largura of [768, 800, 860, 861, 880, 900, 960, 961, 1000, 1024, 1100, 1180, 1240, 1250, 1280, 1440, 1920]) {
+    const util = largura - (largura >= 861 ? 240 : 0) - (largura >= 1024 ? 40 : 42) - encaixe;
+    const grade = linhas(largura);
+    // Mínimo de cada coluna: o maior dos controles que ficam só nela.
+    const minimos = grade.colunas.map((_, indice) => Math.max(0, ...grade.linhas.flat().filter(item => !item.toda && item.coluna === indice).map(item => MINIMO[item.nome])));
+    const total = minimos.reduce((soma, valor) => soma + valor, 0) + folga * (grade.colunas.length - 1);
+    assert.ok(total <= util, `${largura}px: os filtros pedem ${total}px e há ${util}px (${JSON.stringify(grade.linhas.map(linha => linha.map(item => item.nome)))})`);
+    for (const linha of grade.linhas) assert.equal(new Set(linha.map(item => item.coluna)).size, linha.length, `${largura}px: dois controles na mesma célula`);
+    // Nenhuma linha empurra outra: a atribuição em lote, quando aparece, tem a linha dela.
+    if (largura <= 1240) assert.equal(estiloNaLargura(css, '.task-list-controls > .task-bulk-assign', largura)['grid-column'], '1 / -1');
+  }
+  assert.deepEqual([1250, 1024, 900, 860].map(largura => linhas(largura).linhas.map(linha => linha.map(item => item.nome).join('+'))), [
+    ['search+situacao+ordenar+mine+count'],
+    ['search+situacao+ordenar', 'mine+count'],
+    ['search', 'situacao+ordenar', 'mine+count'],
+    ['search+situacao+ordenar', 'mine+count']
+  ]);
+  // Celular: a regra que já existia, uma coluna só.
+  for (const largura of [390, 760, 767]) assert.equal(estiloNaLargura(css, '.task-list-controls', largura)['grid-template-columns'], 'minmax(0, 1fr)', `${largura}px`);
+});
+
 test('R38D-F-05: Escape na busca fecha a lista, depois devolve o foco; a inicialização troca a apresentação guardada', async () => {
   // Contrato que as suítes de navegador conferem, exercitado aqui no componente real.
   const documentoAnterior = Object.getOwnPropertyDescriptor(globalThis, 'document');

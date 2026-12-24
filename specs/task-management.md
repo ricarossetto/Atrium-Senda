@@ -15,7 +15,7 @@ Administrar a mesma fila oficial de tarefas em visualizações adequadas à cons
 - Lista e Kanban apresentam a mesma coleção `Store.state.tasks`; não existe Store, CRUD ou persistência paralela.
 - A escolha visual é uma preferência local do navegador e não altera revision, dados jurídicos ou tarefas.
 - Em viewport móvel, o seletor Lista/Kanban mantém duas colunas fluidas equivalentes, indicador alinhado à coluna ativa e alvos táteis de pelo menos 44 px.
-- Lista permite pesquisar, filtrar, ordenar, editar, apontar tempo e mover tarefas pelas mesmas operações oficiais do Kanban.
+- Lista permite pesquisar, filtrar, ordenar, editar, apontar tempo e mover tarefas pelas mesmas operações oficiais do Kanban. De 768 a 1240 px, "Meus itens e processos" e o contador ficam em uma linha abaixo dos filtros, sem sobreposição.
 - Processo e cliente preservam texto e IDs oficiais quando selecionados nos comboboxes do formulário.
 - Prazos exibidos são somente datas já informadas. A interface não infere prazo jurídico.
 - Conclusão registra `completedAt` e `completedBy` (nome do membro que executou a ação — "registrado por", sem pretensão de autoridade de sessão do backend). Reabertura limpa os dois; edição preserva os valores já registrados. O rollback por falha de gravação restaura ambos. `Store.state.tasks` continua sendo a única fonte de dados de produtividade (relatórios derivados, sem Store paralelo).
