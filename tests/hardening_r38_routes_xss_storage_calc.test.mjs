@@ -1797,6 +1797,49 @@ test('REV38B-R3-OBS-03: palavra de norma antes do valor não apaga nem encurta o
   }
 });
 
+test('REV38B-R3-OBS-04: remuneração negativa nunca é importada como positiva', async () => {
+  const negativa = (competencia, valor) => `Remuneração negativa (${valor}) na competência ${competencia} ignorada; confira no extrato.`;
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const duas = ler('01/2020 -1.000,00 02/2020 -1.100,00');
+    assert.deepEqual(lidasNaLinha(duas), [], modo);
+    assert.deepEqual(avisosDaLinha(duas), [negativa('2020-01', '-1.000,00'), negativa('2020-02', '-1.100,00')], modo);
+    const mista = ler('01/2020 -1.000,00 02/2020 1.100,00');
+    assert.deepEqual(lidasNaLinha(mista), ['2020-02 1100.00'], modo);
+    assert.deepEqual(avisosDaLinha(mista), [negativa('2020-01', '-1.000,00')], modo);
+    // Outras grafias do sinal: antes de "R$" e com os traços que o PDF ou o editor de texto usam.
+    const grafias = { '-R$ 1.000,00': '-1.000,00', '-R$1.000,00': '-1.000,00', 'R$ -1.000,00': '-1.000,00', '\u22121.000,00': '-1.000,00', '\u20131.000,00': '-1.000,00', '-1500.00': '-1500.00', '-1,500.00': '-1,500.00' };
+    for (const [escrito, valor] of Object.entries(grafias)) {
+      assert.deepEqual(lidasNaLinha(ler(`02/2020 ${escrito}`)), [], `${modo}: ${escrito}`);
+      assert.deepEqual(avisosDaLinha(ler(`02/2020 ${escrito}`)), [negativa('2020-02', valor)], `${modo}: ${escrito}`);
+    }
+    // Traço separado do número é separador, não sinal.
+    for (const linha of ['02/2020 - 1.000,00', 'Empresa Teste — 02/2020 — 1.000,00', '02/2020 – R$ 1.000,00', '02/2020 - R$ 1.000,00', '02/2020-R$ 1.000,00', '02-2020 R$ 1.000,00']) {
+      if (modo === 'extrato' && linha.startsWith('02-')) continue;
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 1000.00'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    // Estorno em linha própria não substitui nem duplica a remuneração do mês.
+    const estorno = ler('02/2020 1.000,00\n02/2020 -200,00');
+    assert.deepEqual(lidasNaLinha(estorno), ['2020-02 1000.00'], modo);
+    assert.equal(avisosDaLinha(estorno).length, 1, modo);
+    // Arquivo inteiro negativo: teto de avisos, como nos demais.
+    const muitas = ler('02/2020 -1.000,00\n'.repeat(500));
+    assert.equal(avisosDaLinha(muitas).length, 20, modo);
+    assert.ok(muitas.avisos.includes('Mais 480 remunerações negativas ficaram de fora pelo mesmo motivo.'), modo);
+  }
+  // Só negativos no envio: nem o extrato nem o texto simples importam, e o erro diz por quê.
+  const { analisarEntradaCnis } = await import('../lib/http/calc-routes.mjs');
+  for (const campo of ['texto', 'content']) {
+    for (const conteudo of ['01/2020 -1.000,00 02/2020 -1.100,00', '02/2020 -R$ 1.600,00']) {
+      await assert.rejects(() => analisarEntradaCnis({ [campo]: conteudo }), error => error.name === 'CnisError' && /Nenhuma competência.*Remuneração negativa \(-1\.[06]00,00\)/.test(error.message), `${campo}: ${conteudo}`);
+    }
+  }
+  assert.throws(() => parseCnisExtrato('01/2020 -1.000,00'), /Nenhuma competência.*Remuneração negativa/);
+  const beneficio = parseCnisExtrato('01/2020 1.000,00\nBenefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 -R$ 1.045,00');
+  assert.equal(beneficio.beneficios[0].valor, null);
+  assert.ok(beneficio.avisos.includes('Valor negativo (-1.045,00) na seção de benefícios ignorado; confira no extrato.'));
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
