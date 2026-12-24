@@ -238,6 +238,8 @@ export const configurationChangeRefused = store => Boolean(store?.lastFlush?.dis
 export const DELETE_CONFIRMATION_DELAY_MS = 700;
 /** O mesmo vale depois: a lista sobe e o segundo clique em "Confirmar exclusão" cairia no item vizinho. */
 export const LIST_SETTLE_DELAY_MS = 700;
+/** Clique "atrasado" além disso é relógio do evento em outra base ou parado, não fila de página lenta. */
+const MAX_CLICK_QUEUE_MS = 10_000;
 
 const OFFICE_CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil não administra as configurações do escritório. Nada foi alterado.';
 
@@ -295,8 +297,9 @@ export function createConfigurationFeature({
   let initialized = false;
   // Exclusão à espera de confirmação: vale para o item, não para a posição na lista.
   let pendingDelete = null;
-  // Instante em que uma exclusão mudou as linhas de lugar.
+  // Fim do redesenho em que uma exclusão mudou as linhas de lugar, e quantos ainda não apareceram na tela.
   let listMovedAt = Number.NEGATIVE_INFINITY;
+  let unpaintedMoves = 0;
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
@@ -311,6 +314,22 @@ export function createConfigurationFeature({
     }
   };
   const renderKeepingSearch = () => feature.render(byId('configurationSearch')?.value || '');
+  /** Instante em que a pessoa clicou. Com a página lenta, o clique espera na fila e é tratado bem depois. */
+  const clickedAt = event => {
+    const current = now();
+    const given = Number(event?.timeStamp);
+    return given > 0 && given <= current && current - given <= MAX_CLICK_QUEUE_MS ? given : current;
+  };
+  /** Chamar depois do redesenho: a espera conta daqui e recomeça quando o navegador termina de pintar as linhas. */
+  const markListMoved = () => {
+    listMovedAt = now();
+    if (typeof windowRef?.requestAnimationFrame !== 'function') return;
+    unpaintedMoves += 1;
+    windowRef.requestAnimationFrame(() => windowRef.setTimeout(() => {
+      unpaintedMoves -= 1;
+      listMovedAt = now();
+    }, 0));
+  };
   const newMemberResult = result => {
     const qrSrc = safeImageSource(result?.qrCode);
     return `${qrSrc ? `<img class="office-new-member-qr" src="${escapeHtml(qrSrc)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
@@ -361,7 +380,10 @@ export function createConfigurationFeature({
         }
       });
       byId('configurationList')?.addEventListener('click', event => {
-        if (now() - listMovedAt < LIST_SETTLE_DELAY_MS) {
+        const instant = clickedAt(event);
+        // Segundo clique de um clique duplo em "Excluir": só vale o que estiver dentro da pergunta.
+        const askedJustNow = pendingDelete !== null && instant - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS && !event.target.closest('[data-delete-confirmation]');
+        if (unpaintedMoves > 0 || instant - listMovedAt < LIST_SETTLE_DELAY_MS || askedJustNow) {
           event.preventDefault();
           event.stopPropagation();
           return;
@@ -405,7 +427,7 @@ export function createConfigurationFeature({
         if (event.target.closest('[data-confirm-delete-config]')) {
           event.preventDefault();
           event.stopPropagation();
-          feature.confirmDelete();
+          feature.confirmDelete(instant);
           return;
         }
         if (event.target.closest('[data-cancel-delete-config]')) {
@@ -1606,8 +1628,9 @@ export function createConfigurationFeature({
     requestDelete(index) {
       const record = recordsOf(configurationSection)[index];
       if (record === undefined || !access().canEdit(configurationSection)) return false;
-      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record), requestedAt: now() };
+      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record), requestedAt: Number.POSITIVE_INFINITY };
       renderKeepingSearch();
+      pendingDelete.requestedAt = now();
       focusInList('[data-cancel-delete-config]');
       return true;
     },
@@ -1619,19 +1642,19 @@ export function createConfigurationFeature({
       focusInList(`[data-delete-config="${index}"]`);
     },
 
-    async confirmDelete() {
+    async confirmDelete(instant = now()) {
       const index = pendingDelete?.index;
       // Segundo clique, ou lista que mudou desde o pedido: não exclui outro item no lugar.
       if (pendingDelete === null || !isPendingDelete(index)) { pendingDelete = null; renderKeepingSearch(); return false; }
       // Acionamento emendado no "Excluir": a pergunta continua na tela.
-      if (now() - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS) return false;
+      if (instant - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS) return false;
       pendingDelete = null;
-      listMovedAt = now();
       const removal = feature.deleteRecord(index);
       renderKeepingSearch();
+      markListMoved();
       const removed = await removal;
       // Exclusão recusada ou que falhou: o item voltou e as linhas mudaram de lugar outra vez.
-      if (!removed) listMovedAt = now();
+      if (!removed) markListMoved();
       if (!documentRef.activeElement || documentRef.activeElement === documentRef.body) {
         focusInList(`[data-delete-config="${index}"]`, `[data-delete-config="${index - 1}"]`, '[data-delete-config]');
       }

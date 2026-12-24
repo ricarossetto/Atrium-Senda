@@ -3001,7 +3001,7 @@ test('REV38B-R5-OBS-04: no celular, a rolagem até os avisos do CNIS desconta a 
 });
 
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
-function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
+function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }), redesenho = 0, janela } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
     const classes = new Set();
     const ouvintes = {};
@@ -3020,14 +3020,18 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
     async flush() { const resultado = await flush(store); store.lastFlush = resultado; return Boolean(resultado?.ok); }
   };
   const relogio = { agora: 1_000 };
+  // Processador lento: cada redesenho da lista gasta esse tempo.
+  let conteudo = '';
+  Object.defineProperty(elementos.configurationList, 'innerHTML', { get: () => conteudo, set: valor => { conteudo = valor; relogio.agora += redesenho; } });
   const tela = createConfigurationFeature({
     store, now: () => relogio.agora, getCurrentUser: () => usuario, openModal: (...args) => modais.push(args), showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }),
-    documentRef: { documentElement: { dataset: { ui: 'v2' } }, activeElement: null, body: null, getElementById: id => elementos[id] || null, querySelectorAll: () => [], querySelector: () => null }
+    documentRef: { defaultView: janela, documentElement: { dataset: { ui: 'v2' } }, activeElement: null, body: null, getElementById: id => elementos[id] || null, querySelectorAll: () => [], querySelector: () => null }
   });
   tela.init();
-  const clicar = (atributo, valor = '') => elementos.configurationList.ouvintes.click({
-    preventDefault() {}, stopPropagation() {},
-    target: { closest: seletor => (seletor === `[${atributo}]` ? { dataset: { [atributo.replace(/^data-/, '').replace(/-(\w)/g, (_, letra) => letra.toUpperCase())]: String(valor) } } : null) }
+  // `dadoEm` é o instante em que a pessoa clicou; o clique que espera na fila é tratado depois.
+  const clicar = (atributo, valor = '', dadoEm = relogio.agora) => elementos.configurationList.ouvintes.click({
+    preventDefault() {}, stopPropagation() {}, timeStamp: dadoEm,
+    target: { closest: seletor => (seletor === '[data-delete-confirmation]' && /^data-(?:confirm|cancel)-delete-config$/.test(atributo) ? {} : seletor === `[${atributo}]` ? { dataset: { [atributo.replace(/^data-/, '').replace(/-(\w)/g, (_, letra) => letra.toUpperCase())]: String(valor) } } : null) }
   });
   const abrir = secao => { tela.section = secao; tela.render(); return elementos.configurationList.innerHTML; };
   // Quem lê a pergunta e decide leva mais que o intervalo de proteção.
@@ -3205,6 +3209,93 @@ test('R38D-F-01: clique duplo em "Confirmar exclusão" não alcança o item que 
   instavel.clicar('data-toggle-status', 0);
   assert.deepEqual(instavel.gravacoes, ['Configuração removida']);
   assert.equal(instavel.store.state.configuration.taskDefinitions[0].status, CONFIGURACAO.taskDefinitions[0].status);
+});
+
+test('R38E-F-01: com a página lenta, vale o instante em que o clique foi dado, e a espera conta do fim do redesenho', async () => {
+  const vizinhos = [['data-toggle-status', 0], ['data-config-index', 0], ['data-delete-config', 0]];
+  const terminar = () => new Promise(resolve => setImmediate(resolve));
+  const excluir = pagina => {
+    pagina.abrir('taskDefinitions');
+    pagina.clicar('data-delete-config', 0);
+    return pagina.confirmar();
+  };
+  const intocado = (pagina, caso) => {
+    assert.deepEqual(pagina.store.state.configuration.taskDefinitions, structuredClone(CONFIGURACAO.taskDefinitions).slice(1), caso);
+    assert.deepEqual(pagina.gravacoes, ['Configuração removida'], caso);
+    assert.equal(pagina.modais.length, 0, caso);
+    assert.doesNotMatch(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/, caso);
+  };
+  // Medidas da rodada 38E: cliques no mesmo instante, tratado 866 ms depois; e com 206 ms de diferença, tratado aos 740 ms.
+  for (const [entreCliques, atraso] of [[0, 866], [206, 740], [206, 3_000], [650, 9_000]]) {
+    for (const [atributo, valor] of vizinhos) {
+      const pagina = telaDeConfiguracoes({ redesenho: 300 });
+      pagina.abrir('taskDefinitions');
+      pagina.clicar('data-delete-config', 0);
+      pagina.relogio.agora += DELETE_CONFIRMATION_DELAY_MS;
+      const primeiro = pagina.relogio.agora;
+      const exclusao = pagina.clicar('data-confirm-delete-config');
+      await terminar();
+      pagina.relogio.agora = Math.max(pagina.relogio.agora, primeiro + atraso);
+      pagina.clicar(atributo, valor, primeiro + entreCliques);
+      await exclusao;
+      await terminar();
+      intocado(pagina, `${atributo}: dado ${entreCliques} ms depois, tratado aos ${atraso} ms`);
+    }
+  }
+
+  // Redesenho mais longo que a espera: o clique dado logo depois de a lista mudar ainda é ignorado.
+  for (const [depois, vale] of [[1, false], [LIST_SETTLE_DELAY_MS - 1, false], [LIST_SETTLE_DELAY_MS, true]]) {
+    const pagina = telaDeConfiguracoes({ redesenho: 2_000 });
+    let fimDoRedesenho;
+    pagina.store.flush = async () => { fimDoRedesenho = pagina.relogio.agora; return true; };
+    excluir(pagina);
+    fimDoRedesenho = pagina.relogio.agora;
+    await terminar();
+    pagina.relogio.agora = Math.max(pagina.relogio.agora, fimDoRedesenho + depois);
+    pagina.clicar('data-config-index', 0, fimDoRedesenho + depois);
+    assert.equal(pagina.modais.length, vale ? 1 : 0, `${depois} ms depois do redesenho`);
+  }
+
+  // O navegador ainda precisa montar e pintar as linhas: até lá, nenhum clique na lista vale, e a espera recomeça dali.
+  const quadros = [];
+  const pagina = telaDeConfiguracoes({ janela: { requestAnimationFrame: chamar => quadros.push(chamar), setTimeout: chamar => quadros.push(chamar) } });
+  excluir(pagina);
+  await terminar();
+  pagina.relogio.agora += 5_000;
+  pagina.clicar('data-toggle-status', 0);
+  intocado(pagina, 'antes de a tela ser pintada');
+  while (quadros.length) quadros.shift()();
+  pagina.relogio.agora += LIST_SETTLE_DELAY_MS - 1;
+  pagina.clicar('data-toggle-status', 0);
+  intocado(pagina, 'logo depois de pintada');
+  pagina.relogio.agora += 1;
+  pagina.clicar('data-config-index', 0);
+  assert.equal(pagina.modais.length, 1, 'passada a espera, o clique vale');
+
+  // Clique duplo em "Excluir" com a página lenta: o segundo não confirma, não edita nem alterna a situação.
+  for (const atributo of ['data-confirm-delete-config', 'data-config-index', 'data-toggle-status']) {
+    const lenta = telaDeConfiguracoes({ redesenho: 1_500 });
+    lenta.abrir('taskDefinitions');
+    const primeiro = lenta.relogio.agora;
+    lenta.clicar('data-delete-config', 0);
+    lenta.relogio.agora += DELETE_CONFIRMATION_DELAY_MS + 200;
+    await lenta.clicar(atributo, atributo === 'data-confirm-delete-config' ? '' : 0, primeiro + 150);
+    assert.deepEqual(lenta.store.state.configuration.taskDefinitions, CONFIGURACAO.taskDefinitions, atributo);
+    assert.deepEqual([lenta.modais.length, lenta.gravacoes.length], [0, 0], atributo);
+    assert.match(lenta.elementos.configurationList.innerHTML, /data-confirm-delete-config/, `${atributo}: a pergunta continua na tela`);
+  }
+
+  // Relógio do evento ausente, em outra base ou parado (computador suspenso): vale o instante em que o clique é tratado.
+  for (const carimbo of [null, 0, Number.NaN, Date.now(), 1]) {
+    const outra = telaDeConfiguracoes();
+    excluir(outra);
+    await terminar();
+    outra.clicar('data-config-index', 0, carimbo);
+    assert.equal(outra.modais.length, 0, `carimbo ${carimbo}: dentro da espera`);
+    outra.relogio.agora += 60_000;
+    outra.clicar('data-config-index', 0, carimbo);
+    assert.equal(outra.modais.length, 1, `carimbo ${carimbo}: depois da espera`);
+  }
 });
 
 test('R38D-F-05: Escape na busca fecha a lista, depois devolve o foco; a inicialização troca a apresentação guardada', async () => {
