@@ -1337,6 +1337,31 @@ test('REV38B-R4-OBS-05: caixa não diferencia nome em outro alfabeto e letra sem
   assert.deepEqual(avisos, ['Já existe um modelo de tarefa com este nome.']);
 });
 
+test('REV38B-R5-OBS-03: ideograma e letra que lembram letra latina e sigma final não passam por nome novo', () => {
+  const base = [{ name: 'Conferir os prazos' }, { name: 'Conferir o prazo do AR' }, { name: 'Etapa 1' }];
+  const incluir = name => protectTaskDefinitions(base, [...base, { name }]);
+  // Reproduções da revisão e variações do mesmo tipo, também na forma de radical, que o Unicode iguala ao ideograma.
+  const disfarces = [
+    'Conferir 日 prazo do AR', 'Conferir 吕 prazos', 'Revisar 巳 assinar', 'Etapa 卜', 'Etapa 十', 'Conferir Ф prazo do AR', 'Conferir ф prazo do AR', 'Conferir ος prazos', 'Conferir σς prazos', 'Conferir oς prazos',
+    'Conferir 曰 prazo do AR', 'Conferir 回 prazo do AR', 'Réplica 一 JEC', 'Etapa 丁', 'Etapa 己', 'Etapa 乙', 'Etapa 人', 'Etapa 卄', 'Etapa 尸', 'Conferir \u2f47 prazo do AR', 'Etapa \u2f17', 'Etapa ъ'
+  ];
+  for (const name of disfarces) assert.deepEqual(incluir(name), { taskDefinitions: base, reverted: true }, `disfarce: ${name}`);
+
+  // Nomes aceitos continuam aceitos, com o ideograma sozinho, em palavra ou ao lado de palavra no mesmo alfabeto.
+  const legitimos = [
+    'Contato 李', 'Reunião 会', 'Contato 王', 'Contato 张', 'Contato 陈', 'Contato 林', 'Parecer 法', 'Contrato 約', 'Contato 田', 'Contato 金', '李 (contrato)', 'Reunião 確認 日', 'Contato 丁某', 'Contato 김',
+    'Contrato (и)', 'Visto Ш', 'Visto Я', 'Visto Ю', 'Fator β', 'Desvio σ', 'Fator Φ', 'Contrato ΛΟΓΟΣ', 'Minuta λόγος', 'Diligência Γιώργος'
+  ];
+  for (const name of legitimos) assert.equal(incluir(name).reverted, false, `nome legítimo: ${name}`);
+  // Só a lista fechada fica de fora: todos os outros ideogramas de uso comum aparecem sozinhos.
+  const recusados = [];
+  for (let codigo = 0x4e00; codigo <= 0x9fff; codigo += 1) if (incluir(`Contato ${String.fromCodePoint(codigo)}`).reverted) recusados.push(String.fromCodePoint(codigo));
+  assert.equal([...recusados].sort().join(''), [...'口囗日曰目回吕呂匚匸冂凵乚几厂一丨丿丶亅亠丁丄丅工十卜七匕千己已巳弓乙乃乇丂人入八卂廾廿卄山屮乂乀乁丫彐巨尸卩尺'].sort().join(''));
+  // A caixa continua sem diferenciar nome grego, com qualquer das formas do sigma.
+  for (const [um, outro] of [['λογος', 'ΛΟΓΟΣ'], ['λογος', 'λογοσ'], ['ος', 'os'], ['ΟΣ', 'ος']]) assert.equal(sameTaskModelName(um, outro), true, `${um} e ${outro}`);
+  assert.equal(sameTaskModelName('λογος', 'λογοι'), false);
+});
+
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
   const montar = flush => {
     const avisos = [];
