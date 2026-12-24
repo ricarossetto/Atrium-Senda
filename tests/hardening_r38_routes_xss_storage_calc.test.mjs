@@ -110,6 +110,13 @@ function elapsed(run) {
 // Folga ampla para máquina sob carga: as mesmas entradas levavam de 1,3 s a vários minutos.
 const MAX_BLOCK_MS = 1_500;
 
+/** Repete a medida, até três vezes, só quando ela passa do limite: um pico de carga da máquina não reprova, e a leitura lenta passa do limite nas três. */
+function menorDeTres(run) {
+  let ms = Infinity;
+  for (let i = 0; i < 3 && ms >= MAX_BLOCK_MS; i += 1) ms = Math.min(ms, elapsed(run));
+  return ms;
+}
+
 // ============================================================================
 // LOTE 1 — R38A-P1-01, R38A-P1-02 e R38A-P2-07
 // ============================================================================
@@ -1617,7 +1624,7 @@ test('REV38B-OBS-02: CNIS avisa cada valor não reconhecido e não lê "1.500" c
   assert.equal(muitas.avisos.filter(aviso => aviso.startsWith('Competência ')).length, 20);
   assert.ok(muitas.avisos.includes('Mais 4980 valores ficaram de fora pelo mesmo motivo.'));
   for (const linha of ['02/2020 ' + '1.'.repeat(990), '02/2020 ' + '1-'.repeat(990), '02/2020 ' + '1'.repeat(1_900)]) {
-    const ms = elapsed(() => parseCnisText(`01/2020 1.000,00\n${`${linha}\n`.repeat(190)}`));
+    const ms = menorDeTres(() => parseCnisText(`01/2020 1.000,00\n${`${linha}\n`.repeat(190)}`));
     assert.ok(ms < MAX_BLOCK_MS, `${linha.slice(0, 14)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -1629,7 +1636,7 @@ function linhasVazias(vazio, linhas) {
 
 test('REV38B-R2-BLK-01: linhas com muitos espaços ou tabulações não travam a leitura do CNIS', () => {
   // As duas leituras somadas: a expressão antiga leva o triplo do limite, sem depender de máquina lenta.
-  const ms = elapsed(() => {
+  const ms = menorDeTres(() => {
     for (const vazio of [' ', '\t']) {
       const lido = parseCnisExtrato(linhasVazias(vazio, 395));
       assert.deepEqual(lido.competencias.map(item => item.salario), ['1000.00']);
@@ -1640,7 +1647,7 @@ test('REV38B-R2-BLK-01: linhas com muitos espaços ou tabulações não travam a
   // Outras repetições entre a competência e o fim da linha.
   for (const trecho of ['R$ ', '. ', ' .', '- ', '\u00a0', '\u2003', 'R$', ' -', '1 ']) {
     const linha = `02/2020${fill(trecho, 1_985)}x\n`;
-    const custo = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${linha.repeat(395)}`));
+    const custo = menorDeTres(() => parseCnisExtrato(`01/2020 1.000,00\n${linha.repeat(395)}`));
     assert.ok(custo < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(custo)} ms`);
   }
   // O valor inteiro logo depois da competência continua no aviso, agora com o sinal.
@@ -1687,7 +1694,7 @@ test('REV38B-R2-OBS-01: data completa e norma citada não viram competência nos
 
   // Custo por linha também aqui.
   for (const trecho of ['lei ', 'lei n', 'lei 1', 'lei n.', 'IN 1.', '10/12/2026 ', '1/', 'lei          ']) {
-    const ms = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
+    const ms = menorDeTres(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -1757,7 +1764,7 @@ test('REV38B-R2-OBS-02: vírgula de milhar não encolhe o valor e linha com vár
 
   // Linha cheia de competências: o custo continua proporcional ao tamanho.
   for (const trecho of ['01/2020 ', '01/2020 1,50 ', '1,50 01/2020 ', '1,1', '1,111', '10/12/2026 1,', '01/2020 a ']) {
-    const ms = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
+    const ms = menorDeTres(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -1768,7 +1775,7 @@ const beneficiosRepetidos = (trecho, linhas) => linhasRepetidas('10/12/2026 a', 
 
 test('REV38B-R3-BLK-01: números cercados de pontos e separadores repetidos não travam a leitura do CNIS', () => {
   // Reproduções da revisão somadas: a busca antiga pela vírgula leva mais que o dobro do limite.
-  const somadas = elapsed(() => {
+  const somadas = menorDeTres(() => {
     for (const linhas of [195, 395]) {
       for (const trecho of ['..1', '1..']) {
         const lido = parseCnisExtrato(linhasRepetidas('02/2020 a', trecho, linhas));
@@ -1801,7 +1808,7 @@ test('REV38B-R3-BLK-01: números cercados de pontos e separadores repetidos não
   // Nome do empregador com separadores repetidos: mesmo defeito, em linha de CNPJ.
   for (const trecho of [';', '|', ';|']) {
     const vinculos = Array.from({ length: 395 }, (_, i) => `11.${String(i).padStart(3, '0')}.111/0001-11 Empresa ${fill(trecho, 1_960)}x`).join('\n');
-    const ms = elapsed(() => assert.equal(parseCnisExtrato(`01/2020 1.000,00\n${vinculos}`).vinculos.length, 396));
+    const ms = menorDeTres(() => assert.equal(parseCnisExtrato(`01/2020 1.000,00\n${vinculos}`).vinculos.length, 396));
     assert.ok(ms < MAX_BLOCK_MS, `CNPJ com ${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
   assert.equal(parseCnisExtrato('11.111.111/0001-11 Empresa Teste; filial 2;| 01/01/2020\n01/2020 1.000,00').vinculos[0].empregador, 'Empresa Teste; filial 2');
@@ -1866,7 +1873,7 @@ test('REV38B-R5-BLK-01: "nº" repetido depois de palavra de documento não trava
   // No teto do extrato (800 mil caracteres), que parava o servidor por cerca de 40 s.
   const teto = linhasComLigacao('nº', 399);
   assert.ok(teto.length > 750_000 && teto.length <= 800_000, `${teto.length} caracteres`);
-  const ms = elapsed(() => parseCnisExtrato(teto));
+  const ms = menorDeTres(() => parseCnisExtrato(teto));
   assert.ok(ms < MAX_BLOCK_MS, `no teto levou ${Math.round(ms)} ms`);
   // As ligações continuam valendo: a palavra ainda alcança o número.
   for (const ligacao of ['nº', 'Nº', 'n°', 'n.º', 'no', 'n', 'número', 'Número', 'nºnº']) {
@@ -2063,7 +2070,7 @@ test('REV38B-R3-OBS-03: palavra de norma antes do valor não apaga nem encurta o
     assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato(linha)), aviso('02/2020'), linha);
   }
   for (const trecho of ['lei 1,1', 'lei 1.1,', '1.1,1.1,', 'EC 1/1 ', 'lei 1500.00 ', '02/2020 EC 1/1 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2139,7 +2146,7 @@ test('REV38B-R4-OBS-01: número de documento MM/NNNN não deixa a remuneração 
     assert.deepEqual(lidasNaLinha(ler('Contrato 05/2019 1.000,00')), ['2019-05 1000.00'], modo);
   }
   for (const trecho of ['fl. 01/0012 ', '01/0012 ', 'nº 01/0012 a ', 'contrato social de trabalho n 01/0012']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2193,7 +2200,7 @@ test('REV38B-R5-OBS-01: palavra de documento não alcança a competência seguin
     }
   }
   for (const trecho of ['fl 01/0012 1.000,00 ', 'fl 01/0012 ', 'contrato 1.000 1.000 1.000 01/0012 ', 'fl 01/2020 01/0012 ', 'nº 0101010101010101 01/0012 1500 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2243,7 +2250,7 @@ test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competênci
     assert.equal(muitas.linhasDeFora, 500, modo);
   }
   for (const trecho of ['2/2020 1.000,00 ', '1,50 ', '1,50% ', '01/2020 1,50 1,50 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2322,7 +2329,7 @@ test('REV38B-R7-OBS-01: competência mal escrita não leva o valor ao mês vizin
   // Nada aproveitável: o erro diz qual competência não foi entendida.
   for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('2/2020 1.100,00'), /Nenhuma competência.*Linha com competência mal escrita \(2\/2020\)/);
   for (const trecho of ['2/2020 1.000,00 ', 'O2/2020 ', '02/20 ', 'fev/20 ', '02 / ', '2020/02 ', 'contrato 5/2019 ', '1.000,00 01/2020 ', 'O', 'fev', '02-', '2/2', 'parcela 02/12 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2355,7 +2362,7 @@ test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois
     }
   }
   for (const trecho of ['PREM 1.500 fl 01/0012 ', 'PREM 15 fl 01/0012 ', '01/2020 PREM 1.500 fl 01/0012 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2428,7 +2435,7 @@ test('REV38B-R7-OBS-02: no leiaute de contribuinte individual, entra o salário 
   assert.ok(comCodigo.avisos.includes(avisoForaDoFormato('01/2019', '30 500,00')));
   assert.equal(comCodigo.competencias.at(-1).salario, '1500.00');
   for (const trecho of ['01/01/2018 104,94 954,00 01/2018 ', '10/01/2018 104,94 954,00 ', '10/01/2018 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2459,7 +2466,7 @@ test('REV38B-R7-OBS-03: "nº" colado ao número continua sendo palavra de docume
   assert.deepEqual(lerLinhaCnis('nº12 05/1234 1.000,00 01/2020').ambigua, ['05/1234', '01/2020']);
   assert.deepEqual(lerLinhaCnis('nºEmpresa 05/1234 1.000,00 01/2020').ambigua, ['05/1234', '01/2020']);
   for (const trecho of ['nº01/0012 ', 'nº1 01/0012 ', 'fl nº12 01/0012 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 390)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 390)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2515,7 +2522,7 @@ test('REV38B-R4-OBS-03: valor negativo entre aspas, depois de sinal ou com outro
   const { analisarEntradaCnis } = await import('../lib/http/calc-routes.mjs');
   await assert.rejects(() => analisarEntradaCnis({ texto: '02/2020,"\u2014R$ 1.600,00"' }), /Nenhuma competência.*Remuneração negativa \(-1\.600,00\)/);
   for (const trecho of ['\u2212', '\u2014R$ ', 'R$ - ', 'R$-', '\u22121.', '"-']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2553,7 +2560,7 @@ test('REV38B-R5-OBS-02: valor negativo com espaços do formato contábil, outros
   assert.equal(beneficio.beneficios[0].valor, null);
   for (const trecho of ['-R$', '-R$      ', `R$${' '.repeat(20)}-`, `R$ -${' '.repeat(20)}`, ' '.repeat(20), '\u207b', '«-', '14.30 ']) {
     for (const inicio of ['02/2020 ', '10/12/2026 1,50 R$']) {
-      const ms = elapsed(() => parseCnisExtrato(linhasRepetidas(inicio, trecho, 395)));
+      const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas(inicio, trecho, 395)));
       assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(inicio + trecho)} levou ${Math.round(ms)} ms`);
     }
   }
@@ -2590,7 +2597,7 @@ test('REV38B-R6-OBS-03: sinal invisível e "(-)" não deixam entrar valor negati
   assert.equal(beneficio.beneficios[0].valor, null);
   assert.ok(beneficio.avisos.includes('Valor negativo (-1.045,00) na seção de benefícios ignorado; confira no extrato.'));
   for (const trecho of ['\u00ad', '\u200b', '-\u00ad', '-\u200b', '(\u200b', '(-', '(-) ', `(${' '.repeat(20)}`, `(-${' '.repeat(20)})`, 'R$ (-) ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2630,7 +2637,7 @@ test('REV38B-R6-OBS-03: milhar separado por espaço não entra só com os três 
   assert.equal(beneficio.beneficios[0].valor, null);
   assert.ok(beneficio.avisos.includes('Valor (1 045,00) na seção de benefícios não reconhecido; confira no extrato.'));
   for (const trecho of ['1 ', '1 1', '1 111', '1 111 111 111 ', '1 111,', '-1 111,', '1. ', '1 500,00 ', '1\u200b111', '01/2020-1 111,', '01/2020 1 500,00 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2659,7 +2666,7 @@ test('REV38B-R7-OBS-04: algarismos do indicador ("IREC-LC123") não são milhar 
     for (const meio of ['cód. 123', 'PREM 1500', 'PREM1500', 'RS150', 'PREM1.500', '1.500 IREC-LC123']) assert.deepEqual(avisosDaLinha(ler(`01/2020 ${meio} fl 05/1234 1.000,00`)), ambigua('01/2020', '05/1234'), `${modo}: ${meio}`);
   }
   for (const trecho of ['LC123 ', 'LC123', 'LC1 111 ', 'RS111 111 ', 'LC123 fl 01/0012 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2684,7 +2691,7 @@ test('REV38B-R7-OBS-06: caractere usado como marca interna e separadores raros d
     for (const escrito of ['-(1.000,00)', '[-] 1.000,00', '-\u200b\u200b\u200b\u200b\u200b1.000,00']) assert.deepEqual(lidasNaLinha(ler(`02/2020 ${escrito}`)), ['2020-02 1000.00'], `${modo}: ${JSON.stringify(escrito)}`);
   }
   for (const trecho of ['\ue000', "1'", "1'111", '1\u200b\u200b111', '\u200b \u200b', '1 \u200b']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2755,7 +2762,7 @@ test('REV38B-R8-OBS-03: data, escala, fração, lote e acordo coletivo não são
   assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto('10/12/2026 85.50')), ['2026-12 85.50']);
   assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato('10/12/2026 85.50')), [avisoForaDoFormato('12/2026', '85.50')]);
   for (const trecho of ['pago 10/03 ', 'escala 12/36 ', '10/12 avos ', '13º 10/12 ', 'acordo coletivo 5/2019 ', 'acordo coletivo ', '85.50 ', '10/03 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2797,7 +2804,7 @@ test('REV38B-R8-OBS-02: outras formas mal escritas também não levam o valor ao
     }
   }
   for (const trecho of ['Q2/2020 ', '2/20 ', '13/20 ', '2020/2 ', '02\u20132020 ', '02\u200b/2020 ', '0\u200b\u200b\u200b\u200b', '2\u200b/', '02\u200b/202', '02\u2013', 'fev\u2013']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2854,7 +2861,7 @@ test('REV38B-R8-OBS-04: leitura de contribuinte individual diz quais competênci
     }
   }
   for (const trecho of ['01/2018 10/01/2018 104,94 954,00 1.500 ', '01/01/2018 104,94 954,00 01/2018 ', '1.500 ', '1.1 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 10/01/2020 104,94 954,00 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 10/01/2020 104,94 954,00 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2889,7 +2896,7 @@ test('REV38B-R8-OBS-05: competência mal escrita com valor sem centavos é avisa
   // Arquivo todo assim: o erro diz a causa.
   for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('2/2020 1.500\n3/2020 1.600'), /Nenhuma competência.*Linha com competência mal escrita \(2\/2020\)/);
   for (const trecho of ['1`', '1`111', '1\u00b4111 ', '\u2018', '2/2020 1.500 ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('2/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('2/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -2970,7 +2977,7 @@ test('REV38B-R9-OBS-03: dias, empréstimo, nível, turma e outros números comun
     for (const linha of ['emitido 2/2020 1.500,00', 'emitido 2/2020 1.500', '2/2020 12345']) assert.deepEqual(avisosDaLinha(ler(linha)), [avisoMalEscrita('2/2020')], `${modo}: ${linha}`);
   }
   for (const trecho of ['dias trabalhados 15/28 ', 'pagamento - 10/03 ', '1/24 ', 'acordo coletivo n. 5/2019 ', 'lote 02/20 ', 'n. ', '- - ', 'parcela 1 de ']) {
-    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    const ms = menorDeTres(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -3010,8 +3017,7 @@ test('REV38B-R9-OBS-04: formas vizinhas de mês/ano mal escrito também não lev
   }
   for (const trecho of ['O2/20 ', '2020-2 ', '02_2020 ', '02-20 ', '2 / 20 ', '20/2 ', '2/12 ', '02-20 01/2020 ', '2\u200b/\u200b20 ', '0\u200b\u200b\u200b\u200b\u200b', '\u200b', '2/2020\u200b']) {
     const linhas = linhasRepetidas('02/2020 ', trecho, 395);
-    // A menor de duas medidas: a máquina pode estar ocupada com outra coisa.
-    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    const ms = menorDeTres(() => parseCnisExtrato(linhas));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -3046,7 +3052,7 @@ test('REV38B-R9-OBS-05: outros sinais no milhar e inteiro longe da competência 
   }
   for (const [inicio, trecho] of [['02/2020 ', '1\u00b7500,00 '], ['02/2020 ', '1" 500,00 '], ['02/2020 ', '1|'], ['02/2020 ', '|1|500,00|'], ['02/2020 ', '\u00b4\u00b4'], ['02/2020 ', '1\u00b7500'], ['02/2020 ', '| '], ['2/2020 ', 'PREM '], ['2/2020 ', 'PREM-EXT 1500 '], ['', '1500 2/2020 '], ['1500 ', ' ']]) {
     const linhas = linhasRepetidas(inicio, trecho, 395);
-    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    const ms = menorDeTres(() => parseCnisExtrato(linhas));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -3067,7 +3073,7 @@ test('REV38B-R10-BLK-01: linhas só com mês/ano mal escrito não travam a leitu
   // Outra coisa entre as formas, ou só no fim da linha.
   for (const [inicio, trecho] of [['', '02\u20132020, '], ['', '02\u20132020 R$ '], ['', '02\u20132020 PREM '], ['', '2/2020 3/20 '], ['1500 ', '02\u20132020 '], ['emitido ', '02\u20132020 '], [`${'02\u20132020 '.repeat(120)}R$`, ' ']]) {
     const texto = linhasRepetidas(inicio, trecho, 395);
-    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(texto))));
+    const ms = menorDeTres(() => parseCnisExtrato(texto));
     assert.ok(ms <= MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
   // A leitura não muda: o inteiro é avisado mesmo depois de outra forma mal escrita, e a palavra no caminho o separa.
@@ -3144,7 +3150,7 @@ test('REV38B-R10-OBS-03: "nível 02/20", "sala 2/2020" e "1/24" não calam o avi
   }
   for (const trecho of ['nível 02/20 ', 'sala 2/2020 ', 'turma 2020/1 ', 'S1/2020 ', 'escala 10/14 ', 'pago 10/08 ', 'CNAE 6-15 ', '01/2020 sala 2/2020 ']) {
     const linhas = linhasRepetidas('02/2020 ', trecho, 395);
-    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    const ms = menorDeTres(() => parseCnisExtrato(linhas));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
@@ -3184,7 +3190,7 @@ test('REV38B-R10-OBS-04: milhar com sinal dentro de coluna cercada fica de fora 
   }
   for (const [inicio, trecho] of [['02/2020 ', '"1\u00b7500,00" '], ['02/2020 ', '1\u00b4\u00b4\u00b4'], ['02/2020 ', '1\u00b7'], ['02/2020 ', '\u00b4'], ['02/2020 ', '|R$ '], ['02/2020 ', '~'], ['2/2020 ', '(PREM) - '], ['2/2020 ', 'PREM: '], ['2/2020 ', '- '], ['', '1500 - 2/2020 ']]) {
     const linhas = linhasRepetidas(inicio, trecho, 395);
-    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
+    const ms = menorDeTres(() => parseCnisExtrato(linhas));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
