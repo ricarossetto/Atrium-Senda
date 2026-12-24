@@ -2850,6 +2850,41 @@ test('REV38B-R8-OBS-04: leitura de contribuinte individual diz quais competênci
   }
 });
 
+test('REV38B-R8-OBS-05: competência mal escrita com valor sem centavos é avisada, e acento não separa milhar', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Sozinha na linha, antes nada era lido nem dito.
+    for (const [linha, escrita] of Object.entries({ '2/2020 1.500': '2/2020', '2/2020 1500': '2/2020', '2/2020 R$ 1.500': '2/2020', '2/2020 PREM 1.500': '2/2020', '1.500 2/2020': '2/2020', '2/2020 1234.567,89': '2/2020', 'O2/2020 1,500': 'O2/2020', '02/20 1.500': '02/20', '2/2020 1.500 3/2020 1.600': '2/2020, 3/2020', '2/2020 3/2020 1.500': '2/2020, 3/2020' })) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoMalEscrita(escrita)], `${modo}: ${linha}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${linha}`);
+    }
+    // Sem número que possa ser valor, continua sem aviso.
+    for (const linha of ['2/2020', '02.2020', 'emitido 2/2020', 'Página 1/2020', '2/2020 0,00', '2/2020 0.000', '2/2020 11,00%', '2/2020 11.000%', '2/2020 14.30', '2/2020 fl 12', '2/2020 item 1.1', '2/2020 NIT 123.45678.90-1', '2/2020 CPF 123.456.789-00', 'Lei 8.212 2/2020', 'contrato 5/2019 1.500', 'lote 02/12 1.500', '02/20 1500']) {
+      assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha)), ler(linha).linhasDeFora], [[], [], 0], `${modo}: ${linha}`);
+    }
+    // Acento, aspa simples e sinal de minuto no lugar do ponto de milhar: entravam como 500,00.
+    for (const separador of ['`', '\u00b4', '\u2018', '\u2032', '\u2019', "'", '\u201b', '\u02bc', '\uff07']) {
+      for (const [escrito, dito] of [[`1${separador}500,00`, '1 500,00'], [`R$ 1${separador}234${separador}567,89`, '1 234 567,89'], [`-1${separador}500,00`, '-1 500,00']]) {
+        const lido = ler(`02/2020 ${escrito}`);
+        assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${escrito}`);
+        assert.deepEqual(avisosDaLinha(lido), [avisoForaDoFormato('02/2020', dito)], `${modo}: ${escrito}`);
+        assert.equal(lido.linhasDeFora, 1, `${modo}: ${escrito}`);
+      }
+    }
+    // Em volta da coluna, as mesmas aspas não mudam a leitura.
+    for (const linha of ['\u201802/2020\u2019;\u2018500,00\u2019', '`02/2020`,`1`,`500,00`', '02/2020 \u00b4500,00\u00b4']) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 500.00'], `${modo}: ${linha}`);
+    }
+  }
+  // Arquivo todo assim: o erro diz a causa.
+  for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('2/2020 1.500\n3/2020 1.600'), /Nenhuma competência.*Linha com competência mal escrita \(2\/2020\)/);
+  for (const trecho of ['1`', '1`111', '1\u00b4111 ', '\u2018', '2/2020 1.500 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('2/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
