@@ -2367,7 +2367,7 @@ const CABECALHO_DO_PDF = ['Extrato Previdenciário de contribuição e remunera�
 
 test('REV38B-R7-OBS-02: no leiaute de contribuinte individual, entra o salário de contribuição, não a contribuição', async () => {
   const { analisarEntradaCnis } = await import('../lib/http/calc-routes.mjs');
-  const avisoDoSalario = (total, competencia, salario, contribuicao) => `${total} ${total === 1 ? 'competência traz' : 'competências trazem'} data de pagamento, contribuição e salário de contribuição, como no extrato de contribuinte individual: foi lido o salário de contribuição, e não a contribuição paga (em ${competencia}, ${salario}, e não ${contribuicao}). Confira no extrato.`;
+  const avisoDoSalario = (total, competencia, salario, contribuicao, lidasAssim = '') => `${total} ${total === 1 ? 'competência traz' : 'competências trazem'} data de pagamento, contribuição e salário de contribuição, como no extrato de contribuinte individual: foi lido o salário de contribuição, e não a contribuição paga (em ${competencia}, ${salario}, e não ${contribuicao}).${lidasAssim && ` Competências lidas assim: ${lidasAssim}.`} Confira no extrato.`;
   const avisosDoLeiaute = lido => lido.avisos.filter(aviso => /data de pagamento, contribuição/.test(aviso));
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     // Data de pagamento e dois valores, um deles 5%, 10%, 11% ou 20% do outro: o salário é o maior.
@@ -2386,7 +2386,7 @@ test('REV38B-R7-OBS-02: no leiaute de contribuinte individual, entra o salário 
     // Duas competências por linha, e ao lado de competência mal escrita.
     const colunas = ler('01/2018 10/01/2018 104,94 954,00 IREC-LC123 02/2018 15/02/2018 190,80 954,00');
     assert.deepEqual(lidasNaLinha(colunas), ['2018-01 954.00', '2018-02 954.00'], modo);
-    assert.deepEqual(avisosDoLeiaute(colunas), [avisoDoSalario(2, '01/2018', '954,00', '104,94')], modo);
+    assert.deepEqual(avisosDoLeiaute(colunas), [avisoDoSalario(2, '01/2018', '954,00', '104,94', '01/2018, 02/2018')], modo);
     const vizinha = ler('01/2018 10/01/2018 104,94 954,00 2/2018 10/02/2018 104,94 954,00');
     assert.deepEqual(lidasNaLinha(vizinha), ['2018-01 954.00'], modo);
     assert.deepEqual(avisosDaLinha(vizinha), [avisoDeSobra('01/2018', '954,00', '104,94', '954,00')], modo);
@@ -2412,7 +2412,7 @@ test('REV38B-R7-OBS-02: no leiaute de contribuinte individual, entra o salário 
   assert.equal(lido.modo, 'texto');
   assert.deepEqual([...new Set(lido.competencias.map(item => item.salario))], ['954.00']);
   assert.equal(lido.competencias.length, 12);
-  assert.deepEqual(avisosDoLeiaute(lido), [avisoDoSalario(12, '01/2018', '954,00', '104,94')]);
+  assert.deepEqual(avisosDoLeiaute(lido), [avisoDoSalario(12, '01/2018', '954,00', '104,94', `${Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2, '0')}/2018`).join(', ')} e mais 2`)]);
   assert.equal(lido.linhasDeFora, 0);
   // Limite declarado: a extração do PDF junta os espaços, e o código ao lado de valor menor que mil fica de fora.
   const comCodigo = await analisarEntradaCnis({ filename: 'cnis-sintetico.pdf', base64: pdfSintetico([...CABECALHO_DO_PDF, ...linhas, '01/2019    30    500,00', '02/2019    30    1.500,00']).toString('base64') });
@@ -2789,6 +2789,63 @@ test('REV38B-R8-OBS-02: outras formas mal escritas também não levam o valor ao
   }
   for (const trecho of ['Q2/2020 ', '2/20 ', '13/20 ', '2020/2 ', '02\u20132020 ', '02\u200b/2020 ', '0\u200b\u200b\u200b\u200b', '2\u200b/', '02\u200b/202', '02\u2013', 'fev\u2013']) {
     const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+test('REV38B-R8-OBS-04: leitura de contribuinte individual diz quais competências, exige só dois valores, data que existe e alíquota conhecida', () => {
+  const avisosDoLeiaute = lido => lido.avisos.filter(aviso => /data de pagamento, contribuição/.test(aviso));
+  const mes = indice => `${String((indice % 12) + 1).padStart(2, '0')}/${2018 + Math.floor(indice / 12)}`;
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // O aviso lista as competências, até dez, e conta o restante.
+    const listadas = total => avisosDoLeiaute(ler(Array.from({ length: total }, (_, i) => `${mes(i)} 10/01/2018 104,94 954,00`).join('\n')))[0];
+    assert.match(listadas(1), /^1 competência traz .*\(em 01\/2018, 954,00, e não 104,94\)\. Confira no extrato\.$/, modo);
+    assert.match(listadas(2), /^2 competências trazem .*\. Competências lidas assim: 01\/2018, 02\/2018\. Confira no extrato\.$/, modo);
+    const dez = Array.from({ length: 10 }, (_, i) => mes(i)).join(', ');
+    assert.ok(listadas(10).endsWith(`Competências lidas assim: ${dez}. Confira no extrato.`), modo);
+    assert.ok(listadas(24).startsWith('24 competências trazem') && listadas(24).endsWith(`Competências lidas assim: ${dez} e mais 14. Confira no extrato.`), modo);
+    // Arquivo misto: a coincidência da revisão é localizável. Competência repetida conta uma vez.
+    assert.match(avisosDoLeiaute(ler('03/2019 1.000,00\n04/2019 10/05/2019 500,00 5.000,00\n05/2019 10/06/2019 104,94 954,00\n05/2019 10/06/2019 104,94 954,00'))[0], /^2 competências .*Competências lidas assim: 04\/2019, 05\/2019\. /, modo);
+
+    // Número fora do formato ao lado dos dois valores também é um terceiro: vale o primeiro, e o aviso cita os demais.
+    for (const [linha, ...sobras] of [
+      ['01/2018 10/01/2018 104,94 954,00 1.500', '954,00', '1.500'], ['01/2018 10/01/2018 104,94 954,00 PREM 1,500', '954,00', '1,500'], ['01/2018 10/01/2018 104,94 954,00 1234.567,89', '954,00', '1234.567,89'], ['01/2018 10/01/2018 104,94 954,00 1 500,00', '954,00', '1 500,00'],
+      ['1.500 01/2018 10/01/2018 104,94 954,00', '954,00', '1.500']
+    ]) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2018-01 104.94'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [avisoDeSobra('01/2018', '104,94', ...sobras)], `${modo}: ${linha}`);
+      assert.equal(ler(linha).linhasDeFora, 1, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDoLeiaute(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    // Zero, código, percentual, horário, documento, norma e data não são um terceiro valor.
+    for (const resto of ['0,00', '0.000', '1007', 'item 1.1', '11,00%', '11.000%', '14.30', 'NIT 123.45678.90-1', 'CPF 123.456.789-00', 'Lei 8.212', 'IREC-LC123', '10.02.2018']) {
+      const linha = `01/2018 10/01/2018 104,94 954,00 ${resto}`;
+      assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha)), ler(linha).linhasDeFora], [['2018-01 954.00'], [], 0], `${modo}: ${linha}`);
+    }
+
+    const avisado = (linha, sobra) => {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2018-01 104.94'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [avisoDeSobra('01/2018', '104,94', sobra)], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDoLeiaute(ler(linha)), [], `${modo}: ${linha}`);
+    };
+    // Data de pagamento que não existe não confirma o leiaute.
+    for (const data of ['99/99/9999', '00/01/2018', '10/00/2018', '32/01/2018', '31/04/2018', '29/02/2018', '10/13/2018', '10/01/1018', '10/01/2109']) avisado(`01/2018 ${data} 104,94 954,00`, '954,00');
+    for (const data of ['29/02/2020', '31/12/2018', '10.01.2018', '10-01-2018', '01/01/1930']) assert.deepEqual(lidasNaLinha(ler(`01/2018 ${data} 104,94 954,00`)), ['2018-01 954.00'], `${modo}: ${data}`);
+
+    // Alíquotas de 5%, 10%, 11% e 20%, com um centavo de diferença para mais ou para menos. Nenhuma outra.
+    for (const contribuicao of ['50,00', '49,99', '50,01', '100,00', '99,99', '100,01', '110,00', '109,99', '110,01', '200,00', '199,99', '200,01']) {
+      const linha = `01/2018 10/01/2018 ${contribuicao} 1.000,00`;
+      assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha))], [['2018-01 1000.00'], []], `${modo}: ${linha}`);
+    }
+    const foraDaLista = ['49,98', '50,02', '99,98', '100,02', '109,98', '110,02', '199,98', '200,02', ...[1, 2, 3, 4, 6, 7, 7.5, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 27, 27.5, 30, 31, 50, 100].map(aliquota => (aliquota * 10).toFixed(2).replace('.', ',').replace(/^1000,/, '1.000,'))];
+    for (const contribuicao of foraDaLista) {
+      const linha = `01/2018 10/01/2018 ${contribuicao} 1.000,00`;
+      assert.deepEqual(lidasNaLinha(ler(linha)), [`2018-01 ${contribuicao.replace('.', '').replace(',', '.')}`], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [avisoDeSobra('01/2018', contribuicao, '1.000,00')], `${modo}: ${linha}`);
+    }
+  }
+  for (const trecho of ['01/2018 10/01/2018 104,94 954,00 1.500 ', '01/01/2018 104,94 954,00 01/2018 ', '1.500 ', '1.1 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 10/01/2020 104,94 954,00 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
