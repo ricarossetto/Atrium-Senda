@@ -1303,6 +1303,57 @@ test('REV38B-OBS-06: cada seção da configuração só muda por quem a administ
   assert.equal(describesRefusedConfiguration({ action: 'Processo atualizado', detail: 'stages · x' }, ['stages']), false);
 });
 
+test('REV38B-OBS-01: planilha .htm avisa sobre campos, listas e imagens que ficaram de fora', () => {
+  const avisos = html => auditLegacyHtmSheet(html).avisos.filter(aviso => /formulário|lista|imag/i.test(aviso));
+  // Prova da revisão: o valor só existe dentro do campo.
+  assert.deepEqual(avisos('<table><tr><td>01/01/2024</td><td>Parcela</td><td><input value="1.234,56"></td></tr></table>'), [
+    '1 campo de formulário preenchido ficou fora da leitura e do HTML reparado ("1.234,56"). Confira no arquivo original e digite o que faltar.'
+  ]);
+  const muitos = avisos(`${Array.from({ length: 5 }, (_, i) => `<INPUT type=text value='${i + 1}00,00'>`).join('')}<input type="checkbox" checked><input type="password" value="oculto">`);
+  assert.equal(muitos.length, 1);
+  assert.match(muitos[0], /^7 campos de formulário preenchidos ficaram .*\("100,00", "200,00", "300,00" e outros\)/);
+  assert.doesNotMatch(muitos[0], /oculto/);
+  assert.match(avisos('<select><option>A<option selected>B</select>')[0], /^1 lista de opções virou texto corrido/);
+  assert.match(avisos('<img src="a.png"><svg><path/></svg><input type="image" src="b.png">')[0], /^3 imagens ou objetos incorporados ficaram/);
+  // Nada visível foi perdido: nenhum aviso novo. O texto da área de texto continua no arquivo.
+  for (const html of ['<table><tr><td>01/01/2024</td><td>Parcela</td><td>1.234,56</td></tr></table>', '<input><input value=" "><input type="hidden" value="9"><input type=submit value="Enviar">', '<!-- <input value="1"> -->', '<textarea>1.234,56</textarea>']) {
+    assert.deepEqual(avisos(html), [], html);
+  }
+  assert.match(auditLegacyHtmSheet('<textarea>1.234,56</textarea>').repairedHtml, /1\.234,56/);
+  // Arquivo no limite: contagem na mesma passagem, exemplos limitados.
+  const cheio = '<input value="1">'.repeat(50_000);
+  const ms = elapsed(() => auditLegacyHtmSheet(cheio));
+  assert.ok(ms < MAX_BLOCK_MS, `${Math.round(ms)} ms`);
+  assert.ok(avisos(`<input value="${'9'.repeat(5_000)}">`)[0].length < 260);
+});
+
+test('REV38B-OBS-02: CNIS avisa cada valor não reconhecido e não lê "1.500" como 1,50', () => {
+  const texto = ['01/2020 1.000,00', '02/2020 1234.567,89', '03/2020.1.500,00', '04/2020 1.500', '05/2020 1500'].join('\n');
+  const esperados = [['02/2020', '1234.567,89'], ['03/2020', '1.500,00'], ['04/2020', '1.500'], ['05/2020', '1500']]
+    .map(([competencia, valor]) => `Competência ${competencia}: o valor "${valor}" não foi reconhecido e ficou de fora. Confira no extrato e inclua à mão, no formato 1.500,00.`);
+  for (const lido of [parseCnisText(texto), parseCnisExtrato(`11.111.111/0001-11 Empresa Teste 01/01/2020\nRemunerações\n${texto}`)]) {
+    assert.deepEqual(lido.competencias.map(item => `${item.competencia} ${item.salario}`), ['2020-01 1000.00']);
+    assert.deepEqual(lido.avisos.filter(aviso => aviso.startsWith('Competência ')), esperados);
+  }
+  // Centavos com ponto continuam valendo; cabeçalho, NIT e página não viram valor descartado.
+  const semRuido = parseCnisText('01/2020 1500.00\nEmitido em 12/2024 página 300 NIT 123.45678.90-1\n11.111.111/0001-11 Empresa 02/2020');
+  assert.equal(semRuido.competencias[0].salario, '1500.00');
+  assert.equal(semRuido.avisos.some(aviso => aviso.startsWith('Competência ')), false);
+  // Competência sem número algum, na lista de remunerações: um aviso só.
+  const vazias = parseCnisExtrato('11.111.111/0001-11 Empresa Teste 01/01/2020\nRemunerações\n01/2020 1.000,00\n02/2020 PREM-EXT\n03/2020');
+  assert.ok(vazias.avisos.includes('2 competências estão sem remuneração legível e não foram importadas (02/2020, 03/2020).'));
+  // Nada aproveitável: o erro diz qual valor não foi lido.
+  for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('02/2020 1.500'), /Nenhuma competência.*"1\.500" não foi reconhecido/);
+  // Arquivo inteiro fora do formato não gera milhares de avisos.
+  const muitas = parseCnisText(`01/2020 1.000,00\n${'02/2020 1.500\n'.repeat(5_000)}`);
+  assert.equal(muitas.avisos.filter(aviso => aviso.startsWith('Competência ')).length, 20);
+  assert.ok(muitas.avisos.includes('Mais 4980 valores ficaram de fora pelo mesmo motivo.'));
+  for (const linha of ['02/2020 ' + '1.'.repeat(990), '02/2020 ' + '1-'.repeat(990), '02/2020 ' + '1'.repeat(1_900)]) {
+    const ms = elapsed(() => parseCnisText(`01/2020 1.000,00\n${`${linha}\n`.repeat(190)}`));
+    assert.ok(ms < MAX_BLOCK_MS, `${linha.slice(0, 14)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {

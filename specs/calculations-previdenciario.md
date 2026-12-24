@@ -125,6 +125,7 @@ direito previdenciário.
 ## Importação assistida de CNIS
 
 - Entradas aceitas: **PDF do Meu INSS** (extrato Relações Previdenciárias e Remunerações), **XLSX/CSV/TXT** e texto colado; modelo CSV para download em `/api/calc/cnis/template`.
+- No texto e no PDF, a competência reconhecida com valor em outro formato (`1234.567,89`, `1500`, `03/2020.1.500,00`) não é importada e gera um aviso com a competência e o valor, até 20 por leitura, mais a contagem do restante. `1.500` sem centavos é ambíguo (milhar ou decimal) e segue a mesma regra: nunca vira 1,50. Na planilha, a coluna de remuneração lê `1.500` como mil e quinhentos.
 - PDF: extração pela camada de texto (`unpdf`) com **portão de qualidade** (caracteres de controle, densidade de palavras, competências e valores reconhecidos). Se o portão reprovar (fontes sem mapa Unicode ou digitalização), o operador roda o **OCR** (`pdftoppm` + `tesseract -l por`, pré-requisitos no servidor) sob demanda, com aviso de conferência obrigatória.
 - Extração estruturada: vínculos (CNPJ/empregador/datas), competências com remuneração e indicadores, benefícios, lacunas de contribuição e concomitâncias entre vínculos. Nada é aplicado automaticamente: o operador revisa, seleciona vínculos e confirma.
 - Indicadores de pendência não são interpretados nem corrigidos; períodos marcados permanecem sob análise humana.
