@@ -2985,6 +2985,12 @@ test('REV38B-R9-OBS-04: formas vizinhas de mês/ano mal escrito também não lev
     // Longe da competência, no mesmo mês ou explicada pela palavra ao lado, a forma curta é outro número.
     for (const forma of [...curtas, '06-20', '10-20', '2/12', '1/12', '2/05', '20/8', '12/ 36', '15/03', 'pago 20/2', 'dia 20/2', 'dia 20/3', 'parcela 3-20', 'escala 12-36', '05\u200b/1234', '2/05\u200b', '02-20%', '02-20-1', '2020-2-1', 'S2/1234', '02|20']) lida(ler, `02/2020 ${forma} 1.000,00`, '2020-02 1000.00', modo);
     lida(ler, '06/2020 02-20 1.000,00', '2020-06 1000.00', modo);
+    // O número depois do mês/ano não é milhar dele: em "03/ 13 564,72", "13" é o ano, e 564,72 não some.
+    for (const forma of ['03/ 13', '3 / 13', '03\u201313', '03\\13', '2013\u20133', 'mar\u201313']) {
+      const parcial = ler(`05/2013 8.806,97 ${forma} 564,72`);
+      assert.deepEqual([lidasNaLinha(parcial), avisosDaLinha(parcial)], [['2013-05 8806.97'], [avisoDeSobra('05/2013', '8.806,97', '564,72')]], `${modo}: ${JSON.stringify(forma)}`);
+      deFora(ler(`05/2013 ${forma} 564,72`), [avisoMalEscrita(forma, '05/2013')], `${modo}: ${JSON.stringify(forma)}`);
+    }
     // Caractere invisível fora do mês/ano não junta o que é separado.
     for (const linha of ['02/2020\u200b1.000,00', '02/2020 15/03\u200b 1.000,00', '\u200b\u200b02/2020\u200b 1.000,00']) lida(ler, linha, '2020-02 1000.00', modo);
     deFora(ler('01/2020 02/20\u200b1.100,00'), [avisoMalEscrita('02/20', '01/2020')], modo);
