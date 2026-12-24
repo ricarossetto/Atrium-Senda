@@ -2886,6 +2886,25 @@ test('REV38B-R8-OBS-05: competência mal escrita com valor sem centavos é avisa
   }
 });
 
+test('REV38B-R9-OBS-01: ao lado de "13º", só doze avos é fração; "02/20 13º" não leva o valor ao mês vizinho', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const deFora = (linha, escrita, ...bem) => {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita, ...bem)], 1], `${modo}: ${linha}`);
+    };
+    // Reproduções da revisão e variações.
+    for (const depois of ['13º', '13º salário', '13°', '13o', 'de 13º', 'do 13º']) {
+      deFora(`01/2020 02/20 ${depois} 1.100,00`, '02/20', '01/2020');
+      deFora(`11/2020 12/20 ${depois} 1.100,00`, '12/20', '11/2020');
+      deFora(`12/20 ${depois} 1.100,00`, '12/20');
+      deFora(`01/2020 2/20 ${depois} 1.100,00`, '2/20', '01/2020');
+    }
+    for (const outro of ['10/12 de 13º', '10/12 do 13º', '10/12 13º', '10/12 13º salário', '01/12 13º', '10/12 avos', '13º 10/12', '08/30 avos']) {
+      for (const linha of [`02/2020 ${outro} 1.500,00`, `${outro} 02/2020 1.500,00`, `02/2020 1.500,00 ${outro}`]) assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha))], [['2020-02 1500.00'], []], `${modo}: ${linha}`);
+    }
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
