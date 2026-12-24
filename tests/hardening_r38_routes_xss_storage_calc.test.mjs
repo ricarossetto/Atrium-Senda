@@ -40,7 +40,7 @@ import { describesRefusedConfiguration, protectConfiguration } from '../lib/offi
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { visibleTaskModelName } from '../js/core/task-model-name.js';
-import { configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
+import { DELETE_CONFIRMATION_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { renderCalculationsWorkspace, renderLc142Workspace } from '../js/views/ui-v2/calculations-presenter.js';
@@ -1517,8 +1517,9 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
     state: { configuration: structuredClone(CONFIGURACAO), audit: [], contacts: [] }, lastFlush: null, audit: acao => gravacoes.push(acao), save() {},
     async flush() { const resultado = await flush(store); store.lastFlush = resultado; return Boolean(resultado?.ok); }
   };
+  const relogio = { agora: 1_000 };
   const tela = createConfigurationFeature({
-    store, getCurrentUser: () => usuario, openModal: (...args) => modais.push(args), showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }),
+    store, now: () => relogio.agora, getCurrentUser: () => usuario, openModal: (...args) => modais.push(args), showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }),
     documentRef: { documentElement: { dataset: { ui: 'v2' } }, activeElement: null, body: null, getElementById: id => elementos[id] || null, querySelectorAll: () => [], querySelector: () => null }
   });
   tela.init();
@@ -1527,11 +1528,13 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
     target: { closest: seletor => (seletor === `[${atributo}]` ? { dataset: { [atributo.replace(/^data-/, '').replace(/-(\w)/g, (_, letra) => letra.toUpperCase())]: String(valor) } } : null) }
   });
   const abrir = secao => { tela.section = secao; tela.render(); return elementos.configurationList.innerHTML; };
-  return { tela, store, elementos, focos, avisos, modais, gravacoes, clicar, abrir };
+  // Quem lê a pergunta e decide leva mais que o intervalo de proteção.
+  const confirmar = () => { relogio.agora += DELETE_CONFIRMATION_DELAY_MS; return clicar('data-confirm-delete-config'); };
+  return { tela, store, elementos, focos, avisos, modais, gravacoes, relogio, clicar, confirmar, abrir };
 }
 
 test('R38C-F-03: excluir item das configurações pede confirmação na própria linha', async () => {
-  const { store, elementos, focos, avisos, gravacoes, clicar, abrir } = telaDeConfiguracoes();
+  const { store, elementos, focos, avisos, gravacoes, clicar, confirmar, abrir } = telaDeConfiguracoes();
   const lista = () => elementos.configurationList.innerHTML;
   const nomes = () => store.state.configuration.taskDefinitions.map(item => item.name);
   const originais = nomes();
@@ -1542,7 +1545,7 @@ test('R38C-F-03: excluir item das configurações pede confirmação na própria
   assert.deepEqual(nomes(), originais, 'o primeiro clique não exclui');
   assert.match(lista(), new RegExp(`aria-label="Confirmar exclusão de ${originais[0]}"`));
   assert.equal(lista().match(/data-confirm-delete-config/g).length, 1);
-  assert.equal(focos.at(-1), '[data-confirm-delete-config]', 'o teclado continua no item');
+  assert.equal(focos.at(-1), '[data-cancel-delete-config]', 'o teclado continua no item, na opção que não exclui');
 
   clicar('data-cancel-delete-config');
   assert.deepEqual(nomes(), originais);
@@ -1552,14 +1555,14 @@ test('R38C-F-03: excluir item das configurações pede confirmação na própria
   // A confirmação vale para o item: lista alterada por outra pessoa cancela o pedido.
   clicar('data-delete-config', 0);
   store.state.configuration.taskDefinitions.reverse();
-  await clicar('data-confirm-delete-config');
+  await confirmar();
   assert.deepEqual(nomes(), [...originais].reverse());
   store.state.configuration.taskDefinitions.reverse();
 
   // Clique duplo em "Confirmar exclusão" remove um item só.
   clicar('data-delete-config', 0);
-  clicar('data-confirm-delete-config');
-  clicar('data-confirm-delete-config');
+  confirmar();
+  confirmar();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(nomes(), originais.slice(1));
   assert.deepEqual(gravacoes, ['Configuração removida']);
@@ -1574,6 +1577,69 @@ test('R38C-F-03: excluir item das configurações pede confirmação na própria
   elementos.configurationSearch.value = 'nada parecido';
   clicar('data-delete-config', 0);
   assert.match(lista(), /Nenhum item/);
+});
+
+test('REV38B-R2-OBS-03: toque duplo, clique repetido e tecla segurada não confirmam a exclusão', async () => {
+  const { store, elementos, focos, modais, relogio, clicar, confirmar, abrir } = telaDeConfiguracoes();
+  const lista = elementos.configurationList;
+  const nomes = () => store.state.configuration.taskDefinitions.map(item => item.name);
+  const originais = nomes();
+  abrir('taskDefinitions');
+
+  // Reprodução da revisão: dois acionamentos seguidos. O segundo não exclui e a pergunta continua na tela.
+  for (const intervalo of [0, 2, 300, DELETE_CONFIRMATION_DELAY_MS - 303]) {
+    if (intervalo === 0) clicar('data-delete-config', 0);
+    relogio.agora += intervalo;
+    await clicar('data-confirm-delete-config');
+    assert.deepEqual(nomes(), originais, `${intervalo} ms`);
+    assert.match(lista.innerHTML, /data-confirm-delete-config/);
+  }
+  // Depois do intervalo a mesma pergunta vale, sem pedir de novo.
+  relogio.agora += 400;
+  await clicar('data-confirm-delete-config');
+  assert.deepEqual(nomes(), originais.slice(1));
+
+  // Cancelar vale na hora e um novo pedido recomeça o intervalo.
+  clicar('data-delete-config', 0);
+  clicar('data-cancel-delete-config');
+  assert.doesNotMatch(lista.innerHTML, /data-confirm-delete-config/);
+  relogio.agora += 5_000;
+  clicar('data-delete-config', 0);
+  await clicar('data-confirm-delete-config');
+  assert.deepEqual(nomes(), originais.slice(1));
+  assert.equal(focos.at(-1), '[data-cancel-delete-config]');
+
+  // Enter ou espaço segurado: a repetição não aciona nenhum botão da exclusão; a primeira pressão continua valendo.
+  const tecla = (key, repeat, seletorAtivo) => {
+    let impedida = false;
+    lista.ouvintes.keydown({ key, repeat, preventDefault: () => { impedida = true; }, target: { closest: seletor => (seletor.split(', ').includes(seletorAtivo) ? {} : null) } });
+    return impedida;
+  };
+  for (const key of ['Enter', ' ']) {
+    for (const alvo of ['[data-delete-config]', '[data-delete-confirmation]']) {
+      assert.equal(tecla(key, true, alvo), true, `${key} segurado em ${alvo}`);
+      assert.equal(tecla(key, false, alvo), false, `${key} em ${alvo}`);
+    }
+    assert.equal(tecla(key, true, '.config-row-open'), false);
+  }
+  assert.equal(tecla('Tab', true, '[data-delete-confirmation]'), false);
+
+  // O segundo toque no celular cai na pergunta: não abre a edição do item nem desfaz o pedido.
+  clicar('data-delete-confirmation');
+  assert.equal(modais.length, 0);
+  assert.match(lista.innerHTML, /role="group" aria-label="Excluir [^"]+\?" data-delete-confirmation><span class="configuration-delete-question" aria-hidden="true">Excluir este item\?<\/span>/);
+  assert.match(lista.innerHTML, /aria-label="Cancelar exclusão de [^"]+">Cancelar</);
+  await confirmar();
+  assert.deepEqual(nomes(), originais.slice(2));
+
+  // Até 440 px a pergunta ocupa a linha do antigo "Excluir" (44 px) e empurra os botões para baixo.
+  const css = await lerFonte('css/views/ui-v2/configuration.css');
+  const celular = css.slice(css.indexOf('@media (max-width: 440px)'), css.indexOf('@media (prefers-reduced-motion'));
+  const alturaExcluir = /\.btn-delete-config-row \{ width: 100%; min-height: (\d+)px; \}/.exec(celular)?.[1];
+  const pergunta = /\.configuration-delete-question \{([^}]*)\}/.exec(celular)?.[1] || '';
+  assert.match(pergunta, /flex: 1 0 100%;/);
+  assert.equal(/min-height: (\d+)px/.exec(pergunta)?.[1], alturaExcluir);
+  assert.match(celular, /> \.configuration-row-actions \{ flex-wrap: wrap; \}/);
 });
 
 test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica', async () => {
@@ -1607,7 +1673,7 @@ test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica
     tela.abrir('taskDefinitions');
     tela.clicar('data-config-index', 0);
     tela.clicar('data-delete-config', 0);
-    await tela.clicar('data-confirm-delete-config');
+    await tela.confirmar();
     assert.equal(await tela.tela.deleteRecord(0), false);
     assert.equal(await tela.tela.toggleRecordStatus(0), false);
     assert.deepEqual(tela.store.state.configuration, antes);

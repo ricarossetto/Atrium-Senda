@@ -385,6 +385,7 @@ html[data-ui="v2"] .configuration-row-actions { display: flex; justify-content: 
 html[data-ui="v2"] .configuration-row-actions .button { min-height: 40px; }
 /* Confirmação de exclusão dos catálogos, na própria linha. */
 html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions { flex: 0 0 auto; gap: var(--v2-space-2); }
+html[data-ui="v2"] .configuration-delete-question { display: none; }
 html[data-ui="v2"] .configuration-protected-access { color: var(--v2-color-muted-foreground); font-size: 12px; }
 
 html[data-ui="v2"] .configuration-status-pill {
@@ -832,6 +833,9 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   }
   html[data-ui="v2"] .config-row-open { width: 100%; min-height: 58px; flex: 0 0 auto; }
   html[data-ui="v2"] .btn-delete-config-row { width: 100%; min-height: 44px; }
+  /* A pergunta ocupa o lugar do "Excluir" e os botões descem: o segundo toque de um toque duplo cai em texto. */
+  html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions { flex-wrap: wrap; }
+  html[data-ui="v2"] #configurationList .configuration-delete-question { display: flex; align-items: center; flex: 1 0 100%; min-height: 44px; color: var(--v2-color-foreground); font-size: 13px; cursor: default; }
   html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions .button { flex: 1; min-height: 44px; }
   html[data-ui="v2"] #configurationList > .configuration-row > .configuration-status-badge { align-self: flex-start; }
   html[data-ui="v2"] .configuration-user-row { display: grid !important; }

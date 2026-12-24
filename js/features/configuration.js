@@ -234,6 +234,9 @@ function getDirectSetupTarget(name) {
 export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa, mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
 export const configurationChangeRefused = store => Boolean(store?.lastFlush?.discardedCollections?.includes?.('configuration'));
 
+/** Toque duplo e clique repetido chegam antes disso; quem leu a pergunta e decidiu, depois. */
+export const DELETE_CONFIRMATION_DELAY_MS = 700;
+
 const OFFICE_CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil não administra as configurações do escritório. Nada foi alterado.';
 
 /**
@@ -272,6 +275,7 @@ export function createConfigurationFeature({
   dashboardWidgets = null,
   onDashboardWidgetsChanged = () => {},
   presentation = null,
+  now = () => globalThis.performance.now(),
   warn = () => {}
 } = {}) {
   let configurationSection = 'taskDefinitions';
@@ -401,6 +405,8 @@ export function createConfigurationFeature({
           feature.cancelDelete();
           return;
         }
+        // Toque na pergunta ou no espaço entre os botões: não abre a edição do item.
+        if (event.target.closest('[data-delete-confirmation]')) return;
         const authDeleteButton = event.target.closest('[data-auth-user-delete]');
         if (authDeleteButton) {
           event.preventDefault();
@@ -454,6 +460,10 @@ export function createConfigurationFeature({
           byId('modalClose')?.click?.() || byId('modalCancel')?.click?.();
           setTimeout(() => feature.triggerDirectIntegration(targetName), 80);
         }
+      });
+      // Enter ou espaço segurado em "Excluir" repete o acionamento no botão que recebe o foco.
+      byId('configurationList')?.addEventListener('keydown', event => {
+        if (event.repeat && ['Enter', ' '].includes(event.key) && event.target.closest?.('[data-delete-config], [data-delete-confirmation]')) event.preventDefault();
       });
       byId('configurationList')?.addEventListener('submit', event => {
         if (event.target.matches('[data-registry-bank-form]')) {
@@ -1383,7 +1393,7 @@ export function createConfigurationFeature({
           ${actions}
         </article>`;
       const deleteActions = name => isPendingDelete(index)
-        ? `<div class="configuration-row-actions"><button type="button" class="button ghost danger-text" data-confirm-delete-config aria-label="Confirmar exclusão de ${escapeHtml(name)}">Confirmar exclusão</button><button type="button" class="button ghost" data-cancel-delete-config aria-label="Manter ${escapeHtml(name)}">Cancelar</button></div>`
+        ? `<div class="configuration-row-actions" role="group" aria-label="Excluir ${escapeHtml(name)}?" data-delete-confirmation><span class="configuration-delete-question" aria-hidden="true">Excluir este item?</span><button type="button" class="button ghost danger-text" data-confirm-delete-config aria-label="Confirmar exclusão de ${escapeHtml(name)}">Confirmar exclusão</button><button type="button" class="button ghost" data-cancel-delete-config aria-label="Cancelar exclusão de ${escapeHtml(name)}">Cancelar</button></div>`
         : v2
           ? `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(name)}">${iconSvg('delete')} Excluir</button>`
           : `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>`;
@@ -1586,9 +1596,9 @@ export function createConfigurationFeature({
     requestDelete(index) {
       const record = recordsOf(configurationSection)[index];
       if (record === undefined || !access().canEdit(configurationSection)) return false;
-      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record) };
+      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record), requestedAt: now() };
       renderKeepingSearch();
-      focusInList('[data-confirm-delete-config]');
+      focusInList('[data-cancel-delete-config]');
       return true;
     },
 
@@ -1603,6 +1613,8 @@ export function createConfigurationFeature({
       const index = pendingDelete?.index;
       // Segundo clique, ou lista que mudou desde o pedido: não exclui outro item no lugar.
       if (pendingDelete === null || !isPendingDelete(index)) { pendingDelete = null; renderKeepingSearch(); return false; }
+      // Acionamento emendado no "Excluir": a pergunta continua na tela.
+      if (now() - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS) return false;
       pendingDelete = null;
       const removal = feature.deleteRecord(index);
       renderKeepingSearch();
