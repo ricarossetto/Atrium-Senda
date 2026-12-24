@@ -75,6 +75,12 @@
     return `O tempo do cronômetro (${minutes} min) não foi salvo. Anote e lance na tarefa depois de entrar.`;
   }
 
+  /** Aviso de perda na tela de entrada: em tela pequena ele nasce abaixo da dobra, então a tela rola até ele. */
+  function sessionLossFeedback(message) {
+    Auth.feedback(message, 'error');
+    byId('authFeedback')?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+  }
+
   function handleRemoteAuthEvent(payload) {
     if (!payload || payload.type !== 'logout') return;
     if (payload.source && payload.source === authTabId) return;
@@ -89,7 +95,7 @@
     try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
     Auth.show('authLoginForm');
     const unsavedMinutes = announceSessionEnd('keller:logged-out');
-    if (unsavedMinutes) Auth.feedback(`Sessão encerrada em outra aba. ${unsavedTimeNotice(unsavedMinutes)}`, 'error');
+    if (unsavedMinutes) sessionLossFeedback(`Sessão encerrada em outra aba. ${unsavedTimeNotice(unsavedMinutes)}`);
     else Auth.feedback('Sessão encerrada em outra aba.', 'info');
   }
 
@@ -1266,8 +1272,11 @@
     async logout() {
       // Com a sessão ainda válida: o cronômetro grava antes de o estado ser limpo.
       let timeSheet = null;
-      try { timeSheet = await window.KellerCentral?.App?.stopTimeSheet?.(); } catch { /* o encerramento segue e o aviso cobre a perda */ }
-      const flushed = window.KellerCentral?.Store?.flush ? await window.KellerCentral.Store.flush() : true;
+      try { timeSheet = await window.KellerCentral?.App?.stopTimeSheet?.({ endingSession: true }); } catch { /* o encerramento segue e o aviso cobre a perda */ }
+      const store = window.KellerCentral?.Store;
+      // Com o estado bloqueado (falha de carga, recuperação) não havia edição para perder.
+      const stateWasEditable = ['READY', 'NEW_INSTALL'].includes(store?.stateStatus);
+      const flushed = store?.flush ? await store.flush() : true;
       try { await this.secureFetch('/api/auth/logout', { method: 'POST' }); } catch { /* a sessão será encerrada localmente mesmo assim */ }
       state.authenticated = false; state.csrfToken = null; state.trustedDevice = false; state.workspace = null; state.user = null; state.pendingUser = null; sessionStorage.clear();
       if (typeof document !== 'undefined' && document.documentElement) {
@@ -1282,7 +1291,8 @@
       // Sem tarefa para receber o tempo, ou com a sessão já vencida, só o cronômetro sabe o que faltou.
       const missed = timeSheet && !timeSheet.saved && (!timeSheet.recorded || flushed !== true) ? timeSheet.minutes : 0;
       const unsavedMinutes = Math.max(reported, missed);
-      if (unsavedMinutes) this.feedback(`Sessão encerrada. ${unsavedTimeNotice(unsavedMinutes)}`, 'error');
+      if (unsavedMinutes) sessionLossFeedback(`Sessão encerrada. ${unsavedTimeNotice(unsavedMinutes)}`);
+      else if (flushed !== true && stateWasEditable) sessionLossFeedback('Sessão encerrada. As últimas alterações não foram salvas no servidor.');
       else this.feedback('Sessão encerrada com segurança.', 'success');
     },
     async secureFetch(url, options = {}) {
@@ -1318,7 +1328,7 @@
           closeAllAuthModals();
           this.show('authLoginForm');
           const unsavedMinutes = announceSessionEnd('keller:auth-expired');
-          if (unsavedMinutes) this.feedback(`Sessão expirada. ${unsavedTimeNotice(unsavedMinutes)}`, 'error');
+          if (unsavedMinutes) sessionLossFeedback(`Sessão expirada. ${unsavedTimeNotice(unsavedMinutes)}`);
         }
       }
       return response;

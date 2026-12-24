@@ -1,6 +1,7 @@
 /**
  * Rodada 38B — Regressão dos 14 achados da auditoria R38A:
  * matriz de rotas HTTP, frontend (HTML, armazenamento, timers) e fuzz das calculadoras.
+ * Rodada 38B-R2 — achados R38C-F-01 a F-04 e observações REV38B-OBS-01 a OBS-06.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
@@ -725,6 +726,7 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
   const avisos = [];
   const chamadas = [];
   const elementos = new Map();
+  const rolagens = [];
   const elemento = id => {
     const classes = new Set(id === 'appShell' ? ['hidden'] : []);
     return {
@@ -732,7 +734,7 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
       elements: new Proxy({}, { get: (campos, nome) => (typeof nome === 'string' ? campos[nome] ||= elemento(nome) : undefined) }),
       classList: { add: (...n) => n.forEach(c => classes.add(c)), remove: (...n) => n.forEach(c => classes.delete(c)), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => { if (on) classes.add(c); else classes.delete(c); return on; } },
       addEventListener() {}, removeEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, replaceChildren() {}, append() {}, appendChild() {},
-      focus() {}, reset() {}, setCustomValidity() {}, scrollIntoView() {}, closest: () => null, querySelector: () => null, querySelectorAll: () => []
+      focus() {}, reset() {}, setCustomValidity() {}, scrollIntoView(opcoes) { rolagens.push({ id, ...opcoes }); }, closest: () => null, querySelector: () => null, querySelectorAll: () => []
     };
   };
   const byId = id => { if (!elementos.has(id)) elementos.set(id, elemento(id)); return elementos.get(id); };
@@ -770,6 +772,7 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
   // Estado do escritório com gravação pelo mesmo caminho de rede (401 encerra a sessão).
   const gravados = [];
   const Store = {
+    stateStatus: 'READY',
     state: { tasks: [{ id: 'tarefa-1', title: 'Minuta teste', status: 'triagem', timeLogs: [] }], configuration: {}, audit: [], settings: {} },
     persistedFingerprint: null,
     persistenceFingerprint() { return JSON.stringify(this.state); },
@@ -784,10 +787,12 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
       this.persistedFingerprint = enviado;
       return true;
     },
-    clearSession() { this.state = { tasks: [], configuration: {}, audit: [], settings: {} }; this.persistedFingerprint = null; }
+    clearSession() { this.stateStatus = null; this.state = { tasks: [], configuration: {}, audit: [], settings: {} }; this.persistedFingerprint = null; }
   };
   Store.persistedFingerprint = Store.persistenceFingerprint();
-  const showToast = (mensagem, tipo) => avisos.push({ mensagem, tipo });
+  // `avisos` guarda tudo o que foi anunciado; `avisosNaTela`, o que continua visível.
+  const avisosNaTela = [];
+  const showToast = (mensagem, tipo) => { avisos.push({ mensagem, tipo }); avisosNaTela.push({ mensagem, tipo }); };
   const tarefas = createTasksFeature({
     store: Store, documentRef: janela.document, windowRef: janela, navigatorRef: {}, escapeHtml: String, formatDate: String,
     formatMinutes: String, totalTimeMinutes: () => 0, daysUntil: () => 0, decodeHtmlEntities: String, initials: String,
@@ -795,7 +800,7 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
   });
   tarefas.renderKanban = () => {};
   const agenda = createGoogleCalendarFeature({ documentRef: janela.document, windowRef: janela, secureFetch: (...args) => janela.AtriumAuth.secureFetch(...args), showToast });
-  janela.KellerCentral = { App: { stopTimeSheet: () => tarefas.stopTimeSheet() }, Store };
+  janela.KellerCentral = { App: { stopTimeSheet: opcoes => tarefas.stopTimeSheet(opcoes) }, Store };
 
   // A limpeza de sessão e os dois ouvintes são os do próprio portal, não uma cópia.
   const portal = await lerFonte('js/portal.js');
@@ -805,15 +810,15 @@ async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
   const trecho = `${portal.slice(inicio, fim)}});`;
   const nada = () => {};
   new Function('window', 'App', 'Store', 'getTasksFeature', 'getGoogleCalendarFeature', 'clearCompletionNotifications', 'resetOfficeDirectoryCache',
-    'resetTaskTriageForTests', 'resetProcessTriageForTests', 'documentsFeature', 'assistantFeature', 'getOfficeIdentityFeature', 'scrubAppShellDom',
+    'resetTaskTriageForTests', 'resetProcessTriageForTests', 'documentsFeature', 'assistantFeature', 'getOfficeIdentityFeature', 'scrubAppShellDom', 'Toast',
     `let sessionCleared = false; let fieldTeamMembersAt = 0;\n${trecho}`)(
-    janela, { stopSyncProgressPolling: nada, closeModal: nada }, Store, () => tarefas, () => agenda, nada, nada, nada, nada, null, null, () => ({ close: nada }), nada
+    janela, { stopSyncProgressPolling: nada, closeModal: nada }, Store, () => tarefas, () => agenda, nada, nada, nada, nada, null, null, () => ({ close: nada }), nada, { clear: () => { avisosNaTela.length = 0; } }
   );
 
   await janela.AtriumAuth.init();
   assert.equal(janela.AtriumAuth.currentUser?.username, 'advogada.teste', 'sessão sintética aberta');
   chamadas.length = 0;
-  return { janela, Store, tarefas, agenda, relogio, intervalos, esperas, avisos, chamadas, gravados, auth: janela.AtriumAuth, avisoLogin: () => byId('authFeedback').textContent };
+  return { janela, Store, tarefas, agenda, relogio, intervalos, esperas, avisos, avisosNaTela, rolagens, chamadas, gravados, auth: janela.AtriumAuth, avisoLogin: () => byId('authFeedback').textContent };
 }
 
 const MINUTO = 60_000;
@@ -916,6 +921,71 @@ test('R38A-P2-06: sucesso só depois da gravação; tarefa ausente e falha são 
   assert.equal(instavel.gravados[0].tasks[0].timeLogs[0].minutes, 7);
   await instavel.auth.logout();
   assert.equal(instavel.avisoLogin(), 'Sessão encerrada com segurança.');
+});
+
+test('R38C-F-01: sair com falha de gravação deixa só o aviso da tela de entrada, à vista', async () => {
+  const falha = url => (url === '/api/state' ? new Response('{}', { status: 503 }) : { ok: true });
+  const pagina = await abrirPagina({ responder: falha });
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisos.length = 0;
+  pagina.relogio.agora += MINUTO;
+  await pagina.auth.logout();
+  assert.deepEqual(pagina.avisos, [], 'nenhum aviso temporário manda manter a página aberta');
+  assert.deepEqual(pagina.avisosNaTela, []);
+  assert.equal(pagina.avisoLogin(), 'Sessão encerrada. O tempo do cronômetro (1 min) não foi salvo. Anote e lance na tarefa depois de entrar.');
+  assert.deepEqual(pagina.rolagens, [{ id: 'authFeedback', block: 'nearest', behavior: 'auto' }], 'a tela rola até o aviso');
+
+  // Tarefa que não existe mais: quem informa os minutos é a tela de entrada.
+  const semTarefa = await abrirPagina();
+  semTarefa.tarefas.startTimeSheet('tarefa-1');
+  semTarefa.avisos.length = 0;
+  semTarefa.relogio.agora += 3 * MINUTO;
+  semTarefa.Store.state.tasks = [];
+  await semTarefa.auth.logout();
+  assert.deepEqual(semTarefa.avisos, []);
+  assert.match(semTarefa.avisoLogin(), /\(3 min\) não foi salvo/);
+
+  // Sem cronômetro, a alteração que o servidor recusou também não vira "com segurança".
+  const semCronometro = await abrirPagina({ responder: falha });
+  semCronometro.Store.state.tasks[0].title = 'Minuta alterada';
+  await semCronometro.auth.logout();
+  assert.equal(semCronometro.avisoLogin(), 'Sessão encerrada. As últimas alterações não foram salvas no servidor.');
+  assert.equal(semCronometro.rolagens.length, 1);
+});
+
+test('R38C-F-01: fora do logout o aviso continua; o fim da sessão, por qualquer via, limpa os avisos', async () => {
+  const pagina = await abrirPagina({ responder: url => (url === '/api/state' ? new Response('{}', { status: 503 }) : { ok: true }) });
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisosNaTela.length = 0;
+  pagina.relogio.agora += 2 * MINUTO;
+  await pagina.tarefas.stopTimeSheet();
+  assert.equal(pagina.avisosNaTela.length, 1);
+  assert.match(pagina.avisosNaTela[0].mensagem, /\(2 min\) ainda não foi salvo no servidor\. Mantenha esta página aberta/);
+  pagina.janela.dispatchEvent(Object.assign(new Event('storage'), { key: 'atrium:auth-event', newValue: JSON.stringify({ type: 'logout', source: 'outra-aba', nonce: 'n2' }) }));
+  assert.deepEqual(pagina.avisosNaTela, [], 'encerrada em outra aba');
+  assert.match(pagina.avisoLogin(), /^Sessão encerrada em outra aba\. .*\(2 min\) não foi salvo/);
+  assert.equal(pagina.rolagens.length, 1);
+
+  const expirada = await abrirPagina({ responder: url => (url === '/api/auth/status' ? {} : new Response('{}', { status: 401 })) });
+  expirada.tarefas.startTimeSheet('tarefa-1');
+  assert.equal(expirada.avisosNaTela.length, 1);
+  await expirada.auth.secureFetch('/api/qualquer');
+  assert.deepEqual(expirada.avisosNaTela, [], 'sessão expirada');
+  assert.equal(expirada.rolagens.length, 1);
+
+  const comum = await abrirPagina();
+  await comum.auth.logout();
+  assert.equal(comum.avisoLogin(), 'Sessão encerrada com segurança.');
+  assert.deepEqual(comum.rolagens, [], 'a saída sem perda não move a tela');
+
+  // O componente real esvazia a região e a aplicação repassa a opção do encerramento.
+  const { Toast } = await import('../js/components/toast.js');
+  const anterior = globalThis.document;
+  let limpou = 0;
+  globalThis.document = { getElementById: id => (id === 'toastRegion' ? { replaceChildren: () => { limpou += 1; } } : null) };
+  try { Toast.clear(); } finally { if (anterior === undefined) delete globalThis.document; else globalThis.document = anterior; }
+  assert.equal(limpou, 1);
+  assert.match(await lerFonte('js/portal.js'), /stopTimeSheet\(options\) \{\s*return getTasksFeature\(\)\.stopTimeSheet\(options\);/);
 });
 
 test('R38A-P3-05: a consulta periódica do Google Agenda para no logout e volta no novo login', async () => {

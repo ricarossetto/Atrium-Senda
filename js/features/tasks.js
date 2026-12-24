@@ -1914,14 +1914,15 @@ export function createTasksFeature({
     },
 
     // Desliga o relógio na hora e só anuncia o tempo depois que o servidor confirma a gravação.
-    async stopTimeSheet() {
+    // Com `endingSession`, a perda é informada pela tela de entrada: aqui não haverá nova tentativa.
+    async stopTimeSheet({ endingSession = false } = {}) {
       if (!activeTimeSheetTaskId) return null;
       const minutes = elapsedTimeSheetMinutes();
       const task = store.state.tasks.find(item => item.id === activeTimeSheetTaskId);
       resetTimeSheetClock();
       if (!task) {
         this.renderKanban();
-        showToast?.(`O tempo do cronômetro (${minutes} min) não foi salvo: a tarefa não está mais disponível. Anote o tempo e lance em outra tarefa.`, 'error');
+        if (!endingSession) showToast?.(`O tempo do cronômetro (${minutes} min) não foi salvo: a tarefa não está mais disponível. Anote o tempo e lance em outra tarefa.`, 'error');
         return { minutes, saved: false, recorded: false };
       }
       if (!Array.isArray(task.timeLogs)) task.timeLogs = [];
@@ -1944,7 +1945,7 @@ export function createTasksFeature({
         // O envio leva o estado inteiro: o que foi lançado antes também foi gravado.
         unsavedTimeSheets = unsavedTimeSheets.slice(unsavedTimeSheets.indexOf(entry) + 1);
         showToast?.(`TimeSheet: ${minutes} min adicionados à tarefa.`, 'success');
-      } else {
+      } else if (!endingSession) {
         showToast?.(`O tempo do cronômetro (${minutes} min) ainda não foi salvo no servidor. Mantenha esta página aberta: o ATRIUM tenta de novo na próxima alteração.`, 'error');
       }
       return { minutes, saved, recorded: true };

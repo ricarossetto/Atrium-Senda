@@ -57,7 +57,7 @@ Implementação 6.45.3: o flush do cliente detecta a transição para `concluida
 
 Mudança de etapa usa `moveTask` e seu `Store.flush()` oficial, com rollback e mensagem de erro quando a gravação falha. Busca, filtros, ordenação e preferência visual não gravam o Store. A criação de modelo de tarefa pelo formulário usa `Store.save()` e `Store.flush()`; em falha, remove o registro adicionado e a entrada de auditoria correspondente antes de informar erro.
 
-Cronômetro da tarefa: parar o cronômetro lança o tempo na tarefa e só anuncia sucesso depois que o servidor confirma a gravação. Se a tarefa não existe mais ou a gravação falha, a mensagem informa os minutos que não foram salvos. Ao sair, o cronômetro grava antes do encerramento da sessão. Quando a sessão expira ou é encerrada em outra aba, não há como gravar: a tela de entrada informa quantos minutos ficaram de fora.
+Cronômetro da tarefa: parar o cronômetro lança o tempo na tarefa e só anuncia sucesso depois que o servidor confirma a gravação. Se a tarefa não existe mais ou a gravação falha, a mensagem informa os minutos que não foram salvos. Ao sair, o cronômetro grava antes do encerramento da sessão. Quando a sessão expira ou é encerrada em outra aba, não há como gravar: a tela de entrada informa quantos minutos ficaram de fora. O aviso temporário que pede para manter a página aberta vale só para quem continua com a sessão: ao sair, todos os avisos temporários são retirados, a tela de entrada é a única a informar a perda e a página rola até ela. Sair com outras alterações recusadas pelo servidor também é informado, nunca anunciado como saída com segurança.
 
 ## Relevant tests
 

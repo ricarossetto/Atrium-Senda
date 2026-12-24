@@ -31,7 +31,7 @@ import { computeFirstSteps } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { showSkeleton, revealInto } from './views/ui-v2/skeleton.js?v=3.5.0';
 import { createSetupWizardFeature } from './features/setup-wizard.js?v=3.5.0';
 import { createTheme } from './components/theme.js?v=3.5.0';
-import { Toast } from './components/toast.js?v=3.5.0';
+import { Toast } from './components/toast.js?v=3.6.1-r38b2.1';
 import { createUiMode } from './views/ui-v2/mode.js?v=3.5.0';
 import { resolveDensityFromPlan } from './views/ui-v2/plan-density.js?v=3.5.0';
 import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
@@ -97,7 +97,7 @@ import { activeIntimations, publicationsInRecentScope, resolveIntimationId } fro
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r35b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r30b.1';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r38b.2';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r38b2.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r32b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -2419,8 +2419,8 @@ function getAssistantContextSearchComponent() {
     startTimeSheet(taskId) {
       return getTasksFeature().startTimeSheet(taskId);
     },
-    stopTimeSheet() {
-      return getTasksFeature().stopTimeSheet();
+    stopTimeSheet(options) {
+      return getTasksFeature().stopTimeSheet(options);
     },
     formatElapsedTimer() {
       return getTasksFeature().formatElapsedTimer();
@@ -3445,6 +3445,7 @@ function getAssistantContextSearchComponent() {
     try { App.closeModal(); } catch {}
     try { getOfficeIdentityFeature().close(); } catch {}
     scrubAppShellDom();
+    try { Toast.clear(); } catch {}
   };
   window.addEventListener('keller:logged-out', clearClientSession);
   window.addEventListener('keller:auth-expired', event => {
