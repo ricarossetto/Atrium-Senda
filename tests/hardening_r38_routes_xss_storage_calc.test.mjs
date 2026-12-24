@@ -1902,14 +1902,22 @@ const DOCUMENTOS_REPETIDOS = ['fl 01/0012 ', 'fl. 01/0012 ', 'contrato nº 01/00
 const ENVIOS_SIMULTANEOS = 8;
 
 test('REV38B-R6-OBS-04: 390 linhas com número de documento cabem no limite mesmo com oito envios em fila', () => {
-  // Cada envio pode usar um oitavo do limite. Antes, "fl 01/0012" levava de 200 a 240 ms. Vale a menor de até 10 medidas.
-  const limite = MAX_BLOCK_MS / ENVIOS_SIMULTANEOS;
+  // Cada envio pode usar um oitavo do limite (187,5 ms). Antes, "fl 01/0012" levava de 200 a 240 ms. Vale a menor de até 16
+  // medidas, quatro no mínimo. Com a máquina ocupada, o limite acompanha uma tarefa fixa, medida nos mesmos instantes, que
+  // leva cerca de 140 ms com ela livre: a leitura custa de 0,7 a 1,15 vez a tarefa; com a busca antiga, "fl 01/0012" custa 1,5 ou mais.
+  const linhasFixas = linhasRepetidas('02/2020 ', DOCUMENTOS_REPETIDOS[0], 390).split('\n');
+  const tarefaFixa = () => linhasFixas.forEach(linha => { for (let i = 0; i < 8; i += 1) linha.replace(/(?<![\d.])(?<!\d,)[\d.]+[/-]\d[\d./-]*/g, trecho => ' '.repeat(trecho.length)); });
   for (const trecho of DOCUMENTOS_REPETIDOS) {
     const texto = linhasRepetidas('02/2020 ', trecho, 390);
     assert.ok(texto.length > 770_000 && texto.length <= 800_000, `${texto.length} caracteres`);
     let ms = Infinity;
-    for (let i = 0; i < 10 && ms >= limite; i += 1) ms = Math.min(ms, elapsed(() => parseCnisExtrato(texto)));
-    assert.ok(ms < limite, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+    let tarefa = Infinity;
+    const limite = () => Math.max(MAX_BLOCK_MS / ENVIOS_SIMULTANEOS, tarefa * 1.33);
+    for (let i = 0; i < 16 && (i < 4 || ms >= limite()); i += 1) {
+      ms = Math.min(ms, elapsed(() => parseCnisExtrato(texto)));
+      tarefa = Math.min(tarefa, elapsed(tarefaFixa));
+    }
+    assert.ok(ms < limite(), `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms; limite de ${Math.round(limite())} ms`);
   }
   // A palavra é procurada uma vez por linha, e vale a mais próxima do número: o alcance continua o mesmo.
   const lidas = {
