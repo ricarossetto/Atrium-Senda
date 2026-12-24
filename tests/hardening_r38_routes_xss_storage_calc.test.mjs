@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -28,10 +28,14 @@ import { buildTrabalhistaCalculation } from '../lib/calc/trabalhista.mjs';
 import { parseCnisText } from '../lib/calc/cnis.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
+import { createAiClassifierHttpHandler } from '../lib/http/ai-classifier-routes.mjs';
 import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
 import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
 import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
+import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-retention.mjs';
+import { protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
+import { configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { renderCalculationsWorkspace } from '../js/views/ui-v2/calculations-presenter.js';
@@ -947,4 +951,184 @@ test('R38A-P3-05: a consulta periódica do Google Agenda para no logout e volta 
   responderStatus();
   await inicializacao;
   assert.equal(lenta.intervalos.size, 0);
+});
+
+// ---------------------------------------------------------------------------
+// LOTE 6 — R38A-P3-02, R38A-P3-03 e R38A-P3-04: gravação honesta e catálogo
+// ---------------------------------------------------------------------------
+
+const CATALOGO = [{ name: 'Elaborar Petição', points: 10, phase: 'Judicial' }, { name: 'Analisar Decisão', points: 5 }];
+
+test('R38A-P3-02: catálogo aceita só inclusão pura de quem não administra o escritório', () => {
+  const novo = { name: 'Modelo da equipe', points: 3 };
+  const aceito = protectTaskDefinitions(CATALOGO, [...CATALOGO, novo]);
+  assert.deepEqual(aceito, { taskDefinitions: [...CATALOGO, novo], reverted: false });
+  assert.deepEqual(protectTaskDefinitions(CATALOGO, structuredClone(CATALOGO)).reverted, false);
+  assert.deepEqual(protectTaskDefinitions(undefined, [novo]), { taskDefinitions: [novo], reverted: false }, 'primeiro catálogo');
+  const barrados = {
+    substituição: [{ name: 'SUBSTITUIDO' }], exclusão: [CATALOGO[0]], vazio: [], ausente: undefined, 'não é lista': { name: 'x' },
+    edição: [{ ...CATALOGO[0], points: 999 }, CATALOGO[1]], reordenação: [CATALOGO[1], CATALOGO[0]],
+    'edição junto com inclusão': [{ ...CATALOGO[0], name: 'Outro' }, CATALOGO[1], novo],
+    'nome repetido': [...CATALOGO, { name: ' ELABORAR peticao ' }], 'sem nome': [...CATALOGO, {}], 'texto solto': [...CATALOGO, 'x'],
+    'nome longo': [...CATALOGO, { name: 'x'.repeat(121) }]
+  };
+  for (const [caso, enviado] of Object.entries(barrados)) {
+    assert.deepEqual(protectTaskDefinitions(CATALOGO, enviado), { taskDefinitions: CATALOGO, reverted: true }, caso);
+  }
+});
+
+test('R38A-P3-02/P3-03/P3-04: servidor real preserva catálogo, declara falha de gravação e limita feedback', async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r38b-lote6-'));
+  const server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    // Título próprio e início igual: par para conferência humana, nunca fundido pelo servidor.
+    const inicioComum = 'Fica intimada a parte para se manifestar sobre os documentos sintéticos juntados aos autos. '.repeat(3);
+    const publicacao = id => ({
+      id, externalId: `eproc:${id}`, title: `INTIMAÇÃO SINTÉTICA ${id}`, text: `${inicioComum}Final próprio de ${id}.`, source: 'eproc',
+      process: CNJ_TESTE, publishedAt: '2027-01-10', sourceReportedAt: '2027-01-10', treatmentStatus: 'untreated'
+    });
+    await writeState(baseUrl, master, {
+      settings: { aiClassifier: { enabled: true } },
+      configuration: { taskDefinitions: CATALOGO, stages: [{ name: 'Etapa oficial' }] },
+      intimations: [publicacao('pub-a'), publicacao('pub-b')],
+      tasks: ['a', 'b'].map(id => ({ id: `tarefa-${id}`, title: 'PROVIDENCIA SINTETICA', description: 'Conferir o processo sintético.', status: 'triagem', process: CNJ_TESTE }))
+    });
+    const pessoas = {
+      estagio: await createMember(baseUrl, master, 'estagio.lote6', 'intern'),
+      associado: await createMember(baseUrl, master, 'associado.lote6', 'associate'),
+      operacoes: await createMember(baseUrl, master, 'operacoes.lote6', 'operations')
+    };
+    const catalogo = async () => (await readState(baseUrl, master)).state.configuration.taskDefinitions;
+
+    // P3-02 — prova original: estágio (e associado) substitui ou esvazia o catálogo.
+    for (const papel of ['estagio', 'associado']) {
+      for (const taskDefinitions of [[{ name: 'SUBSTITUIDO' }], []]) {
+        const { state } = await readState(baseUrl, pessoas[papel]);
+        const salvo = await writeState(baseUrl, pessoas[papel], {
+          configuration: { ...state.configuration, taskDefinitions },
+          audit: [{ id: `aud-${papel}-${taskDefinitions.length}`, action: 'Configuração removida', detail: 'taskDefinitions · Elaborar Petição' }, ...state.audit]
+        });
+        assert.deepEqual(salvo.discardedCollections, ['configuration'], `${papel} é avisado de que nada mudou`);
+        assert.deepEqual(await catalogo(), CATALOGO, papel);
+      }
+    }
+    const { state: aposTentativas } = await readState(baseUrl, master);
+    assert.equal(aposTentativas.audit.some(entry => entry.action === 'Configuração removida'), false, 'a auditoria não narra exclusão recusada');
+    assert.deepEqual(aposTentativas.configuration.stages, [{ name: 'Etapa oficial' }]);
+    const semConfiguracao = await writeState(baseUrl, pessoas.estagio, { configuration: null });
+    assert.equal(semConfiguracao.ok, true);
+    assert.deepEqual((await readState(baseUrl, master)).state.configuration.stages, [{ name: 'Etapa oficial' }]);
+
+    // Incluir pelo formulário continua permitido e quem administra as configurações altera.
+    const daEquipe = { name: 'Modelo da equipe', points: 3 };
+    const inclusao = await writeState(baseUrl, pessoas.estagio, { configuration: { ...aposTentativas.configuration, taskDefinitions: [...CATALOGO, daEquipe] } });
+    assert.equal(inclusao.discardedCollections, undefined);
+    assert.deepEqual(await catalogo(), [...CATALOGO, daEquipe]);
+    await writeState(baseUrl, pessoas.operacoes, { configuration: { ...aposTentativas.configuration, taskDefinitions: CATALOGO } });
+    assert.deepEqual(await catalogo(), CATALOGO, 'operações tem settings.manage');
+
+    // P3-03 — a gravação da calibração falha (há uma pasta no lugar do arquivo).
+    const correcoes = {
+      '/api/ai-classifier/correct': { schemaId: 'publication_triage', questionKey: 'area', label: 'trabalhista', intimationId: 'pub-a' },
+      '/api/ai-classifier/duplicate-dismiss': { aId: 'pub-a', bId: 'pub-b' },
+      '/api/ai-classifier/task-duplicate-dismiss': { aId: 'tarefa-a', bId: 'tarefa-b' }
+    };
+    const calibracao = path.join(dataDirectory, 'ai-calibration.json');
+    await rm(calibracao, { recursive: true, force: true });
+    await mkdir(calibracao);
+    for (const [rota, corpo] of Object.entries(correcoes)) {
+      const res = await postJson(`${baseUrl}${rota}`, corpo, master.headers);
+      const payload = await res.json();
+      assert.equal(res.status, 503, `${rota}: ${JSON.stringify(payload)}`);
+      assert.match(payload.message, /Não foi possível gravar/);
+      assert.notEqual(payload.ok, true);
+    }
+    // Com o disco de volta, a mesma pessoa repete e a decisão vale.
+    await rm(calibracao, { recursive: true });
+    for (const [rota, corpo] of Object.entries(correcoes)) {
+      const res = await postJson(`${baseUrl}${rota}`, corpo, master.headers);
+      assert.equal(res.status, 200, `${rota}: ${await res.clone().text()}`);
+    }
+    const gravada = JSON.parse(await readFile(calibracao, 'utf8'));
+    assert.equal(Object.keys(gravada.overrides).length, 3, 'as três decisões foram gravadas');
+
+    // P3-04 — limite por pessoa, sem afetar os colegas.
+    const enviar = (pessoa, message) => postJson(`${baseUrl}/api/system/feedback`, { type: 'bug', message }, pessoa.headers);
+    assert.equal((await enviar(master, 'Registro da titular')).status, 200);
+    const respostas = await Promise.all(Array.from({ length: 14 }, (_, index) => enviar(pessoas.estagio, `Repetido ${index}`)));
+    const status = respostas.map(res => res.status).sort();
+    assert.deepEqual(status, [...Array(10).fill(200), ...Array(4).fill(429)]);
+    const barrada = respostas.find(res => res.status === 429);
+    assert.ok(Number(barrada.headers.get('retry-after')) > 0);
+    assert.match((await barrada.json()).message, /muitos feedbacks/);
+    assert.equal((await enviar(pessoas.associado, 'Registro do associado')).status, 200, 'o limite de uma pessoa não alcança a outra');
+  } finally {
+    await server.stop();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('R38A-P3-03: falha na revisão de duplicatas também não responde sucesso e nada é confirmado pela metade', async () => {
+  const fonte = await lerFonte('lib/http/ai-classifier-routes.mjs');
+  assert.doesNotMatch(fonte, /calibrationStore\.write\([^)]*\)\.catch/, 'nenhuma gravação do aprendizado descarta a falha');
+  const recusas = { false: async () => false, exceção: async () => { throw new Error('disco cheio'); } };
+  for (const [nome, write] of Object.entries(recusas)) {
+    for (const alvo of ['calibrationStore', 'duplicateStore']) {
+      const gravado = [];
+      const loja = chave => ({ read: async () => null, write: chave === alvo ? write : async () => { gravado.push(chave); return true; } });
+      const respostas = [];
+      const deps = {
+        assertAuthenticated: () => ({ username: 'ana', role: 'admin', workspaceId: 'ws-teste' }),
+        assertAdmin: () => ({ username: 'ana', role: 'admin', workspaceId: 'ws-teste' }),
+        readJson: async () => ({ aId: 'pub-a', bId: 'pub-b' }),
+        json: (res, status, payload) => { respostas.push({ status, payload }); },
+        readAppStateEnvelope: async () => ({ revision: 'rev-1', state: {
+          settings: { aiClassifier: { enabled: true } }, tasks: [], processes: [], audit: [],
+          intimations: ['pub-a', 'pub-b'].map(id => ({
+            id, externalId: `eproc:${id}`, title: 'INTIMAÇÃO SINTÉTICA', text: 'Texto sintético para comparar.', source: 'eproc', process: CNJ_TESTE, publishedAt: '2027-01-10', sourceReportedAt: '2027-01-10'
+          }))
+        } }),
+        saveAppStateDirectUnlocked: async () => ({ revision: 'rev-2' }), enqueueAppStateMutation: async operation => operation(), assertRevision: () => {},
+        resolveIntimationAlias: (items, id) => items.find(item => item.id === id) || null,
+        runSuggest: async () => { throw new Error('sem rede'); }, checkHeadlessAvailable: async () => ({ ok: false }),
+        security: { listTeams: () => [], officeProfile: () => ({ accessMode: 'standard' }) },
+        ...Object.fromEntries(['triageStore', 'taskTriageStore', 'duplicateStore', 'processTriageStore', 'calibrationStore'].map(chave => [chave, loja(chave)]))
+      };
+      const handler = createAiClassifierHttpHandler(deps);
+      const url = new URL('http://localhost/api/ai-classifier/duplicate-dismiss');
+      await assert.rejects(handler({ method: 'POST', url: url.pathname, headers: {} }, {}, url), error => error.statusCode === 503, `${alvo}: ${nome}`);
+      assert.deepEqual(respostas, []);
+      if (alvo === 'calibrationStore') assert.deepEqual(gravado, [], 'o par continua na conferência');
+    }
+  }
+});
+
+test('R38A-P3-04: quem envia em excesso só perde os próprios registros', () => {
+  const de = (user, total) => Array.from({ length: total }, (_, index) => ({ id: `${user}-${index}`, user }));
+  const mantidos = retainFeedbackEntries([...de('insistente', 300), ...de('titular', 1), ...de('colega', 5)]);
+  assert.equal(mantidos.length, MAX_FEEDBACK_ENTRIES);
+  assert.equal(mantidos.filter(entry => entry.user === 'titular').length, 1);
+  assert.equal(mantidos.filter(entry => entry.user === 'colega').length, 5);
+  assert.equal(mantidos[0].id, 'insistente-0', 'fica o mais recente');
+  assert.deepEqual(retainFeedbackEntries(de('titular', 3)), de('titular', 3));
+});
+
+test('R38A-P3-02: a tela informa quando o servidor manteve o catálogo', async () => {
+  assert.equal(configurationChangeRefused({ lastFlush: { ok: true, discardedCollections: ['configuration'] } }), true);
+  for (const store of [undefined, {}, { lastFlush: { ok: true } }, { lastFlush: { discardedCollections: ['financialEntries'] } }]) assert.equal(configurationChangeRefused(store), false);
+  const portal = await lerFonte('js/portal.js');
+  assert.ok(portal.indexOf('configurationChangeRefused(Store)') < portal.indexOf("this.toast('Registro salvo com sucesso.', 'success')"));
+  const avisos = [];
+  const store = {
+    state: { configuration: { taskDefinitions: structuredClone(CATALOGO) }, audit: [] }, lastFlush: null, audit() {}, save() {},
+    async flush() { this.lastFlush = { ok: true, discardedCollections: ['configuration'] }; this.state.configuration.taskDefinitions = structuredClone(CATALOGO); return true; }
+  };
+  const tela = createConfigurationFeature({ store, documentRef: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] }, windowRef: {}, showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }) });
+  tela.render = () => {};
+  assert.equal(await tela.deleteRecord(0), false);
+  assert.equal(await tela.toggleRecordStatus(0), false);
+  assert.deepEqual(avisos.map(aviso => aviso.tipo), ['warning', 'warning']);
+  assert.match(avisos[0].mensagem, /O catálogo do escritório foi mantido/);
 });

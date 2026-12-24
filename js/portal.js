@@ -64,7 +64,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r33b.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
-import { createConfigurationFeature } from './features/configuration.js?v=3.6.1-r25b.1';
+import { CONFIGURATION_REFUSED_MESSAGE, configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r38b.3';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r27b.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r33b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -2830,6 +2830,11 @@ function getAssistantContextSearchComponent() {
         throw persistenceError;
       }
       this.closeModal();
+      if (submittedMode === 'configuration' && configurationChangeRefused(Store)) {
+        this.renderAll();
+        this.toast(CONFIGURATION_REFUSED_MESSAGE, 'warning');
+        return;
+      }
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {
         if (submittedMode !== 'feedback' && typeof this.modalMode?.defaults?.onSubmit !== 'function') Store.state = modalStateBeforeSubmit;

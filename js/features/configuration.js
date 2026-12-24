@@ -229,6 +229,11 @@ function getDirectSetupTarget(name) {
   };
 }
 
+// O servidor mantém o catálogo quando a pessoa não administra as configurações e avisa pela
+// lista de descartes do envio; o Store já trouxe de volta a versão oficial.
+export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa, mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
+export const configurationChangeRefused = store => Boolean(store?.lastFlush?.discardedCollections?.includes?.('configuration'));
+
 export function createConfigurationFeature({
   store,
   documentRef = globalThis.document,
@@ -1307,6 +1312,7 @@ export function createConfigurationFeature({
         const flushed = await store.flush();
         if (flushed === false) throw new Error('Não foi possível salvar a alteração de status.');
         feature.render();
+        if (configurationChangeRefused(store)) { showToast(CONFIGURATION_REFUSED_MESSAGE, 'warning'); return false; }
         showToast(`Status atualizado para ${record.status}.`, 'success');
         return true;
       } catch {
@@ -1518,6 +1524,7 @@ export function createConfigurationFeature({
       try {
         if (!await store.flush()) throw new Error('Não foi possível persistir a exclusão. Tente novamente.');
         feature.render();
+        if (configurationChangeRefused(store)) { showToast(CONFIGURATION_REFUSED_MESSAGE, 'warning'); return false; }
         showToast('Item removido com sucesso.', 'success');
         return true;
       } catch (error) {
