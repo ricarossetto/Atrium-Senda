@@ -2751,6 +2751,48 @@ test('REV38B-R8-OBS-03: data, escala, fração, lote e acordo coletivo não são
   }
 });
 
+test('REV38B-R8-OBS-02: outras formas mal escritas também não levam o valor ao mês vizinho', () => {
+  const formas = [
+    'Q2/2020', 'q2/2020', 'B2/2020', 'D2/2020', 'Q2/202O', '2/20', '2/19', '2/98', '13/20', '00/20', '19/20', '2020/2', '1998/9', '02\u20132020', '02\u20142020', '02\u22122020', '2\u20132020', 'fev\u20132020', '2020\u201302'
+  ].map(forma => [forma, forma]);
+  // O caractere não aparece na tela: o aviso precisa dizer que ele está lá.
+  for (const forma of ['02\u200b/2020', '02/\u200b2020', '0\u200b2/2020', '02/20\u200b20', '02\u2060/\u20602020', '02\u00ad/2020', '2\u200b/2020', '02\ue000/2020']) formas.push([forma, `${forma.replace(/[^\d/]/g, '')} com caractere invisível`]);
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const deFora = (linha, aviso) => {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${JSON.stringify(linha)}`);
+      assert.deepEqual(avisosDaLinha(lido), [aviso], `${modo}: ${JSON.stringify(linha)}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${JSON.stringify(linha)}`);
+    };
+    for (const [forma, dita] of formas) {
+      deFora(`01/2020 ${forma} 1.100,00`, avisoMalEscrita(dita, '01/2020'));
+      deFora(`${forma} 1.000,00 03/2020`, avisoMalEscrita(dita, '03/2020'));
+      deFora(`${forma} 1.100,00`, avisoMalEscrita(dita));
+      const parcial = ler(`01/2020 1.000,00 ${forma} 1.100,00`);
+      assert.deepEqual(lidasNaLinha(parcial), ['2020-01 1000.00'], `${modo}: ${JSON.stringify(forma)}`);
+      assert.deepEqual(avisosDaLinha(parcial), [avisoDeSobra('01/2020', '1.000,00', '1.100,00')], `${modo}: ${JSON.stringify(forma)}`);
+    }
+    // Número comum com forma parecida: o valor continua sendo da única competência da linha.
+    for (const outro of ['15/03', '1/12', '1/12 avos', '2/05', '5/30', '15/30', 'parcela 2/20', 'quota 1/24', 'item 13/20', 'contrato 2/20', 'escala 5/20', 'página 1/20', 'pago em 5/03/20', 'processo 2020/2', 'Portaria 2020/2', '2020/2/10', '05\u201303\u20132020', '5\u20131234', '3/20%', 'B2/1234',
+      'AB2/2020', 'Q2', '1/200', '01/02/20', '\u200b02/2020', '02/2020\u200b', '05\u200b/1234']) {
+      const linha = `02/2020 ${outro} 1.000,00`;
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), ['2020-02 1000.00'], `${modo}: ${JSON.stringify(linha)}`);
+      assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${JSON.stringify(linha)}`);
+    }
+    // Número com barra e sem valor ("1/20" de página) não é competência que falta.
+    assert.deepEqual(avisosDaLinha(ler('02/2020 1.000,00 1/20')), [], modo);
+    // Limite declarado na especificação: estas formas não são reconhecidas.
+    for (const forma of ['02l2020', 'l/2020', '2O20/02', '02/2 020', '02/2.020', '02:2020', '02//2020', '022020', '2/3020', 'FEV 20', 'fev  2020', 'fev / 2020', 'fev2020', '02 2020', 'fevereiro de 2020', '2/05', '02\u200b/20']) {
+      assert.deepEqual(lidasNaLinha(ler(`01/2020 ${forma} 1.100,00`)), ['2020-01 1100.00'], `${modo}: ${JSON.stringify(forma)}`);
+    }
+  }
+  for (const trecho of ['Q2/2020 ', '2/20 ', '13/20 ', '2020/2 ', '02\u20132020 ', '02\u200b/2020 ', '0\u200b\u200b\u200b\u200b', '2\u200b/', '02\u200b/202', '02\u2013', 'fev\u2013']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
