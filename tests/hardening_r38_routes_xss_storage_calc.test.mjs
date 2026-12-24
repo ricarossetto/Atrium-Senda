@@ -35,6 +35,7 @@ import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
 import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
 import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-retention.mjs';
+import { describesRefusedConfiguration, protectConfiguration } from '../lib/office/configuration-guard.mjs';
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { visibleTaskModelName } from '../js/core/task-model-name.js';
@@ -1241,6 +1242,143 @@ test('R38A-P3-02/P3-03/P3-04: servidor real preserva catálogo, declara falha de
   } finally {
     await server.stop();
     await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+const CONFIGURACAO = {
+  taskDefinitions: CATALOGO,
+  actionGroups: [{ name: 'Cível', publicationResponsible: 'Advogada Teste' }],
+  actionTypes: [{ name: 'Ação de cobrança', group: 'Cível' }],
+  stages: [{ name: 'Etapa oficial' }, { name: 'Recurso' }],
+  origins: [{ name: 'Indicação' }],
+  goals: [{ group: 'Equipe Teste', pointsGoal: 100 }],
+  users: [{ name: 'Advogada Teste', pointsGoal: 100 }],
+  inboxSections: ['Todas'],
+  notificationAssignments: [{ event: 'Evento teste', responsibles: ['Advogada Teste'] }],
+  integrations: [{ name: 'Integração teste', status: 'Ativo' }, { name: 'INPI / RPI Marcas', status: 'Ativo' }]
+};
+const SECOES_ADMINISTRADAS = Object.keys(CONFIGURACAO).filter(secao => secao !== 'taskDefinitions');
+
+test('REV38B-OBS-06: cada seção da configuração só muda por quem a administra', () => {
+  const equipe = { canAddTaskModels: true, defaults: officeDefaultData() };
+  const com = mudanca => ({ ...structuredClone(CONFIGURACAO), ...mudanca });
+  for (const secao of SECOES_ADMINISTRADAS) {
+    const [primeiro, ...resto] = CONFIGURACAO[secao];
+    const alterado = typeof primeiro === 'string' ? 'Outra' : { ...primeiro, name: 'Alterado', extra: 1 };
+    const tentativas = { vazio: [], substituição: [{ name: 'SUBSTITUIDO' }], edição: [alterado, ...resto], inclusão: [...CONFIGURACAO[secao], { name: 'Incluído' }], ausente: undefined, nulo: null, 'não é lista': { name: 'x' } };
+    for (const [caso, valor] of Object.entries(tentativas)) {
+      assert.deepEqual(protectConfiguration(CONFIGURACAO, com({ [secao]: valor }), equipe), { configuration: CONFIGURACAO, refused: [secao] }, `${secao}: ${caso}`);
+      const administrado = protectConfiguration(CONFIGURACAO, com({ [secao]: valor }), { canManageAll: true });
+      assert.deepEqual(administrado, { configuration: com({ [secao]: valor }), refused: [] });
+    }
+  }
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, com({}), equipe), { configuration: CONFIGURACAO, refused: [] }, 'envio sem mudança não é recusa');
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, JSON.parse('{"__proto__":[1],"inventada":[1]}'), equipe).configuration, CONFIGURACAO, 'seção inventada não entra');
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, null, equipe), { configuration: CONFIGURACAO, refused: [] });
+
+  // Incluir modelo continua valendo mesmo quando outra seção do mesmo envio é recusada.
+  const novo = { name: 'Modelo da equipe', points: 3 };
+  assert.deepEqual(
+    protectConfiguration(CONFIGURACAO, com({ taskDefinitions: [...CATALOGO, novo], stages: [] }), equipe),
+    { configuration: com({ taskDefinitions: [...CATALOGO, novo] }), refused: ['stages'] }
+  );
+  // Permissão de integrações vale só para integrações; secretaria não altera nada.
+  const integracoes = [{ name: 'Integração teste', status: 'Pausado' }];
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, com({ integrations: integracoes, goals: [] }), { ...equipe, canManageIntegrations: true }),
+    { configuration: com({ integrations: integracoes }), refused: ['goals'] });
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, com({ taskDefinitions: [...CATALOGO, novo] }), {}), { configuration: CONFIGURACAO, refused: ['taskDefinitions'] });
+
+  // O navegador completa o estado sozinho: não é gravado, mas também não vira aviso de recusa.
+  const defaults = officeDefaultData();
+  const semeado = com({ integrations: [...CONFIGURACAO.integrations, defaults.integrations[0]] });
+  assert.deepEqual(protectConfiguration(CONFIGURACAO, semeado, equipe), { configuration: CONFIGURACAO, refused: [] });
+  const { stages, ...semEtapas } = CONFIGURACAO;
+  for (const preenchido of [[], defaults.stages]) {
+    assert.deepEqual(protectConfiguration(semEtapas, { ...semEtapas, stages: preenchido }, equipe), { configuration: semEtapas, refused: [] });
+  }
+  assert.ok(stages.length);
+
+  assert.equal(describesRefusedConfiguration({ action: 'Configuração removida', detail: 'stages · Etapa oficial' }, ['stages']), true);
+  assert.equal(describesRefusedConfiguration({ action: 'Configuração adicionada', detail: 'taskDefinitions · Modelo' }, ['stages']), false);
+  assert.equal(describesRefusedConfiguration({ action: 'Processo atualizado', detail: 'stages · x' }, ['stages']), false);
+});
+
+test('REV38B-OBS-06: matriz papel × seção no servidor real', async () => {
+  const server = await startTestServer();
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    await writeState(baseUrl, master, { configuration: CONFIGURACAO });
+    const oficial = async () => (await readState(baseUrl, master)).state.configuration;
+    assert.deepEqual(await oficial(), CONFIGURACAO);
+
+    // Prova da revisão: o associado apagava as etapas. Estágio, financeiro e secretaria idem.
+    for (const papel of ['associate', 'intern', 'finance', 'secretary']) {
+      const pessoa = await createMember(baseUrl, master, `pessoa.${papel}`, papel);
+      const { state } = await readState(baseUrl, pessoa);
+      const semMudanca = await writeState(baseUrl, pessoa, { configuration: state.configuration });
+      assert.equal(semMudanca.discardedCollections, undefined, `${papel}: envio comum não avisa recusa`);
+      for (const secao of SECOES_ADMINISTRADAS) {
+        const salvo = await writeState(baseUrl, pessoa, {
+          configuration: { ...state.configuration, [secao]: [] },
+          audit: [{ id: `aud-${papel}-${secao}`, action: 'Configuração removida', detail: `${secao} · item` }, ...(state.audit || [])]
+        });
+        assert.deepEqual(salvo.discardedCollections, ['configuration'], `${papel} × ${secao}: a tela é avisada`);
+      }
+      assert.deepEqual(await oficial(), CONFIGURACAO, papel);
+      const modelo = { name: `Modelo de ${papel}`, points: 1 };
+      const inclusao = await writeState(baseUrl, pessoa, { configuration: { ...state.configuration, taskDefinitions: [...CATALOGO, modelo] } });
+      if (papel === 'secretary') {
+        assert.deepEqual(inclusao.discardedCollections, ['configuration'], 'a secretaria não recebe sucesso falso');
+        assert.deepEqual(await oficial(), CONFIGURACAO);
+      } else {
+        assert.equal(inclusao.discardedCollections, undefined);
+        assert.deepEqual((await oficial()).taskDefinitions, [...CATALOGO, modelo]);
+        await writeState(baseUrl, master, { configuration: CONFIGURACAO });
+      }
+    }
+    assert.equal((await readState(baseUrl, master)).state.audit.some(entry => entry.action === 'Configuração removida'), false);
+
+    // Quem administra continua editando, reordenando e excluindo.
+    for (const papel of ['operations', 'office_manager']) {
+      const pessoa = await createMember(baseUrl, master, `gestao.${papel}`, papel);
+      const editada = { ...CONFIGURACAO, stages: [{ name: `Etapa de ${papel}` }], goals: [], taskDefinitions: [CATALOGO[1]] };
+      const salvo = await writeState(baseUrl, pessoa, { configuration: editada });
+      assert.equal(salvo.discardedCollections, undefined);
+      assert.deepEqual(await oficial(), editada, papel);
+      await writeState(baseUrl, master, { configuration: CONFIGURACAO });
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test('REV38B-OBS-06: matriz papel × rota que aciona o Certificado A1', async () => {
+  const server = await startTestServer();
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    const rotas = [
+      '/api/integrations/eproc/processes/enrich-single',
+      '/api/integrations/eproc/processes/download-autos',
+      '/api/integrations/eproc/download-autos'
+    ];
+    // Sem número de processo, quem passa pela regra de perfil para na validação (400): nenhuma coleta começa.
+    const esperado = { intern: 403, secretary: 403, associate: 400, contractor: 400, office_manager: 400 };
+    for (const [papel, status] of Object.entries(esperado)) {
+      const pessoa = await createMember(baseUrl, master, `a1.${papel}`, papel);
+      for (const rota of rotas) {
+        const resposta = await fetch(`${baseUrl}${rota}`, { method: 'POST', headers: { ...pessoa.headers, 'Content-Type': 'application/json' }, body: '{}' });
+        const corpo = await resposta.json();
+        assert.equal(resposta.status, status, `${papel} × ${rota}: ${JSON.stringify(corpo)}`);
+        if (status === 403) assert.match(corpo.message, /perfis autorizados/);
+      }
+    }
+    for (const rota of rotas) {
+      assert.equal((await fetch(`${baseUrl}${rota}`, { method: 'POST', headers: { ...master.headers, 'Content-Type': 'application/json' }, body: '{}' })).status, 400, `titular × ${rota}`);
+    }
+  } finally {
+    await server.stop();
   }
 });
 

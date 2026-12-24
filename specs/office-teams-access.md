@@ -222,6 +222,23 @@ Esta matriz reproduz o `defaultPermissions` de `lib/office/role-catalog.mjs:33-9
 
 Permissões `C` são ajustáveis pelo gestor, mas **ainda não pela tela**. O backend já aceita a lista em `PATCH /api/office/members/:id`: `updateOfficeMember` (`lib/security.mjs:753-777`) grava `permissionOverrides` filtrado por `OFFICE_PERMISSIONS`, e `resolveOfficePermissions` aplica o resultado. A ficha do membro hoje edita apenas tipo e papel; a matriz de permissões `C` é o Lote B. Toda alteração de membro entra na auditoria como atualização de membro. Nenhum papel pode receber permissão fora do catálogo.
 
+### Configurações do escritório no envio do navegador
+
+O navegador envia o estado inteiro em `POST /api/state`. O servidor confere `configuration` seção por seção contra a versão oficial (`lib/office/configuration-guard.mjs`):
+
+| Quem | O que pode alterar |
+|---|---|
+| titular, `admin`, `master_admin`, `office.manage` ou `settings.manage` | todas as seções |
+| `integrations.manage` | `integrations`, além de incluir modelo de tarefa |
+| demais papéis | somente incluir modelo em `taskDefinitions` (`specs/task-management.md`) |
+| secretaria | nenhuma seção |
+
+Seção alterada, omitida ou criada por quem não a administra mantém a versão oficial, sai da auditoria e volta como `configuration` em `discardedCollections`. O preenchimento automático que o próprio navegador faz ao abrir (seção ausente ou integração de fábrica nova) não é gravado nem tratado como recusa.
+
+### Quem aciona o Certificado A1
+
+Secretaria e estágio sem `office.manage` recebem `403` em `enrich-single` e nas rotas de `download-autos` que usam o Certificado A1 do escritório. Os demais papéis continuam limitados aos processos que enxergam.
+
 ## Atribuição processual
 
 ### Campos oficiais

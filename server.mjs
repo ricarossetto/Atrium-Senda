@@ -73,7 +73,7 @@ import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_IN
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
-import { describesRevertedCatalogChange, protectTaskDefinitions } from './lib/tasks/task-catalog-guard.mjs';
+import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
@@ -2385,18 +2385,21 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       }
       value.settings = baseSettings;
     }
-    // Catálogo de modelos de tarefa: a equipe pode incluir; trocar ou excluir exige administrar
-    // as configurações. O que foi barrado volta para a tela pela lista de descartes do flush.
-    let taskCatalogReverted = false;
-    if (!canEditAdminSettings && !security.hasOfficePermission(session, 'settings.manage')) {
-      const officialConfiguration = current.state?.configuration;
-      if (!value.configuration || typeof value.configuration !== 'object' || Array.isArray(value.configuration)) {
-        value.configuration = structuredClone(officialConfiguration || {});
-      } else {
-        const guarded = protectTaskDefinitions(officialConfiguration?.taskDefinitions, value.configuration.taskDefinitions, { seed: officeDefaultData().taskDefinitions });
-        value.configuration.taskDefinitions = guarded.taskDefinitions;
-        taskCatalogReverted = guarded.reverted;
-      }
+    // Catálogos do escritório (tipos de tarefa, etapas, metas, integrações etc.): cada seção só
+    // muda por quem a administra. O que foi barrado volta para a tela pela lista de descartes.
+    const secretaryConfiguration = Boolean(session) && isSecretaryWorkspaceRestricted(session);
+    const canManageConfiguration = !secretaryConfiguration
+      && (canEditAdminSettings || security.hasOfficePermission(session, 'settings.manage'));
+    let refusedConfiguration = [];
+    if (!canManageConfiguration) {
+      // A secretaria já chega aqui com a versão oficial; o corpo original diz se ela tentou mudar.
+      const guarded = protectConfiguration(current.state?.configuration, options.submittedConfiguration ?? value.configuration, {
+        canManageIntegrations: !secretaryConfiguration && security.hasOfficePermission(session, 'integrations.manage'),
+        canAddTaskModels: !secretaryConfiguration,
+        defaults: officeDefaultData()
+      });
+      value.configuration = guarded.configuration;
+      refusedConfiguration = guarded.refused;
     }
     if (value.settings.officeLogo !== undefined && value.settings.officeLogo !== null && value.settings.officeLogo !== '') {
       if (typeof value.settings.officeLogo !== 'string') {
@@ -2494,7 +2497,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     const submittedAudit = (Array.isArray(value?.audit) ? value.audit : [])
       .filter(entry => entry && !mergeAuditIds.has(entry.id))
       .filter(entry => !financeReverted || !FINANCE_AUDIT_NARRATIVE.test(String(entry?.action || '')))
-      .filter(entry => !taskCatalogReverted || !describesRevertedCatalogChange(entry));
+      .filter(entry => !describesRefusedConfiguration(entry, refusedConfiguration));
     const actor = String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
     const completionTransitions = [];
     for (const task of Array.isArray(value.tasks) ? value.tasks : []) {
@@ -2567,7 +2570,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       console.warn('[NotificationEngine] Aviso ao processar eventos do cliente:', notifErr.message);
     }
 
-    return taskCatalogReverted
+    return refusedConfiguration.length > 0
       ? { ...saved, discardedCollections: [...(saved?.discardedCollections || []), 'configuration'] }
       : saved;
 }
