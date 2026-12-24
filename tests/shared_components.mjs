@@ -238,12 +238,15 @@ async function assertGlobalSearchBehavior() {
   await page.locator('#globalSearchPalette.hidden').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#globalSearch').inputValue(), '', 'A seleção deve limpar a busca global.');
 
+  await page.locator('#profileButton').focus();
   await page.locator('#globalSearch').focus();
   await page.locator('#globalSearch').fill('Busca Compartilhada');
   await page.locator('#globalSearchPalette:not(.hidden)').waitFor();
   await page.keyboard.press('Escape');
   await page.locator('#globalSearchPalette.hidden').waitFor({ state: 'attached' });
-  assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'globalSearch', 'Escape deve fechar e desfocar a busca.');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'globalSearch', 'O primeiro Escape fecha só a lista: quem digita continua no campo.');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'profileButton', 'O segundo Escape sai da busca e devolve o foco a quem a chamou.');
 }
 
 async function assertConflictToast() {

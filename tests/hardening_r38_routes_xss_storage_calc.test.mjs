@@ -39,6 +39,8 @@ import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-ret
 import { describesRefusedConfiguration, protectConfiguration } from '../lib/office/configuration-guard.mjs';
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUCTIONS, MAX_TASK_MODEL_TEXT, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
+import { createGlobalSearch } from '../js/components/global-search.js';
+import { UI_MODE_KEY, createUiMode } from '../js/views/ui-v2/mode.js';
 import { sameTaskModelName, taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, LIST_SETTLE_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createCalculationsFeature } from '../js/features/calculations.js';
@@ -2332,6 +2334,55 @@ test('R38D-F-01: clique duplo em "Confirmar exclusão" não alcança o item que 
   instavel.clicar('data-toggle-status', 0);
   assert.deepEqual(instavel.gravacoes, ['Configuração removida']);
   assert.equal(instavel.store.state.configuration.taskDefinitions[0].status, CONFIGURACAO.taskDefinitions[0].status);
+});
+
+test('R38D-F-05: Escape na busca fecha a lista, depois devolve o foco; a inicialização troca a apresentação guardada', async () => {
+  // Contrato que as suítes de navegador conferem, exercitado aqui no componente real.
+  const documentoAnterior = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const ouvintes = {};
+  const documento = { activeElement: null, addEventListener() {}, getElementById: id => elementos[id] ?? null };
+  const elemento = (extra = {}) => {
+    const classes = new Set();
+    const atributos = new Map();
+    return {
+      dataset: {}, value: '', innerHTML: '', isConnected: true, getClientRects: () => [{}], closest: () => null, querySelector: () => null, querySelectorAll: () => [],
+      classList: { add: nome => classes.add(nome), remove: nome => classes.delete(nome), contains: nome => classes.has(nome), toggle: (nome, valor) => (valor ? classes.add(nome) : classes.delete(nome)) },
+      setAttribute: (nome, valor) => atributos.set(nome, String(valor)), removeAttribute: nome => atributos.delete(nome), getAttribute: nome => atributos.get(nome) ?? null,
+      addEventListener() {}, focus() { const anterior = documento.activeElement; documento.activeElement = this; this.aoFocar?.({ relatedTarget: anterior }); }, ...extra
+    };
+  };
+  const campo = elemento({ addEventListener: (tipo, ouvir) => { ouvintes[tipo] = ouvir; } });
+  campo.aoFocar = evento => ouvintes.focus(evento);
+  const elementos = { globalSearch: campo, searchPaletteResults: elemento(), globalSearchPalette: elemento(), profileButton: elemento() };
+  elementos.globalSearchPalette.classList.add('hidden');
+  Object.defineProperty(globalThis, 'document', { value: documento, configurable: true, writable: true });
+  try {
+    const busca = createGlobalSearch({ getState: () => ({ contacts: [{ id: 'c1', name: 'Contato Sintético' }] }), normalizeText: texto => String(texto).toLowerCase(), escapeHtml: String, formatDate: String });
+    busca.init();
+    elementos.profileButton.focus();
+    campo.focus();
+    campo.value = 'sintético';
+    await busca.perform(campo.value);
+    assert.equal(elementos.globalSearchPalette.classList.contains('hidden'), false);
+    const escape = () => ouvintes.keydown({ key: 'Escape', preventDefault() {} });
+    escape();
+    assert.equal(elementos.globalSearchPalette.classList.contains('hidden'), true);
+    assert.equal(campo.getAttribute('aria-expanded'), 'false');
+    assert.equal(documento.activeElement, campo, 'o primeiro Escape não tira o foco do campo');
+    assert.equal(campo.value, 'sintético');
+    escape();
+    assert.equal(documento.activeElement, elementos.profileButton, 'o segundo devolve o foco');
+  } finally {
+    if (documentoAnterior) Object.defineProperty(globalThis, 'document', documentoAnterior);
+    else delete globalThis.document;
+  }
+
+  // Quem ajusta a apresentação antiga antes de a inicialização terminar perde o ajuste: a gravação é o sinal de que pode.
+  const raiz = { setAttribute(nome, valor) { this[nome] = valor; }, 'data-ui': 'classic' };
+  const guardado = new Map([[UI_MODE_KEY, 'classic']]);
+  createUiMode({ documentRef: { documentElement: raiz, querySelectorAll: () => [], getElementById: () => null }, storage: { getItem: chave => guardado.get(chave), setItem: (chave, valor) => guardado.set(chave, valor) } }).init();
+  assert.equal(raiz['data-ui'], 'v2');
+  assert.equal(guardado.get('atrium:ui:mode'), 'v2');
 });
 
 test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica', async () => {

@@ -227,13 +227,16 @@ try {
   await appPage.locator('#profileCurrentPassword').fill(PASSWORD);
   await appPage.locator('#profileNewPassword').fill(NEW_PASSWORD);
   await appPage.locator('#profileNewPasswordConfirm').fill(NEW_PASSWORD);
-  await appPage.locator('#profilePasswordCode').fill(generateTotp(manualSecret));
+  // O login acima gastou o código deste período; o servidor não aceita o mesmo código duas vezes.
+  await appPage.locator('#profilePasswordCode').fill(await freshTotp(manualSecret));
   await appPage.locator('#btnProfilePasswordChange').click();
   await appPage.waitForFunction(() => /Senha alterada/i.test(document.getElementById('profilePasswordFeedback')?.textContent || ''));
   check((await appPage.evaluate(() => window.KellerAuth.csrfToken)) !== csrfBefore, 'alteração de senha deve rotacionar o CSRF da sessão');
   check((await appPage.evaluate(() => document.getElementById('profileNewPassword').value)) === '', 'campos de senha devem ser limpos após o sucesso');
-  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: PASSWORD, code: generateTotp(manualSecret) })).status === 401, 'senha anterior deve parar de autenticar');
-  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: NEW_PASSWORD, code: await freshTotp(manualSecret) })).status === 200, 'senha nova deve autenticar no fluxo real');
+  // Mesmo código ainda não usado nas duas tentativas: a recusa vem da senha, não do código gasto.
+  const changedCode = await freshTotp(manualSecret);
+  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: PASSWORD, code: changedCode })).status === 401, 'senha anterior deve parar de autenticar');
+  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: NEW_PASSWORD, code: changedCode })).status === 200, 'senha nova deve autenticar no fluxo real');
   await appPage.screenshot({ path: path.join(OUTPUT, '07-light-1440-profile-password-changed.png') });
   await appContext.close();
 
@@ -259,8 +262,9 @@ try {
   check(await e2ePage.locator('#authFeedback.success').isVisible(), 'redefinição pelo link real deve concluir com sucesso');
   await e2ePage.screenshot({ path: path.join(OUTPUT, '08-light-1440-reset-real-success.png') });
   check((await postJson(`${server.baseUrl}/api/auth/password/reset`, { token: realToken, password: RESET_PASSWORD })).status === 401, 'token real deve ser de uso único');
-  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: RESET_PASSWORD, code: await freshTotp(manualSecret) })).status === 200, 'senha definida pelo link real deve autenticar');
-  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: NEW_PASSWORD, code: generateTotp(manualSecret) })).status === 401, 'senha anterior deve parar de autenticar após o link real');
+  const resetCode = await freshTotp(manualSecret);
+  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: NEW_PASSWORD, code: resetCode })).status === 401, 'senha anterior deve parar de autenticar após o link real');
+  check((await postJson(`${server.baseUrl}/api/auth/login`, { username: 'titular.ui.teste', password: RESET_PASSWORD, code: resetCode })).status === 200, 'senha definida pelo link real deve autenticar');
   check(e2eErrors.length === 0, `fluxo real não deve gerar erros: ${e2eErrors.join(' | ')}`);
   await e2eContext.close();
 

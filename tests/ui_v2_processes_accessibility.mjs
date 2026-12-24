@@ -14,7 +14,7 @@ try {
     const { page, pageErrors } = await prepareUiV2Page(desktop, session.server.baseUrl, { theme: 'dark' });
     await prepareUiV2ProcessesFixture(page);
 
-    assert.equal(await page.locator('#processTable thead').evaluate(element => getComputedStyle(element).position !== 'absolute'), true, '1024px deve manter DataTable.');
+    assert.equal(await page.locator('#processTable thead').evaluate(element => getComputedStyle(element).display), 'table-header-group', '1024px deve manter DataTable.');
     assert.equal(await page.locator('#processTable th').count(), 6);
     assert.equal(await page.locator('#processTable th button').count(), 6, 'Cada cabeçalho ordenável deve possuir semântica de botão.');
     assert.equal(await page.locator('#processTable th[data-sort-field="registeredAt"]').getAttribute('aria-sort'), 'descending');
@@ -62,7 +62,7 @@ try {
       return {
         overflow: document.documentElement.scrollWidth - innerWidth,
         tableOverflow: table.scrollWidth - table.clientWidth,
-        theadPosition: getComputedStyle(document.querySelector('#processTable thead')).position,
+        theadDisplay: getComputedStyle(document.querySelector('#processTable thead')).display,
         rowDisplay: getComputedStyle(row).display,
         detailsTargets: details.map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height, name: button.textContent.trim() })),
         duplicateIds: ids.filter((id, index) => ids.indexOf(id) !== index)
@@ -70,7 +70,7 @@ try {
     });
     assert.ok(layout.overflow <= 2, `Overflow global mobile: ${layout.overflow}px.`);
     assert.ok(layout.tableOverflow <= 2, `RecordList não pode manter overflow destrutivo: ${layout.tableOverflow}px.`);
-    assert.equal(layout.theadPosition, 'absolute', 'Cabeçalho visual deve ceder à RecordList em mobile.');
+    assert.equal(layout.theadDisplay, 'none', 'O cabeçalho deve ceder à RecordList em mobile, sem deixar botões invisíveis na ordem do teclado.');
     assert.equal(layout.rowDisplay, 'block');
     assert.deepEqual(layout.duplicateIds, []);
     for (const target of layout.detailsTargets) {

@@ -53,7 +53,7 @@ try {
             overflow: document.documentElement.scrollWidth - innerWidth,
             tableOverflow: table.scrollWidth - table.clientWidth,
             rowDisplay: getComputedStyle(firstRow).display,
-            theadPosition: getComputedStyle(table.tHead).position,
+            theadDisplay: getComputedStyle(table.tHead).display,
             duplicateIds: ids.filter((id, index) => ids.indexOf(id) !== index),
             missingCritical: requiredText.filter(text => !firstRow.textContent.includes(text)),
             expectedMobile
@@ -66,7 +66,7 @@ try {
         assert.ok(listLayout.tableOverflow <= 2, `Overflow da superfície em ${theme} ${config.name}: ${listLayout.tableOverflow}px.`); assertions++;
         assert.deepEqual(listLayout.duplicateIds, []); assertions++;
         assert.deepEqual(listLayout.missingCritical, []); assertions++;
-        assert.equal(listLayout.theadPosition === 'absolute', config.width < 1024, `Representação incorreta em ${theme} ${config.name}.`); assertions++;
+        assert.equal(listLayout.theadDisplay, config.width < 1024 ? 'none' : 'table-header-group', `Representação incorreta em ${theme} ${config.name}.`); assertions++;
         assert.deepEqual(pageErrors, [], `Pageerror em ${theme} ${config.name}: ${pageErrors.join(' | ')}`); assertions++;
 
         const listFile = path.join(OUTPUT, `${theme}-${config.name}-list.png`);
