@@ -75,6 +75,16 @@
     return `O tempo do cronômetro (${minutes} min) não foi salvo. Anote e lance na tarefa depois de entrar.`;
   }
 
+  /**
+   * `flush()` também devolve `false` quando o servidor já concluiu a operação e só falta atualizar
+   * a tela. Alteração por gravar é a que difere do último estado confirmado; sem como comparar,
+   * vale a cautela.
+   */
+  function hasUnsavedChanges(store) {
+    if (typeof store?.persistenceFingerprint !== 'function' || store.persistedFingerprint == null) return true;
+    return store.persistenceFingerprint() !== store.persistedFingerprint;
+  }
+
   /** Aviso de perda na tela de entrada: em tela pequena ele nasce abaixo da dobra, então a tela rola até ele. */
   function sessionLossFeedback(message) {
     Auth.feedback(message, 'error');
@@ -1277,6 +1287,7 @@
       // Com o estado bloqueado (falha de carga, recuperação) não havia edição para perder.
       const stateWasEditable = ['READY', 'NEW_INSTALL'].includes(store?.stateStatus);
       const flushed = store?.flush ? await store.flush() : true;
+      const lostChanges = flushed !== true && stateWasEditable && hasUnsavedChanges(store);
       try { await this.secureFetch('/api/auth/logout', { method: 'POST' }); } catch { /* a sessão será encerrada localmente mesmo assim */ }
       state.authenticated = false; state.csrfToken = null; state.trustedDevice = false; state.workspace = null; state.user = null; state.pendingUser = null; sessionStorage.clear();
       if (typeof document !== 'undefined' && document.documentElement) {
@@ -1292,7 +1303,7 @@
       const missed = timeSheet && !timeSheet.saved && (!timeSheet.recorded || flushed !== true) ? timeSheet.minutes : 0;
       const unsavedMinutes = Math.max(reported, missed);
       if (unsavedMinutes) sessionLossFeedback(`Sessão encerrada. ${unsavedTimeNotice(unsavedMinutes)}`);
-      else if (flushed !== true && stateWasEditable) sessionLossFeedback('Sessão encerrada. As últimas alterações não foram salvas no servidor.');
+      else if (lostChanges) sessionLossFeedback('Sessão encerrada. As últimas alterações não foram salvas no servidor.');
       else this.feedback('Sessão encerrada com segurança.', 'success');
     },
     async secureFetch(url, options = {}) {

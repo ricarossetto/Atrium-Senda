@@ -1017,6 +1017,63 @@ test('R38C-F-01: fora do logout o aviso continua; o fim da sessão, por qualquer
   assert.match(await lerFonte('js/portal.js'), /stopTimeSheet\(options\) \{\s*return getTasksFeature\(\)\.stopTimeSheet\(options\);/);
 });
 
+test('REV38B-R2-OBS-04: atualização de tela pendente não é anunciada como perda na saída', async () => {
+  const perda = 'Sessão encerrada. As últimas alterações não foram salvas no servidor.';
+  // `Store` real: o servidor conclui a operação e a busca do estado novo, logo depois, falha.
+  const { Store } = await import('../js/core/store.js');
+  const oficial = { settings: {}, configuration: {}, tasks: [{ id: 'tarefa-1', title: 'Minuta teste', timeLogs: [] }], intimations: [], processes: [], audit: [] };
+  const anteriores = { KellerAuth: globalThis.KellerAuth, dispatchEvent: globalThis.dispatchEvent };
+  const cenario = async (alterar = () => {}) => {
+    let leituras = 0;
+    const pagina = await abrirPagina({
+      responder: (url, options) => {
+        if (url !== '/api/state') return { ok: true };
+        if (options.method === 'POST') return { ok: true, revision: 'rev-2' };
+        leituras += 1;
+        return leituras === 1 ? { stateStatus: 'READY', state: structuredClone(oficial), revision: 'rev-1' } : new Response('{}', { status: 503 });
+      }
+    });
+    Store.clearSession();
+    Store.state = null;
+    globalThis.KellerAuth = pagina.auth;
+    globalThis.dispatchEvent = () => true;
+    assert.equal(await Store.load(), true);
+    const operacao = await Store.canonicalMutation(async () => ({ sourceRevision: 'rev-1' }));
+    assert.equal(operacao.reason, 'refresh');
+    assert.equal(Store.canonicalRefreshPending, true);
+    pagina.janela.KellerCentral.Store = Store;
+    alterar(Store);
+    assert.equal(await Store.flush(), false, 'o envio continua barrado enquanto a tela não é atualizada');
+    await pagina.auth.logout();
+    return pagina;
+  };
+  try {
+    const semPerda = await cenario();
+    assert.equal(semPerda.avisoLogin(), 'Sessão encerrada com segurança.');
+    assert.deepEqual(semPerda.rolagens, []);
+    // Com alteração feita nesta tela depois da operação, a perda existe e é dita.
+    const comPerda = await cenario(store => { store.state.tasks[0].title = 'Minuta alterada'; });
+    assert.equal(comPerda.avisoLogin(), perda);
+    assert.equal(comPerda.rolagens.length, 1);
+    // Sem estado confirmado para comparar, vale a cautela.
+    const semBase = await cenario(store => { store.persistedFingerprint = null; });
+    assert.equal(semBase.avisoLogin(), perda);
+  } finally {
+    for (const [nome, valor] of Object.entries(anteriores)) {
+      if (valor === undefined) delete globalThis[nome]; else globalThis[nome] = valor;
+    }
+    Store.clearSession();
+  }
+
+  // O tempo do cronômetro que não pôde ser enviado continua informado.
+  const comTempo = await abrirPagina();
+  comTempo.Store.flush = async () => false;
+  comTempo.tarefas.startTimeSheet('tarefa-1');
+  comTempo.relogio.agora += 4 * MINUTO;
+  await comTempo.auth.logout();
+  assert.match(comTempo.avisoLogin(), /\(4 min\) não foi salvo/);
+});
+
 test('R38C-F-04: a etiqueta de tempo do Kanban tem respiro lateral e não estica no celular', async () => {
   const css = await lerFonte('css/views/ui-v2/tasks.css');
   const regra = seletor => css.split(`html[data-ui="v2"] ${seletor} {`)[1]?.split('}')[0] || '';
