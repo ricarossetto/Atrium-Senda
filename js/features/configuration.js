@@ -1632,6 +1632,8 @@ export function createConfigurationFeature({
       renderKeepingSearch();
       pendingDelete.requestedAt = now();
       focusInList('[data-cancel-delete-config]');
+      // A linha cresce: na borda da lista, os botões poderiam ficar fora da vista.
+      byId('configurationList')?.querySelector?.('[data-delete-confirmation]')?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
       return true;
     },
 

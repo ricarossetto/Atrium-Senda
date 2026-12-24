@@ -3011,7 +3011,8 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
     }];
   }));
   const focos = [];
-  elementos.configurationList.querySelector = seletor => (elementos.configurationList.innerHTML.includes(seletor.slice(1, -1)) ? { focus: () => focos.push(seletor) } : null);
+  const rolagens = [];
+  elementos.configurationList.querySelector = seletor => (elementos.configurationList.innerHTML.includes(seletor.slice(1, -1)) ? { focus: () => focos.push(seletor), scrollIntoView: opcoes => rolagens.push([seletor, opcoes.block]) } : null);
   const avisos = [];
   const modais = [];
   const gravacoes = [];
@@ -3036,7 +3037,7 @@ function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }
   const abrir = secao => { tela.section = secao; tela.render(); return elementos.configurationList.innerHTML; };
   // Quem lê a pergunta e decide leva mais que o intervalo de proteção.
   const confirmar = () => { relogio.agora += DELETE_CONFIRMATION_DELAY_MS; return clicar('data-confirm-delete-config'); };
-  return { tela, store, elementos, focos, avisos, modais, gravacoes, relogio, clicar, confirmar, abrir };
+  return { tela, store, elementos, focos, rolagens, avisos, modais, gravacoes, relogio, clicar, confirmar, abrir };
 }
 
 test('R38C-F-03: excluir item das configurações pede confirmação na própria linha', async () => {
@@ -3296,6 +3297,60 @@ test('R38E-F-01: com a página lenta, vale o instante em que o clique foi dado, 
     outra.clicar('data-config-index', 0, carimbo);
     assert.equal(outra.modais.length, 1, `carimbo ${carimbo}: depois da espera`);
   }
+});
+
+/** Declarações que valem para o seletor nessa largura de janela, na ordem do arquivo (sem calcular especificidade). */
+function estiloNaLargura(css, seletor, largura) {
+  const vale = condicao => condicao.split(' and ').every(parte => {
+    const [, limite, valor] = /\((min|max)-width: (\d+)px\)/.exec(parte) || [];
+    return limite ? (limite === 'min' ? largura >= Number(valor) : largura <= Number(valor)) : parte.trim() === '@media';
+  });
+  const limpo = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const estilo = {};
+  // Um bloco @media por vez; fora dele, a regra vale sempre.
+  for (const [, condicao, bloco, seletores, corpo] of limpo.matchAll(/(@media[^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{}@]+)\{([^{}]*)\}/g)) {
+    if (condicao && !vale(condicao.replace('@media ', '@media and ').trim())) continue;
+    for (const [, nomes, declaracoes] of condicao ? bloco.matchAll(/([^{}]+)\{([^{}]*)\}/g) : [[null, seletores, corpo]]) {
+      if (!nomes.split(/,\s*(?=html)/).some(nome => nome.trim() === `html[data-ui="v2"] ${seletor}`)) continue;
+      for (const declaracao of declaracoes.split(';')) {
+        const [propriedade, ...valor] = declaracao.split(':');
+        if (valor.length) estilo[propriedade.trim()] = valor.join(':').trim();
+      }
+    }
+  }
+  return estilo;
+}
+
+test('R38E-F-02: a confirmação de exclusão mostra o nome do item em qualquer largura', async () => {
+  const css = await lerFonte('css/views/ui-v2/configuration.css');
+  const pedido = '#configurationList > [data-config-index]:has(> [data-delete-confirmation])';
+  const acoes = '#configurationList > [data-config-index] > .configuration-row-actions[data-delete-confirmation]';
+  for (const largura of [390, 440, 441, 700, 760, 860, 861, 900, 1000, 1024, 1100, 1240, 1250, 1920]) {
+    // O nome e a área quebram em linhas; não são cortados com reticências.
+    const texto = estiloNaLargura(css, `${pedido} .config-row-info :is(strong, span)`, largura);
+    assert.deepEqual([texto['white-space'], texto.overflow, texto['overflow-wrap']], ['normal', 'visible', 'anywhere'], `${largura}px`);
+    if (largura <= 440) {
+      assert.equal(estiloNaLargura(css, '#configurationList > .configuration-row', largura)['flex-direction'], 'column', `${largura}px`);
+    } else if (largura <= 1240) {
+      assert.equal(estiloNaLargura(css, pedido, largura)['flex-wrap'], 'wrap', `${largura}px`);
+      // Os botões ocupam a linha de baixo inteira e também quebram, para não passar da borda.
+      assert.deepEqual([estiloNaLargura(css, acoes, largura).flex, estiloNaLargura(css, acoes, largura)['flex-wrap']], ['1 0 100%', 'wrap'], `${largura}px`);
+      assert.equal(estiloNaLargura(css, '#configurationList [data-delete-confirmation] > .configuration-delete-question', largura).display, 'block', `${largura}px`);
+    } else {
+      assert.equal(estiloNaLargura(css, pedido, largura)['flex-wrap'], undefined, `${largura}px: tudo em uma linha`);
+    }
+  }
+  // Os seletores correspondem ao HTML da tela, e a linha comum não muda.
+  const { clicar, abrir, elementos, rolagens } = telaDeConfiguracoes();
+  assert.doesNotMatch(abrir('taskDefinitions'), /data-delete-confirmation/);
+  clicar('data-delete-config', 0);
+  // A linha cresce: na borda da lista ou atrás da barra inferior, a tela rola até os botões.
+  assert.deepEqual(rolagens, [['[data-delete-confirmation]', 'nearest']]);
+  const margem = largura => estiloNaLargura(css, '#configurationList [data-delete-confirmation]', largura)['scroll-margin-bottom'];
+  assert.deepEqual([390, 860, 861].map(margem), ['calc(96px + var(--atrium-safe-bottom, 0px))', 'calc(96px + var(--atrium-safe-bottom, 0px))', undefined]);
+  const linha = /<article class="configuration-row" role="listitem" data-config-index="0">[\s\S]*?<\/article>/.exec(elementos.configurationList.innerHTML)[0];
+  assert.match(linha, /<span class="config-row-info"><strong>[^<]+<\/strong><span>[^<]+<\/span><span class="config-points">/);
+  assert.match(linha, /<div class="configuration-row-actions"[^>]* data-delete-confirmation><span class="configuration-delete-question"[^>]*>[^<]+<\/span><button[^>]*data-confirm-delete-config[\s\S]*<\/button><\/div>\s*<\/article>$/);
 });
 
 test('R38D-F-05: Escape na busca fecha a lista, depois devolve o foco; a inicialização troca a apresentação guardada', async () => {
