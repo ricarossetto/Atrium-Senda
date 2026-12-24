@@ -2189,7 +2189,7 @@ test('REV38B-R5-OBS-01: palavra de documento não alcança a competência seguin
   }
 });
 
-const avisoDeSobra = (competencia, lido, ...valores) => `Competência ${competencia}: só o valor ${lido} foi lido, mas a linha também traz ${valores.join('; ')}. Confira no extrato se falta uma competência e inclua à mão.`;
+const avisoDeSobra = (competencia, lido, ...valores) => `Competência ${competencia}: só o valor ${lido} foi lido, mas a linha também traz ${valores.join('; ')}. Confira no extrato se o valor lido é o da remuneração, e não o da contribuição paga, e se falta uma competência; corrija ou inclua à mão.`;
 const avisoMalEscrita = (malEscritas, ...competencias) => `Linha com competência mal escrita (${malEscritas})${competencias.length ? `, ao lado de ${competencias.join(', ')}` : ''}: não foi possível saber de que mês é cada valor e a linha ficou de fora. Confira no extrato e inclua à mão.`;
 const avisoDosDoisLados = (competencia, antes, depois) => `Competência ${competencia}: há um valor antes dela (${antes}) e outro depois (${depois}), não foi possível saber qual é a remuneração e a linha ficou de fora. Confira no extrato e inclua à mão.`;
 
@@ -2230,7 +2230,7 @@ test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competênci
     // Arquivo inteiro assim: o teto de avisos vale.
     const muitas = ler('02/2020 1.000,00 3/2020 1.100,00\n'.repeat(500));
     assert.equal(muitas.avisos.filter(aviso => aviso.includes('só o valor')).length, 20, modo);
-    assert.ok(muitas.avisos.includes('Mais 480 linhas com valor sem competência reconhecida foram lidas só em parte.'), modo);
+    assert.ok(muitas.avisos.includes('Mais 480 competências têm outro valor na linha e foram lidas só em parte. Confira também nelas se o valor lido é o da remuneração, e não o da contribuição paga.'), modo);
     assert.equal(muitas.linhasDeFora, 500, modo);
   }
   for (const trecho of ['2/2020 1.000,00 ', '1,50 ', '1,50% ', '01/2020 1,50 1,50 ']) {
@@ -2346,6 +2346,79 @@ test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois
     }
   }
   for (const trecho of ['PREM 1.500 fl 01/0012 ', 'PREM 15 fl 01/0012 ', '01/2020 PREM 1.500 fl 01/0012 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+/** PDF mínimo com camada de texto, uma linha por linha do extrato. */
+function pdfSintetico(linhas) {
+  const escrito = linhas.map(linha => `(${linha.replace(/[\\()]/g, '\\$&')}) Tj T*`).join('\n');
+  const conteudo = Buffer.from(`BT /F1 9 Tf 12 TL 40 800 Td\n${escrito}\nET`, 'latin1');
+  const objetos = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${conteudo.length}>>\nstream\n${conteudo.toString('latin1')}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'];
+  let pdf = '%PDF-1.4\n';
+  const posicoes = objetos.map((objeto, indice) => { const posicao = pdf.length; pdf += `${indice + 1} 0 obj\n${objeto}\nendobj\n`; return String(posicao).padStart(10, '0'); });
+  const inicio = pdf.length;
+  pdf += `xref\n0 6\n0000000000 65535 f \n${posicoes.map(posicao => `${posicao} 00000 n \n`).join('')}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${inicio}\n%%EOF`;
+  return Buffer.from(pdf, 'latin1');
+}
+const CABECALHO_DO_PDF = ['Extrato Previdenciário de contribuição e remuneração do segurado, com relações previdenciárias', 'Segurada Teste, documento sintético da empresa de teste, sem dados de pessoa real', '11.111.111/0001-11 Empresa Teste 01/01/2018', 'Remunerações'];
+
+test('REV38B-R7-OBS-02: no leiaute de contribuinte individual, entra o salário de contribuição, não a contribuição', async () => {
+  const { analisarEntradaCnis } = await import('../lib/http/calc-routes.mjs');
+  const avisoDoSalario = (total, competencia, salario, contribuicao) => `${total} ${total === 1 ? 'competência traz' : 'competências trazem'} data de pagamento, contribuição e salário de contribuição, como no extrato de contribuinte individual: foi lido o salário de contribuição, e não a contribuição paga (em ${competencia}, ${salario}, e não ${contribuicao}). Confira no extrato.`;
+  const avisosDoLeiaute = lido => lido.avisos.filter(aviso => /data de pagamento, contribuição/.test(aviso));
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Data de pagamento e dois valores, um deles 5%, 10%, 11% ou 20% do outro: o salário é o maior.
+    const inequivocas = {
+      '01/2018 10/01/2018 104,94 954,00 IREC-LC123': ['954.00', '954,00', '104,94'], '01/2018 10/01/2018 47,70 954,00': ['954.00', '954,00', '47,70'], '01/2018 10/01/2018 1.129,16 5.645,80': ['5645.80', '5.645,80', '1.129,16'],
+      '01/2018 10/01/2018 95,40 954,00': ['954.00', '954,00', '95,40'], '01/2018 10/01/2018 R$ 104,94 R$ 954,00': ['954.00', '954,00', '104,94'], '"01/2018";"10/01/2018";"104,94";"954,00"': ['954.00', '954,00', '104,94'],
+      '01/2018 10/01/2018 954,00 104,94': ['954.00', '954,00', '104,94'], '01/2018 10/01/2018 100,00 909,09': ['909.09', '909,09', '100,00'], '01/2018 10/01/2018 104,94 954,00 0,00': ['954.00', '954,00', '104,94']
+    };
+    for (const [linha, [salario, lido, contribuicao]] of Object.entries(inequivocas)) {
+      const leitura = ler(linha);
+      assert.deepEqual(lidasNaLinha(leitura), [`2018-01 ${salario}`], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(leitura), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDoLeiaute(leitura), [avisoDoSalario(1, '01/2018', lido, contribuicao)], `${modo}: ${linha}`);
+      assert.equal(leitura.linhasDeFora, 0, `${modo}: ${linha}`);
+    }
+    // Duas competências por linha, e ao lado de competência mal escrita.
+    const colunas = ler('01/2018 10/01/2018 104,94 954,00 IREC-LC123 02/2018 15/02/2018 190,80 954,00');
+    assert.deepEqual(lidasNaLinha(colunas), ['2018-01 954.00', '2018-02 954.00'], modo);
+    assert.deepEqual(avisosDoLeiaute(colunas), [avisoDoSalario(2, '01/2018', '954,00', '104,94')], modo);
+    const vizinha = ler('01/2018 10/01/2018 104,94 954,00 2/2018 10/02/2018 104,94 954,00');
+    assert.deepEqual(lidasNaLinha(vizinha), ['2018-01 954.00'], modo);
+    assert.deepEqual(avisosDaLinha(vizinha), [avisoDeSobra('01/2018', '954,00', '104,94', '954,00')], modo);
+    // Sem data, sem a conta das alíquotas ou com mais valores, há dúvida: entra o primeiro, e o aviso diz o que conferir.
+    const duvidosas = {
+      '01/2018 104,94 954,00 IREC-LC123': ['954,00'], '01/2018 10/01/2018 104,94 960,00': ['960,00'], '01/2018 10/01/2018 104,94 954,00 12,00': ['954,00', '12,00'], '01/2018 pago em 10/01/2018 104,94 954,00': ['954,00'], '01/2018 10/01/2018 104,94 PREM 954,00': ['954,00']
+    };
+    for (const [linha, sobras] of Object.entries(duvidosas)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2018-01 104.94'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [avisoDeSobra('01/2018', '104,94', ...sobras)], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDoLeiaute(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    // Da 21ª em diante só há contagem, e ela também diz o que conferir.
+    const muitas = ler(Array.from({ length: 24 }, (_, i) => `${String((i % 12) + 1).padStart(2, '0')}/${2018 + Math.floor(i / 12)} 104,94 954,00`).join('\n'));
+    assert.equal(muitas.avisos.filter(aviso => aviso.includes('só o valor')).length, 20, modo);
+    assert.ok(muitas.avisos.includes('Mais 4 competências têm outro valor na linha e foram lidas só em parte. Confira também nelas se o valor lido é o da remuneração, e não o da contribuição paga.'), modo);
+    // Linha comum com data e um valor só não muda.
+    assert.deepEqual(lidasNaLinha(ler('02/2020 10/03/2020 1.500,00')), ['2020-02 1500.00'], modo);
+  }
+  // Reprodução da revisão: PDF de 12 linhas, em que todas entravam com a contribuição.
+  const linhas = Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, '0')}/2018    10/${String(i + 1).padStart(2, '0')}/2018    104,94    954,00    IREC-LC123`);
+  const lido = await analisarEntradaCnis({ filename: 'cnis-sintetico.pdf', base64: pdfSintetico([...CABECALHO_DO_PDF, ...linhas]).toString('base64') });
+  assert.equal(lido.modo, 'texto');
+  assert.deepEqual([...new Set(lido.competencias.map(item => item.salario))], ['954.00']);
+  assert.equal(lido.competencias.length, 12);
+  assert.deepEqual(avisosDoLeiaute(lido), [avisoDoSalario(12, '01/2018', '954,00', '104,94')]);
+  assert.equal(lido.linhasDeFora, 0);
+  // Limite declarado: a extração do PDF junta os espaços, e o código ao lado de valor menor que mil fica de fora.
+  const comCodigo = await analisarEntradaCnis({ filename: 'cnis-sintetico.pdf', base64: pdfSintetico([...CABECALHO_DO_PDF, ...linhas, '01/2019    30    500,00', '02/2019    30    1.500,00']).toString('base64') });
+  assert.ok(comCodigo.avisos.includes(avisoForaDoFormato('01/2019', '30 500,00')));
+  assert.equal(comCodigo.competencias.at(-1).salario, '1500.00');
+  for (const trecho of ['01/01/2018 104,94 954,00 01/2018 ', '10/01/2018 104,94 954,00 ', '10/01/2018 ']) {
     const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
