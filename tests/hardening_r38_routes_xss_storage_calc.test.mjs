@@ -1896,6 +1896,60 @@ test('REV38B-R5-BLK-01: no servidor real, /api/health responde durante os envios
   }
 });
 
+/** Linhas cheias de número de documento, no teto do envio: o caso mais caro da leitura. */
+const DOCUMENTOS_REPETIDOS = ['fl 01/0012 ', 'fl. 01/0012 ', 'contrato nº 01/0012 ', 'nº 01/0012 a ', 'fl 01/0012 1.000,00 '];
+const ENVIOS_SIMULTANEOS = 8;
+
+test('REV38B-R6-OBS-04: 390 linhas com número de documento cabem no limite mesmo com oito envios em fila', () => {
+  // Cada envio pode usar um oitavo do limite. Antes, "fl 01/0012" levava de 200 a 240 ms. Vale a menor de até 10 medidas.
+  const limite = MAX_BLOCK_MS / ENVIOS_SIMULTANEOS;
+  for (const trecho of DOCUMENTOS_REPETIDOS) {
+    const texto = linhasRepetidas('02/2020 ', trecho, 390);
+    assert.ok(texto.length > 770_000 && texto.length <= 800_000, `${texto.length} caracteres`);
+    let ms = Infinity;
+    for (let i = 0; i < 10 && ms >= limite; i += 1) ms = Math.min(ms, elapsed(() => parseCnisExtrato(texto)));
+    assert.ok(ms < limite, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+  // A palavra é procurada uma vez por linha, e vale a mais próxima do número: o alcance continua o mesmo.
+  const lidas = {
+    'Contrato nº 05/1234 01/2020 1.000,00': 1, 'Processo doc nº 05/1234 01/2020 1.000,00': 1, 'fl Empresa 05/1234 1.000,00 01/2020 1.100,00': 0, 'Filial 02/0001 Empresa 03/0001 1.000,00 01/2020 1.100,00': 0,
+    [`fl${' '.repeat(24)}05/1234 01/2020 1.000,00`]: 1, [`fl${' '.repeat(25)}05/1234 1.000,00 01/2020 1.100,00`]: 0
+  };
+  for (const [linha, esperadas] of Object.entries(lidas)) assert.equal(lerLinhaCnis(linha).lidas.length, esperadas, linha);
+});
+
+test('REV38B-R6-OBS-04: no servidor real, /api/health responde durante oito envios de linhas com número de documento', async () => {
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const intern = await createMember(server.baseUrl, master, 'estagio.r7', 'intern');
+    const texto = linhasRepetidas('02/2020 ', DOCUMENTOS_REPETIDOS[0], 390);
+    // Vale a melhor de até 3 rodadas: a máquina pode estar ocupada.
+    let maior = Infinity;
+    for (let rodada = 0; rodada < 3 && maior > MAX_BLOCK_MS; rodada += 1) {
+      const pendentes = Array.from({ length: ENVIOS_SIMULTANEOS }, () => postJson(`${server.baseUrl}/api/calc/cnis/importar`, { texto }, intern.headers));
+      const saudes = await Promise.all([0, 10, 30, 60, 120, 240, 480].map(async espera => {
+        await new Promise(resolve => setTimeout(resolve, espera));
+        const inicio = performance.now();
+        assert.equal((await fetch(`${server.baseUrl}/api/health`)).status, 200);
+        return performance.now() - inicio;
+      }));
+      for (const resposta of await Promise.all(pendentes)) assert.equal(resposta.status, 200);
+      maior = Math.max(...saudes);
+    }
+    assert.ok(maior <= MAX_BLOCK_MS, `/api/health esperou ${Math.round(maior)} ms`);
+
+    // Envio recusado no meio da fila responde o próprio erro e não prende nem troca os seguintes.
+    const mistos = await Promise.all(['01/2020 1.000,00', 'sem competência', '02/2020 1.100,00'].map(async linha => {
+      const resposta = await postJson(`${server.baseUrl}/api/calc/cnis/importar`, { texto: linha }, intern.headers);
+      return [resposta.status, (await resposta.json()).competencias?.[0]?.competencia];
+    }));
+    assert.deepEqual(mistos, [[200, '2020-01'], [400, undefined], [200, '2020-02']]);
+  } finally {
+    await server.stop();
+  }
+});
+
 /** Texto e extrato com uma competência íntegra antes da linha testada; `lidas` e `avisos` só da linha. */
 const leiturasDoCnis = {
   texto: linha => parseCnisText(`12/2017 1.000,00\n${linha}`),

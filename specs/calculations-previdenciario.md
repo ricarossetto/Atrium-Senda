@@ -133,7 +133,7 @@ direito previdenciário.
 - Extração estruturada: vínculos (CNPJ/empregador/datas), competências com remuneração e indicadores, benefícios, lacunas de contribuição e concomitâncias entre vínculos. Nada é aplicado automaticamente: o operador revisa, seleciona vínculos e confirma.
 - Depois da leitura, o painel "Importar do CNIS" continua aberto, com os avisos à vista, e a mensagem temporária diz quantas linhas ficaram de fora, no todo ou em parte (`linhasDeFora` na resposta da rota). Até 860px, a rolagem até os avisos desconta a barra de navegação inferior, para que o último deles não fique atrás dela. Fora isso, o painel fica como a pessoa o deixou.
 - Indicadores de pendência não são interpretados nem corrigidos; períodos marcados permanecem sob análise humana.
-- Limites: 12 MB por arquivo, 400 páginas de PDF, 80 páginas de OCR, 5.000 linhas de planilha e 800 mil caracteres de texto; falhas de binário, layout ou limite geram erro claro, nunca aplicação parcial.
+- Limites: 12 MB por arquivo, 400 páginas de PDF, 80 páginas de OCR, 5.000 linhas de planilha e 800 mil caracteres de texto. Envios simultâneos de texto são lidos um por vez, com o servidor livre para as outras requisições entre uma leitura e outra. Falhas de binário, layout ou limite geram erro claro, nunca aplicação parcial.
 - PDF/parse binário de PPP e carta de concessão permanecem FUTURE.
 
 ## Comparador de regras de transição (EC 103/2019)
