@@ -1725,6 +1725,39 @@ test('REV38B-R3-OBS-01: ano improvável e valor antes da primeira competência d
   }
 });
 
+test('REV38B-R3-OBS-02: horário e versão com ponto, ao lado de data completa, não viram remuneração', () => {
+  // Extrato íntegro: nem competência nova, nem aviso, nem meses sem contribuição.
+  const rodapes = [
+    'emitido em 10/12/2026 14.30', 'Extrato emitido em 10/12/2026 às 14.30h', 'versão 5.10 de 10/12/2026', 'v. 5.10 - 10/12/2026 14.30 - página 1 de 6', '14.30 10/12/2026',
+    'de 01/02/2018 a 31/12/2019 14.30', '10-12-2026 9.05', 'emitido em 10.12.2026 14.30.', 'versão 5.10.2 de 10/12/2026 14.30'
+  ];
+  for (const linha of rodapes) {
+    const lido = leiturasDoCnis.extrato(linha);
+    assert.deepEqual(lidasNaLinha(lido), [], linha);
+    assert.deepEqual(avisosDaLinha(lido), [], linha);
+    assert.equal(lido.lacunas.length, 0, linha);
+    assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto(linha)), [], linha);
+    // Se nada mais é aproveitado, a leitura cai no texto simples, que também não importa o horário.
+    for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse(linha), /Nenhuma competência/, linha);
+  }
+  // No extrato, linha só com data completa exige vírgula nos centavos ou milhar; o resto é avisado, não some.
+  for (const linha of ['10/12/2026 1.500,00', '10/12/2026 1500,00', '10/12/2026 1,500.00', 'emitido em 10/12/2026 14.30 1.500,00']) {
+    for (const [modo, ler] of Object.entries(leiturasDoCnis)) assert.deepEqual(lidasNaLinha(ler(linha)), ['2026-12 1500.00'], `${modo}: ${linha}`);
+  }
+  assert.deepEqual(lidasNaLinha(leiturasDoCnis.extrato('10/12/2026 1500.00')), []);
+  assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato('10/12/2026 1500.00')), [avisoForaDoFormato('12/2026', '1500.00')]);
+  assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato('10/12/2026 R$ 50.00')), [avisoForaDoFormato('12/2026', '50.00')]);
+  assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto('10/12/2026 1500.00')), ['2026-12 1500.00'], 'o texto simples lê como antes');
+  // Com mês/ano solto, centavos com ponto continuam valendo nos dois modos.
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const comCompetencia = { '02/2020 1500.00': ['2020-02 1500.00'], '02/2020 14.30': ['2020-02 14.30'], 'pago em 10/03/2020 ref. 02/2020 1500.00': ['2020-02 1500.00'], '1500.00 02/2020': ['2020-02 1500.00'] };
+    for (const [linha, esperado] of Object.entries(comCompetencia)) assert.deepEqual(lidasNaLinha(ler(linha)), esperado, `${modo}: ${linha}`);
+    // Horário ou versão antes de um intervalo ou de colunas não deixa a linha de fora.
+    assert.deepEqual(avisosDaLinha(ler('versão 5.10 período 01/2018 a 12/2019')), [], modo);
+    assert.deepEqual(lidasNaLinha(ler('14.30 01/2020 1.000,00 02/2020 1.100,00')), ['2020-01 1000.00', '2020-02 1100.00'], modo);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
