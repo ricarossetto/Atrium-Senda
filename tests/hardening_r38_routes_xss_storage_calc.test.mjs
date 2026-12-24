@@ -2045,6 +2045,60 @@ test('REV38B-R4-OBS-01: número de documento MM/NNNN não deixa a remuneração 
   }
 });
 
+test('REV38B-R5-OBS-01: palavra de documento não alcança a competência seguinte nem faz sumir o valor', () => {
+  const aviso = (...competencias) => [`Linha com várias competências (${competencias.join(', ')}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const duvidosas = {
+      // Reproduções da revisão: a palavra não passa por outro valor nem por outro mês/ano.
+      'Folha 01/2020 1.000,00 02/1020 1.100,00': ['01/2020', '02/1020'], 'Matrícula 123 01/2020 1.000,00 02/1020 1.100,00': ['01/2020', '02/1020'],
+      'Registro 01/2020 1.000,00 02/3020 1.100,00 03/2020 1.200,00': ['01/2020', '02/3020', '03/2020'], '01/2020 1.000,00 fl 02/3020 1.100,00': ['01/2020', '02/3020'],
+      'Folha 01/2020 02/1020 1.100,00': ['01/2020', '02/1020'], 'Folha 01/2020 1.500 02/1020 1.100,00': ['01/2020', '02/1020'], 'Folha 01/2109 1.000,00 02/1020 1.100,00': ['01/2109', '02/1020'],
+      'Fl 01/1020 1.000,00 02/1020 1.100,00 03/2020 1.200,00': ['01/1020', '02/1020', '03/2020'], 'Folha 01-2020 1.000,00 02/1020 1.100,00': ['01/2020', '02/1020'],
+      // Número de documento com valor próprio, em qualquer posição e também fora do formato.
+      '01/2020 1.000,00 fl 02/3020 1.100': ['01/2020', '02/3020'], '01/2020 1.000,00 fl 02/3020 1500': ['01/2020', '02/3020'], '01/2020 1.000,00 fl 02/3020 -1.100,00': ['01/2020', '02/3020'],
+      '01/2020 1.500 contrato 05/1234 1.100,00': ['01/2020', '05/1234'], '01/2020 contrato 05/1234 1.000,00 02/2020 1.100,00': ['01/2020', '05/1234', '02/2020'], 'Contrato 05/1234 1.500 01/2020 1.100,00': ['05/1234', '01/2020'],
+      '01/2020 1.000,00 02/2020 1.100,00 fl 03/3020 1.200,00': ['01/2020', '02/2020', '03/3020'], '01/2020 contrato 05/1234 1.000,00 fl 01/0012 1.100,00': ['01/2020', '05/1234', '01/0012'], '01/2020 contrato 05/1234 1.000,00 1.100,00': ['01/2020', '05/1234'],
+      // Valor antes e depois da competência, com documento na linha.
+      '2.000,00 01/2020 contrato 05/1234 1.000,00': ['01/2020', '05/1234'], '2.000,00 Matrícula 07/0001 01/2020 1.000,00': ['07/0001', '01/2020'], '2.000,00 01/2020 1.000,00 fl 07/0001': ['01/2020', '07/0001'],
+      // Nenhum ano possível na linha: o valor não vai para um deles.
+      'Folha 03/0001 1.000,00 02/1234': ['03/0001', '02/1234']
+    };
+    for (const [linha, competencias] of Object.entries(duvidosas)) {
+      if (modo === 'extrato' && linha.includes('01-2020')) continue;
+      assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), aviso(...competencias), `${modo}: ${linha}`);
+      assert.equal(ler(linha).linhasDeFora, 1, `${modo}: ${linha}`);
+    }
+    // Um valor só, ou número que continua o do documento: a remuneração é importada, sem aviso.
+    const lidas = {
+      'Folha 01/2020 1.000,00 fl 02/1020': ['2020-01 1000.00'], 'Matrícula 123 01/2020 1.000,00 02/2020 1.100,00 contrato 05/1020': ['2020-01 1000.00', '2020-02 1100.00'], '01/2020 contrato 05/1234 1.000,00': ['2020-01 1000.00'],
+      '01/2020 contrato 05/1234 1.000,00 às 14.30': ['2020-01 1000.00'], 'Filial 02/0001 1.000,00 01/2020': ['2020-01 1000.00'], '1.000,00 contrato 05/1234 01/2020': ['2020-01 1000.00'], 'Contrato 05/1234/2019 01/2020 1.000,00': ['2020-01 1000.00'],
+      'Processo 05/1234.2019.8.21.0001 01/2020 1.000,00': ['2020-01 1000.00'], 'Matrícula 12.345 07/9999 01/2020 1.000,00': ['2020-01 1000.00'], 'Fls. 01/0012, 01/0013 e 01/0015 01/2020 1.000,00 02/2020 1.100,00': ['2020-01 1000.00', '2020-02 1100.00'],
+      'Contrato 05/1234 CPF 123.456.789-00 01/2020 1.000,00': ['2020-01 1000.00'], 'Contrato 05/1234 de 10/12/2019 01/2020 1.000,00': ['2020-01 1000.00']
+    };
+    for (const [linha, esperado] of Object.entries(lidas)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), esperado, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+  }
+  // Toda combinação de palavra, competência e número de documento: com dois valores ou mais, ou todos são lidos ou há aviso.
+  for (const palavra of ['', 'Folha ', 'Matrícula 123 ', 'Contrato nº ', 'fl ', 'Empresa ']) {
+    for (const segunda of ['02/2020', '02/1020', '02/3020', '02/2109', '02/0001', 'fl 02/3020', 'contrato 02/0001']) {
+      for (const fim of ['', ' 03/2020 1.200,00', ' 03/1020 1.200,00', ' fl 03/0001', ' fl 03/0001 1.200,00']) {
+        const linha = `${palavra}01/2020 1.000,00 ${segunda} 1.100,00${fim}`;
+        for (const virgulaPrimeiro of [false, true]) {
+          const { lidas, ambigua } = lerLinhaCnis(linha, { virgulaPrimeiro });
+          assert.ok(ambigua || lidas.length === linha.match(/,00/g).length, linha);
+        }
+      }
+    }
+  }
+  for (const trecho of ['fl 01/0012 1.000,00 ', 'fl 01/0012 ', 'contrato 1.000 1.000 1.000 01/0012 ', 'fl 01/2020 01/0012 ', 'nº 0101010101010101 01/0012 1500 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira sinal negativo', () => {
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     // Reproduções da revisão, com cada traço, colado ou não à primeira data.
