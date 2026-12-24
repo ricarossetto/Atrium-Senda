@@ -234,11 +234,28 @@ function getDirectSetupTarget(name) {
 export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa, mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
 export const configurationChangeRefused = store => Boolean(store?.lastFlush?.discardedCollections?.includes?.('configuration'));
 
+const OFFICE_CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil não administra as configurações do escritório. Nada foi alterado.';
+
+/**
+ * Espelha a regra do servidor (`lib/office/configuration-guard.mjs`) para a tela só oferecer o
+ * que a pessoa pode fazer. Quem decide continua sendo o servidor.
+ */
+export function configurationAccess(user) {
+  if (!user) return { canEdit: () => true, canAdd: () => true };
+  const permissions = Array.isArray(user.permissions) ? user.permissions : [];
+  const isOwner = user.isPrincipal === true || ['admin', 'master_admin'].includes(String(user.role || '').trim().toLowerCase()) || permissions.includes('office.manage');
+  const isSecretary = !isOwner && String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+  const managesAll = isOwner || (!isSecretary && permissions.includes('settings.manage'));
+  const canEdit = section => managesAll || (!isSecretary && section === 'integrations' && permissions.includes('integrations.manage'));
+  return { canEdit, canAdd: section => canEdit(section) || (!isSecretary && section === 'taskDefinitions') };
+}
+
 export function createConfigurationFeature({
   store,
   documentRef = globalThis.document,
   secureFetch,
   requestAuthUsers = null,
+  getCurrentUser = () => null,
   escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
   normalizeText = value => String(value ?? '').toLowerCase(),
   openModal = () => {},
@@ -270,9 +287,22 @@ export function createConfigurationFeature({
   let currentPermissions = [];
   let officeLoaded = false;
   let initialized = false;
+  // Exclusão à espera de confirmação: vale para o item, não para a posição na lista.
+  let pendingDelete = null;
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
+  const access = () => configurationAccess(getCurrentUser());
+  const recordsOf = section => (Array.isArray(store.state.configuration?.[section]) ? store.state.configuration[section] : []);
+  const isPendingDelete = index => pendingDelete !== null && pendingDelete.section === configurationSection && pendingDelete.index === index
+    && pendingDelete.key === JSON.stringify(recordsOf(configurationSection)[index]);
+  const focusInList = (...selectors) => {
+    for (const selector of selectors) {
+      const target = byId('configurationList')?.querySelector?.(selector);
+      if (target) { target.focus({ preventScroll: true }); return; }
+    }
+  };
+  const renderKeepingSearch = () => feature.render(byId('configurationSearch')?.value || '');
   const newMemberResult = result => {
     const qrSrc = safeImageSource(result?.qrCode);
     return `${qrSrc ? `<img class="office-new-member-qr" src="${escapeHtml(qrSrc)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
@@ -295,6 +325,7 @@ export function createConfigurationFeature({
         const button = event.target.closest('button[data-config-section]');
         if (!button) return;
         configurationSection = button.dataset.configSection;
+        pendingDelete = null;
         if (byId('configurationSearch')) byId('configurationSearch').value = '';
         if (configurationSection === 'users') feature.loadAuthUsers().then(() => feature.render());
         else feature.render();
@@ -355,7 +386,19 @@ export function createConfigurationFeature({
         if (deleteButton) {
           event.preventDefault();
           event.stopPropagation();
-          feature.deleteRecord(Number(deleteButton.dataset.deleteConfig));
+          feature.requestDelete(Number(deleteButton.dataset.deleteConfig));
+          return;
+        }
+        if (event.target.closest('[data-confirm-delete-config]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          feature.confirmDelete();
+          return;
+        }
+        if (event.target.closest('[data-cancel-delete-config]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          feature.cancelDelete();
           return;
         }
         const authDeleteButton = event.target.closest('[data-auth-user-delete]');
@@ -400,8 +443,8 @@ export function createConfigurationFeature({
         const row = event.target.closest('[data-config-index]');
         if (!row) return;
         const index = Number(row.dataset.configIndex);
-        const records = Array.isArray(store.state.configuration?.[configurationSection]) ? store.state.configuration[configurationSection] : [];
-        if (records[index] !== undefined) feature.openModal(records[index], index);
+        const records = recordsOf(configurationSection);
+        if (records[index] !== undefined && access().canEdit(configurationSection)) feature.openModal(records[index], index);
       });
       byId('modalForm')?.addEventListener('click', event => {
         const modalIntegrationBtn = event.target.closest('[data-modal-open-dedicated-integration]');
@@ -932,7 +975,7 @@ export function createConfigurationFeature({
       const label = CONFIGURATION_SECTIONS.find(([key]) => key === configurationSection)?.[1] || 'Configuração';
       const isAuthUsers = configurationSection === 'users';
       const isSpecialSection = ['office', 'registry', 'diagnostic', 'backups', 'experimental'].includes(configurationSection);
-      byId('newConfigurationButton')?.classList.toggle('hidden', isAuthUsers || isSpecialSection);
+      byId('newConfigurationButton')?.classList.toggle('hidden', isAuthUsers || isSpecialSection || !access().canAdd(configurationSection));
       // O botão diz o que cria na seção aberta; "Novo item" fica só para seções sem nome próprio.
       const newButton = byId('newConfigurationButton');
       if (newButton) newButton.textContent = NEW_ITEM_LABELS[configurationSection] || 'Novo item';
@@ -985,7 +1028,7 @@ export function createConfigurationFeature({
         return;
       }
 
-      if (configurationSection === 'integrations') {
+      if (configurationSection === 'integrations' && access().canEdit('integrations')) {
         const defaultIntegrations = Array.isArray(globalThis.OFFICE_DEFAULT_DATA?.integrations) ? globalThis.OFFICE_DEFAULT_DATA.integrations : [];
         if (!Array.isArray(config.integrations)) config.integrations = [];
         let added = false;
@@ -1002,7 +1045,7 @@ export function createConfigurationFeature({
       const needle = normalizeText(query);
       const records = raw.map((item, index) => ({ item, index })).filter(({ item }) => !needle || normalizeText(typeof item === 'string' ? item : Object.values(item || {}).flat().join(' ')).includes(needle));
       if (byId('configurationHeading')) byId('configurationHeading').textContent = label;
-      if (byId('configurationCount')) byId('configurationCount').textContent = `${records.length} ${records.length === 1 ? 'item' : 'itens'}`;
+      if (byId('configurationCount')) byId('configurationCount').textContent = `${records.length} ${records.length === 1 ? 'item' : 'itens'}${isAuthUsers || access().canEdit(configurationSection) ? '' : ' · somente consulta'}`;
       const list = byId('configurationList');
       const emptyIcon = iconSvg('check');
       // Carga por integrante: leitura local do Store, contada por id oficial (sem rota nova).
@@ -1290,8 +1333,14 @@ export function createConfigurationFeature({
       return false;
     },
 
+    refusedMessage(section = configurationSection) {
+      const permitted = access();
+      return section === 'taskDefinitions' && permitted.canAdd(section) ? CONFIGURATION_REFUSED_MESSAGE : OFFICE_CONFIGURATION_REFUSED_MESSAGE;
+    },
+
     async toggleRecordStatus(index) {
       const section = configurationSection;
+      if (!access().canEdit(section)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
       const list = store.state.configuration?.[section];
       if (!Array.isArray(list) || index < 0 || index >= list.length) return false;
       const record = list[index];
@@ -1311,13 +1360,13 @@ export function createConfigurationFeature({
       try {
         const flushed = await store.flush();
         if (flushed === false) throw new Error('Não foi possível salvar a alteração de status.');
-        feature.render();
-        if (configurationChangeRefused(store)) { showToast(CONFIGURATION_REFUSED_MESSAGE, 'warning'); return false; }
+        renderKeepingSearch();
+        if (configurationChangeRefused(store)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
         showToast(`Status atualizado para ${record.status}.`, 'success');
         return true;
       } catch {
         store.state = stateSnapshot;
-        feature.render();
+        renderKeepingSearch();
         showToast('Não foi possível salvar a alteração de status.', 'error');
         return false;
       }
@@ -1325,14 +1374,28 @@ export function createConfigurationFeature({
 
     row(item, index) {
       const v2 = documentRef.documentElement?.dataset?.ui === 'v2';
+      const editable = access().canEdit(configurationSection);
+      // Sem permissão, a linha só informa: não abre edição nem oferece exclusão.
+      const readOnlyRow = (name, detail, meta = '', status = '', actions = '') => `
+        <article class="configuration-row" role="listitem">
+          <div class="config-row-info"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(detail)}</span>${meta}</div>
+          ${status}
+          ${actions}
+        </article>`;
+      const deleteActions = name => isPendingDelete(index)
+        ? `<div class="configuration-row-actions"><button type="button" class="button ghost danger-text" data-confirm-delete-config aria-label="Confirmar exclusão de ${escapeHtml(name)}">Confirmar exclusão</button><button type="button" class="button ghost" data-cancel-delete-config aria-label="Manter ${escapeHtml(name)}">Cancelar</button></div>`
+        : v2
+          ? `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(name)}">${iconSvg('delete')} Excluir</button>`
+          : `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>`;
       if (typeof item === 'string') {
+        if (!editable) return readOnlyRow(item, 'Seção da caixa de entrada', '<small>Ativa</small>');
         if (v2) return `
           <article class="configuration-row" role="listitem" data-config-index="${index}">
             <button type="button" class="config-row-open" aria-label="Editar ${escapeHtml(item)}">
               <span class="config-row-info"><strong>${escapeHtml(item)}</strong><span>Seção da caixa de entrada</span><small>Ativa</small></span>
               <span class="configuration-edit-affordance" aria-hidden="true">Editar <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-chevron-right"></use></svg></span>
             </button>
-            <button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(item)}">${iconSvg('delete')} Excluir</button>
+            ${deleteActions(item)}
           </article>`;
         return `
           <div class="configuration-row" data-config-index="${index}">
@@ -1341,7 +1404,7 @@ export function createConfigurationFeature({
               <span>Seção da caixa de entrada</span>
               <small>Ativa · clique para editar</small>
             </div>
-            <button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>
+            ${deleteActions(item)}
           </div>`;
       }
       if (!item || typeof item !== 'object') return '';
@@ -1349,6 +1412,12 @@ export function createConfigurationFeature({
       let secondary = '';
       let meta = '';
       let extraActions = '';
+      let status = '';
+      const statusControl = (tone, label, toggle, title) => {
+        if (editable) return `<button type="button" class="configuration-status-pill ${tone}" ${toggle}="${index}" title="${title}">${escapeHtml(label)}</button>`;
+        status = `<span class="configuration-status-badge ${tone}">${escapeHtml(label)}</span>`;
+        return '';
+      };
 
       let effectiveSection = configurationSection;
       if ('monthlyClosings' in item || 'financialGoal' in item) {
@@ -1377,7 +1446,7 @@ export function createConfigurationFeature({
         secondary = parts.length ? parts.join(' · ') : 'Judicial · SLA 5 dias úteis · NORMAL';
         const statusClass = item.status === 'inativo' ? 'warning' : 'success';
         const statusLabel = item.status === 'inativo' ? 'Inativa' : 'Ativa';
-        meta = `${Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : ''}<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-status="${index}" title="Alternar status">${statusLabel}</button>`;
+        meta = `${Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : ''}${statusControl(statusClass, statusLabel, 'data-toggle-status', 'Alternar status')}`;
       } else if (effectiveSection === 'notificationAssignments') {
         const channels = item.channels === 'inapp_only' ? 'In-App' : item.channels === 'critical_banner' ? 'Banner' : item.channels ? 'In-App + E-mail' : '';
         const timing = item.timing === '24h' ? '24h antes' : item.timing === '48h' ? '48h antes' : item.timing === '08h_dia' ? '08h' : item.timing ? 'Imediato' : '';
@@ -1386,13 +1455,13 @@ export function createConfigurationFeature({
         secondary = parts.length ? parts.join(' · ') : '—';
         const statusClass = item.status === 'pausada' ? 'warning' : 'success';
         const statusLabel = item.status === 'pausada' ? 'Pausada' : 'Ativa';
-        meta = `<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-status="${index}" title="Alternar notificação">${statusLabel}</button>`;
+        meta = statusControl(statusClass, statusLabel, 'data-toggle-status', 'Alternar notificação');
       } else if (effectiveSection === 'integrations') {
         const freq = item.syncFrequency === 'hourly' ? '1 hora' : item.syncFrequency === 'daily' ? 'Diária' : item.syncFrequency === 'manual' ? 'Manual' : item.syncFrequency ? 'Automática' : '';
         secondary = `${item.method || 'API Oficial'}${freq ? ' · Frequência: ' + freq : ''}`;
         const statusClass = (item.status === 'Ativo' || item.status === 'ativo') ? 'success' : item.status === 'Preparado' ? 'neutral' : 'warning';
         const statusLabel = item.status || 'Ativo';
-        meta = `<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-integration="${index}" title="Alternar status da integração">${escapeHtml(statusLabel)}</button>`;
+        meta = statusControl(statusClass, statusLabel, 'data-toggle-integration', 'Alternar status da integração');
         const directTarget = getDirectSetupTarget(primary);
         const actionLabel = directTarget.type === 'inpi' ? 'Abrir Painel RPI' : (directTarget.type !== 'general' ? directTarget.actionLabel : 'Configurar Conexão');
         extraActions = `<button type="button" class="button ghost configuration-action-btn" data-direct-integration="${escapeHtml(primary)}" title="${escapeHtml(actionLabel)} de ${escapeHtml(primary)}">${escapeHtml(actionLabel)}</button>`;
@@ -1425,6 +1494,7 @@ export function createConfigurationFeature({
         meta = Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : item.monthlyClosings == null && 'monthlyClosings' in item ? '<small>Meta não definida</small>' : `<small>${escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       }
 
+      if (!editable) return readOnlyRow(primary, secondary, meta, status, extraActions);
       if (v2) return `
         <article class="configuration-row" role="listitem" data-config-index="${index}">
           <button type="button" class="config-row-open" aria-label="Editar ${escapeHtml(primary)}">
@@ -1432,7 +1502,7 @@ export function createConfigurationFeature({
             <span class="configuration-edit-affordance" aria-hidden="true">Editar <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-chevron-right"></use></svg></span>
           </button>
           ${extraActions}
-          <button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(primary)}">${iconSvg('delete')} Excluir</button>
+          ${deleteActions(primary)}
         </article>`;
       return `
         <div class="configuration-row" data-config-index="${index}">
@@ -1442,7 +1512,7 @@ export function createConfigurationFeature({
             ${meta}
           </div>
           ${extraActions}
-          <button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>
+          ${deleteActions(primary)}
         </div>`;
     },
 
@@ -1513,8 +1583,39 @@ export function createConfigurationFeature({
       return record;
     },
 
+    requestDelete(index) {
+      const record = recordsOf(configurationSection)[index];
+      if (record === undefined || !access().canEdit(configurationSection)) return false;
+      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record) };
+      renderKeepingSearch();
+      focusInList('[data-confirm-delete-config]');
+      return true;
+    },
+
+    cancelDelete() {
+      const index = pendingDelete?.index;
+      pendingDelete = null;
+      renderKeepingSearch();
+      focusInList(`[data-delete-config="${index}"]`);
+    },
+
+    async confirmDelete() {
+      const index = pendingDelete?.index;
+      // Segundo clique, ou lista que mudou desde o pedido: não exclui outro item no lugar.
+      if (pendingDelete === null || !isPendingDelete(index)) { pendingDelete = null; renderKeepingSearch(); return false; }
+      pendingDelete = null;
+      const removal = feature.deleteRecord(index);
+      renderKeepingSearch();
+      const removed = await removal;
+      if (!documentRef.activeElement || documentRef.activeElement === documentRef.body) {
+        focusInList(`[data-delete-config="${index}"]`, `[data-delete-config="${index - 1}"]`, '[data-delete-config]');
+      }
+      return removed;
+    },
+
     async deleteRecord(index) {
       const section = configurationSection;
+      if (!access().canEdit(section)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
       const list = store.state.configuration?.[section];
       if (!Array.isArray(list) || index < 0 || index >= list.length) return false;
       const snapshot = [...list];
@@ -1523,13 +1624,13 @@ export function createConfigurationFeature({
       store.save();
       try {
         if (!await store.flush()) throw new Error('Não foi possível persistir a exclusão. Tente novamente.');
-        feature.render();
-        if (configurationChangeRefused(store)) { showToast(CONFIGURATION_REFUSED_MESSAGE, 'warning'); return false; }
+        renderKeepingSearch();
+        if (configurationChangeRefused(store)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
         showToast('Item removido com sucesso.', 'success');
         return true;
       } catch (error) {
         store.state.configuration[section] = snapshot;
-        feature.render();
+        renderKeepingSearch();
         showToast(error.message || 'Não foi possível excluir o item.', 'error');
         return false;
       }

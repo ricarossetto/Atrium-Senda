@@ -170,7 +170,6 @@ assert.deepEqual(glyphHits, [
   { relativePath: 'js/features/assistant.js', value: '×' },
   { relativePath: 'js/features/configuration.js', value: '×' },
   { relativePath: 'js/features/configuration.js', value: '×' },
-  { relativePath: 'js/features/configuration.js', value: '×' },
   { relativePath: 'js/features/prompts.js', value: '⌕' },
   { relativePath: 'js/features/publications.js', value: '×' },
   { relativePath: 'js/features/publications.js', value: '×' },

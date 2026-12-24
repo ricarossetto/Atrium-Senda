@@ -383,6 +383,8 @@ html[data-ui="v2"] .configuration-status-badge.warning { color: var(--v2-color-w
 html[data-ui="v2"] .configuration-status-badge.neutral { color: var(--v2-color-foreground-secondary); background: var(--v2-color-surface-secondary); }
 html[data-ui="v2"] .configuration-row-actions { display: flex; justify-content: flex-end; }
 html[data-ui="v2"] .configuration-row-actions .button { min-height: 40px; }
+/* Confirmação de exclusão dos catálogos, na própria linha. */
+html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions { flex: 0 0 auto; gap: var(--v2-space-2); }
 html[data-ui="v2"] .configuration-protected-access { color: var(--v2-color-muted-foreground); font-size: 12px; }
 
 html[data-ui="v2"] .configuration-status-pill {
@@ -830,6 +832,8 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   }
   html[data-ui="v2"] .config-row-open { width: 100%; min-height: 58px; flex: 0 0 auto; }
   html[data-ui="v2"] .btn-delete-config-row { width: 100%; min-height: 44px; }
+  html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions .button { flex: 1; min-height: 44px; }
+  html[data-ui="v2"] #configurationList > .configuration-row > .configuration-status-badge { align-self: flex-start; }
   html[data-ui="v2"] .configuration-user-row { display: grid !important; }
   html[data-ui="v2"] .diagnostic-v2-definition-grid { grid-template-columns: 1fr 1fr; }
   html[data-ui="v2"] .office-logo-picker { grid-template-columns: 1fr; }

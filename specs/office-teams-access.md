@@ -235,6 +235,8 @@ O navegador envia o estado inteiro em `POST /api/state`. O servidor confere `con
 
 Seção alterada, omitida ou criada por quem não a administra mantém a versão oficial, sai da auditoria e volta como `configuration` em `discardedCollections`. O preenchimento automático que o próprio navegador faz ao abrir (seção ausente ou integração de fábrica nova) não é gravado nem tratado como recusa.
 
+A tela de Configurações espelha essa tabela (`configurationAccess` em `js/features/configuration.js`): quem não administra a seção vê os itens com a indicação "somente consulta", sem editar, excluir, alternar situação ou incluir, salvo "Novo tipo de tarefa". Para quem administra, "Excluir" pede confirmação na própria linha ("Confirmar exclusão" ou "Cancelar"); trocar de seção ou a lista mudar cancela o pedido. A decisão continua sendo do servidor.
+
 ### Quem aciona o Certificado A1
 
 Secretaria e estágio sem `office.manage` recebem `403` em `enrich-single` e nas rotas de `download-autos` que usam o Certificado A1 do escritório. Os demais papéis continuam limitados aos processos que enxergam.

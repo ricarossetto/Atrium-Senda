@@ -1303,6 +1303,133 @@ test('REV38B-OBS-06: cada seção da configuração só muda por quem a administ
   assert.equal(describesRefusedConfiguration({ action: 'Processo atualizado', detail: 'stages · x' }, ['stages']), false);
 });
 
+// Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
+function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
+  const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
+    const classes = new Set();
+    const ouvintes = {};
+    return [id, {
+      id, innerHTML: '', textContent: '', value: '', ouvintes, closest: () => null, addEventListener: (tipo, ouvinte) => { ouvintes[tipo] ||= ouvinte; },
+      classList: { toggle: (nome, ligar) => (ligar ? classes.add(nome) : classes.delete(nome)), contains: nome => classes.has(nome) }
+    }];
+  }));
+  const focos = [];
+  elementos.configurationList.querySelector = seletor => (elementos.configurationList.innerHTML.includes(seletor.slice(1, -1)) ? { focus: () => focos.push(seletor) } : null);
+  const avisos = [];
+  const modais = [];
+  const gravacoes = [];
+  const store = {
+    state: { configuration: structuredClone(CONFIGURACAO), audit: [], contacts: [] }, lastFlush: null, audit: acao => gravacoes.push(acao), save() {},
+    async flush() { const resultado = await flush(store); store.lastFlush = resultado; return Boolean(resultado?.ok); }
+  };
+  const tela = createConfigurationFeature({
+    store, getCurrentUser: () => usuario, openModal: (...args) => modais.push(args), showToast: (mensagem, tipo) => avisos.push({ mensagem, tipo }),
+    documentRef: { documentElement: { dataset: { ui: 'v2' } }, activeElement: null, body: null, getElementById: id => elementos[id] || null, querySelectorAll: () => [], querySelector: () => null }
+  });
+  tela.init();
+  const clicar = (atributo, valor = '') => elementos.configurationList.ouvintes.click({
+    preventDefault() {}, stopPropagation() {},
+    target: { closest: seletor => (seletor === `[${atributo}]` ? { dataset: { [atributo.replace(/^data-/, '').replace(/-(\w)/g, (_, letra) => letra.toUpperCase())]: String(valor) } } : null) }
+  });
+  const abrir = secao => { tela.section = secao; tela.render(); return elementos.configurationList.innerHTML; };
+  return { tela, store, elementos, focos, avisos, modais, gravacoes, clicar, abrir };
+}
+
+test('R38C-F-03: excluir item das configurações pede confirmação na própria linha', async () => {
+  const { store, elementos, focos, avisos, gravacoes, clicar, abrir } = telaDeConfiguracoes();
+  const lista = () => elementos.configurationList.innerHTML;
+  const nomes = () => store.state.configuration.taskDefinitions.map(item => item.name);
+  const originais = nomes();
+  abrir('taskDefinitions');
+  assert.doesNotMatch(lista(), /data-confirm-delete-config/);
+
+  clicar('data-delete-config', 0);
+  assert.deepEqual(nomes(), originais, 'o primeiro clique não exclui');
+  assert.match(lista(), new RegExp(`aria-label="Confirmar exclusão de ${originais[0]}"`));
+  assert.equal(lista().match(/data-confirm-delete-config/g).length, 1);
+  assert.equal(focos.at(-1), '[data-confirm-delete-config]', 'o teclado continua no item');
+
+  clicar('data-cancel-delete-config');
+  assert.deepEqual(nomes(), originais);
+  assert.doesNotMatch(lista(), /data-confirm-delete-config/);
+  assert.equal(focos.at(-1), '[data-delete-config="0"]');
+
+  // A confirmação vale para o item: lista alterada por outra pessoa cancela o pedido.
+  clicar('data-delete-config', 0);
+  store.state.configuration.taskDefinitions.reverse();
+  await clicar('data-confirm-delete-config');
+  assert.deepEqual(nomes(), [...originais].reverse());
+  store.state.configuration.taskDefinitions.reverse();
+
+  // Clique duplo em "Confirmar exclusão" remove um item só.
+  clicar('data-delete-config', 0);
+  clicar('data-confirm-delete-config');
+  clicar('data-confirm-delete-config');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(nomes(), originais.slice(1));
+  assert.deepEqual(gravacoes, ['Configuração removida']);
+  assert.deepEqual(avisos.map(aviso => aviso.tipo), ['success']);
+
+  // Trocar de seção descarta o pedido.
+  clicar('data-delete-config', 0);
+  elementos.configurationTabs.ouvintes.click({ target: { closest: () => ({ dataset: { configSection: 'stages' } }) } });
+  assert.doesNotMatch(abrir('taskDefinitions'), /data-confirm-delete-config/);
+
+  // A busca digitada continua valendo depois do pedido.
+  elementos.configurationSearch.value = 'nada parecido';
+  clicar('data-delete-config', 0);
+  assert.match(lista(), /Nenhum item/);
+});
+
+test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica', async () => {
+  const semPermissao = ['associate', 'contractor', 'support', 'intern', 'finance'].map(officeRoleId => ({ role: 'collaborator', officeRoleId, permissions: ['processes.create'] }));
+  const administram = [
+    null, { role: 'admin' }, { role: 'master_admin' }, { role: 'collaborator', isPrincipal: true, permissions: [] },
+    { role: 'collaborator', officeRoleId: 'manager', permissions: ['office.manage'] }, { role: 'collaborator', officeRoleId: 'operations', permissions: ['settings.manage'] },
+    { role: 'collaborator', officeRoleId: 'secretary', permissions: ['office.manage'] }
+  ];
+  const controles = /config-row-open|data-delete-config|data-toggle-|data-config-index|>Editar /;
+  const secoes = ['taskDefinitions', ...SECOES_ADMINISTRADAS].filter(secao => secao !== 'users'); // "Usuários" lista contas de acesso, com regra própria.
+  const novoVisivel = tela => !tela.elementos.newConfigurationButton.classList.contains('hidden');
+  for (const usuario of administram) {
+    const tela = telaDeConfiguracoes({ usuario });
+    for (const secao of secoes) {
+      assert.match(tela.abrir(secao), /config-row-open[\s\S]*data-delete-config="0"/, `${JSON.stringify(usuario)} × ${secao}`);
+      assert.equal(novoVisivel(tela), true);
+      assert.doesNotMatch(tela.elementos.configurationCount.textContent, /somente consulta/);
+    }
+  }
+  const secretaria = { role: 'collaborator', officeRoleId: 'secretary', permissions: ['settings.manage'] };
+  for (const usuario of [...semPermissao, secretaria]) {
+    const tela = telaDeConfiguracoes({ usuario });
+    for (const secao of secoes) {
+      assert.doesNotMatch(tela.abrir(secao), controles, `${usuario.officeRoleId} × ${secao}`);
+      assert.match(tela.elementos.configurationCount.textContent, /somente consulta/);
+      assert.equal(novoVisivel(tela), secao === 'taskDefinitions' && usuario !== secretaria, `${usuario.officeRoleId} × incluir em ${secao}`);
+    }
+    // Clique forçado não abre edição, não pede confirmação e não altera nada.
+    const antes = structuredClone(tela.store.state.configuration);
+    tela.abrir('taskDefinitions');
+    tela.clicar('data-config-index', 0);
+    tela.clicar('data-delete-config', 0);
+    await tela.clicar('data-confirm-delete-config');
+    assert.equal(await tela.tela.deleteRecord(0), false);
+    assert.equal(await tela.tela.toggleRecordStatus(0), false);
+    assert.deepEqual(tela.store.state.configuration, antes);
+    assert.equal(tela.modais.length, 0);
+    assert.deepEqual(tela.gravacoes, []);
+    assert.ok(tela.avisos.every(aviso => aviso.tipo === 'warning'));
+    assert.match(tela.tela.refusedMessage('stages'), /não administra as configurações/);
+    assert.match(tela.tela.refusedMessage('taskDefinitions'), usuario === secretaria ? /não administra as configurações/ : /pode incluir modelos/);
+  }
+  // Integrações: quem tem a permissão específica edita só essa seção.
+  const integra = telaDeConfiguracoes({ usuario: { role: 'collaborator', officeRoleId: 'associate', permissions: ['integrations.manage'] } });
+  assert.match(integra.abrir('integrations'), /data-delete-config/);
+  assert.doesNotMatch(integra.abrir('stages'), controles);
+  // O portal entrega a pessoa autenticada à tela.
+  assert.match(await lerFonte('js/portal.js'), /getCurrentUser: \(\) => window\.AtriumAuth\?\.currentUser/);
+});
+
 test('REV38B-OBS-06: matriz papel × seção no servidor real', async () => {
   const server = await startTestServer();
   try {
