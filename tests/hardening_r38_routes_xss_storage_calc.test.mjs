@@ -1911,6 +1911,28 @@ test('REV38B-R4-OBS-01: número de documento MM/NNNN não deixa a remuneração 
   }
 });
 
+test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira sinal negativo', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão, com cada traço, colado ou não à primeira data.
+    for (const traco of ['-', '\u2013', '\u2212', '\u2010', '\u2014']) {
+      for (const separador of [` ${traco}`, traco, `${traco} `, ` ${traco} `]) {
+        const intervalos = {
+          [`01/03/2018${separador}31/12/2019`]: [], [`02/2020 1.000,00 pago em 01/03/2020${separador}31/03/2020`]: ['2020-02 1000.00'], [`02/2020 pago 01/03/2020${separador}31/03/2020 1.000,00`]: ['2020-02 1000.00']
+        };
+        for (const [linha, esperado] of Object.entries(intervalos)) {
+          assert.deepEqual(lidasNaLinha(ler(linha)), esperado, `${modo}: ${linha}`);
+          assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+        }
+      }
+    }
+    // O sinal continua valendo na mesma linha, e número ligado por hífen a outro não é data.
+    const negativo = ler('02/2020 \u20131.000,00 pago em 01/03/2020 \u201331/03/2020');
+    assert.deepEqual(lidasNaLinha(negativo), [], modo);
+    assert.match(avisosDaLinha(negativo).join(), /^Remuneração negativa \(-1\.000,00\)[^,]*$/, modo);
+    assert.equal(avisosDaLinha(ler('02/2020 1.000,00 prot. 123-10/12/2026')).length, 1, modo);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
