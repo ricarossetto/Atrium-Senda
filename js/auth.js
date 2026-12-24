@@ -85,9 +85,9 @@
     return store.persistenceFingerprint() !== store.persistedFingerprint;
   }
 
-  /** Aviso de perda na tela de entrada: em tela pequena ele nasce abaixo da dobra, então a tela rola até ele. */
-  function sessionLossFeedback(message) {
-    Auth.feedback(message, 'error');
+  /** Fim da sessão, com ou sem perda, na tela de entrada: o aviso pode nascer abaixo da dobra, então a tela rola até ele. */
+  function sessionEndFeedback(message, type = 'error') {
+    Auth.feedback(message, type);
     byId('authFeedback')?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
   }
 
@@ -105,8 +105,8 @@
     try { globalThis.history.replaceState({}, '', '/login'); } catch { /* histórico indisponível */ }
     Auth.show('authLoginForm');
     const unsavedMinutes = announceSessionEnd('keller:logged-out');
-    if (unsavedMinutes) sessionLossFeedback(`Sessão encerrada em outra aba. ${unsavedTimeNotice(unsavedMinutes)}`);
-    else Auth.feedback('Sessão encerrada em outra aba.', 'info');
+    if (unsavedMinutes) sessionEndFeedback(`Sessão encerrada em outra aba. ${unsavedTimeNotice(unsavedMinutes)}`);
+    else sessionEndFeedback('Sessão encerrada em outra aba.', 'info');
   }
 
   function bindCrossTabAuthSync() {
@@ -1302,9 +1302,9 @@
       // Sem tarefa para receber o tempo, ou com a sessão já vencida, só o cronômetro sabe o que faltou.
       const missed = timeSheet && !timeSheet.saved && (!timeSheet.recorded || flushed !== true) ? timeSheet.minutes : 0;
       const unsavedMinutes = Math.max(reported, missed);
-      if (unsavedMinutes) sessionLossFeedback(`Sessão encerrada. ${unsavedTimeNotice(unsavedMinutes)}`);
-      else if (lostChanges) sessionLossFeedback('Sessão encerrada. As últimas alterações não foram salvas no servidor.');
-      else this.feedback('Sessão encerrada com segurança.', 'success');
+      if (unsavedMinutes) sessionEndFeedback(`Sessão encerrada. ${unsavedTimeNotice(unsavedMinutes)}`);
+      else if (lostChanges) sessionEndFeedback('Sessão encerrada. As últimas alterações não foram salvas no servidor.');
+      else sessionEndFeedback('Sessão encerrada com segurança.', 'success');
     },
     async secureFetch(url, options = {}) {
       const method = String(options.method || 'GET').toUpperCase();
@@ -1339,7 +1339,7 @@
           closeAllAuthModals();
           this.show('authLoginForm');
           const unsavedMinutes = announceSessionEnd('keller:auth-expired');
-          if (unsavedMinutes) sessionLossFeedback(`Sessão expirada. ${unsavedTimeNotice(unsavedMinutes)}`);
+          if (unsavedMinutes) sessionEndFeedback(`Sessão expirada. ${unsavedTimeNotice(unsavedMinutes)}`);
         }
       }
       return response;

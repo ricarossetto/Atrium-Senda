@@ -983,7 +983,7 @@ test('R38C-F-01: sair com falha de gravação deixa só o aviso da tela de entra
   assert.equal(semCronometro.rolagens.length, 1);
 });
 
-test('R38C-F-01: fora do logout o aviso continua; o fim da sessão, por qualquer via, limpa os avisos', async () => {
+test('R38C-F-01, R38D-F-04: fora do logout o aviso continua; o fim da sessão, por qualquer via, limpa os avisos', async () => {
   const pagina = await abrirPagina({ responder: url => (url === '/api/state' ? new Response('{}', { status: 503 }) : { ok: true }) });
   pagina.tarefas.startTimeSheet('tarefa-1');
   pagina.avisosNaTela.length = 0;
@@ -1006,7 +1006,13 @@ test('R38C-F-01: fora do logout o aviso continua; o fim da sessão, por qualquer
   const comum = await abrirPagina();
   await comum.auth.logout();
   assert.equal(comum.avisoLogin(), 'Sessão encerrada com segurança.');
-  assert.deepEqual(comum.rolagens, [], 'a saída sem perda não move a tela');
+  // R38D-F-04: em 1250 × 860 o aviso de sucesso nascia em 941 px, fora da área visível.
+  assert.deepEqual(comum.rolagens, [{ id: 'authFeedback', block: 'nearest', behavior: 'auto' }], 'a saída sem perda também mostra o aviso');
+  assert.match(comum.janela.document.getElementById('authFeedback').className, /\bsuccess\b/);
+  const outraAba = await abrirPagina();
+  outraAba.janela.dispatchEvent(Object.assign(new Event('storage'), { key: 'atrium:auth-event', newValue: JSON.stringify({ type: 'logout', source: 'outra-aba', nonce: 'n3' }) }));
+  assert.equal(outraAba.avisoLogin(), 'Sessão encerrada em outra aba.');
+  assert.equal(outraAba.rolagens.length, 1);
 
   // O componente real esvazia a região e a aplicação repassa a opção do encerramento.
   const { Toast } = await import('../js/components/toast.js');
@@ -1051,7 +1057,8 @@ test('REV38B-R2-OBS-04: atualização de tela pendente não é anunciada como pe
   try {
     const semPerda = await cenario();
     assert.equal(semPerda.avisoLogin(), 'Sessão encerrada com segurança.');
-    assert.deepEqual(semPerda.rolagens, []);
+    assert.match(semPerda.janela.document.getElementById('authFeedback').className, /^auth-feedback\s+success$/, 'aviso de sucesso, não de perda');
+    assert.equal(semPerda.rolagens.length, 1);
     // Com alteração feita nesta tela depois da operação, a perda existe e é dita.
     const comPerda = await cenario(store => { store.state.tasks[0].title = 'Minuta alterada'; });
     assert.equal(comPerda.avisoLogin(), perda);
