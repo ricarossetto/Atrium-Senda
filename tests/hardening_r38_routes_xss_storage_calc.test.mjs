@@ -1956,7 +1956,7 @@ const leiturasDoCnis = {
   extrato: linha => parseCnisExtrato(`11.111.111/0001-11 Empresa Teste 01/01/2017\nRemunerações\n12/2017 1.000,00\n${linha}`)
 };
 const lidasNaLinha = lido => lido.competencias.filter(item => item.competencia !== '2017-12').map(item => `${item.competencia} ${item.salario}`);
-const avisosDaLinha = lido => lido.avisos.filter(aviso => /^Competência |^Linha com várias|remuneração legível|^Remuneração negativa/.test(aviso));
+const avisosDaLinha = lido => lido.avisos.filter(aviso => /^Competência |^Linha com |remuneração legível|^Remuneração negativa/.test(aviso));
 const avisoForaDoFormato = (competencia, valor) => `Competência ${competencia}: o valor "${valor}" não foi reconhecido e ficou de fora. Confira no extrato e inclua à mão, no formato 1.500,00.`;
 
 test('REV38B-R3-OBS-01: ano improvável e valor antes da primeira competência deixam a linha de fora, com aviso', () => {
@@ -2190,6 +2190,8 @@ test('REV38B-R5-OBS-01: palavra de documento não alcança a competência seguin
 });
 
 const avisoDeSobra = (competencia, lido, ...valores) => `Competência ${competencia}: só o valor ${lido} foi lido, mas a linha também traz ${valores.join('; ')}. Confira no extrato se falta uma competência e inclua à mão.`;
+const avisoMalEscrita = (malEscritas, ...competencias) => `Linha com competência mal escrita (${malEscritas})${competencias.length ? `, ao lado de ${competencias.join(', ')}` : ''}: não foi possível saber de que mês é cada valor e a linha ficou de fora. Confira no extrato e inclua à mão.`;
+const avisoDosDoisLados = (competencia, antes, depois) => `Competência ${competencia}: há um valor antes dela (${antes}) e outro depois (${depois}), não foi possível saber qual é a remuneração e a linha ficou de fora. Confira no extrato e inclua à mão.`;
 
 test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competência dele está mal escrita', () => {
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
@@ -2208,8 +2210,7 @@ test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competênci
       '01/2020 1,00 2/2020 2,00 3/2020 3,00': [['2020-01 1.00'], [avisoDeSobra('01/2020', '1,00', '2,00', '3,00')]],
       '01/2020 1,00 2/2020 2,00 3/2020 3,00 4/2020 4,00 5/2020 5,00': [['2020-01 1.00'], [avisoDeSobra('01/2020', '1,00', '2,00', '3,00', '4,00 e outros')]],
       '01/2020 1.000,00 O2/2020 1.100,00 03/2020 1.200,00': [['2020-01 1000.00', '2020-03 1200.00'], [avisoDeSobra('01/2020', '1.000,00', '1.100,00')]],
-      '01/2020 1.000,00 02/2020 1.100,00 3/2020 1.200,00': [['2020-01 1000.00', '2020-02 1100.00'], [avisoDeSobra('02/2020', '1.100,00', '1.200,00')]],
-      '2/2020 1.000,00 01/2020 1.100,00': [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '1.100,00')]]
+      '01/2020 1.000,00 02/2020 1.100,00 3/2020 1.200,00': [['2020-01 1000.00', '2020-02 1100.00'], [avisoDeSobra('02/2020', '1.100,00', '1.200,00')]]
     };
     for (const [linha, [lidas, avisos]] of Object.entries(casos)) {
       assert.deepEqual(lidasNaLinha(ler(linha)), lidas, `${modo}: ${linha}`);
@@ -2238,6 +2239,85 @@ test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competênci
   }
 });
 
+test('REV38B-R7-OBS-01: competência mal escrita não leva o valor ao mês vizinho', () => {
+  const deFora = (modo, ler, linha, aviso) => {
+    const lido = ler(linha);
+    assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${linha}`);
+    assert.deepEqual(avisosDaLinha(lido), [aviso], `${modo}: ${linha}`);
+    assert.equal(lido.linhasDeFora, 1, `${modo}: ${linha}`);
+  };
+  // Cada forma de escrever fevereiro de 2020 (ou nenhum mês) que não é "02/2020".
+  const formas = [
+    '2/2020', 'O2/2020', 'o2/2020', '02/202O', '02/2O2O', 'O2/2O20', 'l2/2020', 'I2/2020', '0Z/2020', '\u041e2/2020', 'lO/2020', '13/2020', '00/2020', '22/2020', '02 /2020', '02/ 2020', '2 / 2020', '02\\2020', '02\u20442020', '02\uff0f2020',
+    '02/20200', '02/202', '002/2020', '2020/02', '2020-02', '02.2020', '2-2020', '13-2020', '02/20', 'fev/2020', 'FEV/2020', 'fev/20', 'fev-2020', 'fev./2020', 'Fev 2020', 'fevereiro/2020', 'mar\u00e7o/2020', '2/2109', '2/0220'
+  ];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    for (const forma of formas) {
+      deFora(modo, ler, `01/2020 ${forma} 1.100,00`, avisoMalEscrita(forma, '01/2020'));
+      deFora(modo, ler, `${forma} 1.000,00 03/2020`, avisoMalEscrita(forma, '03/2020'));
+      deFora(modo, ler, `${forma} 1.000,00 01/2020 1.100,00`, avisoMalEscrita(forma, '01/2020'));
+      deFora(modo, ler, `01/2020 ${forma} 1.100,00 03/2020 1.200,00`, avisoMalEscrita(forma, '01/2020', '03/2020'));
+      // Sozinha na linha, com valor: antes, a linha sumia.
+      deFora(modo, ler, `${forma} 1.100,00`, avisoMalEscrita(forma));
+      // Depois de um valor que já tem dono, o primeiro continua importado e o dela é dito.
+      const parcial = ler(`01/2020 1.000,00 ${forma} 1.100,00`);
+      assert.deepEqual(lidasNaLinha(parcial), ['2020-01 1000.00'], `${modo}: ${forma}`);
+      assert.deepEqual(avisosDaLinha(parcial), [avisoDeSobra('01/2020', '1.000,00', '1.100,00')], `${modo}: ${forma}`);
+    }
+    const linhas = {
+      // Reproduções da revisão com outros formatos e posições.
+      '1.000,00 2/2020 1.100,00 03/2020': ['2/2020', '03/2020'], '1.000,00 01/2020 2/2020': ['2/2020', '01/2020'], '01/2020 PREM-EXT 2/2020 1.100,00': ['2/2020', '01/2020'], '01/2020 1.500 2/2020 1.100,00': ['2/2020', '01/2020'],
+      '01/2020 2/2020 1.500': ['2/2020', '01/2020'], '01/2020 2/2020 -1.100,00': ['2/2020', '01/2020'], '01/2020 2/2020 1 100,00': ['2/2020', '01/2020'], '1.500 2/2020 03/2020': ['2/2020', '03/2020'], '01/2018-2/2019 1.000,00': ['2/2019', '01/2018'],
+      '2/2020 1.000,00 3/2020 1.100,00 04/2020 1.200,00': ['2/2020, 3/2020', '04/2020'], '1/2020 1,00 2/2020 2,00 3/2020 3,00 4/2020 4,00': ['1/2020, 2/2020, 3/2020 e outras'], '10/12/2026 2/2020 1.500,00': ['2/2020'],
+      'Folha 2/2020 1.100,00 01/2020': ['2/2020', '01/2020'], 'fl 3 2/2020 1.100,00 01/2020': ['2/2020', '01/2020']
+    };
+    for (const [linha, [mal, ...bem]] of Object.entries(linhas)) deFora(modo, ler, linha, avisoMalEscrita(mal, ...bem));
+    // Valor dos dois lados da única competência: não dá para saber qual é o dela.
+    for (const [linha, antes, depois] of [['1.000,00 01/2020 1.100,00', '1.000,00', '1.100,00'], ['Fevereiro 1.000,00 01/2020 1.100,00', '1.000,00', '1.100,00'], ['1.000,00 01/2020 1.500', '1.000,00', '1.500'], ['0,00 01/2020 1.100,00', '0,00', '1.100,00'], ['1 500,00 01/2020 900,00', '1 500,00', '900,00']]) {
+      deFora(modo, ler, linha, avisoDosDoisLados('01/2020', antes, depois));
+    }
+    // Percentual e horário antes não são o outro valor nem tomam o lugar da remuneração.
+    for (const antes of ['11,00%', '7,50 %', '14.30', 'v. 5.10']) {
+      assert.deepEqual(lidasNaLinha(ler(`${antes} 02/2020 1.000,00`)), ['2020-02 1000.00'], `${modo}: ${antes}`);
+      assert.deepEqual(avisosDaLinha(ler(`${antes} 02/2020 1.000,00`)), [], `${modo}: ${antes}`);
+    }
+    // Sem valor próprio, a mal escrita é citada; com número fora do formato, o aviso é o do número.
+    const semValor = ler('01/2020 1.000,00 2/2020');
+    assert.deepEqual(lidasNaLinha(semValor), ['2020-01 1000.00'], modo);
+    assert.deepEqual(avisosDaLinha(semValor), ['1 competência está sem remuneração legível e não foi importada (2/2020).'], modo);
+    assert.deepEqual(avisosDaLinha(ler('01/2020 1.000,00 2/2020 1.500')), [avisoForaDoFormato('2/2020', '1.500')], modo);
+
+    // Linha legítima: número de documento, parcela, data, norma, NIT e texto não são competência mal escrita.
+    for (const outro of ['contrato 5/2019', 'Contrato nº 5/2019', 'processo 45/2020', 'NF 3/2020', 'fl 2/2020', 'nº 7/2020', 'parcela 02/12', 'Parcela: 02/12', 'em 05/12', '5/1234', 'Tel. 11-3456', 'pago em 5/3/2020', '2020-02-10', '10.02.2020', 'Portaria 5/2020', 'EC 103/2019', 'LC 142/2013', 'NIT 123.45678.90-1', 'CPF 123.456.789-00', '1/12 avos', 'Marcos 2020', 'Outubro', 'maio 5', 'Set-Point 20', 'IREC-LC123', 'S/A', 'página 1/6', 'versão 2.2020.1']) {
+      for (const linha of [`${outro} 02/2020 1.000,00`, `02/2020 ${outro} 1.000,00`, `02/2020 1.000,00 ${outro}`]) {
+        const lido = ler(linha);
+        assert.deepEqual(lidasNaLinha(lido), ['2020-02 1000.00'], `${modo}: ${linha}`);
+        assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${linha}`);
+        assert.equal(lido.linhasDeFora, 0, `${modo}: ${linha}`);
+      }
+    }
+    for (const linha of ['Página 1/2020', 'emitido 2/2020', '2/2020 0,00', '2/2020 11,00%', '1/2018 a 12/2019', '01/2018 a 2/2019', 'contrato 5/2019 taxa 10,00']) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+    // Teto de avisos, por motivo.
+    const muitas = ler(`${'01/2020 2/2020 1.100,00\n'.repeat(30)}${'1.000,00 01/2020 1.100,00\n'.repeat(21)}`);
+    assert.equal(muitas.avisos.filter(aviso => aviso.startsWith('Linha com competência mal escrita')).length, 20, modo);
+    assert.ok(muitas.avisos.includes('Mais 10 linhas com competência mal escrita ficaram de fora pelo mesmo motivo.'), modo);
+    assert.ok(muitas.avisos.includes('Mais 1 linha com valor antes e depois da competência ficou de fora pelo mesmo motivo.'), modo);
+    assert.equal(muitas.linhasDeFora, 51, modo);
+  }
+  // Com traço, "02-2020" é competência no texto simples; no extrato, conta como mal escrita.
+  assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto('01/2020 1.000,00 02-2020 1.100,00')), ['2020-01 1000.00', '2020-02 1100.00']);
+  assert.deepEqual(avisosDaLinha(leiturasDoCnis.extrato('01/2020 02-2020 1.100,00')), [avisoMalEscrita('02-2020', '01/2020')]);
+  // Nada aproveitável: o erro diz qual competência não foi entendida.
+  for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('2/2020 1.100,00'), /Nenhuma competência.*Linha com competência mal escrita \(2\/2020\)/);
+  for (const trecho of ['2/2020 1.000,00 ', 'O2/2020 ', '02/20 ', 'fev/20 ', '02 / ', '2020/02 ', 'contrato 5/2019 ', '1.000,00 01/2020 ', 'O', 'fev', '02-', '2/2', 'parcela 02/12 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois de uma palavra conta como valor', () => {
   const ambigua = (...competencias) => [`Linha com várias competências (${competencias.join(', ')}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`];
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
@@ -2253,9 +2333,10 @@ test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois
       assert.deepEqual(avisosDaLinha(lido), ambigua(...competencias), `${modo}: ${linha}`);
       assert.equal(lido.linhasDeFora, 1, `${modo}: ${linha}`);
     }
-    // Número improvável repetido, com um valor antes e outro depois: o que sobra é avisado.
+    // Número improvável repetido, com um valor antes e outro depois: desde a R7-OBS-01, a linha fica de fora.
     const repetido = ler('Folha 1.100,00 02/3020 Empresa 02/3020 1.200,00');
-    assert.deepEqual(avisosDaLinha(repetido), [avisoDeSobra('02/3020', '1.100,00', '1.200,00')], modo);
+    assert.deepEqual(lidasNaLinha(repetido), [], modo);
+    assert.deepEqual(avisosDaLinha(repetido), [avisoDosDoisLados('02/3020', '1.100,00', '1.200,00')], modo);
     assert.equal(repetido.linhasDeFora, 1, modo);
     // Palavra, documento, data ou número curto entre os dois não são valor.
     for (const meio of ['PREM-EXT', 'CPF 123.456.789-00', 'parcela 2', '13º salário', 'de 10/02/2020', '']) {
