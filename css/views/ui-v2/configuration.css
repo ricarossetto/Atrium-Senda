@@ -738,7 +738,7 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   html[data-ui="v2"] .registry-bank-directory { grid-template-columns: minmax(0, 1fr); }
   html[data-ui="v2"] .registry-cpf-validation { grid-template-columns: minmax(0, 1fr); }
   html[data-ui="v2"] .registry-bank-results { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
-  html[data-ui="v2"] #view-configuration.active { display: flex; flex-direction: column; gap: var(--v2-space-4); }
+  html[data-ui="v2"] #view-configuration.active { display: flex; flex-direction: column; align-items: stretch; gap: var(--v2-space-4); }
   html[data-ui="v2"] .configuration-v2-header { align-items: start; }
   html[data-ui="v2"] .configuration-v2-header-mark { display: none; }
   html[data-ui="v2"] #configurationTabs {
@@ -1160,7 +1160,7 @@ html[data-ui="v2"] #view-configuration .office-form-grid > .button { justify-sel
 html[data-ui="v2"] #view-configuration .office-members-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 html[data-ui="v2"] #view-configuration .office-members-fieldset legend { margin-bottom: 6px; color: var(--v2-color-foreground-secondary); font-size: 12px; font-weight: 600; }
 html[data-ui="v2"] #view-configuration .office-check-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-html[data-ui="v2"] #view-configuration .office-check { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: 999px; font-size: 12px; font-weight: 500; }
+html[data-ui="v2"] #view-configuration :is(.office-check, .office-form label.office-check) { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: 999px; font-size: 12px; font-weight: 500; }
 html[data-ui="v2"] #view-configuration .office-check input { accent-color: var(--v2-color-primary); }
 html[data-ui="v2"] #view-configuration .office-form label.office-invite-email-check { display: inline-flex; justify-self: start; width: auto; align-items: center; gap: 8px; padding: 8px 10px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: var(--v2-radius-sm); font-size: 12px; font-weight: 500; }
 @media (max-width: 760px) {

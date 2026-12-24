@@ -3727,6 +3727,24 @@ test('R38E-F-05: o pedido de senha começa em "Senha de acesso", não no código
   }
 });
 
+test('R38E-F-06: as permissões ficam alinhadas ao criar um papel, e a lista de Configurações ocupa a largura até 900 px', async () => {
+  const css = await lerFonte('css/views/ui-v2/configuration.css');
+  // No formulário, a regra geral dos rótulos (grade) vencia a da permissão: a caixa ia para o centro, e o texto, para baixo.
+  assert.equal(estiloNaLargura(css, '#view-configuration .office-form label', 860).display, 'grid');
+  const permissao = estiloNaLargura(css, '#view-configuration :is(.office-check, .office-form label.office-check)', 860);
+  assert.deepEqual([permissao.display, permissao['align-items'], permissao.gap], ['inline-flex', 'center', '6px']);
+  assert.ok(css.indexOf('.office-form label.office-check') > css.indexOf('.office-form label {'));
+  const html = await lerFonte('js/features/configuration.js');
+  assert.match(html, /<form id="officeRoleForm" class="office-form office-role-body">/);
+  assert.match(html, /<label class="office-check"><input type="checkbox" data-office-role-permission/);
+  // Em coluna, cada bloco só tinha a largura do próprio conteúdo: a lista parava em 709 px.
+  for (const largura of [390, 768, 860, 861, 900]) {
+    const tela = estiloNaLargura(css, '#view-configuration.active', largura);
+    assert.deepEqual([tela.display, tela['flex-direction'], tela['align-items']], ['flex', 'column', 'stretch'], `${largura}px`);
+  }
+  assert.deepEqual([estiloNaLargura(css, '#view-configuration.active', 901).display, estiloNaLargura(css, '#view-configuration.active', 901)['align-items']], ['grid', 'start']);
+});
+
 test('R38D-F-03: com a segunda etapa ativa, o papel crítico só é criado com o código válido', async () => {
   const server = await startTestServer();
   try {
