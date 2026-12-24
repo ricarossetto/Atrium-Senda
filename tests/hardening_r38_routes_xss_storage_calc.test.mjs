@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 
 import { auditLegacyHtmSheet, MAX_HTM_CARACTERES } from '../lib/calc/civel-htm-import.mjs';
 import { buildAmortizacaoCalculation } from '../lib/calc/civel-amortizacao.mjs';
@@ -31,6 +32,8 @@ import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
 import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
 import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
 import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
+import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
+import { createTasksFeature } from '../js/features/tasks.js';
 import { renderCalculationsWorkspace } from '../js/views/ui-v2/calculations-presenter.js';
 import { SecurityManager } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
@@ -701,4 +704,247 @@ test('R38A-P2-05: servidor recusa o cálculo adulterado; acervo antigo abre com 
   } finally {
     await server.stop();
   }
+});
+
+// ---------------------------------------------------------------------------
+// LOTE 5 — R38A-P2-06 e R38A-P3-05: fim da sessão no navegador
+// ---------------------------------------------------------------------------
+
+const lerFonte = nome => readFile(new URL(`../${nome}`, import.meta.url), 'utf8');
+
+/** Página mínima com os módulos reais de autenticação, tarefas e Google Agenda. */
+async function abrirPagina({ responder = () => ({ ok: true }) } = {}) {
+  const usuario = { id: 'usr-teste', username: 'advogada.teste', displayName: 'Advogada Teste', role: 'collaborator', workspaceId: 'ws-teste' };
+  const relogio = { agora: Date.parse('2026-12-24T12:00:00.000Z') };
+  const intervalos = new Map();
+  const esperas = new Map();
+  const avisos = [];
+  const chamadas = [];
+  const elementos = new Map();
+  const elemento = id => {
+    const classes = new Set(id === 'appShell' ? ['hidden'] : []);
+    return {
+      id, value: '', textContent: '', innerHTML: '', className: '', dataset: {}, style: {}, disabled: false,
+      elements: new Proxy({}, { get: (campos, nome) => (typeof nome === 'string' ? campos[nome] ||= elemento(nome) : undefined) }),
+      classList: { add: (...n) => n.forEach(c => classes.add(c)), remove: (...n) => n.forEach(c => classes.delete(c)), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => { if (on) classes.add(c); else classes.delete(c); return on; } },
+      addEventListener() {}, removeEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, replaceChildren() {}, append() {}, appendChild() {},
+      focus() {}, reset() {}, setCustomValidity() {}, scrollIntoView() {}, closest: () => null, querySelector: () => null, querySelectorAll: () => []
+    };
+  };
+  const byId = id => { if (!elementos.has(id)) elementos.set(id, elemento(id)); return elementos.get(id); };
+  const alvo = new EventTarget();
+  const janela = {
+    document: {
+      readyState: 'loading', documentElement: elemento('html'), body: elemento('body'), hidden: false,
+      getElementById: byId, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, createElement: elemento
+    },
+    addEventListener: alvo.addEventListener.bind(alvo), removeEventListener: alvo.removeEventListener.bind(alvo), dispatchEvent: alvo.dispatchEvent.bind(alvo),
+    CustomEvent, URL, URLSearchParams, Headers, Response, FormData, console, structuredClone,
+    location: { href: 'http://localhost/', search: '', hash: '', pathname: '/', reload() {} },
+    history: { replaceState() {}, pushState() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {}, clear() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    navigator: {},
+    setInterval: (run, ms) => { const id = intervalos.size + esperas.size + 1000 + Math.random(); intervalos.set(id, { run, ms }); return id; },
+    clearInterval: id => intervalos.delete(id),
+    setTimeout: (run, ms) => { const id = esperas.size + Math.random(); esperas.set(id, { run, ms }); return id; },
+    clearTimeout: id => esperas.delete(id),
+    fetch: async (url, options = {}) => {
+      chamadas.push({ url: String(url), method: options.method || 'GET' });
+      const custom = await responder(String(url), options);
+      if (custom instanceof Response) return custom;
+      const corpo = String(url).endsWith('/api/auth/status')
+        ? { configured: true, authenticated: true, csrfToken: 'csrf-teste', user: usuario, workspace: { id: 'ws-teste', name: 'Escritório Teste' } }
+        : custom;
+      return new Response(JSON.stringify(corpo), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+  };
+  janela.window = janela;
+  vm.createContext(janela);
+  vm.runInContext(await lerFonte('js/auth.js'), janela);
+
+  // Estado do escritório com gravação pelo mesmo caminho de rede (401 encerra a sessão).
+  const gravados = [];
+  const Store = {
+    state: { tasks: [{ id: 'tarefa-1', title: 'Minuta teste', status: 'triagem', timeLogs: [] }], configuration: {}, audit: [], settings: {} },
+    persistedFingerprint: null,
+    persistenceFingerprint() { return JSON.stringify(this.state); },
+    audit(action, detail) { this.state.audit.push({ action, detail }); },
+    save() {},
+    async flush() {
+      const enviado = this.persistenceFingerprint();
+      if (enviado === this.persistedFingerprint) return true;
+      const resposta = await janela.AtriumAuth.secureFetch('/api/state', { method: 'POST', body: enviado });
+      if (!resposta.ok) return false;
+      gravados.push(JSON.parse(enviado));
+      this.persistedFingerprint = enviado;
+      return true;
+    },
+    clearSession() { this.state = { tasks: [], configuration: {}, audit: [], settings: {} }; this.persistedFingerprint = null; }
+  };
+  Store.persistedFingerprint = Store.persistenceFingerprint();
+  const showToast = (mensagem, tipo) => avisos.push({ mensagem, tipo });
+  const tarefas = createTasksFeature({
+    store: Store, documentRef: janela.document, windowRef: janela, navigatorRef: {}, escapeHtml: String, formatDate: String,
+    formatMinutes: String, totalTimeMinutes: () => 0, daysUntil: () => 0, decodeHtmlEntities: String, initials: String,
+    isTerminalStatus: () => false, getCurrentUserName: () => janela.AtriumAuth.currentUser?.displayName, showToast, now: () => relogio.agora
+  });
+  tarefas.renderKanban = () => {};
+  const agenda = createGoogleCalendarFeature({ documentRef: janela.document, windowRef: janela, secureFetch: (...args) => janela.AtriumAuth.secureFetch(...args), showToast });
+  janela.KellerCentral = { App: { stopTimeSheet: () => tarefas.stopTimeSheet() }, Store };
+
+  // A limpeza de sessão e os dois ouvintes são os do próprio portal, não uma cópia.
+  const portal = await lerFonte('js/portal.js');
+  const inicio = portal.indexOf('  const clearClientSession = ');
+  const fim = portal.indexOf("getSystemStatusComponent().setState('reauth'", inicio);
+  assert.ok(inicio > 0 && fim > inicio, 'limpeza de sessão localizada no portal');
+  const trecho = `${portal.slice(inicio, fim)}});`;
+  const nada = () => {};
+  new Function('window', 'App', 'Store', 'getTasksFeature', 'getGoogleCalendarFeature', 'clearCompletionNotifications', 'resetOfficeDirectoryCache',
+    'resetTaskTriageForTests', 'resetProcessTriageForTests', 'documentsFeature', 'assistantFeature', 'getOfficeIdentityFeature', 'scrubAppShellDom',
+    `let sessionCleared = false; let fieldTeamMembersAt = 0;\n${trecho}`)(
+    janela, { stopSyncProgressPolling: nada, closeModal: nada }, Store, () => tarefas, () => agenda, nada, nada, nada, nada, null, null, () => ({ close: nada }), nada
+  );
+
+  await janela.AtriumAuth.init();
+  assert.equal(janela.AtriumAuth.currentUser?.username, 'advogada.teste', 'sessão sintética aberta');
+  chamadas.length = 0;
+  return { janela, Store, tarefas, agenda, relogio, intervalos, esperas, avisos, chamadas, gravados, auth: janela.AtriumAuth, avisoLogin: () => byId('authFeedback').textContent };
+}
+
+const MINUTO = 60_000;
+
+test('R38A-P2-06: logout voluntário grava o cronômetro antes de limpar o estado', async () => {
+  const pagina = await abrirPagina();
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisos.length = 0;
+  pagina.relogio.agora += 45 * MINUTO;
+  await pagina.auth.logout();
+
+  assert.equal(pagina.gravados.length, 1);
+  const [log] = pagina.gravados[0].tasks[0].timeLogs;
+  assert.equal(log.minutes, 45);
+  assert.equal(log.author, 'Advogada Teste');
+  assert.equal(pagina.gravados[0].tasks[0].timeSpentMinutes, 45);
+  const ordem = pagina.chamadas.map(chamada => chamada.url);
+  assert.ok(ordem.indexOf('/api/state') < ordem.indexOf('/api/auth/logout'), `gravação antes do encerramento: ${ordem}`);
+  assert.deepEqual(pagina.avisos, [{ mensagem: 'TimeSheet: 45 min adicionados à tarefa.', tipo: 'success' }]);
+  assert.equal(pagina.tarefas.activeTimeSheetTaskId, null);
+  assert.equal(pagina.intervalos.size, 0, 'nenhum cronômetro continua');
+  assert.deepEqual(pagina.Store.state.tasks, [], 'o estado foi limpo');
+  assert.equal(pagina.avisoLogin(), 'Sessão encerrada com segurança.');
+});
+
+test('R38A-P2-06: logout com gravação recusada não anuncia sucesso e informa o tempo perdido', async () => {
+  const pagina = await abrirPagina({ responder: url => (url === '/api/state' ? new Response('{}', { status: 500 }) : { ok: true }) });
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisos.length = 0;
+  pagina.relogio.agora += 45 * MINUTO;
+  await pagina.auth.logout();
+  assert.equal(pagina.avisos.some(aviso => aviso.tipo === 'success'), false);
+  assert.equal(pagina.avisoLogin(), 'Sessão encerrada. O tempo do cronômetro (45 min) não foi salvo. Anote e lance na tarefa depois de entrar.');
+  assert.equal(pagina.intervalos.size, 0);
+});
+
+test('R38A-P2-06: sessão expirada ou encerrada em outra aba avisa que o tempo não foi salvo', async () => {
+  const cenarios = {
+    'qualquer requisição recebe 401': async pagina => { await pagina.auth.secureFetch('/api/qualquer'); },
+    'o próprio envio do tempo recebe 401': async pagina => { await pagina.tarefas.stopTimeSheet(); },
+    'logout com a sessão já vencida': async pagina => { await pagina.auth.logout(); }
+  };
+  for (const [nome, encerrar] of Object.entries(cenarios)) {
+    const pagina = await abrirPagina({ responder: url => (url === '/api/auth/status' ? {} : new Response('{}', { status: 401 })) });
+    pagina.tarefas.startTimeSheet('tarefa-1');
+    pagina.avisos.length = 0;
+    pagina.relogio.agora += 45 * MINUTO;
+    await encerrar(pagina);
+    assert.match(pagina.avisoLogin(), /^Sessão (?:expirada|encerrada)\. O tempo do cronômetro \(45 min\) não foi salvo\./, nome);
+    assert.deepEqual(pagina.avisos, [], `${nome}: nenhum aviso de sucesso`);
+    assert.equal(pagina.gravados.length, 0);
+    assert.equal(pagina.intervalos.size, 0, nome);
+  }
+
+  const outraAba = await abrirPagina();
+  outraAba.tarefas.startTimeSheet('tarefa-1');
+  outraAba.relogio.agora += 12 * MINUTO;
+  outraAba.janela.dispatchEvent(Object.assign(new Event('storage'), { key: 'atrium:auth-event', newValue: JSON.stringify({ type: 'logout', source: 'outra-aba', nonce: 'n1' }) }));
+  assert.equal(outraAba.avisoLogin(), 'Sessão encerrada em outra aba. O tempo do cronômetro (12 min) não foi salvo. Anote e lance na tarefa depois de entrar.');
+
+  const semCronometro = await abrirPagina({ responder: url => (url === '/api/auth/status' ? {} : new Response('{}', { status: 401 })) });
+  await semCronometro.auth.secureFetch('/api/qualquer');
+  assert.doesNotMatch(semCronometro.avisoLogin(), /cronômetro/, 'sem cronômetro não há aviso de perda');
+});
+
+test('R38A-P2-06: sucesso só depois da gravação; tarefa ausente e falha são declaradas', async () => {
+  let liberar;
+  const pagina = await abrirPagina({ responder: url => (url === '/api/state' ? new Promise(resolve => { liberar = () => resolve({ ok: true }); }) : { ok: true }) });
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisos.length = 0;
+  pagina.relogio.agora += 5 * MINUTO;
+  const parada = pagina.tarefas.stopTimeSheet();
+  assert.equal(pagina.intervalos.size, 0, 'o relógio para na hora');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(pagina.avisos, [], 'nada é anunciado enquanto o servidor não responde');
+  liberar();
+  assert.deepEqual(await parada, { minutes: 5, saved: true, recorded: true });
+  assert.equal(pagina.avisos.at(-1).tipo, 'success');
+
+  // Prova original da auditoria: a tarefa não existe mais no estado.
+  pagina.tarefas.startTimeSheet('tarefa-1');
+  pagina.avisos.length = 0;
+  pagina.relogio.agora += 45 * MINUTO;
+  pagina.Store.state.tasks = [];
+  assert.deepEqual(await pagina.tarefas.stopTimeSheet(), { minutes: 45, saved: false, recorded: false });
+  assert.equal(pagina.avisos.length, 1);
+  assert.equal(pagina.avisos[0].tipo, 'error');
+  assert.match(pagina.avisos[0].mensagem, /45 min\) não foi salvo/);
+
+  // Falha temporária seguida de gravação completa: nada se perdeu e o fim da sessão não alarma.
+  let falhar = true;
+  const instavel = await abrirPagina({ responder: url => (url === '/api/state' && falhar ? new Response('{}', { status: 503 }) : { ok: true }) });
+  instavel.tarefas.startTimeSheet('tarefa-1');
+  instavel.avisos.length = 0;
+  instavel.relogio.agora += 7 * MINUTO;
+  assert.equal((await instavel.tarefas.stopTimeSheet()).saved, false);
+  assert.match(instavel.avisos[0].mensagem, /7 min\) ainda não foi salvo/);
+  falhar = false;
+  assert.equal(await instavel.Store.flush(), true);
+  assert.equal(instavel.gravados[0].tasks[0].timeLogs[0].minutes, 7);
+  await instavel.auth.logout();
+  assert.equal(instavel.avisoLogin(), 'Sessão encerrada com segurança.');
+});
+
+test('R38A-P3-05: a consulta periódica do Google Agenda para no logout e volta no novo login', async () => {
+  const consultas = pagina => pagina.chamadas.filter(chamada => chamada.url === '/api/google-calendar/status').length;
+  const pagina = await abrirPagina({ responder: url => (url.includes('google-calendar') ? { connected: true, configured: true, account: 'agenda@example.test' } : { ok: true }) });
+  await pagina.agenda.init();
+  assert.deepEqual([...pagina.intervalos.values()].map(item => item.ms), [120_000]);
+  const [periodica] = pagina.intervalos.values();
+  const antes = consultas(pagina);
+  periodica.run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(consultas(pagina), antes + 1, 'com sessão, a consulta acontece');
+
+  await pagina.auth.logout();
+  assert.equal(pagina.intervalos.size, 0, 'o temporizador foi cancelado');
+  const depois = consultas(pagina);
+  periodica.run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(consultas(pagina), depois, 'nem um disparo atrasado consulta depois do logout');
+
+  assert.equal(await pagina.agenda.resumeSession(), true);
+  assert.equal(pagina.intervalos.size, 1);
+  assert.equal(await pagina.agenda.resumeSession(), false, 'não duplica o temporizador');
+  assert.equal(pagina.intervalos.size, 1);
+  assert.match(await lerFonte('js/portal.js'), /void getGoogleCalendarFeature\(\)\.resumeSession\(\);/);
+
+  // Logout durante a inicialização: a resposta que chega depois não religa a consulta.
+  let responderStatus;
+  const lenta = await abrirPagina({ responder: url => (url.includes('google-calendar') ? new Promise(resolve => { responderStatus = () => resolve({ connected: true }); }) : { ok: true }) });
+  const inicializacao = lenta.agenda.init();
+  await new Promise(resolve => setImmediate(resolve));
+  await lenta.auth.logout();
+  responderStatus();
+  await inicializacao;
+  assert.equal(lenta.intervalos.size, 0);
 });

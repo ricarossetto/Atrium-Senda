@@ -81,7 +81,7 @@ import {
 import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
-import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
+import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r33b.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r38b.1';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
@@ -97,7 +97,7 @@ import { activeIntimations, publicationsInRecentScope, resolveIntimationId } fro
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r35b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r30b.1';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r28b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r38b.2';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r32b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -3420,8 +3420,14 @@ function getAssistantContextSearchComponent() {
       }
     } catch {}
   };
-  const clearClientSession = () => {
+  const clearClientSession = event => {
     sessionCleared = true;
+    // Antes de limpar o estado: depois dele não dá para saber quanto tempo ficou sem gravar.
+    try {
+      const unsavedMinutes = getTasksFeature().discardTimeSheet();
+      if (event?.detail) event.detail.unsavedMinutes = unsavedMinutes;
+    } catch {}
+    try { getGoogleCalendarFeature().clearSessionState(); } catch {}
     try { App.stopSyncProgressPolling(); } catch {}
     Store.clearSession({ scrub: true });
     clearCompletionNotifications();
@@ -3429,7 +3435,6 @@ function getAssistantContextSearchComponent() {
     resetTaskTriageForTests();
     resetProcessTriageForTests();
     fieldTeamMembersAt = 0;
-    try { getTasksFeature().stopTimeSheet(); } catch {}
     try { documentsFeature?.clearSessionState?.(); } catch {}
     try { assistantFeature?.clearConversation?.({ silent: true }); } catch {}
     try { App.closeModal(); } catch {}
@@ -3437,8 +3442,8 @@ function getAssistantContextSearchComponent() {
     scrubAppShellDom();
   };
   window.addEventListener('keller:logged-out', clearClientSession);
-  window.addEventListener('keller:auth-expired', () => {
-    clearClientSession();
+  window.addEventListener('keller:auth-expired', event => {
+    clearClientSession(event);
     getSystemStatusComponent().setState('reauth', 'Sessão expirada. Entre novamente para continuar.');
   });
   // No celular a barra de situação já mostra o erro, durável, logo abaixo do topo; o toast
@@ -3500,6 +3505,7 @@ function getAssistantContextSearchComponent() {
             App.checkAiStatus();
             void App.loadSetupStatus();
           }
+          void getGoogleCalendarFeature().resumeSession();
           App.applyPlanDensity();
           App.applyRoleNavigation();
           getUiShellComponent().applyMode(getUiModeComponent().currentMode);

@@ -81,6 +81,15 @@ export function createTasksFeature({
   let activeTimeSheetTaskId = null;
   let timeSheetStartedAt = null;
   let timeSheetInterval = null;
+  // Apontamentos já lançados na tarefa que o servidor ainda não confirmou.
+  let unsavedTimeSheets = [];
+  const elapsedTimeSheetMinutes = () => Math.max(1, Math.round((now() - timeSheetStartedAt) / 60000));
+  const resetTimeSheetClock = () => {
+    windowRef.clearInterval(timeSheetInterval);
+    activeTimeSheetTaskId = null;
+    timeSheetStartedAt = null;
+    timeSheetInterval = null;
+  };
   let tasksPresenter;
   let kanbanColumnsDraft = [];
   let taskViewMode = 'list';
@@ -1891,7 +1900,7 @@ export function createTasksFeature({
 
     startTimeSheet(taskId) {
       if (activeTimeSheetTaskId === taskId) return;
-      this.stopTimeSheet();
+      void this.stopTimeSheet();
       activeTimeSheetTaskId = taskId;
       timeSheetStartedAt = now();
       windowRef.clearInterval(timeSheetInterval);
@@ -1904,30 +1913,52 @@ export function createTasksFeature({
       showToast?.('Cronômetro TimeSheet iniciado na tarefa!', 'success');
     },
 
-    stopTimeSheet() {
-      if (!activeTimeSheetTaskId) return;
-      const elapsedMs = now() - timeSheetStartedAt;
-      const minutes = Math.max(1, Math.round(elapsedMs / 60000));
+    // Desliga o relógio na hora e só anuncia o tempo depois que o servidor confirma a gravação.
+    async stopTimeSheet() {
+      if (!activeTimeSheetTaskId) return null;
+      const minutes = elapsedTimeSheetMinutes();
       const task = store.state.tasks.find(item => item.id === activeTimeSheetTaskId);
-      if (task) {
-        if (!Array.isArray(task.timeLogs)) task.timeLogs = [];
-        task.timeLogs.push({
-          id: uid('tlog'),
-          minutes,
-          date: isoDate(),
-          author: getCurrentUserName?.() || 'Advogado',
-          description: 'Apontamento via Cronômetro TimeSheet'
-        });
-        task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
-        store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
-        store.save();
+      resetTimeSheetClock();
+      if (!task) {
+        this.renderKanban();
+        showToast?.(`O tempo do cronômetro (${minutes} min) não foi salvo: a tarefa não está mais disponível. Anote o tempo e lance em outra tarefa.`, 'error');
+        return { minutes, saved: false, recorded: false };
       }
-      windowRef.clearInterval(timeSheetInterval);
-      activeTimeSheetTaskId = null;
-      timeSheetStartedAt = null;
-      timeSheetInterval = null;
+      if (!Array.isArray(task.timeLogs)) task.timeLogs = [];
+      task.timeLogs.push({
+        id: uid('tlog'),
+        minutes,
+        date: isoDate(),
+        author: getCurrentUserName?.() || 'Advogado',
+        description: 'Apontamento via Cronômetro TimeSheet'
+      });
+      task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
+      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
+      const entry = { minutes };
+      unsavedTimeSheets.push(entry);
       this.renderKanban();
-      showToast?.(`TimeSheet: ${minutes} min adicionados à tarefa.`, 'success');
+      const saved = await Promise.resolve().then(() => store.flush()).catch(() => false) === true;
+      // Sessão encerrada durante a gravação: a tela já foi limpa e o aviso cabe a quem a encerrou.
+      if (!saved && !unsavedTimeSheets.includes(entry)) return { minutes, saved, recorded: true };
+      if (saved) {
+        // O envio leva o estado inteiro: o que foi lançado antes também foi gravado.
+        unsavedTimeSheets = unsavedTimeSheets.slice(unsavedTimeSheets.indexOf(entry) + 1);
+        showToast?.(`TimeSheet: ${minutes} min adicionados à tarefa.`, 'success');
+      } else {
+        showToast?.(`O tempo do cronômetro (${minutes} min) ainda não foi salvo no servidor. Mantenha esta página aberta: o ATRIUM tenta de novo na próxima alteração.`, 'error');
+      }
+      return { minutes, saved, recorded: true };
+    },
+
+    /** Encerra o cronômetro quando a sessão acaba e devolve os minutos que o servidor não recebeu. */
+    discardTimeSheet() {
+      const pendingWasSaved = typeof store.persistenceFingerprint === 'function'
+        && store.persistenceFingerprint() === store.persistedFingerprint;
+      const pending = pendingWasSaved ? 0 : unsavedTimeSheets.reduce((total, entry) => total + entry.minutes, 0);
+      const minutes = (activeTimeSheetTaskId ? elapsedTimeSheetMinutes() : 0) + pending;
+      unsavedTimeSheets = [];
+      resetTimeSheetClock();
+      return minutes;
     },
 
     formatElapsedTimer() {
