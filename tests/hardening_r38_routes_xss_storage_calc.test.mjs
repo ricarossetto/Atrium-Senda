@@ -2189,6 +2189,55 @@ test('REV38B-R5-OBS-01: palavra de documento não alcança a competência seguin
   }
 });
 
+const avisoDeSobra = (competencia, lido, ...valores) => `Competência ${competencia}: só o valor ${lido} foi lido, mas a linha também traz ${valores.join('; ')}. Confira no extrato se falta uma competência e inclua à mão.`;
+
+test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competência dele está mal escrita', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão e variações: o primeiro valor continua importado, e o segundo é dito.
+    for (const segunda of ['2/2020', 'O2/2020', '02/202O', '13/2020', '00/2020', '02/20200', '02/20', '02 /2020', 'fev/2020', '02.2020', 'l2/2020', '']) {
+      const lido = ler(`01/2020 1.000,00 ${segunda} 1.100,00`);
+      assert.deepEqual(lidasNaLinha(lido), ['2020-01 1000.00'], `${modo}: ${segunda}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoDeSobra('01/2020', '1.000,00', '1.100,00')], `${modo}: ${segunda}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${segunda}`);
+    }
+    const casos = {
+      // Mesmo valor nos dois meses, negativo, outros formatos, vários e em linha com mais de uma competência.
+      '01/2020 1.000,00 2/2020 1.000,00': [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '1.000,00')]],
+      '01/2020 1.000,00 2/2020 -1.100,00': [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '-1.100,00')]],
+      '01/2020 1.000,00 2/2020 R$ 1,100.00': [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '1,100.00')]],
+      '01/2020 1,00 2/2020 2,00 3/2020 3,00': [['2020-01 1.00'], [avisoDeSobra('01/2020', '1,00', '2,00', '3,00')]],
+      '01/2020 1,00 2/2020 2,00 3/2020 3,00 4/2020 4,00 5/2020 5,00': [['2020-01 1.00'], [avisoDeSobra('01/2020', '1,00', '2,00', '3,00', '4,00 e outros')]],
+      '01/2020 1.000,00 O2/2020 1.100,00 03/2020 1.200,00': [['2020-01 1000.00', '2020-03 1200.00'], [avisoDeSobra('01/2020', '1.000,00', '1.100,00')]],
+      '01/2020 1.000,00 02/2020 1.100,00 3/2020 1.200,00': [['2020-01 1000.00', '2020-02 1100.00'], [avisoDeSobra('02/2020', '1.100,00', '1.200,00')]],
+      '2/2020 1.000,00 01/2020 1.100,00': [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '1.100,00')]]
+    };
+    for (const [linha, [lidas, avisos]] of Object.entries(casos)) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), lidas, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), avisos, `${modo}: ${linha}`);
+    }
+    // Primeiro valor negativo ou zerado: nada entra, e o que sobrou também é dito.
+    assert.deepEqual(lidasNaLinha(ler('01/2020 -1.000,00 2/2020 1.100,00')), [], modo);
+    assert.equal(avisosDaLinha(ler('01/2020 -1.000,00 2/2020 1.100,00')).length, 2, modo);
+    assert.deepEqual(avisosDaLinha(ler('01/2020 0,00 2/2020 1.100,00')), [avisoDeSobra('01/2020', '0,00', '1.100,00')], modo);
+    // Zero, percentual, horário, documento, data e norma não são remuneração perdida.
+    for (const resto of ['0,00', '11,00%', '7,50 %', 'às 14.30', 'v. 5.10', 'NIT 123.45678.90-1', 'CPF 123.456.789-00', 'pago em 10/02/2020', 'Lei 8.212,8.213/91', 'PREM-EXT', 'fl 05/1234', 'página 300', 'ref. 01/2020']) {
+      const lido = ler(`01/2020 1.000,00 ${resto}`);
+      assert.deepEqual(lidasNaLinha(lido), ['2020-01 1000.00'], `${modo}: ${resto}`);
+      assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${resto}`);
+      assert.equal(lido.linhasDeFora, 0, `${modo}: ${resto}`);
+    }
+    // Arquivo inteiro assim: o teto de avisos vale.
+    const muitas = ler('02/2020 1.000,00 3/2020 1.100,00\n'.repeat(500));
+    assert.equal(muitas.avisos.filter(aviso => aviso.includes('só o valor')).length, 20, modo);
+    assert.ok(muitas.avisos.includes('Mais 480 linhas com valor sem competência reconhecida foram lidas só em parte.'), modo);
+    assert.equal(muitas.linhasDeFora, 500, modo);
+  }
+  for (const trecho of ['2/2020 1.000,00 ', '1,50 ', '1,50% ', '01/2020 1,50 1,50 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira sinal negativo', () => {
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     // Reproduções da revisão, com cada traço, colado ou não à primeira data.
