@@ -2784,7 +2784,7 @@ test('REV38B-R8-OBS-02: outras formas mal escritas também não levam o valor ao
     // Número com barra e sem valor ("1/20" de página) não é competência que falta.
     assert.deepEqual(avisosDaLinha(ler('02/2020 1.000,00 1/20')), [], modo);
     // Limite declarado na especificação: estas formas não são reconhecidas.
-    for (const forma of ['02l2020', 'l/2020', '2O20/02', '02/2 020', '02/2.020', '02:2020', '02//2020', '022020', '2/3020', 'FEV 20', 'fev  2020', 'fev / 2020', 'fev2020', '02 2020', 'fevereiro de 2020', '2/05', '02\u200b/20']) {
+    for (const forma of ['02l2020', 'l/2020', '2O20/02', '02/2 020', '02/2.020', '02:2020', '02//2020', '022020', '2/3020', 'FEV 20', 'fev  2020', 'fev / 2020', 'fev2020', '02 2020', 'fevereiro de 2020', '2/05']) {
       assert.deepEqual(lidasNaLinha(ler(`01/2020 ${forma} 1.100,00`)), ['2020-01 1100.00'], `${modo}: ${JSON.stringify(forma)}`);
     }
   }
@@ -2958,6 +2958,41 @@ test('REV38B-R9-OBS-03: dias, empréstimo, nível, turma e outros números comun
   }
   for (const trecho of ['dias trabalhados 15/28 ', 'pagamento - 10/03 ', '1/24 ', 'acordo coletivo n. 5/2019 ', 'lote 02/20 ', 'n. ', '- - ', 'parcela 1 de ']) {
     const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+test('REV38B-R9-OBS-04: formas vizinhas de mês/ano mal escrito também não levam o valor ao mês vizinho', () => {
+  const sempre = ['O2/20', 'o2/20', 'Q2/20', 'D2/20', 'I2/20', '2020-2', '2020\u20132', 'Q2\u20132020', 'B2-2020', 'S2/2020', 'C2/2020', '02|2020', '2|2020', '02_2020'].map(forma => [forma, forma]);
+  for (const forma of ['02\u200b/20', '0\u200b2/20', '02/2\u20600', 'fev\u200b/2020', '0\u200b\u200b\u200b\u200b\u200b2/2020', '02\u200b\\2020', '02\u200b.2020', 'Q2\u200b/2020', '2020\u200b/2', '02\u2013\u200b2020', '02/\u00ad20']) sempre.push([forma, `${forma.replace(/[\u200b\u2060\u00ad]/g, '')} com caractere invisível`]);
+  // Também podem ser faixa, data ou fração: só contam perto da competência da linha.
+  const curtas = ['02-20', '2-20', '2\u201320', '02\u201420', '02\\20', '02/ 20', '2 /20', '2 / 20', '20/2', '2/2O'];
+  const deFora = (lido, avisos, rotulo) => assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], avisos, 1], rotulo);
+  const lida = (ler, linha, esperado, rotulo) => {
+    const lido = ler(linha);
+    assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[esperado], [], 0], `${rotulo}: ${JSON.stringify(linha)}`);
+  };
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    for (const [forma, dita] of [...sempre, ...curtas.map(curta => [curta, curta])]) {
+      const rotulo = `${modo}: ${JSON.stringify(forma)}`;
+      deFora(ler(`01/2020 ${forma} 1.100,00`), [avisoMalEscrita(dita, '01/2020')], rotulo);
+      deFora(ler(`${forma} 1.000,00 03/2020`), [avisoMalEscrita(dita, '03/2020')], rotulo);
+      const parcial = ler(`01/2020 1.000,00 ${forma} 1.100,00`);
+      assert.deepEqual([lidasNaLinha(parcial), avisosDaLinha(parcial)], [['2020-01 1000.00'], [avisoDeSobra('01/2020', '1.000,00', '1.100,00')]], rotulo);
+    }
+    for (const [forma, dita] of sempre) deFora(ler(`${forma} 1.100,00`), [avisoMalEscrita(dita)], `${modo}: ${JSON.stringify(forma)}`);
+    for (const [competencia, forma] of [['01/2012', '2/12'], ['12/2011', '1/12'], ['01/2005', '2/05'], ['05/2020', '02-20'], ['11/2019', '2/ 20']]) deFora(ler(`${competencia} ${forma} 1.100,00`), [avisoMalEscrita(forma, competencia)], `${modo}: ${competencia} ${forma}`);
+    // Longe da competência, no mesmo mês ou explicada pela palavra ao lado, a forma curta é outro número.
+    for (const forma of [...curtas, '06-20', '10-20', '2/12', '1/12', '2/05', '20/8', '12/ 36', '15/03', 'pago 20/2', 'dia 20/2', 'dia 20/3', 'parcela 3-20', 'escala 12-36', '05\u200b/1234', '2/05\u200b', '02-20%', '02-20-1', '2020-2-1', 'S2/1234', '02|20']) lida(ler, `02/2020 ${forma} 1.000,00`, '2020-02 1000.00', modo);
+    lida(ler, '06/2020 02-20 1.000,00', '2020-06 1000.00', modo);
+    // Caractere invisível fora do mês/ano não junta o que é separado.
+    for (const linha of ['02/2020\u200b1.000,00', '02/2020 15/03\u200b 1.000,00', '\u200b\u200b02/2020\u200b 1.000,00']) lida(ler, linha, '2020-02 1000.00', modo);
+    deFora(ler('01/2020 02/20\u200b1.100,00'), [avisoMalEscrita('02/20', '01/2020')], modo);
+  }
+  for (const trecho of ['O2/20 ', '2020-2 ', '02_2020 ', '02-20 ', '2 / 20 ', '20/2 ', '2/12 ', '02-20 01/2020 ', '2\u200b/\u200b20 ', '0\u200b\u200b\u200b\u200b\u200b', '\u200b', '2/2020\u200b']) {
+    const linhas = linhasRepetidas('02/2020 ', trecho, 395);
+    // A menor de duas medidas: a máquina pode estar ocupada com outra coisa.
+    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(linhas))));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
 });
