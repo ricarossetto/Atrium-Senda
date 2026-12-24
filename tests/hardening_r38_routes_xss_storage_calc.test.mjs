@@ -2238,6 +2238,38 @@ test('REV38B-R6-OBS-01: valor que sobra na linha é avisado quando a competênci
   }
 });
 
+test('REV38B-R6-OBS-02: em linha com documento, o número fora do formato depois de uma palavra conta como valor', () => {
+  const ambigua = (...competencias) => [`Linha com várias competências (${competencias.join(', ')}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão e variações: 1.100,00 é do documento e não passa para 01/2020.
+    const duvidosas = {
+      '01/2020 PREM 1.500 fl 02/3020 1.100,00': ['01/2020', '02/3020'], '01/2020 Salário: 1.500 contrato nº 05/1234 parcela 1.100,00': ['01/2020', '05/1234'],
+      '01/2020 PREM 1500 fl 02/3020 1.100,00': ['01/2020', '02/3020'], '01/2020 PREM -1.500 fl 02/3020 1.100,00': ['01/2020', '02/3020'], '01/2020 PREM R$ 1234.567,89 fl 02/3020 1.100,00': ['01/2020', '02/3020'],
+      '01/2020 ref. salário base 1,500 PEXT fl 02/3020 1.100,00': ['01/2020', '02/3020'], '01/2020 PREM 1.500 fl 02/3020 1.100,00 03/2020 1.200,00': ['01/2020', '02/3020', '03/2020'], '01/2020 cód. 123 fl 05/1234 1.000,00': ['01/2020', '05/1234']
+    };
+    for (const [linha, competencias] of Object.entries(duvidosas)) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), ambigua(...competencias), `${modo}: ${linha}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${linha}`);
+    }
+    // Número improvável repetido, com um valor antes e outro depois: o que sobra é avisado.
+    const repetido = ler('Folha 1.100,00 02/3020 Empresa 02/3020 1.200,00');
+    assert.deepEqual(avisosDaLinha(repetido), [avisoDeSobra('02/3020', '1.100,00', '1.200,00')], modo);
+    assert.equal(repetido.linhasDeFora, 1, modo);
+    // Palavra, documento, data ou número curto entre os dois não são valor.
+    for (const meio of ['PREM-EXT', 'CPF 123.456.789-00', 'parcela 2', '13º salário', 'de 10/02/2020', '']) {
+      const linha = `01/2020 ${meio} contrato 05/1234 1.000,00`;
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-01 1000.00'], `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+    }
+  }
+  for (const trecho of ['PREM 1.500 fl 01/0012 ', 'PREM 15 fl 01/0012 ', '01/2020 PREM 1.500 fl 01/0012 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira sinal negativo', () => {
   for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
     // Reproduções da revisão, com cada traço, colado ou não à primeira data.
