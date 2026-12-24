@@ -236,6 +236,8 @@ export const configurationChangeRefused = store => Boolean(store?.lastFlush?.dis
 
 /** Toque duplo e clique repetido chegam antes disso; quem leu a pergunta e decidiu, depois. */
 export const DELETE_CONFIRMATION_DELAY_MS = 700;
+/** O mesmo vale depois: a lista sobe e o segundo clique em "Confirmar exclusão" cairia no item vizinho. */
+export const LIST_SETTLE_DELAY_MS = 700;
 
 const OFFICE_CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil não administra as configurações do escritório. Nada foi alterado.';
 
@@ -293,6 +295,8 @@ export function createConfigurationFeature({
   let initialized = false;
   // Exclusão à espera de confirmação: vale para o item, não para a posição na lista.
   let pendingDelete = null;
+  // Instante em que uma exclusão mudou as linhas de lugar.
+  let listMovedAt = Number.NEGATIVE_INFINITY;
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
@@ -357,6 +361,11 @@ export function createConfigurationFeature({
         }
       });
       byId('configurationList')?.addEventListener('click', event => {
+        if (now() - listMovedAt < LIST_SETTLE_DELAY_MS) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const registryAction = event.target.closest('[data-registry-config-action]')?.dataset.registryConfigAction;
         if (registryAction) {
           event.preventDefault();
@@ -1617,9 +1626,12 @@ export function createConfigurationFeature({
       // Acionamento emendado no "Excluir": a pergunta continua na tela.
       if (now() - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS) return false;
       pendingDelete = null;
+      listMovedAt = now();
       const removal = feature.deleteRecord(index);
       renderKeepingSearch();
       const removed = await removal;
+      // Exclusão recusada ou que falhou: o item voltou e as linhas mudaram de lugar outra vez.
+      if (!removed) listMovedAt = now();
       if (!documentRef.activeElement || documentRef.activeElement === documentRef.body) {
         focusInList(`[data-delete-config="${index}"]`, `[data-delete-config="${index - 1}"]`, '[data-delete-config]');
       }

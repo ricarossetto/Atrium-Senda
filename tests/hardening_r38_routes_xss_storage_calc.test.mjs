@@ -40,7 +40,7 @@ import { describesRefusedConfiguration, protectConfiguration } from '../lib/offi
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUCTIONS, MAX_TASK_MODEL_TEXT, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
-import { DELETE_CONFIRMATION_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
+import { DELETE_CONFIRMATION_DELAY_MS, LIST_SETTLE_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createCalculationsFeature } from '../js/features/calculations.js';
 import { createReauthRunner } from '../js/core/reauth.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
@@ -2164,6 +2164,7 @@ test('REV38B-R2-OBS-03: toque duplo, clique repetido e tecla segurada não confi
   relogio.agora += 400;
   await clicar('data-confirm-delete-config');
   assert.deepEqual(nomes(), originais.slice(1));
+  relogio.agora += LIST_SETTLE_DELAY_MS;
 
   // Cancelar vale na hora e um novo pedido recomeça o intervalo.
   clicar('data-delete-config', 0);
@@ -2206,6 +2207,68 @@ test('REV38B-R2-OBS-03: toque duplo, clique repetido e tecla segurada não confi
   assert.match(pergunta, /flex: 1 0 100%;/);
   assert.equal(/min-height: (\d+)px/.exec(pergunta)?.[1], alturaExcluir);
   assert.match(celular, /> \.configuration-row-actions \{ flex-wrap: wrap; \}/);
+});
+
+test('R38D-F-01: clique duplo em "Confirmar exclusão" não alcança o item que sobe para o lugar', async () => {
+  // O que pode ficar sob o segundo clique depois do redesenho: situação, edição, exclusão e a própria pergunta.
+  const alvos = [['data-toggle-status', 0], ['data-config-index', 0], ['data-delete-config', 0], ['data-confirm-delete-config', ''], ['data-toggle-status', 1]];
+  for (const intervalo of [0, 120, 250, 500, LIST_SETTLE_DELAY_MS - 1]) {
+    for (const [atributo, valor] of alvos) {
+      const caso = `${atributo}="${valor}" depois de ${intervalo} ms`;
+      const pagina = telaDeConfiguracoes();
+      const definicoes = () => structuredClone(pagina.store.state.configuration.taskDefinitions);
+      const esperado = definicoes().slice(1);
+      pagina.abrir('taskDefinitions');
+      pagina.clicar('data-delete-config', 0);
+      const exclusao = pagina.confirmar();
+      assert.doesNotMatch(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/, 'a lista já foi redesenhada quando o segundo clique chega');
+      pagina.relogio.agora += intervalo;
+      await pagina.clicar(atributo, valor);
+      assert.equal(await exclusao, undefined);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(definicoes(), esperado, caso);
+      assert.deepEqual(pagina.gravacoes, ['Configuração removida'], caso);
+      assert.deepEqual(pagina.avisos.map(aviso => aviso.mensagem), ['Item removido com sucesso.'], caso);
+      assert.equal(pagina.modais.length, 0, caso);
+      assert.doesNotMatch(pagina.elementos.configurationList.innerHTML, /data-confirm-delete-config/, caso);
+    }
+  }
+
+  // Passado o instante, o clique seguinte vale normalmente, inclusive outra exclusão.
+  const pagina = telaDeConfiguracoes();
+  const nomes = () => pagina.store.state.configuration.taskDefinitions.map(item => item.name);
+  const originais = nomes();
+  pagina.abrir('taskDefinitions');
+  pagina.clicar('data-delete-config', 0);
+  await pagina.confirmar();
+  await new Promise(resolve => setImmediate(resolve));
+  pagina.relogio.agora += LIST_SETTLE_DELAY_MS;
+  await pagina.clicar('data-toggle-status', 0);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pagina.store.state.configuration.taskDefinitions[0].status, 'inativo');
+  pagina.clicar('data-config-index', 0);
+  assert.equal(pagina.modais.length, 1);
+  pagina.clicar('data-delete-config', 0);
+  await pagina.confirmar();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(nomes(), originais.slice(2));
+  // Trocar de seção não espera.
+  pagina.elementos.configurationTabs.ouvintes.click({ target: { closest: () => ({ dataset: { configSection: 'stages' } }) } });
+  assert.equal(pagina.tela.section, 'stages');
+
+  // Falha na gravação: o item volta, as linhas descem, e o clique que chega nesse instante também é ignorado.
+  let responder;
+  const instavel = telaDeConfiguracoes({ flush: () => new Promise(resolve => { responder = resolve; }) });
+  instavel.abrir('taskDefinitions');
+  instavel.clicar('data-delete-config', 0);
+  instavel.confirmar();
+  instavel.relogio.agora += 5_000;
+  responder({ ok: false });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(instavel.store.state.configuration.taskDefinitions.length, originais.length);
+  instavel.clicar('data-toggle-status', 0);
+  assert.deepEqual(instavel.gravacoes, ['Configuração removida']);
+  assert.equal(instavel.store.state.configuration.taskDefinitions[0].status, CONFIGURACAO.taskDefinitions[0].status);
 });
 
 test('R38C-F-03: controles de edição seguem a permissão que o servidor aplica', async () => {
