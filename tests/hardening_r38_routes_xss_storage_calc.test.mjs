@@ -2655,6 +2655,31 @@ test('REV38B-R7-OBS-04: algarismos do indicador ("IREC-LC123") não são milhar 
   }
 });
 
+test('REV38B-R7-OBS-06: caractere usado como marca interna e separadores raros de milhar não mudam o valor lido', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // U+E000 no texto é invisível: não esconde o valor, o sinal nem o aviso de sobra.
+    for (const linha of ['02/2020 \ue0001.000,00', '02/2020 PREM \ue0001.000,00', '\ue0001.000,00 02/2020', '02/2020 R$\ue0001.000,00', '\ue00002/2020 1.000,00']) {
+      assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 1000.00'], `${modo}: ${JSON.stringify(linha)}`);
+      assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${JSON.stringify(linha)}`);
+    }
+    assert.deepEqual(avisosDaLinha(ler('02/2020 -\ue0001.000,00')), ['Remuneração negativa (-1.000,00) na competência 02/2020 ignorada; confira no extrato.'], modo);
+    assert.deepEqual(avisosDaLinha(ler('01/2020 1.000,00 PREM \ue0001.100,00')), [avisoDeSobra('01/2020', '1.000,00', '1.100,00')], modo);
+    // Separadores de milhar que entravam como 500,00: fora, com aviso.
+    for (const separador of ['\ue000', "'", '\u2019', '\u200b\u200b', '\u3000', '\u205f', '\u1680', ' \u200b', '\u200b ']) {
+      assert.deepEqual(lidasNaLinha(ler(`02/2020 1${separador}500,00`)), [], `${modo}: ${JSON.stringify(separador)}`);
+      assert.deepEqual(avisosDaLinha(ler(`02/2020 1${separador}500,00`)), [avisoForaDoFormato('02/2020', '1 500,00')], `${modo}: ${JSON.stringify(separador)}`);
+    }
+    // Aspas simples de coluna não são separador de milhar.
+    for (const linha of ["'02/2020';'500,00'", "'02/2020','1','500,00'"]) assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 500.00'], `${modo}: ${linha}`);
+    // Limite declarado: estas grafias de negativo continuam lidas como positivas.
+    for (const escrito of ['-(1.000,00)', '[-] 1.000,00', '-\u200b\u200b\u200b\u200b\u200b1.000,00']) assert.deepEqual(lidasNaLinha(ler(`02/2020 ${escrito}`)), ['2020-02 1000.00'], `${modo}: ${JSON.stringify(escrito)}`);
+  }
+  for (const trecho of ['\ue000', "1'", "1'111", '1\u200b\u200b111', '\u200b \u200b', '1 \u200b']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
