@@ -7,7 +7,7 @@ import { findProcessForRecord, userInvolvedInProcess } from '../core/office-invo
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
-import { MAX_TASK_MODEL_NAME, taskModelNameKey, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b4.1';
+import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b5.5';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
 import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
@@ -2506,7 +2506,7 @@ export function createTasksFeature({
       }
       if (!Array.isArray(store.state.configuration?.taskDefinitions)) store.state.configuration.taskDefinitions = [];
       const definitions = store.state.configuration.taskDefinitions;
-      if (definitions.some(item => taskModelNameKey(item?.name) === taskModelNameKey(name))) {
+      if (definitions.some(item => sameTaskModelName(item?.name, name))) {
         showToast?.('Já existe um modelo de tarefa com este nome.', 'warning');
         return false;
       }
@@ -2531,7 +2531,7 @@ export function createTasksFeature({
       // O servidor pode manter o catálogo (limite de inclusões, perfil sem permissão): sem isto
       // a tela anunciaria um modelo que não existe para mais ninguém.
       const official = store.state.configuration?.taskDefinitions;
-      const included = official !== definitions && (official || []).some(item => taskModelNameKey(item?.name) === taskModelNameKey(name));
+      const included = official !== definitions && (official || []).some(item => sameTaskModelName(item?.name, name));
       if (store.lastFlush?.discardedCollections?.includes?.('configuration') && !included) {
         showToast?.('O modelo não foi incluído: o servidor manteve o catálogo do escritório. Peça a inclusão a quem administra as configurações.', 'warning');
         return false;

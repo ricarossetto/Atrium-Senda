@@ -63,10 +63,30 @@ export function visibleTaskModelName(value) {
     .trim();
 }
 
-/** Chave de comparação: ignora caixa, acentos, formas de compatibilidade, tipo de traço e letras de mesmo desenho. */
-export function taskModelNameKey(value) {
+/** Nome sem acentos, formas de compatibilidade nem diferença de traço, ainda com a caixa original. */
+function plainName(value) {
   return visibleTaskModelName(value).normalize('NFKD').replace(/\p{M}/gu, '')
-    .replace(/[\p{Pd}\u2043\u2212]/gu, '-').replace(CHEROKEE_SMALL, letter => letter.toUpperCase())
+    .replace(/[\p{Pd}\u2043\u2212]/gu, '-').replace(/\s+/g, ' ').trim();
+}
+
+/** Chave de comparação pelo desenho: ignora caixa, acentos, tipo de traço e letras de mesmo desenho. */
+export function taskModelNameKey(value) {
+  return plainName(value).replace(CHEROKEE_SMALL, letter => letter.toUpperCase())
     .replace(/[\u0131-\uffff]/g, letter => LOOKALIKES.get(letter) ?? letter)
-    .replace(/\s+/g, ' ').toLowerCase().trim();
+    .toLowerCase();
+}
+
+/**
+ * Chaves que identificam o nome; uma em comum basta para ser repetição. A do desenho não basta:
+ * "Р" parece "P" nas duas caixas, mas "Г" não parece "r", e "ДОГОВОР" ficaria diferente de
+ * "договор". A segunda chave só passa para minúsculas, com uma forma única para o sigma final.
+ */
+export function taskModelNameKeys(value) {
+  return [...new Set([taskModelNameKey(value), plainName(value).toLowerCase().replaceAll('ς', 'σ')])].filter(Boolean);
+}
+
+/** Os dois nomes são o mesmo no catálogo. */
+export function sameTaskModelName(one, other) {
+  const keys = taskModelNameKeys(one);
+  return taskModelNameKeys(other).some(key => keys.includes(key));
 }

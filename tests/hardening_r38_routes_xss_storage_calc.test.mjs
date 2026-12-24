@@ -39,7 +39,7 @@ import { MAX_FEEDBACK_ENTRIES, retainFeedbackEntries } from '../lib/feedback-ret
 import { describesRefusedConfiguration, protectConfiguration } from '../lib/office/configuration-guard.mjs';
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
 import { MAX_TASK_CATALOG_SIZE, MAX_TASK_MODEL_ADDITIONS, MAX_TASK_MODEL_INSTRUCTIONS, MAX_TASK_MODEL_TEXT, protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
-import { taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
+import { sameTaskModelName, taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, LIST_SETTLE_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createCalculationsFeature } from '../js/features/calculations.js';
 import { createReauthRunner } from '../js/core/reauth.js';
@@ -1289,6 +1289,50 @@ test('REV38B-R4-OBS-04: palavra que mistura alfabetos e palavra só de letras pa
   for (const name of ['Procuração (доверенность в суд)', 'Minuta: договор о поставке', 'Reunião 確認する', 'Contrato サービス契約', 'Contato 김', 'Contrato СССР', 'Ata ٢٠٢٦', 'Tradução עברית', 'Fator β']) {
     assert.equal(incluir(name).reverted, false, `nome legítimo: ${name}`);
   }
+});
+
+test('REV38B-R4-OBS-05: caixa não diferencia nome em outro alfabeto e letra sem par latino pode aparecer sozinha', async () => {
+  const recusa = (oficial, name) => {
+    const base = [{ name: oficial }];
+    const resposta = protectTaskDefinitions(base, [...base, { name }]);
+    assert.deepEqual(resposta.reverted ? resposta.taskDefinitions : resposta.taskDefinitions.slice(0, 1), base);
+    return resposta.reverted;
+  };
+  for (const [maiusculas, minusculas] of [['ДОГОВОР', 'договор'], ['ΔΙΚΑΣΙΑ', 'δικασια'], ['ΛΟΓΟΣ', 'λογος'], ['ՊԱՅՄԱՆԱԳԻՐ', 'պայմանագիր'], ['Contrato ДОГОВОР', 'CONTRATO договор'], ['Διαδικασία', 'ΔΙΑΔΙΚΑΣΙΑ']]) {
+    assert.equal(recusa(maiusculas, minusculas), true, `${minusculas} com ${maiusculas} no catálogo`);
+    assert.equal(recusa(minusculas, maiusculas), true, `${maiusculas} com ${minusculas} no catálogo`);
+    // As duas grafias no mesmo envio também são repetição.
+    assert.equal(protectTaskDefinitions([], [{ name: maiusculas }, { name: minusculas }]).reverted, true);
+  }
+  // Nenhuma letra dos alfabetos com caixa fica diferente da sua maiúscula.
+  const diferentes = [];
+  for (let codigo = 0x41; codigo < 0x2_0000; codigo += 1) {
+    const letra = String.fromCodePoint(codigo);
+    if (!/\p{Ll}/u.test(letra) || !/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Coptic}\p{Script=Cherokee}]/u.test(letra)) continue;
+    const maiuscula = letra.toUpperCase();
+    if (maiuscula !== letra && [...maiuscula].length === 1 && maiuscula.toLowerCase() === letra && !sameTaskModelName(`${letra}ж`, `${maiuscula}Ж`)) diferentes.push(letra);
+  }
+  assert.deepEqual(diferentes, []);
+  // Nomes diferentes continuam diferentes.
+  for (const [um, outro] of [['договор', 'доверенность'], ['Fator β', 'Fator γ'], ['Contato 李', 'Contato 王'], ['Visto Ш', 'Visto Щ'], ['Vara', 'Nara']]) assert.equal(recusa(um, outro), false, `${um} e ${outro}`);
+
+  const legitimos = [
+    'Contato 李', 'Reunião 会', 'Contrato (и)', 'Visto Ш', 'Visto Я', 'β2microglobulina', 'Exame de β2microglobulina sérica', 'α1antitripsina', 'β2-microglobulina', 'Exame TNF-α', '10 Ω', 'Item №5', 'Etapa Ⅱ', 'Desvio σ', '李 (contrato)'
+  ];
+  for (const name of legitimos) assert.equal(recusa('Conferir o prazo', name), false, `nome legítimo: ${name}`);
+  // A folga não reabre os disfarces: letra que lembra uma latina, traço, moldura, algarismo ou letra dentro da palavra.
+  const disfarces = [
+    'Revisar 口 contrato', 'Revisar 囗 contrato', 'Revisar 〇 contrato', 'Revisar 工 e II', 'Silva 乂 Souza', 'Revisar є assinar', 'Revisar э assinar', 'Revisar ө contrato', 'Revisar ҩ contrato', 'Revisar ѻ contrato', 'Revisar ㅇ contrato', 'Revisar ס contrato',
+    'Etapa З', 'Etapa ч', 'Bolеtim β2', 'Bβ2oletim', 'βoletim', 'Δção', 'Сontrato (и)', 'Conferir о prazo'
+  ];
+  for (const name of disfarces) assert.equal(recusa('Conferir o prazo', name), true, `disfarce: ${name}`);
+
+  // A tela usa a mesma leitura e avisa antes de enviar.
+  const avisos = [];
+  const store = { state: { tasks: [], configuration: { taskDefinitions: [{ name: 'ДОГОВОР' }] }, audit: [] }, audit() { return null; }, save() { assert.fail('nome repetido não é gravado'); } };
+  const tela = createTasksFeature({ store, documentRef: { getElementById: () => null }, windowRef: {}, escapeHtml: String, showToast: mensagem => avisos.push(mensagem) });
+  assert.equal(await tela.saveTaskModelDefinition({ querySelector: seletor => (seletor === '#newTaskModelName' ? { value: 'договор' } : null), classList: { add() {} } }, null), false);
+  assert.deepEqual(avisos, ['Já existe um modelo de tarefa com este nome.']);
 });
 
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
