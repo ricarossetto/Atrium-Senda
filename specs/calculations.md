@@ -74,7 +74,7 @@ O módulo de Cálculos do ATRIUM produz memória de cálculo auditável para dé
 - O presenter é puro: não acessa Store, rede, storage ou CSRF; a feature usa o `secureFetch` oficial e mantém o estado do formulário apenas em memória.
 - Valores em moeda são formatados em pt-BR; o conteúdo digitado é escapado no HTML; o formulário informa o limite de ferramenta de apoio (não abre prazo, não produz ciência).
 - A importação de CNIS aceita texto colado, PDF/planilha anexada (`data-prev-file`), extração oficial (selo "Fábrica de Cálculos (TRF3)") e OCR local sob demanda; os vínculos extraídos entram na aba Tempo de contribuição e os avisos da fonte permanecem visíveis para conferência humana.
-- O catálogo é carregado sob demanda ao abrir a view; salvar, abrir e excluir usam o Store oficial e a lista de salvos aparece abaixo do formulário.
+- O catálogo é carregado sob demanda ao abrir a view; salvar, abrir e excluir usam o Store oficial e a lista de salvos aparece abaixo do formulário. Os instantes são gravados em UTC e exibidos no fuso de quem lê, no formato brasileiro ("Salvo em", "Atualizada em" e "Calculado em").
 
 ## Operações proibidas
 

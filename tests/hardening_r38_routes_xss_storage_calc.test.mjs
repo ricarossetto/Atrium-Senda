@@ -39,7 +39,7 @@ import { protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
-import { renderCalculationsWorkspace } from '../js/views/ui-v2/calculations-presenter.js';
+import { renderCalculationsWorkspace, renderLc142Workspace } from '../js/views/ui-v2/calculations-presenter.js';
 import { SecurityManager } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
@@ -654,6 +654,28 @@ test('R38A-P2-05: texto em qualquer campo do resultado aparece como texto, sem c
   }
   assert.ok(conferidos > 300, `cobertura de campos: ${conferidos}`);
   assert.ok(exibidos > 150, `campos que chegam à tela como texto: ${exibidos}`);
+});
+
+test('R38C-F-02: "Salvo em" e as datas da LC 142 saem no fuso de quem lê, em pt-BR', () => {
+  const fusoAnterior = process.env.TZ;
+  const base = { escapeHtml: escapeHtmlTeste, formatCurrency: moedaTeste };
+  const salvos = createdAt => renderCalculationsWorkspace({ ...base, salvos: [{ id: 'calc-1', tipo: 'civel', titulo: 'Cálculo teste', createdAt, valor: '10.00' }] });
+  try {
+    process.env.TZ = 'America/Sao_Paulo';
+    assert.match(salvos('2026-12-24T09:00:00.000Z'), /<td>24\/12\/2026,? 06:00<\/td>/);
+    assert.match(salvos('2026-12-24T01:30:00.000Z'), /<td>23\/12\/2026,? 22:30<\/td>/, 'a virada do dia também acompanha o fuso');
+    assert.match(salvos('2026-12-24'), /<td>24\/12\/2026<\/td>/, 'data sem horário não muda de dia');
+    for (const invalido of [undefined, null, '', 'ontem', 42n]) assert.match(salvos(invalido), /<td>—<\/td>/);
+    const lc142 = renderLc142Workspace({ ...base, etapa: 'hipoteses', hipoteses: [{ id: 'h1', titulo: 'Hipótese teste', atualizadoEm: '2026-12-24T09:00:00.000Z' }] });
+    assert.match(lc142, /Atualizada em<\/dt><dd>24\/12\/2026,? 06:00</);
+    const relatorios = renderLc142Workspace({
+      ...base, etapa: 'relatorios', cenarioCalculado: { calculadoEm: '2026-12-24T09:00:00.000Z', resumo: { grau: 'leve' } },
+      relatorio: { tipo: 'detailed', preview: { tipo: 'detailed', calculadoEm: '2026-12-24T09:00:00.000Z' } }
+    });
+    assert.equal(relatorios.match(/Calculado em<\/dt><dd>24\/12\/2026,? 06:00</g)?.length, 2);
+  } finally {
+    if (fusoAnterior === undefined) delete process.env.TZ; else process.env.TZ = fusoAnterior;
+  }
 });
 
 const CAMPOS_NUMERICOS = [

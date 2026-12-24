@@ -60,6 +60,15 @@ function brDate(value) {
   return text;
 }
 
+// Instantes gravados em UTC (AAAA-MM-DDTHH:MM:SSZ) exibidos na data e hora de quem lê.
+function brDateTime(value) {
+  const text = String(value ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return brDate(text);
+  const date = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) ? new Date(text) : null;
+  if (!date || Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date);
+}
+
 // Números decimais da memória (fator, taxa) com vírgula decimal.
 function brNum(value) {
   const text = String(value ?? '');
@@ -1348,7 +1357,7 @@ function renderCalculationsSavedList(state, escapeHtml, formatCurrency) {
   const rows = salvos.map(record => {
     const confirmando = pendingDelete === record.id;
     const valor = record.valor === null || record.valor === undefined ? '—' : displayMoney(record.valor, formatCurrency);
-    const quando = typeof record.createdAt === 'string' ? record.createdAt.slice(0, 16).replace('T', ' ') : '—';
+    const quando = brDateTime(record.createdAt);
     const acoes = confirmando
       ? `<button type="button" class="button ghost is-danger" data-calc-action="confirmar-exclusao" data-calc-id="${escapeHtml(record.id)}">Confirmar exclusão</button>
          <button type="button" class="button ghost" data-calc-action="cancelar-exclusao">Cancelar</button>`
@@ -1585,7 +1594,7 @@ function renderLc142Hipoteses(state, escapeHtml) {
   }
   const cartoes = hipoteses.map(hipotese => {
     const status = LC142_STATUS_HIPOTESE[hipotese?.status] || LC142_STATUS_HIPOTESE.rascunho;
-    const quando = typeof hipotese?.atualizadoEm === 'string' ? hipotese.atualizadoEm.slice(0, 16).replace('T', ' ') : '—';
+    const quando = brDateTime(hipotese?.atualizadoEm);
     const pendencias = Number(hipotese?.pendencias || 0);
     return `<article class="lc142-hipotese" data-hipotese-id="${escapeHtml(hipotese?.id || '')}">
       <header class="lc142-hipotese-header">
@@ -2364,7 +2373,7 @@ function renderLc142Relatorios(state, escapeHtml) {
         <div><dt>DIB</dt><dd>${lc142Texto(cenario.resumo?.dib, escapeHtml, 'não informada')}</dd></div>
         <div><dt>Data-base</dt><dd>${lc142Texto(cenario.resumo?.dataBase, escapeHtml, 'não informada')}</dd></div>
         <div><dt>Competências</dt><dd>${lc142Texto(cenario.resumo?.competencias, escapeHtml)}</dd></div>
-        <div><dt>Calculado em</dt><dd>${lc142Texto(String(cenario.calculadoEm || '').slice(0, 16).replace('T', ' '), escapeHtml)}</dd></div>
+        <div><dt>Calculado em</dt><dd>${escapeHtml(brDateTime(cenario.calculadoEm))}</dd></div>
       </dl>
       <p class="lc142-hint">O relatório usa este cenário, não os campos que você editar depois de calcular. Alterar a hipótese exige recalcular.</p>
     </div>` : ''}
@@ -2395,7 +2404,7 @@ function renderLc142Relatorios(state, escapeHtml) {
         <div><dt>Páginas</dt><dd>${lc142Texto(preview.paginas, escapeHtml, 'informado pelo servidor no PDF')}</dd></div>
         <div><dt>Bytes</dt><dd>${lc142Texto(preview.bytes, escapeHtml, 'ainda não baixado')}</dd></div>
         <div><dt>Formato</dt><dd>${lc142Texto(preview.formato, escapeHtml)}</dd></div>
-        <div><dt>Calculado em</dt><dd>${lc142Texto(preview.calculadoEm ? String(preview.calculadoEm).slice(0, 16).replace('T', ' ') : null, escapeHtml)}</dd></div>
+        <div><dt>Calculado em</dt><dd>${escapeHtml(brDateTime(preview.calculadoEm))}</dd></div>
       </dl>
       <pre class="lc142-preview-texto">${escapeHtml(String(preview.resumo || ''))}</pre>
     </div>` : `<p class="lc142-hint">Sem prévia gerada. O botão de download permanece desabilitado até existir um PDF real.</p>`}
