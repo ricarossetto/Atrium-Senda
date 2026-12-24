@@ -44,6 +44,7 @@ import { UI_MODE_KEY, createUiMode } from '../js/views/ui-v2/mode.js';
 import { sameTaskModelName, taskModelNameKey, visibleTaskModelName } from '../js/core/task-model-name.js';
 import { DELETE_CONFIRMATION_DELAY_MS, LIST_SETTLE_DELAY_MS, configurationChangeRefused, createConfigurationFeature } from '../js/features/configuration.js';
 import { createCalculationsFeature } from '../js/features/calculations.js';
+import { createModal } from '../js/components/modal.js';
 import { createReauthRunner } from '../js/core/reauth.js';
 import { createGoogleCalendarFeature } from '../js/features/google-calendar.js';
 import { createTasksFeature } from '../js/features/tasks.js';
@@ -3680,6 +3681,50 @@ test('R38E-F-04: com vários papéis próprios, a tela rola até o aviso de erro
   const [, topo, base] = /^(\d+)px calc\((\d+)px \+ var\(--atrium-safe-bottom, 0px\)\)$/.exec(estiloNaLargura(await lerFonte('css/views/ui-v2/configuration.css'), '#view-configuration #officeRoleFeedback', 390)['scroll-margin-block']);
   assert.ok(Number(topo) >= 161 && Number(base) >= 66, `${topo}px e ${base}px`);
   assert.ok(Number(topo) + Number(base) < 844 / 2, 'sobra tela para a mensagem em 390 × 844');
+});
+
+test('R38E-F-05: o pedido de senha começa em "Senha de acesso", não no código opcional', async () => {
+  const documentoAnterior = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const cssAnterior = globalThis.CSS;
+  globalThis.CSS = { escape: String };
+  const elementos = {};
+  const documento = {
+    activeElement: null, body: { style: {} }, documentElement: { dataset: { ui: 'v2' } }, querySelector: () => null, querySelectorAll: () => [],
+    getElementById: id => (id === 'modalSizeToggle' ? null : (elementos[id] ||= { id, dataset: {}, innerHTML: '', classList: { add() {}, remove() {}, contains: () => false }, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, reset() {}, querySelectorAll: () => [], querySelector: () => null, contains: alvo => elementos.modalFields.campos().some(campo => campo.name === alvo?.name) }))
+  };
+  /** Campos do HTML da janela, na ordem em que o Tab passa por eles. */
+  const campos = () => [...elementos.modalFields.innerHTML.matchAll(/<(input|textarea|select)\b([^>]*)>/g)].map(([, tag, atributos]) => ({ tag, name: /name="([^"]*)"/.exec(atributos)?.[1], type: /type="([^"]*)"/.exec(atributos)?.[1] ?? '', required: /\srequired/.test(atributos) }));
+  const combina = (campo, seletor) => {
+    const [, tag, resto] = /^(\w+)(.*)$/.exec(seletor.trim()) || [];
+    return campo.tag === tag && [...resto.matchAll(/(:not\()?\[type="(\w+)"\]/g)].every(([, nega, tipo]) => (campo.type === tipo) !== Boolean(nega));
+  };
+  documento.getElementById('modalFields');
+  Object.assign(elementos.modalFields, { campos, querySelector: seletor => {
+    const campo = campos().find(item => seletor.split(',').some(parte => combina(item, parte)));
+    return campo ? { focus: () => { documento.activeElement = campo; } } : null;
+  } });
+  Object.defineProperty(globalThis, 'document', { value: documento, configurable: true, writable: true });
+  try {
+    const janela = createModal({ escapeHtml: String });
+    const abrir = async acao => {
+      documento.activeElement = null;
+      acao();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return documento.activeElement?.name;
+    };
+    const reautenticacao = createReauthRunner({ openModal: janela.open, closeModal() {} });
+    assert.equal(await abrir(() => { void reautenticacao.promptCredentials(); }), 'password');
+    reautenticacao.cancelPrompt();
+    // O Tab segue para o código, que continua opcional.
+    assert.deepEqual(campos().map(({ name, required }) => [name, required]), [['password', true], ['code', false]]);
+    // As outras janelas continuam começando pelo primeiro campo que não é senha.
+    const senhaENome = [{ name: 'segredo', label: 'Segredo', type: 'password' }, { name: 'nome', label: 'Nome', type: 'text' }];
+    assert.equal(await abrir(() => janela.open('configuration', 'Teste', 'Teste', senhaENome)), 'nome');
+  } finally {
+    if (cssAnterior === undefined) delete globalThis.CSS; else globalThis.CSS = cssAnterior;
+    if (documentoAnterior) Object.defineProperty(globalThis, 'document', documentoAnterior);
+    else delete globalThis.document;
+  }
 });
 
 test('R38D-F-03: com a segunda etapa ativa, o papel crítico só é criado com o código válido', async () => {

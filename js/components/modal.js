@@ -187,7 +187,8 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     setTimeout(() => {
       const modalFields = document.getElementById('modalFields');
       if (modalFields && (!document.activeElement || !modalFields.contains(document.activeElement))) {
-        modalFields.querySelector('input:not([type="password"]):not([type="hidden"]), textarea')?.focus();
+        // Confirmação de identidade: a senha é o campo obrigatório; o código, logo abaixo, é opcional.
+        modalFields.querySelector(mode === 'reauth' ? 'input[type="password"]' : 'input:not([type="password"]):not([type="hidden"]), textarea')?.focus();
       }
     }, 20);
   }
