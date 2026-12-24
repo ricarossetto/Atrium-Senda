@@ -3043,6 +3043,65 @@ test('REV38B-R9-OBS-05: outros sinais no milhar e inteiro longe da competência 
   }
 });
 
+/** Mês/ano mal escrito repetido, sem competência reconhecida na linha: antes, cada um lia o resto da linha até o fim. */
+const FORMAS_SEM_COMPETENCIA = ['02\u20132020 ', 'Q2\u20132020 ', '2\u20132020 ', 'fev\u201320 ', '2020-2 ', '2/2020 ', '2\u200b/2020 '];
+
+test('REV38B-R10-BLK-01: linhas só com mês/ano mal escrito não travam a leitura do CNIS', () => {
+  for (const trecho of FORMAS_SEM_COMPETENCIA) {
+    for (const linhas of [195, 395]) {
+      const texto = linhasRepetidas('', trecho, linhas);
+      // A menor de até três medidas: a máquina pode estar ocupada. Antes, 395 linhas levavam cerca de 6.000 ms.
+      let ms = Infinity;
+      for (let i = 0; i < 3 && ms > MAX_BLOCK_MS / 2; i += 1) ms = Math.min(ms, elapsed(() => assert.deepEqual(parseCnisExtrato(texto).competencias.map(item => item.salario), ['1000.00'])));
+      assert.ok(ms <= MAX_BLOCK_MS, `${JSON.stringify(trecho)}, ${linhas} linhas: ${Math.round(ms)} ms`);
+    }
+  }
+  // Outra coisa entre as formas, ou só no fim da linha.
+  for (const [inicio, trecho] of [['', '02\u20132020, '], ['', '02\u20132020 R$ '], ['', '02\u20132020 PREM '], ['', '2/2020 3/20 '], ['1500 ', '02\u20132020 '], ['emitido ', '02\u20132020 '], [`${'02\u20132020 '.repeat(120)}R$`, ' ']]) {
+    const texto = linhasRepetidas(inicio, trecho, 395);
+    const ms = Math.min(...[1, 2].map(() => elapsed(() => parseCnisExtrato(texto))));
+    assert.ok(ms <= MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+  // A leitura não muda: o inteiro é avisado mesmo depois de outra forma mal escrita, e a palavra no caminho o separa.
+  const casos = {
+    '2/2020 3/2020 1500': '2/2020, 3/2020', '2/2020 3/20 1500': '2/2020, 3/20', '2/2020 3/20 4/20 R$ 1500': '2/2020, 3/20, 4/20', '2/2020 R$ 3/20 1500': '2/2020, 3/20', '2/2020 - 3/20 - 1500': '2/2020, 3/20', '2/2020 PREM 3/20 1500': '2/2020, 3/20', '2/2020 a 3/2020 1500': '2/2020, 3/2020',
+    '2/2020 a 3/20 1500': null, '2/2020 3/20 fl 1500': null, '2/2020 3/20 0000': null, '2/2020 3/20': null, 'emitido 2/2020 3/20 1500': null, '3/20 4/20 1500': null, '2/2020 12 3/20 1500': null
+  };
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    for (const [linha, escritas] of Object.entries(casos)) {
+      assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha))], [[], escritas ? [avisoMalEscrita(escritas)] : []], `${modo}: ${linha}`);
+    }
+  }
+});
+
+test('REV38B-R10-BLK-01: no servidor real, /api/health responde durante o envio de linhas só com mês/ano mal escrito', async () => {
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const intern = await createMember(server.baseUrl, master, 'estagio.r11', 'intern');
+    for (const trecho of FORMAS_SEM_COMPETENCIA.slice(0, 5)) {
+      for (const [rota, linhas] of [['/api/calc/cnis/parse', 195], ['/api/calc/cnis/parse', 395], ['/api/calc/cnis/importar', 395]]) {
+        // Vale a melhor de até 3 rodadas: a máquina pode estar ocupada.
+        let maior = Infinity;
+        for (let rodada = 0; rodada < 3 && maior > MAX_BLOCK_MS; rodada += 1) {
+          const pendente = postJson(`${server.baseUrl}${rota}`, { texto: linhasRepetidas('', trecho, linhas) }, intern.headers);
+          const saudes = await Promise.all([0, 10, 30, 60, 120].map(async espera => {
+            await new Promise(resolve => setTimeout(resolve, espera));
+            const inicio = performance.now();
+            assert.equal((await fetch(`${server.baseUrl}/api/health`)).status, 200);
+            return performance.now() - inicio;
+          }));
+          assert.equal((await pendente).status, 200, rota);
+          maior = Math.max(...saudes);
+        }
+        assert.ok(maior <= MAX_BLOCK_MS, `/api/health esperou ${Math.round(maior)} ms com ${linhas} linhas de ${JSON.stringify(trecho)} em ${rota}`);
+      }
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
