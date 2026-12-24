@@ -26,9 +26,10 @@ import { CalculationRecordError, validateCalculationRecord } from '../lib/calc/p
 import { buildPrevidenciarioCalculation } from '../lib/calc/previdenciario.mjs';
 import { calcularPeriodoGraca, calcularTempoContribuicao } from '../lib/calc/tempo-contribuicao.mjs';
 import { buildTrabalhistaCalculation } from '../lib/calc/trabalhista.mjs';
-import { parseCnisText, valorNaoReconhecido } from '../lib/calc/cnis.mjs';
+import { lerLinhaCnis, parseCnisText } from '../lib/calc/cnis.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
+import { parseCnisPlanilha } from '../lib/calc/cnis-planilha.mjs';
 import { createAiClassifierHttpHandler } from '../lib/http/ai-classifier-routes.mjs';
 import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
 import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
@@ -1381,7 +1382,7 @@ test('REV38B-R2-BLK-01: linhas com muitos espaços ou tabulações não travam a
   // O valor inteiro logo depois da competência continua no aviso, agora com o sinal.
   const formas = { '1500': '1500', 'R$ 1500': '1500', 'R$1500': '1500', '-1500': '-1500', '.... 1500': '1500', 'R$ -1500': '-1500', ' \t 1500': '1500' };
   for (const [escrito, valor] of Object.entries(formas)) {
-    assert.deepEqual(valorNaoReconhecido(`02/2020 ${escrito}`), { competencia: '02/2020', valor }, escrito);
+    assert.deepEqual(lerLinhaCnis(`02/2020 ${escrito}`).descartadas, [{ competencia: '02/2020', valor }], escrito);
   }
 });
 
@@ -1422,6 +1423,76 @@ test('REV38B-R2-OBS-01: data completa e norma citada não viram competência nos
 
   // Custo por linha também aqui.
   for (const trecho of ['lei ', 'lei n', 'lei 1', 'lei n.', 'IN 1.', '10/12/2026 ', '1/', 'lei          ']) {
+    const ms = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+test('REV38B-R2-OBS-02: vírgula de milhar não encolhe o valor e linha com várias competências é lida inteira', () => {
+  const lerTexto = linha => parseCnisText(`12/2017 1.000,00\n${linha}`);
+  const lerExtrato = linha => parseCnisExtrato(`11.111.111/0001-11 Empresa Teste 01/01/2017\nRemunerações\n12/2017 1.000,00\n${linha}`);
+  const lidas = lido => lido.competencias.slice(1).map(item => `${item.competencia} ${item.salario}`);
+  const avisos = lido => lido.avisos.filter(aviso => /^Competência |^Linha com várias|remuneração legível/.test(aviso));
+  const foraDoFormato = (competencia, valor) => `Competência ${competencia}: o valor "${valor}" não foi reconhecido e ficou de fora. Confira no extrato e inclua à mão, no formato 1.500,00.`;
+
+  for (const ler of [lerTexto, lerExtrato]) {
+    // Padrão en-US sem dúvida: milhar com vírgula e centavos com ponto.
+    const reconhecidos = {
+      '1,500.00': '1500.00', '10,000.00': '10000.00', '1,234,567.89': '1234567.89', 'R$ 1,500.00': '1500.00',
+      '1.500,00': '1500.00', '1500,00': '1500.00', '1500.00': '1500.00', '1,50': '1.50', '980,10 PEXT': '980.10'
+    };
+    for (const [valor, salario] of Object.entries(reconhecidos)) {
+      assert.deepEqual(lidas(ler(`02/2020 ${valor}`)), [`2020-02 ${salario}`], valor);
+      assert.deepEqual(avisos(ler(`02/2020 ${valor}`)), [], valor);
+    }
+    // Sem leitura única: fora, com aviso, mesmo que haja outro número adiante.
+    for (const valor of ['1234,567', '1,500', '10,000', '1.234,567', '1,500.0', '1,50,000.00', '1500,5']) {
+      for (const linha of [`02/2020 ${valor}`, `02/2020 ${valor} 10,00`]) {
+        assert.deepEqual(lidas(ler(linha)), [], linha);
+        assert.deepEqual(avisos(ler(linha)), [foraDoFormato('02/2020', valor)], linha);
+      }
+    }
+
+    // Colunas lado a lado, como no extrato do Meu INSS.
+    const tres = ler('01/2019 1.000,00 02/2019 1,100.00 PEXT 03/2019 1.200,00');
+    assert.deepEqual(lidas(tres), ['2019-01 1000.00', '2019-02 1100.00', '2019-03 1200.00']);
+    assert.deepEqual(avisos(tres), []);
+    const parcial = ler('01/2019 1.000,00 02/2019 1.500 03/2019 PREM-EXT 04/2019 1.300,00');
+    assert.deepEqual(lidas(parcial), ['2019-01 1000.00', '2019-04 1300.00']);
+    assert.deepEqual(avisos(parcial), [foraDoFormato('02/2019', '1.500'), '1 competência está sem remuneração legível e não foi importada (03/2019).']);
+    // Sem saber de quem é o valor, nada é atribuído.
+    for (const linha of ['01/2019 02/2019 1.000,00 1.100,00', '1.000,00 01/2019 1.100,00 02/2019', '01/2019 a 02/2019 1.500,00', '01/2019 1.000,00 02/2019 03/2019 1.200,00']) {
+      assert.deepEqual(lidas(ler(linha)), [], linha);
+      assert.equal(avisos(ler(linha)).length, 1, linha);
+      assert.match(avisos(ler(linha))[0], /^Linha com várias competências \(01\/2019, 02\/2019.*não foi possível saber qual valor é de cada uma e a linha ficou de fora\./, linha);
+    }
+    // Repetição, intervalo sem valor, documento e data completa não atrapalham a linha comum.
+    const comuns = {
+      '01/2019 ref. 01/2019 1.000,00': ['2019-01 1000.00'], '1.000,00 01/2019': ['2019-01 1000.00'], '01/2019 1.000,00 NIT 123.45678.02-2019': ['2019-01 1000.00'],
+      'pago em 10/02/2019 ref. 01/2019 1.000,00': ['2019-01 1000.00'], '01/01/2019 1.000,00': ['2019-01 1000.00'], '01/2018 a 12/2019': []
+    };
+    for (const [linha, esperado] of Object.entries(comuns)) {
+      assert.deepEqual(lidas(ler(linha)), esperado, linha);
+      assert.deepEqual(avisos(ler(linha)), [], linha);
+    }
+  }
+  // Cada indicador fica na sua competência; a repetição na mesma linha é declarada.
+  assert.deepEqual(lerExtrato('01/2019 1.000,00 02/2019 1.100,00 PEXT').indicadores.map(item => `${item.competencia} ${item.codigo}`), ['2019-02 PEXT']);
+  assert.ok(lerExtrato('01/2019 1.000,00 01/2019 1.100,00').avisos.some(aviso => /^Competência duplicada 2019-01/.test(aviso)));
+  assert.equal(lerTexto('01/2019 1.000,00 01/2019 1.100,00').resumo.duplicadas, 1);
+  assert.equal(lerExtrato('Benefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 1,045.00').beneficios[0].valor, '1045.00');
+  // Só linhas ambíguas: o erro diz por quê. Muitas: o teto de avisos vale.
+  for (const parse of [parseCnisText, parseCnisExtrato]) assert.throws(() => parse('01/2019 02/2019 1.000,00'), /Nenhuma competência.*Linha com várias competências/);
+  const muitas = avisos(lerTexto('01/2019 02/2019 1.000,00\n'.repeat(500)));
+  assert.equal(muitas.length, 20);
+  assert.ok(lerTexto('01/2019 02/2019 1.000,00\n'.repeat(500)).avisos.includes('Mais 480 linhas com várias competências ficaram de fora pelo mesmo motivo.'));
+
+  // A coluna da planilha continua como estava.
+  const planilha = parseCnisPlanilha({ content: 'Competência;Remuneração\n01/2020;1.500\n02/2020;1.500,00\n03/2020;1500.5' });
+  assert.deepEqual(planilha.competencias.map(item => item.salario), ['1500.00', '1500.00', '1500.50']);
+
+  // Linha cheia de competências: o custo continua proporcional ao tamanho.
+  for (const trecho of ['01/2020 ', '01/2020 1,50 ', '1,50 01/2020 ', '1,1', '1,111', '10/12/2026 1,', '01/2020 a ']) {
     const ms = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
     assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
   }
