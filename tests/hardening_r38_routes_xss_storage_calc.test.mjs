@@ -1385,6 +1385,48 @@ test('REV38B-R2-BLK-01: linhas com muitos espaços ou tabulações não travam a
   }
 });
 
+test('REV38B-R2-OBS-01: data completa e norma citada não viram competência nos avisos do CNIS', () => {
+  const avisosDeLeitura = lido => lido.avisos.filter(aviso => /^Competência |remuneração legível/.test(aviso));
+  const linhas = Array.from({ length: 24 }, (_, i) => `${String((i % 12) + 1).padStart(2, '0')}/${2018 + Math.floor(i / 12)} 2.000,00`);
+  const extrato = (...extras) => parseCnisExtrato(['11.111.111/0001-11 Empresa Teste 01/01/2018', 'Remunerações', ...linhas, ...extras].join('\n'));
+
+  // Extrato íntegro com a data de emissão no rodapé das 6 páginas.
+  const paginas = Array.from({ length: 6 }, (_, i) => `Extrato Previdenciário emitido em 10/12/2026 Página ${i + 1} de 6`);
+  const integro = extrato(...paginas);
+  assert.equal(integro.competencias.length, 24);
+  assert.deepEqual(avisosDeLeitura(integro), []);
+
+  const semAviso = [
+    'alterada em 11/1999 pela Lei 9.876', '11/1999 pela Lei 9.876', 'Lei nº 9.876, de 26/11/1999', 'LEI 9.876 de 11/1999', 'Lei Complementar nº 142 de 05/2013',
+    'Lei Federal n° 8.213/91, vigente em 07/1991', 'Decreto 3.048/1999 com redação de 06/2020', 'EC 103/2019, em vigor desde 11/2019', 'Portaria Interministerial MPS/MF 12/2020',
+    'Instrução Normativa PRES/INSS nº 128 de 03/2022', 'IN 77/2015 em 01/2015', 'Tema 1.102 julgado em 12/2022',
+    'emitido em 10-12-2026', 'emitido em 10.12.2026', 'consulta em 1/12/2026 às 10h', 'de 01/02/2018 a 31/12/2019'
+  ];
+  for (const linha of semAviso) {
+    assert.deepEqual(avisosDeLeitura(extrato(linha)), [], linha);
+    assert.deepEqual(avisosDeLeitura(parseCnisText([...linhas, linha].join('\n'))), [], linha);
+  }
+
+  // Os avisos verdadeiros continuam, inclusive em linha que também cita data ou norma.
+  const comValor = {
+    '02/2020 1.500': '1.500', '02/2020 1500': '1500', '02/2020 1.500 pago em 10/03/2020': '1.500', '10/03/2020 ref. 02/2020 1.500': '1.500',
+    '02/2020 1.500 conforme Lei 9.876': '1.500', 'Lei 9.876 02/2020 1.500': '1.500', '02/2020 1500 (Lei 8.213/91)': '1500', 'MP 02/2020 1.500': '1.500', 'Comercial Lei Ltda 02/2020 1.500': '1.500'
+  };
+  for (const [linha, valor] of Object.entries(comValor)) {
+    const esperado = [`Competência 02/2020: o valor "${valor}" não foi reconhecido e ficou de fora. Confira no extrato e inclua à mão, no formato 1.500,00.`];
+    assert.deepEqual(avisosDeLeitura(extrato(linha)), esperado, linha);
+    assert.deepEqual(avisosDeLeitura(parseCnisText([...linhas, linha].join('\n'))), esperado, linha);
+  }
+  assert.deepEqual(avisosDeLeitura(extrato('02/2020 PREM-EXT', '03/2020')), ['2 competências estão sem remuneração legível e não foram importadas (02/2020, 03/2020).']);
+  assert.equal(extrato('02/2020 1.700,00 Lei 9.876').competencias.at(-1).salario, '1700.00');
+
+  // Custo por linha também aqui.
+  for (const trecho of ['lei ', 'lei n', 'lei 1', 'lei n.', 'IN 1.', '10/12/2026 ', '1/', 'lei          ']) {
+    const ms = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${`02/2020 ${fill(trecho, 1_985)}x\n`.repeat(395)}`));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
