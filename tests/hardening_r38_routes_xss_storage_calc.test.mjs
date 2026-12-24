@@ -2472,6 +2472,35 @@ test('REV38B-R6-OBS-03: milhar separado por espaço não entra só com os três 
   }
 });
 
+test('REV38B-R7-OBS-04: algarismos do indicador ("IREC-LC123") não são milhar nem número solto', () => {
+  const ambigua = (...competencias) => [`Linha com várias competências (${competencias.join(', ')}): não foi possível saber qual valor é de cada uma e a linha ficou de fora. Confira no extrato e inclua à mão.`];
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão e variações: o indicador antes, depois ou entre colunas.
+    const lidas = {
+      '01/2020 IREC-LC123 998,00': ['2020-01 998.00'], '01/2020 PREM-EXT IREC-LC123 filial 02/0001 1.000,00': ['2020-01 1000.00'], 'IREC-LC123 998,00 01/2020': ['2020-01 998.00'], '01/2020 998,00 IREC-LC123': ['2020-01 998.00'],
+      '01/2020 PSC-MEN-SM-EC103 998,00': ['2020-01 998.00'], '01/2020 IREC-LC123 998,00 02/2020 IREC-LC123 700,00 03/2020 IREC-LC123 1.000,00': ['2020-01 998.00', '2020-02 700.00', '2020-03 1000.00'],
+      '01/2020 998,00 IREC-LC123 02/2020 700,00 IREC-LC123': ['2020-01 998.00', '2020-02 700.00'], '01/2020 IREC-LC123 contrato 05/1234 998,00': ['2020-01 998.00']
+    };
+    for (const [linha, esperado] of Object.entries(lidas)) {
+      const lido = ler(linha);
+      assert.deepEqual(lidasNaLinha(lido), esperado, `${modo}: ${linha}`);
+      assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${linha}`);
+    }
+    // Arquivo inteiro com o indicador antes de valor menor que mil: era recusado.
+    assert.equal(ler(Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, '0')}/2020 IREC-LC123 998,00`).join('\n')).competencias.length, 13, modo);
+    // O que não é indicador continua de fora, com aviso: código solto, milhar com espaço e "R$" lido como "RS".
+    for (const [escrito, valor] of Object.entries({ '1 500,00': '1 500,00', '30 500,00': '30 500,00', '123 998,00': '123 998,00', 'IREC-LC123 1 500,00': '1 500,00', 'RS1 500,00': '1 500,00', 'RS150 500,00': '150 500,00', 'PREM1 500,00': '1 500,00' })) {
+      assert.deepEqual(lidasNaLinha(ler(`02/2020 ${escrito}`)), [], `${modo}: ${escrito}`);
+      assert.deepEqual(avisosDaLinha(ler(`02/2020 ${escrito}`)), [avisoForaDoFormato('02/2020', valor)], `${modo}: ${escrito}`);
+    }
+    for (const meio of ['cód. 123', 'PREM 1500', 'PREM1500', 'RS150', 'PREM1.500', '1.500 IREC-LC123']) assert.deepEqual(avisosDaLinha(ler(`01/2020 ${meio} fl 05/1234 1.000,00`)), ambigua('01/2020', '05/1234'), `${modo}: ${meio}`);
+  }
+  for (const trecho of ['LC123 ', 'LC123', 'LC1 111 ', 'RS111 111 ', 'LC123 fl 01/0012 ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
