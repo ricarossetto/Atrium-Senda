@@ -2680,6 +2680,24 @@ test('REV38B-R7-OBS-06: caractere usado como marca interna e separadores raros d
   }
 });
 
+test('REV38B-R8-OBS-01: só "LC" e "EC" antes de três algarismos são indicador; "Rs123 456,78" não entra como 456,78', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    // Reproduções da revisão: entravam como 456,78, sem aviso. "PREC" e "BEC" terminam em "EC", mas não são indicador.
+    for (const palavra of ['Rs', 'rs', 'RS', 'R$', 'BRL', 'Valor', 'PREM', 'PREC', 'BEC', 'Sal.Rs', 'lc']) {
+      const lido = ler(`02/2020 ${palavra}123 456,78`);
+      assert.deepEqual(lidasNaLinha(lido), [], `${modo}: ${palavra}`);
+      assert.deepEqual(avisosDaLinha(lido), [avisoForaDoFormato('02/2020', '123 456,78')], `${modo}: ${palavra}`);
+      assert.equal(lido.linhasDeFora, 1, `${modo}: ${palavra}`);
+    }
+    for (const indicador of ['IREC-LC123', 'PSC-MEN-SM-EC103', 'LC123', 'EC103', 'PREM-EXT IREC-LC123']) {
+      const lido = ler(`02/2020 ${indicador} 998,00`);
+      assert.deepEqual(lidasNaLinha(lido), ['2020-02 998.00'], `${modo}: ${indicador}`);
+      assert.deepEqual(avisosDaLinha(lido), [], `${modo}: ${indicador}`);
+      assert.equal(lido.linhasDeFora, 0, `${modo}: ${indicador}`);
+    }
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
