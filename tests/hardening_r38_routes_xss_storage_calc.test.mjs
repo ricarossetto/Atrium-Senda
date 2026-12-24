@@ -12,6 +12,9 @@ import { auditLegacyHtmSheet, MAX_HTM_CARACTERES } from '../lib/calc/civel-htm-i
 import { parseCnisText } from '../lib/calc/cnis.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
+import { handleJudicialRoute } from '../lib/http/judicial-routes.mjs';
+import { redactEprocSecrets } from '../lib/judicial/eproc/key-redaction.mjs';
+import { canTreatPublications, filterShadowRestrictedState } from '../lib/office/access-control.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
 const ADMIN_PASSWORD = 'Senha-Titular-R38B-2026!';
@@ -256,5 +259,172 @@ test('R38A-P1-01/P1-02: no servidor real, /api/health responde durante as entrad
     }
   } finally {
     await server.stop();
+  }
+});
+
+// ============================================================================
+// LOTE 2 — R38A-P2-01, R38A-P2-02, R38A-P2-03 e R38A-P3-01
+// ============================================================================
+
+const CNJ_TESTE = '5000101-34.2026.8.21.7000';
+const CAMPOS_FINANCEIROS = ['feeType', 'feeAmount', 'requisitionAmount', 'feeInstallments'];
+
+async function readState(baseUrl, session) {
+  const res = await fetch(`${baseUrl}/api/state`, { headers: session.headers });
+  assert.equal(res.status, 200);
+  return res.json();
+}
+
+async function writeState(baseUrl, session, patch) {
+  const current = await readState(baseUrl, session);
+  const res = await postJson(`${baseUrl}/api/state`, { state: { ...current.state, ...patch }, revision: current.revision }, session.headers);
+  assert.equal(res.status, 200, await res.clone().text());
+  return res.json();
+}
+
+test('R38A-P2-01/P2-02/P3-01: matriz papel × rota no servidor real', async () => {
+  const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    const associate = await createMember(baseUrl, master, 'associado.lote2', 'associate');
+    const intern = await createMember(baseUrl, master, 'estagio.lote2', 'intern');
+    const secretary = await createMember(baseUrl, master, 'secretaria.lote2', 'secretary');
+
+    await writeState(baseUrl, master, {
+      configuration: { taskDefinitions: [{ name: 'Elaborar Petição', points: 10 }] },
+      intimations: ['int-1', 'int-2'].map(id => ({
+        id, externalId: id, title: `TITULO-RESERVADO-${id}`, source: 'eproc', process: CNJ_TESTE, publishedAt: '2027-01-10', treatmentStatus: 'untreated'
+      })),
+      tasks: ['int-1', 'int-2'].map(id => ({
+        id: `conf-${id}`, title: 'Conferir prazo', status: 'triagem', intimationId: id, sourceIntimationId: id,
+        source: 'eproc', deadlineSource: 'eproc', sourceReportedDeadlineAt: '2027-01-30', process: CNJ_TESTE
+      })),
+      financialEntries: [{ id: 'fin-1', description: 'Honorários Confidenciais Contrato Alpha', type: 'receita', amount: 5000, date: '2027-01-05' }],
+      officeExpenses: [{ id: 'exp-1', description: 'Despesa Confidencial Beta', amount: 300, date: '2027-01-06', status: 'pago' }]
+    });
+
+    // P2-01 — criar e desfazer providência seguem as rotas irmãs.
+    const providencia = id => ({ publicationId: id, action: 'recorrer', definitionName: 'Elaborar Petição', deadline: '2027-02-01' });
+    const semAcesso = { secretaria: secretary, estágio: intern };
+    for (const [papel, session] of Object.entries(semAcesso)) {
+      const res = await postJson(`${baseUrl}/api/tasks/from-publication`, providencia('int-1'), session.headers);
+      const corpo = await res.text();
+      assert.equal(res.status, 403, `${papel}: ${corpo}`);
+      assert.doesNotMatch(corpo, /TITULO-RESERVADO/, papel);
+      const irma = await postJson(`${baseUrl}/api/publications/int-1/task`, {}, session.headers);
+      assert.equal(irma.status, 403, `${papel} na rota irmã`);
+    }
+    let { state } = await readState(baseUrl, master);
+    assert.equal(state.tasks.length, 2, 'nenhuma tarefa pode ter sido criada');
+    assert.ok(state.tasks.every(task => task.status === 'triagem' && !task.deadline), 'nenhuma conferência pode ter sido concluída');
+
+    let res = await postJson(`${baseUrl}/api/tasks/from-publication`, providencia('int-1'), associate.headers);
+    const criada = await res.json();
+    assert.equal(res.status, 201, JSON.stringify(criada));
+    assert.equal(criada.completedTaskId, 'conf-int-1', 'para quem pode tratar, a conferência continua sendo concluída');
+    for (const [papel, session] of Object.entries(semAcesso)) {
+      const desfazer = await postJson(`${baseUrl}/api/tasks/from-publication/undo`, { createdTaskId: criada.task.id }, session.headers);
+      assert.equal(desfazer.status, 403, `${papel} não pode desfazer`);
+      assert.match((await desfazer.json()).message, /não tem permissão para tratar/, papel);
+    }
+    res = await postJson(`${baseUrl}/api/tasks/from-publication/undo`, { createdTaskId: criada.task.id }, associate.headers);
+    assert.equal(res.status, 200, 'quem trata publicações continua podendo desfazer');
+
+    // P2-02 — correção com alvo financeiro exige acesso ao financeiro, com a mesma resposta para ID existente ou não.
+    const correcoes = [
+      { scope: 'finance', entryId: 'fin-1' },
+      { scope: 'financial_triage', entryId: 'exp-1' },
+      { schemaId: 'financial_triage', entryId: 'fin-1' },
+      { schemaId: 'financial_triage', scope: 'tasks', taskId: 'conf-int-1' },
+      { scope: 'finance', entryId: 'inexistente' }
+    ];
+    for (const alvo of correcoes) {
+      res = await postJson(`${baseUrl}/api/ai-classifier/correct`, { ...alvo, questionKey: 'bucket', label: 'honorarios' }, associate.headers);
+      const corpo = await res.text();
+      assert.equal(res.status, 403, `${JSON.stringify(alvo)}: ${corpo}`);
+      assert.doesNotMatch(corpo, /Confidencia/, JSON.stringify(alvo));
+    }
+    res = await postJson(`${baseUrl}/api/ai-classifier/correct`, { scope: 'finance', entryId: 'fin-1', questionKey: 'bucket', label: 'honorarios' }, master.headers);
+    assert.equal(res.status, 200, await res.clone().text());
+
+    // P3-01 — leituras do PJe com a restrição das rotas irmãs.
+    for (const rota of [
+      '/api/integrations/judicial/pje', '/api/integrations/judicial/pje/portals', '/api/integrations/judicial/pje/jobs/inexistente',
+      '/api/integrations/judicial', '/api/integrations/eproc/status'
+    ]) {
+      for (const [papel, session] of Object.entries(semAcesso)) {
+        assert.equal((await fetch(`${baseUrl}${rota}`, { headers: session.headers })).status, 403, `${papel} em ${rota}`);
+      }
+      const esperado = rota.endsWith('/inexistente') ? 404 : 200;
+      assert.equal((await fetch(`${baseUrl}${rota}`, { headers: associate.headers })).status, esperado, `associado em ${rota}`);
+    }
+    for (const [papel, session] of Object.entries(semAcesso)) {
+      res = await postJson(`${baseUrl}/api/integrations/eproc/processes/enrich-single`, { processNumber: CNJ_TESTE }, session.headers);
+      assert.equal(res.status, 403, `${papel} em enrich-single`);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test('R38A-P2-01: secretaria não trata publicação nem com a permissão avulsa', () => {
+  assert.equal(canTreatPublications({ role: 'collaborator', officeRoleId: 'secretary', permissions: ['publications.treat'] }), false);
+  assert.equal(canTreatPublications({ role: 'collaborator', officeRoleId: 'paralegal', permissions: ['publications.treat'] }), true);
+  assert.equal(canTreatPublications({ role: 'collaborator', officeRoleId: 'intern', permissions: [] }), false);
+  assert.equal(canTreatPublications({ role: 'admin', permissions: [] }), true);
+  assert.equal(canTreatPublications(null), false);
+});
+
+test('R38A-P2-03: enrich-single recusa secretaria e estágio sem acionar o A1 e projeta o processo como GET /api/state', async () => {
+  const processo = {
+    id: 'p1', number: CNJ_TESTE, client: 'Cliente Teste', scope: 'office', accessKey: 'CHAVE-SINTETICA',
+    feeType: 'fixo', feeAmount: 55_000, requisitionAmount: 120_000, feeInstallments: [{ id: 'parc-1', amount: 1_000 }]
+  };
+  const perfis = {
+    secretaria: { officeRoleId: 'secretary', permissions: [] },
+    estágio: { officeRoleId: 'intern', permissions: [] },
+    associado: { officeRoleId: 'associate', permissions: ['publications.treat'] }
+  };
+  for (const [papel, perfil] of Object.entries(perfis)) {
+    let coletas = 0;
+    let resposta = null;
+    const session = { id: `u-${perfil.officeRoleId}`, role: 'collaborator', workspaceId: 'ws-r38', ...perfil };
+    await handleJudicialRoute({
+      CLOUD_MODE: false,
+      PUBLIC_ERROR_CODES: new Set(),
+      assertAuthenticated: () => session,
+      currentWorkspaceId: () => 'ws-r38',
+      security: {
+        listTeams: () => [],
+        officeProfile: () => ({ accessMode: 'shadow' }),
+        hasOfficePermission: (user, permission) => user.permissions.includes(permission),
+        state: { defaultWorkspaceId: 'ws-r38' }
+      },
+      readJson: async () => ({ processId: 'p1' }),
+      readAppStateEnvelope: async () => ({ state: { processes: [structuredClone(processo)] }, revision: 'rev-1' }),
+      resolveEprocPortalForProcess: () => 'tjrs-eproc-1g',
+      judicialOrchestratorForCurrentWorkspace: async () => ({
+        requestEprocSync: async () => {
+          coletas += 1;
+          return { completed: true, job: { portals: [{ portalId: 'tjrs-eproc-1g', state: 'COMPLETED' }] } };
+        }
+      }),
+      redactEprocSecrets,
+      json: (_res, status, payload) => { resposta = { status, payload }; }
+    }, { method: 'POST' }, {}, new URL('http://127.0.0.1/api/integrations/eproc/processes/enrich-single'));
+
+    if (papel === 'associado') {
+      assert.equal(resposta.status, 200);
+      assert.equal(coletas, 1);
+      assert.equal(resposta.payload.process.client, 'Cliente Teste');
+      assert.equal(resposta.payload.process.accessKey, undefined);
+      const leitura = filterShadowRestrictedState({ processes: [structuredClone(processo)] }, session, { teams: [] }).processes[0];
+      for (const campo of CAMPOS_FINANCEIROS) assert.deepEqual(resposta.payload.process[campo], leitura[campo], campo);
+    } else {
+      assert.equal(resposta.status, 403, papel);
+      assert.equal(coletas, 0, `${papel} não pode acionar o certificado do escritório`);
+      for (const campo of CAMPOS_FINANCEIROS) assert.doesNotMatch(JSON.stringify(resposta.payload), new RegExp(campo), `${papel}: ${campo}`);
+    }
   }
 });
