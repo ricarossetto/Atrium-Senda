@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import net from 'node:net';
 import { mkdtemp, rm, mkdir } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -18,6 +19,16 @@ async function removeDataDirectory(directory, options) {
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const STARTUP_TIMEOUT_MS = 45_000;
+
+// Teste que cai antes do próprio `finally` (por exemplo, navegador ausente logo depois de subir
+// o servidor) deixava `server.mjs` e a pasta de dados para trás. Só alcança o que este processo criou.
+const activeServers = new Map();
+process.on('exit', () => {
+  for (const [child, ownedDirectory] of activeServers) {
+    try { child.kill('SIGKILL'); } catch {}
+    if (ownedDirectory) try { rmSync(ownedDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+  }
+});
 
 export async function startTestServer({ env = {}, dataDirectory: requestedDataDirectory = null, preserveDataDirectory = false } = {}) {
   const ownsDataDirectory = !requestedDataDirectory;
@@ -40,6 +51,8 @@ export async function startTestServer({ env = {}, dataDirectory: requestedDataDi
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
+  activeServers.set(child, ownsDataDirectory && !preserveDataDirectory ? dataDirectory : null);
+  child.once('exit', () => activeServers.delete(child));
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; }); child.stderr.on('data', chunk => { output += chunk; });
   const baseUrl = `http://127.0.0.1:${port}`; const started = Date.now();

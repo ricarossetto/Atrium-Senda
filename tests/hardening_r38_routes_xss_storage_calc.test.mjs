@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -1558,6 +1558,22 @@ test('REV38B-OBS-06: matriz papel × rota que aciona o Certificado A1', async ()
   } finally {
     await server.stop();
   }
+});
+
+test('REV38B-OBS-08: teste que cai antes do finally não deixa servidor nem pasta de dados', async () => {
+  const roteiro = `
+    import { startTestServer } from ${JSON.stringify(new URL('./helpers.mjs', import.meta.url).href)};
+    const server = await startTestServer();
+    console.log(JSON.stringify([server.baseUrl, server.dataDirectory]));
+    throw new Error('navegador ausente');
+  `;
+  const { spawnSync } = await import('node:child_process');
+  const resultado = spawnSync(process.execPath, ['--input-type=module', '--eval', roteiro], { encoding: 'utf8' });
+  assert.notEqual(resultado.status, 0);
+  assert.match(resultado.stderr, /navegador ausente/, 'a falha original continua visível');
+  const [baseUrl, pasta] = JSON.parse(resultado.stdout.trim().split('\n').at(-1));
+  await assert.rejects(fetch(`${baseUrl}/api/auth/status`, { signal: AbortSignal.timeout(2_000) }), 'o servidor foi encerrado');
+  await assert.rejects(access(pasta), { code: 'ENOENT' });
 });
 
 test('REV38B-OBS-03: só feedback aceito consome o limite da pessoa', async () => {
