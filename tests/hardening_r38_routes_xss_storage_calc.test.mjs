@@ -1800,6 +1800,66 @@ test('REV38B-R3-BLK-01: no servidor real, /api/health responde durante os envios
   }
 });
 
+/** "nº" repetido entre uma palavra de documento e o número, dentro dos 40 caracteres em que ela é procurada. */
+const LIGACOES_REPETIDAS = ['nº', 'n°', 'Nº', 'N°', 'no', 'número'];
+const linhasComLigacao = (ligacao, linhas, palavra = 'fl') => linhasRepetidas('02/2020 ', `${palavra} ${ligacao.repeat(Math.floor(36 / ligacao.length))}=05/1234 `, linhas);
+
+test('REV38B-R5-BLK-01: "nº" repetido depois de palavra de documento não trava a leitura do CNIS', () => {
+  for (const ligacao of LIGACOES_REPETIDAS) {
+    // 10 linhas levavam 1 s e 50 linhas, 5 s. Vale a menor de até 6 medidas: a máquina pode estar ocupada.
+    for (const [linhas, limite] of [[10, 60], [50, 300]]) {
+      const texto = linhasComLigacao(ligacao, linhas);
+      for (const [modo, ler] of Object.entries({ extrato: parseCnisExtrato, texto: parseCnisText })) {
+        let ms = Infinity;
+        for (let i = 0; i < 6 && ms >= limite; i += 1) ms = Math.min(ms, elapsed(() => ler(texto)));
+        assert.ok(ms < limite, `${modo}, ${JSON.stringify(ligacao)}, ${linhas} linhas: ${Math.round(ms)} ms`);
+      }
+    }
+  }
+  // Demais ligações, sozinhas e aos pares, e outras palavras: nenhuma combinação tem duas leituras.
+  const ligacoes = ['n', 'º', '°', 'nº', 'n°', 'no', 'número', 'social', 'de trabalho', 'a ', 'e ', ' ', '1', '.', '-', '/'];
+  for (const a of ligacoes) {
+    for (const b of ligacoes) {
+      const texto = linhasRepetidas('02/2020 ', `contrato ${(a + b).repeat(20).slice(0, 30)}=05/1234 `, 10);
+      let ms = Infinity;
+      for (let i = 0; i < 6 && ms >= 60; i += 1) ms = Math.min(ms, elapsed(() => parseCnisExtrato(texto)));
+      assert.ok(ms < 60, `${JSON.stringify(a + b)}: ${Math.round(ms)} ms`);
+    }
+  }
+  // No teto do extrato (800 mil caracteres), que parava o servidor por cerca de 40 s.
+  const teto = linhasComLigacao('nº', 399);
+  assert.ok(teto.length > 750_000 && teto.length <= 800_000, `${teto.length} caracteres`);
+  const ms = elapsed(() => parseCnisExtrato(teto));
+  assert.ok(ms < MAX_BLOCK_MS, `no teto levou ${Math.round(ms)} ms`);
+  // As ligações continuam valendo: a palavra ainda alcança o número.
+  for (const ligacao of ['nº', 'Nº', 'n°', 'n.º', 'no', 'n', 'número', 'Número', 'nºnº']) {
+    assert.deepEqual(lidasNaLinha(leiturasDoCnis.texto(`Contrato ${ligacao} 05/1234 01/2020 1.000,00`)), ['2020-01 1000.00'], ligacao);
+  }
+});
+
+test('REV38B-R5-BLK-01: no servidor real, /api/health responde durante os envios com "nº" repetido', async () => {
+  const server = await startTestServer();
+  try {
+    const master = await setupMaster(server.baseUrl);
+    const intern = await createMember(server.baseUrl, master, 'estagio.r6', 'intern');
+    for (const ligacao of ['nº', 'n°']) {
+      for (const [rota, linhas] of [['/api/calc/cnis/parse', 10], ['/api/calc/cnis/importar', 50]]) {
+        const pendente = postJson(`${server.baseUrl}${rota}`, { texto: linhasComLigacao(ligacao, linhas) }, intern.headers);
+        const saudes = await Promise.all([0, 10, 30, 60, 120].map(async espera => {
+          await new Promise(resolve => setTimeout(resolve, espera));
+          const inicio = performance.now();
+          assert.equal((await fetch(`${server.baseUrl}/api/health`)).status, 200);
+          return performance.now() - inicio;
+        }));
+        assert.equal((await pendente).status, 200, rota);
+        assert.ok(Math.max(...saudes) <= MAX_BLOCK_MS, `/api/health esperou ${Math.round(Math.max(...saudes))} ms com ${linhas} linhas de ${JSON.stringify(ligacao)} em ${rota}`);
+      }
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
 /** Texto e extrato com uma competência íntegra antes da linha testada; `lidas` e `avisos` só da linha. */
 const leiturasDoCnis = {
   texto: linha => parseCnisText(`12/2017 1.000,00\n${linha}`),
