@@ -1933,6 +1933,40 @@ test('REV38B-R4-OBS-02: traço colado à segunda data de um intervalo não vira 
   }
 });
 
+test('REV38B-R4-OBS-03: valor negativo entre aspas, depois de sinal ou com outros traços não entra como positivo', async () => {
+  const tracos = ['-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', '\u2212', '\ufe58', '\ufe63', '\uff0d'];
+  const negativo = /^Remuneração negativa \(-1\.000,00\) na competência \S+ ignorada; confira no extrato\.$/;
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    for (const traco of tracos) {
+      const valor = `${traco}1.000,00`;
+      const grafias = [
+        `02/2020 ${valor}`, `02/2020${valor}`, `02/2020:${valor}`, `02/2020: ${valor}`, `02/2020=${valor}`, `02/2020 [${valor}]`, `02/2020 {${valor}}`, `02/2020,${valor}`, `02/2020;${valor}`, `"02/2020";"${valor}"`, `02/2020,'${valor}'`,
+        `02/2020,\u201c${valor}\u201d`, `02/2020,"${traco}R$ 1.000,00"`, `02/2020:${traco}R$ 1.000,00`, `02/2020 [${traco}R$1.000,00]`, `02/2020 R$ ${traco} 1.000,00`, `02/2020 R$${traco}1.000,00`, `02/2020;"R$ ${traco} 1.000,00"`, `${valor} 02/2020`
+      ];
+      for (const linha of grafias) {
+        assert.deepEqual(lidasNaLinha(ler(linha)), [], `${modo}: ${linha}`);
+        assert.equal(avisosDaLinha(ler(linha)).length, 1, `${modo}: ${linha}`);
+        assert.match(avisosDaLinha(ler(linha))[0], negativo, `${modo}: ${linha}`);
+      }
+      // Separador, coluna vazia da planilha, intervalo e notações declaradas como positivas continuam iguais.
+      const positivas = [`02/2020 ${traco} 1.000,00`, `02/2020${traco}R$ 1.000,00`, `02/2020 ${traco} R$ 1.000,00`, `02/2020 R$ ${traco} R$ 1.000,00`, `02/2020 1.000,00${traco}`, '02/2020 (1.000,00)', '02/2020 [1.000,00]', '02/2020,"R$ 1.000,00"', `02/2020 1.000,00 NIT 123.45678.90${traco}1`];
+      for (const linha of positivas) {
+        assert.deepEqual(lidasNaLinha(ler(linha)), ['2020-02 1000.00'], `${modo}: ${linha}`);
+        assert.deepEqual(avisosDaLinha(ler(linha)), [], `${modo}: ${linha}`);
+      }
+      for (const separador of [traco, ` ${traco}`, ` ${traco} `]) assert.deepEqual(avisosDaLinha(ler(`01/2018${separador}12/2019`)), [], `${modo}: intervalo com ${separador}`);
+    }
+  }
+  const beneficio = parseCnisExtrato('01/2020 1.000,00\nBenefícios\nNB 123.456.789-0 01/02/2020 30/06/2020 R$ - 1.045,00');
+  assert.equal(beneficio.beneficios[0].valor, null);
+  const { analisarEntradaCnis } = await import('../lib/http/calc-routes.mjs');
+  await assert.rejects(() => analisarEntradaCnis({ texto: '02/2020,"\u2014R$ 1.600,00"' }), /Nenhuma competência.*Remuneração negativa \(-1\.600,00\)/);
+  for (const trecho of ['\u2212', '\u2014R$ ', 'R$ - ', 'R$-', '\u22121.', '"-']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 // Tela de Configurações com listeners reais; o clique é simulado pelo seletor que o código procura.
 function telaDeConfiguracoes({ usuario = null, flush = async () => ({ ok: true }) } = {}) {
   const elementos = Object.fromEntries(['configurationSearch', 'configurationTabs', 'newConfigurationButton', 'configurationList', 'configurationHeading', 'configurationCount'].map(id => {
