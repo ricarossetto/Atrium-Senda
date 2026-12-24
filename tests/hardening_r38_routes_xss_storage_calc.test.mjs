@@ -2905,6 +2905,63 @@ test('REV38B-R9-OBS-01: ao lado de "13º", só doze avos é fração; "02/20 13�
   }
 });
 
+test('REV38B-R9-OBS-02: "vencimentos", "pago", "regime" e "lote" não calam o aviso de um possível mês vizinho', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const casos = {
+      // Reproduções da revisão.
+      '01/2012 vencimentos 02/12': '02/12', '01/2020 pago 02/12': '02/12', '01/2020 regime 02/20': '02/20', '01/2020 lote 02/20': '02/20',
+      // Mesma família.
+      '02/2020 vencimentos 10/03': '10/03', '01/2012 pago 02/12': '02/12', '01/2020 vencimento 02/12': '02/12', '01/2020 em 02/20': '02/20', '01/2020 escala 02/20': '02/20', '01/2020 jornada 02/20': '02/20', '01/2020 regime 2/20': '2/20', '05/2020 regime 06/18': '06/18',
+      '02/2020 regime 12/20': '12/20', '01/2020 lote 2/20': '2/20', '01/2020 pago 13/20': '13/20', '02/2020 pago 10/01': '10/01', '01/2020 parcela 1 de 2/20': '2/20', '01/2020 dia 02/20': '02/20', '01/2020 recebido 02/20': '02/20'
+    };
+    for (const [inicio, escrita] of Object.entries(casos)) {
+      const lido = ler(`${inicio} 1.100,00`);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita, inicio.slice(0, 7))], 1], `${modo}: ${inicio}`);
+    }
+    // Data até três meses depois da competência, inclusive na virada do ano; escala comum; numeração longe do mês da linha ou do próprio mês dela.
+    for (const [competencia, contexto] of [['02/2020', 'pago 10/02'], ['02/2020', 'pago 10/05'], ['12/2019', 'pago 10/01'], ['11/2019', 'vencimento 05/02'], ['02/2020', 'regime 12/36'], ['02/2020', 'escala 12/24'], ['02/2020', 'jornada 12/60'], ['02/2020', 'escala 6/18'], ['02/2020', 'lote 02/12'], ['02/2020', 'em 05/12'], ['02/2020', 'lote 02/20']]) {
+      for (const linha of [`${competencia} ${contexto} 1.500,00`, `${contexto} ${competencia} 1.500,00`, `${competencia} 1.500,00 ${contexto}`]) {
+        const lido = ler(linha);
+        assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[`${competencia.slice(3)}-${competencia.slice(0, 2)} 1500.00`], [], 0], `${modo}: ${linha}`);
+      }
+    }
+  }
+});
+
+test('REV38B-R9-OBS-03: dias, empréstimo, nível, turma e outros números comuns não deixam o valor de fora', () => {
+  for (const [modo, ler] of Object.entries(leiturasDoCnis)) {
+    const contextos = [
+      // Reproduções da revisão.
+      'dias trabalhados 15/28', 'empréstimo 3/24', 'consignado 13/24', 'parcela 1 de 2/20', '1/24', 'seq 1/15', 'classe 3/15', 'nível 2/20', 'turma 2020/2', 'sala B2/2020', 'recebido 10/03', 'depósito 10/03', 'pagamento - 10/03', '13º sal. 10/12', '13ª 10/12', 'acordo coletivo n. 5/2019',
+      // Variações.
+      'Dias trabalhados: 15/29', 'dias úteis 2/20', 'trabalhados 15/28', 'EMPRESTIMO 13/24', 'empréstimo consignado 3/24', 'financiamento 3/24', 'seq. 1/15', 'sequência 1/15', 'nivel 2/20', 'quadro 3/15', 'faixa 2/20', 'turma 2/2020', 'semestre 2020/2', 'recebimento 10/03', 'recebida: 10/03',
+      'deposito 10/03', 'depositado 10/03', 'creditado 10/03', 'crédito 10/03', 'pagamento \u2013 10/03', 'pago: 10/03', '13ª sal. 10/12', 'décimo terceiro sal. 10/12', '10/12 de 13ª', 'acordo coletivo n\u00ba 5/2019', 'acordo coletivo número 5/2019', 'convenção coletiva n 5/2019', 'CCT n. 5/2019', '13/24', '24/24', '10/24'
+    ];
+    for (const contexto of contextos) {
+      for (const linha of [`02/2020 ${contexto} 1.500,00`, `${contexto} 02/2020 1.500,00`, `02/2020 1.500,00 ${contexto}`]) {
+        const lido = ler(linha);
+        assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [['2020-02 1500.00'], [], 0], `${modo}: ${linha}`);
+      }
+    }
+    // Sem palavra que explique, ou com a palavra de outro número, continua de fora; "1/24" também, perto de 2024 ou com zero.
+    for (const [linha, escrita, ...bem] of [
+      ['01/2020 2/20 1.100,00', '2/20', '01/2020'], ['02/2024 1/24 1.500,00', '1/24', '02/2024'], ['12/2022 1/24 1.500,00', '1/24', '12/2022'], ['02/2020 01/24 1.500,00', '01/24', '02/2020'], ['02/2020 1/23 1.500,00', '1/23', '02/2020'], ['1/24 1.500,00', '1/24'],
+      ['02/2020 15/28 1.500,00', '15/28', '02/2020'], ['01/2020 nível superior 2/20 1.100,00', '2/20', '01/2020'], ['01/2020 13º sal. 02/20 1.100,00', '02/20', '01/2020'], ['01/2020 desnível 2/20 1.100,00', '2/20', '01/2020'],
+      ['01/2020 acordo coletivo anterior 5/2019 1.100,00', '5/2019', '01/2020']
+    ]) {
+      const lido = ler(linha);
+      assert.deepEqual([lidasNaLinha(lido), avisosDaLinha(lido), lido.linhasDeFora], [[], [avisoMalEscrita(escrita, ...bem)], 1], `${modo}: ${linha}`);
+    }
+    // Número de documento emitido não é remuneração; valor com centavos continua avisado.
+    for (const linha of ['emitido 2/2020 12345', 'Emitido em 2/2020 12345', 'emissão: 2/2020 1500', 'expedida em 2/2020 123']) assert.deepEqual([lidasNaLinha(ler(linha)), avisosDaLinha(ler(linha)), ler(linha).linhasDeFora], [[], [], 0], `${modo}: ${linha}`);
+    for (const linha of ['emitido 2/2020 1.500,00', 'emitido 2/2020 1.500', '2/2020 12345']) assert.deepEqual(avisosDaLinha(ler(linha)), [avisoMalEscrita('2/2020')], `${modo}: ${linha}`);
+  }
+  for (const trecho of ['dias trabalhados 15/28 ', 'pagamento - 10/03 ', '1/24 ', 'acordo coletivo n. 5/2019 ', 'lote 02/20 ', 'n. ', '- - ', 'parcela 1 de ']) {
+    const ms = elapsed(() => parseCnisExtrato(linhasRepetidas('02/2020 ', trecho, 395)));
+    assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(ms)} ms`);
+  }
+});
+
 test('R38D-F-06: avisos do CNIS mostram a competência como mês/ano e concordam no singular', () => {
   const um = parseCnisExtrato('05/2020 1.000,00 PEXT\n06/2020 -1.000,00\n07/2020 0,00\n05/2020 1.000,00');
   for (const aviso of [
