@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-24T02:43:42.790Z",
+  "generatedAt": "2026-12-24T02:45:22.019Z",
   "assets": {
     "assets/icons/atrium-logo-light.svg|3.5.0": "8ca4879d91c16b93",
     "assets/icons/atrium-logo.svg|3.5.0": "57aefeb535bb88fe",
@@ -43,7 +43,7 @@
     "css/views/ui-v2/safe-area.css|3.5.0": "d002f8ce1e83207a",
     "css/views/ui-v2/setup-wizard.css|3.5.0": "9ddbd951ffb5199c",
     "css/views/ui-v2/shell.css|3.6.1-r22a.1": "4a863b5b701ad82e",
-    "css/views/ui-v2/tasks.css|3.6.1-r22a.1": "5e1cfe8129c21e18",
+    "css/views/ui-v2/tasks.css|3.6.1-r38b2.3": "e2fb71737dff7222",
     "css/views/ui-v2/tokens.css|3.5.1-ui.1": "8e8fd48b09c95a8f",
     "css/views/ui-v2/totp-guide.css|3.5.0": "523bdbd873e31905",
     "js/app/boot-guard.js|3.5.0": "3c38e2a91a6f4643",

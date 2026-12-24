@@ -1893,8 +1893,10 @@ html[data-ui="v2"] .task-list-timer-cell {
   flex-wrap: wrap;
 }
 
-html[data-ui="v2"] .task-timelog { padding: 2px 0; color: var(--v2-color-primary); }
+/* A linha de esforço vira coluna no celular: a etiqueta mantém a largura do próprio texto. */
+html[data-ui="v2"] .task-timelog { align-self: flex-start; padding: 2px 8px; color: var(--v2-color-primary); }
 html[data-ui="v2"] .task-timelog.is-empty {
+  padding-inline: 0;
   color: var(--v2-color-muted-foreground);
   background: transparent;
   border-color: transparent;

@@ -1010,6 +1010,17 @@ test('R38C-F-01: fora do logout o aviso continua; o fim da sessão, por qualquer
   assert.match(await lerFonte('js/portal.js'), /stopTimeSheet\(options\) \{\s*return getTasksFeature\(\)\.stopTimeSheet\(options\);/);
 });
 
+test('R38C-F-04: a etiqueta de tempo do Kanban tem respiro lateral e não estica no celular', async () => {
+  const css = await lerFonte('css/views/ui-v2/tasks.css');
+  const regra = seletor => css.split(`html[data-ui="v2"] ${seletor} {`)[1]?.split('}')[0] || '';
+  const etiqueta = regra('.task-timelog');
+  const [, lateral] = /padding: 2px (\d+)px;/.exec(etiqueta) || [];
+  assert.ok(Number(lateral) >= 6, `respiro lateral: ${lateral}px`);
+  // No celular a linha vira coluna com `stretch`; sem isto a etiqueta ocupa a largura toda.
+  assert.match(etiqueta, /align-self: flex-start;/);
+  assert.match(regra('.task-timelog.is-empty'), /padding-inline: 0;/, 'o texto sem moldura continua alinhado ao cartão');
+});
+
 test('R38A-P3-05: a consulta periódica do Google Agenda para no logout e volta no novo login', async () => {
   const consultas = pagina => pagina.chamadas.filter(chamada => chamada.url === '/api/google-calendar/status').length;
   const pagina = await abrirPagina({ responder: url => (url.includes('google-calendar') ? { connected: true, configured: true, account: 'agenda@example.test' } : { ok: true }) });
