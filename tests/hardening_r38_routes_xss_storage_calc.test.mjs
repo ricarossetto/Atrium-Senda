@@ -26,7 +26,7 @@ import { CalculationRecordError, validateCalculationRecord } from '../lib/calc/p
 import { buildPrevidenciarioCalculation } from '../lib/calc/previdenciario.mjs';
 import { calcularPeriodoGraca, calcularTempoContribuicao } from '../lib/calc/tempo-contribuicao.mjs';
 import { buildTrabalhistaCalculation } from '../lib/calc/trabalhista.mjs';
-import { parseCnisText } from '../lib/calc/cnis.mjs';
+import { parseCnisText, valorNaoReconhecido } from '../lib/calc/cnis.mjs';
 import { parseCnisExtrato } from '../lib/calc/cnis-extrato.mjs';
 import { avaliarQualidadeTexto } from '../lib/calc/cnis-pdf.mjs';
 import { createAiClassifierHttpHandler } from '../lib/http/ai-classifier-routes.mjs';
@@ -268,7 +268,10 @@ test('R38A-P1-01/P1-02: no servidor real, /api/health responde durante as entrad
       ['/api/calc/civel/importar-htm', { html: 'a'.repeat(MAX_HTM_CARACTERES + 1) }, 413],
       ['/api/calc/civel/importar-htm', { html: 'a'.repeat(3_000_000) }, 413],
       ['/api/calc/cnis/importar', { content: '1'.repeat(40_000), texto: '1'.repeat(40_000) }, 400],
-      ['/api/calc/cnis/parse', { content: '1'.repeat(400_000), texto: '1'.repeat(400_000) }, 400]
+      ['/api/calc/cnis/parse', { content: '1'.repeat(400_000), texto: '1'.repeat(400_000) }, 400],
+      // REV38B-R2-BLK-01: competência seguida só de espaços ou tabulações, 195 e 395 linhas.
+      ...['/api/calc/cnis/parse', '/api/calc/cnis/importar'].flatMap(rota =>
+        [[' ', 195], ['\t', 195], [' ', 395], ['\t', 395]].map(([vazio, linhas]) => [rota, { texto: linhasVazias(vazio, linhas) }, 200]))
     ];
     for (const [rota, corpo, status] of casos) {
       const startedAt = performance.now();
@@ -1351,6 +1354,34 @@ test('REV38B-OBS-02: CNIS avisa cada valor não reconhecido e não lê "1.500" c
   for (const linha of ['02/2020 ' + '1.'.repeat(990), '02/2020 ' + '1-'.repeat(990), '02/2020 ' + '1'.repeat(1_900)]) {
     const ms = elapsed(() => parseCnisText(`01/2020 1.000,00\n${`${linha}\n`.repeat(190)}`));
     assert.ok(ms < MAX_BLOCK_MS, `${linha.slice(0, 14)} levou ${Math.round(ms)} ms`);
+  }
+});
+
+/** Entrada da revisão R2: uma linha válida e várias com competência, muito espaço em branco e nenhum valor. */
+function linhasVazias(vazio, linhas) {
+  return `01/2020 1.000,00\n${`02/2020${vazio.repeat(1_985)}x\n`.repeat(linhas)}`;
+}
+
+test('REV38B-R2-BLK-01: linhas com muitos espaços ou tabulações não travam a leitura do CNIS', () => {
+  // As duas leituras somadas: a expressão antiga leva o triplo do limite, sem depender de máquina lenta.
+  const ms = elapsed(() => {
+    for (const vazio of [' ', '\t']) {
+      const lido = parseCnisExtrato(linhasVazias(vazio, 395));
+      assert.deepEqual(lido.competencias.map(item => item.salario), ['1000.00']);
+      assert.equal(parseCnisText(linhasVazias(vazio, 195)).resumo.ignoradas, 195);
+    }
+  });
+  assert.ok(ms < MAX_BLOCK_MS, `levou ${Math.round(ms)} ms`);
+  // Outras repetições entre a competência e o fim da linha.
+  for (const trecho of ['R$ ', '. ', ' .', '- ', '\u00a0', '\u2003', 'R$', ' -', '1 ']) {
+    const linha = `02/2020${fill(trecho, 1_985)}x\n`;
+    const custo = elapsed(() => parseCnisExtrato(`01/2020 1.000,00\n${linha.repeat(395)}`));
+    assert.ok(custo < MAX_BLOCK_MS, `${JSON.stringify(trecho)} levou ${Math.round(custo)} ms`);
+  }
+  // O valor inteiro logo depois da competência continua no aviso, agora com o sinal.
+  const formas = { '1500': '1500', 'R$ 1500': '1500', 'R$1500': '1500', '-1500': '-1500', '.... 1500': '1500', 'R$ -1500': '-1500', ' \t 1500': '1500' };
+  for (const [escrito, valor] of Object.entries(formas)) {
+    assert.deepEqual(valorNaoReconhecido(`02/2020 ${escrito}`), { competencia: '02/2020', valor }, escrito);
   }
 });
 
