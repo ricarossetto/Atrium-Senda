@@ -1362,6 +1362,17 @@ test('REV38B-R5-OBS-03: ideograma e letra que lembram letra latina e sigma final
   assert.equal(sameTaskModelName('λογος', 'λογοι'), false);
 });
 
+test('REV38B-R5-OBS-05: palavra só de letras parecidas não libera a letra sozinha ao lado, no mesmo alfabeto', () => {
+  const base = [{ name: 'Conferir o prazo do AR' }];
+  const incluir = name => protectTaskDefinitions(base, [...base, { name }]).reverted;
+  // Nenhum destes nomes repete outro nem mistura alfabetos: só a regra da palavra inteira os recusa.
+  for (const name of ['Revisar о ԁо contrato', 'Revisar ԁо о contrato', 'Revisar е ѕео contrato', 'Revisar а о ԁосѕ contrato', 'Revisar օ ոօ contrato', 'Rever С РОС contrato', 'Revisar о и contrato']) assert.equal(incluir(name), true, name);
+  // Com uma letra que não tem par latino, a palavra prova que o trecho está no outro alfabeto.
+  for (const name of ['Revisar договор о поставке', 'Revisar доверенность в суд', 'Revisar о договоре', 'Revisar պայմանագիր օ']) assert.equal(incluir(name), false, name);
+  // A palavra parecida, sem letra sozinha por perto, não é recusada por esta regra.
+  assert.equal(incluir('Revisar ԁо contrato'), false);
+});
+
 test('REV38B-OBS-05: a tela limpa o nome, acusa a repetição e não anuncia modelo que o servidor recusou', async () => {
   const montar = flush => {
     const avisos = [];
