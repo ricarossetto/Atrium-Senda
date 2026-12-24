@@ -3394,20 +3394,26 @@ function recordFeedbackEntry(entry) {
 const FEEDBACK_WINDOW_MS = 3_600_000;
 const FEEDBACK_LIMIT_PER_WINDOW = 10;
 const feedbackWindows = new Map();
-function enforceFeedbackRateLimit(session) {
+/**
+ * Reserva uma das vagas da janela para um registro já validado. A vaga é tomada antes da gravação,
+ * para envios simultâneos não passarem do limite, e devolvida por `release` se a gravação falhar.
+ * Só registro aceito conta: envio inválido ou recusado não consome o limite da pessoa.
+ */
+function reserveFeedbackSlot(session) {
   const key = `${session?.workspaceId || currentWorkspaceId()}:${session?.id || session?.username || ''}`;
   const current = Date.now();
   pruneRateLimitWindows(feedbackWindows, current, FEEDBACK_WINDOW_MS, 1000);
   const bucket = feedbackWindows.get(key);
   const window = !bucket || current - bucket.startedAt >= FEEDBACK_WINDOW_MS ? { startedAt: current, count: 0 } : bucket;
-  window.count += 1;
-  feedbackWindows.set(key, window);
-  if (window.count > FEEDBACK_LIMIT_PER_WINDOW) {
+  if (window.count >= FEEDBACK_LIMIT_PER_WINDOW) {
     throw Object.assign(new Error('Você enviou muitos feedbacks em sequência. Aguarde alguns minutos antes de enviar outro.'), {
       statusCode: 429,
       retryAfter: Math.max(1, Math.ceil((window.startedAt + FEEDBACK_WINDOW_MS - current) / 1000))
     });
   }
+  window.count += 1;
+  feedbackWindows.set(key, window);
+  return { release: () => { window.count = Math.max(0, window.count - 1); } };
 }
 
 async function appendServerAudit(action, detail, actor = 'Administrador') {
@@ -7386,7 +7392,6 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/system/feedback') {
       const session = assertAuthenticated(req, true);
-      enforceFeedbackRateLimit(session);
       const body = await readJson(req, 100_000);
       const allowedFeedbackTypes = new Set(['sugestao', 'bug', 'dificuldade', 'performance']);
       const feedbackType = allowedFeedbackTypes.has(body.type) ? body.type : 'sugestao';
@@ -7405,7 +7410,13 @@ const server = http.createServer(async (req, res) => {
         createdAt: new Date().toISOString()
       };
 
-      await recordFeedbackEntry(entry);
+      const slot = reserveFeedbackSlot(session);
+      try {
+        await recordFeedbackEntry(entry);
+      } catch (error) {
+        slot.release();
+        throw error;
+      }
 
       return json(res, 200, { ok: true, id: entry.id, message: 'Feedback registrado localmente com sucesso.' });
     }

@@ -1560,6 +1560,33 @@ test('REV38B-OBS-06: matriz papel × rota que aciona o Certificado A1', async ()
   }
 });
 
+test('REV38B-OBS-03: só feedback aceito consome o limite da pessoa', async () => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'senda-r38b2-feedback-'));
+  const server = await startTestServer({ dataDirectory });
+  try {
+    const { baseUrl } = server;
+    const master = await setupMaster(baseUrl);
+    const enviar = corpo => postJson(`${baseUrl}/api/system/feedback`, corpo, master.headers);
+    // Prova da revisão: envios vazios recusados gastavam as vagas dos registros válidos.
+    for (const corpo of [...Array(12).fill({ type: 'bug', message: '   ' }), {}]) assert.equal((await enviar(corpo)).status, 400);
+    // Falha de gravação também não consome vaga: há uma pasta no lugar do arquivo.
+    const arquivo = path.join(dataDirectory, 'feedback', 'beta-feedback.json');
+    await mkdir(arquivo, { recursive: true });
+    assert.ok((await enviar({ message: 'Sem disco' })).status >= 500);
+    await rm(arquivo, { recursive: true });
+
+    const respostas = await Promise.all(Array.from({ length: 13 }, (_, indice) => enviar({ message: `Válido ${indice}` })));
+    assert.deepEqual(respostas.map(res => res.status).sort(), [...Array(10).fill(200), ...Array(3).fill(429)]);
+    const decimoPrimeiro = await enviar({ message: 'Décimo primeiro' });
+    assert.equal(decimoPrimeiro.status, 429);
+    assert.ok(Number(decimoPrimeiro.headers.get('retry-after')) > 0);
+    assert.equal((await enviar({ message: '' })).status, 400, 'envio inválido continua explicando o erro real');
+  } finally {
+    await server.stop();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
 test('R38A-P3-03: falha na revisão de duplicatas também não responde sucesso e nada é confirmado pela metade', async () => {
   const fonte = await lerFonte('lib/http/ai-classifier-routes.mjs');
   assert.doesNotMatch(fonte, /calibrationStore\.write\([^)]*\)\.catch/, 'nenhuma gravação do aprendizado descarta a falha');
