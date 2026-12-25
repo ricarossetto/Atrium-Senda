@@ -25,7 +25,7 @@ import { SecurityManager, verifyTotp } from './lib/security.mjs';
 import { isPrivateNetworkAddress, pruneRateLimitWindows, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
 import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext, selectedContextHasSecretRecord } from './lib/ai-context.mjs';
-import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
+import { isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
 import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
 import { preserveCanonicalTreatment } from './lib/publications/treatment-authority.mjs';
@@ -199,6 +199,7 @@ import {
 
 import ExcelJS from 'exceljs';
 import { publicClientAddress } from './lib/http/client-address.mjs';
+import { applyClientLinks } from './lib/contacts/client-links.mjs';
 import { normalizeBounded } from './lib/bounded-normalize.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -9747,7 +9748,7 @@ Diretrizes essenciais:
         sources: mergeBy([], sources, 'id'),
         updatedAt: new Date().toISOString()
       };
-      applyClientReconciliation(updatedRuntime, clientReconciliation.links);
+      applyClientLinks(updatedRuntime, clientReconciliation.links);
       const projectedRuntime = projectRuntimeForSession(updatedRuntime, syncSession, appState || {});
       console.log('\n[Etapa 4/4] Persistindo dados no banco de dados local...');
       updateSyncProgress({
