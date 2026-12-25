@@ -20,6 +20,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Busca**: textos que parecem conter senha deixam de sumir do resultado; só o segredo é ocultado, inteiro, mesmo quando tem várias palavras ou está escrito com traço, com “é”, sem separador, junto do login, com o nome de um ou mais portais no meio, depois do CPF, com anotação ao lado, depois de “a seguinte”, depois de um pedido para anotar ou guardar, ou em lista, com número, letra, traço, seta ou marcador. Providências anotadas ao lado da palavra “senha”, textos sobre senha bancária e dever de guarda, quantidades, valores corrigidos, julgados e números de processo continuam localizáveis.
 - **Redefinição do escritório**: remove também os relatos de erro e se recupera de uma queda no meio da operação.
 - **Notificações**: a conclusão de uma tarefa excluída deixa de mostrar cliente e processo.
+- **Documentos**: em telas de largura média, a lista volta a mostrar o nome dos arquivos; as ações ficam abaixo do texto quando falta espaço, e nomes longos quebram a linha em vez de aparecer cortados.
 
 ### Segurança
 

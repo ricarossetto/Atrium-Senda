@@ -115,14 +115,22 @@ for (const [, href] of page.matchAll(/<link rel="stylesheet" href="(css\/[^"?]+)
 assert.ok(rules.length > 5_000, `${rules.length} regras lidas`);
 const TOKENS = Object.fromEntries([...(await read('css/views/ui-v2/tokens.css')).matchAll(/(--v2-space-\d+): (\d+(?:px)?);/g)].map(([, name, value]) => [name, value]));
 
+const matched = new Map();
+/** Regras que alcançam o elemento, com a especificidade; a largura só decide quais delas estão ligadas. */
+function rulesFor(text) {
+  if (!matched.has(text)) {
+    const path = pathOf(text);
+    matched.set(text, rules.map(({ conditions, selectors, declarations }) => ({ conditions, declarations, score: Math.max(...selectors.map(selector => matchSelector(selector, path) ?? -1)) }))
+      .filter(({ score }) => score >= 0));
+  }
+  return matched.get(text);
+}
+
 /** Declarações que valem para o elemento nessa largura. */
 function styleOf(text, viewport, containers = {}) {
-  const path = pathOf(text);
   const won = {};
-  for (const { conditions, selectors, declarations } of rules) {
+  for (const { conditions, declarations, score } of rulesFor(text)) {
     if (!conditions.every(condition => holds(condition, { viewport, containers }))) continue;
-    const score = Math.max(...selectors.map(selector => matchSelector(selector, path) ?? -1));
-    if (score < 0) continue;
     for (const declaration of declarations) {
       const [, name, raw, important] = /^([\w-]+)\s*:\s*([\s\S]*?)\s*(!important)?$/.exec(declaration) || [];
       const weight = score + (important ? 1_000_000 : 0);
@@ -149,4 +157,110 @@ test('R39F-F-01: a caixa "Vincular a" encolhe com o painel, e os botões não sa
     assert.equal(select['max-width'], '100%', `${viewport} px`);
     assert.match(select.flex, /^1 1 /, `${viewport} px`);
   }
+});
+
+// ============================================================================
+// R39F-F-02 e R39F-F-07 — Documentos: aviso de arquivo indisponível e nome do arquivo
+// ============================================================================
+
+const pixels = value => Number.parseFloat(value) || 0;
+
+/** Largura das colunas de uma grade: mínimos, crescimento até o máximo e, por fim, as frações. `auto` traz [mínimo, máximo]. */
+function solveTracks(template, width, gap, auto = [0, 0]) {
+  const tracks = split(template, /\s/).map(track => {
+    const [min, max = min] = track.startsWith('minmax(') ? split(track.slice(7, -1), /,/) : track === 'auto' ? auto.map(value => `${value}px`) : track.endsWith('fr') ? ['0', track] : [track];
+    return { size: pixels(min), limit: max.endsWith('fr') ? null : pixels(max), share: max.endsWith('fr') ? pixels(max) : 0 };
+  });
+  const free = () => width - gap * (tracks.length - 1) - tracks.reduce((sum, { size }) => sum + size, 0);
+  for (const track of tracks) if (track.limit !== null) track.size += Math.max(0, Math.min(free(), track.limit - track.size));
+  // Uma coluna cujo mínimo já passa da fração dela fica no mínimo; as outras dividem o resto.
+  let flexible = tracks.filter(track => track.share);
+  for (let settled = false; flexible.length && !settled;) {
+    const space = free() + flexible.reduce((sum, { size }) => sum + size, 0);
+    const unit = space / flexible.reduce((sum, { share }) => sum + share, 0);
+    const kept = flexible.filter(track => track.size <= unit * track.share);
+    settled = kept.length === flexible.length;
+    if (settled) for (const track of flexible) track.size = unit * track.share;
+    flexible = kept;
+  }
+  return { sizes: tracks.map(({ size }) => size), overflow: Math.max(0, -free()) };
+}
+
+const ARCHIVE = 'section#view-documents section#documentArchiveWorkspace.document-archive.v2-only';
+const PANEL = `${ARCHIVE} div.document-archive-layout div.document-library-panel`;
+const RECORD = `${PANEL} div#documentArchiveList.document-archive-list article.document-record`;
+const NAME_WIDTH = 201; // "laudo-pericial-sem-arquivo.txt", medido na 39F
+const ACTION_WIDTH = 127; // "Usar no Assistente", o botão mais largo que não quebra
+
+/**
+ * Medidas do acervo na largura de janela. Com o CSS de `132c789`, a conta dá as larguras que o navegador mediu na 39F para
+ * a coluna do texto: 35 px em 860, 0 em 861 e 901, 139 em 1280. Até 860 px o menu lateral sai da tela; acima disso, ocupa
+ * 240 px aberto e 70 px recolhido.
+ */
+function documentsLayout(viewport, sidebarOpen = true) {
+  const outside = viewport <= 860 ? 36 : sidebarOpen ? 304 : 134;
+  const archive = viewport - outside - 2;
+  const contained = /^document-archive \/ inline-size$/.test(styleOf(ARCHIVE, viewport).container);
+  const at = text => styleOf(text, viewport, contained ? { 'document-archive': archive } : {});
+  const outer = solveTracks(at(`${ARCHIVE} div.document-archive-layout`)['grid-template-columns'], archive, 0);
+  const panel = outer.sizes.at(-1) - 2 * pixels(at(PANEL).padding);
+
+  const toolbar = at(`${PANEL} div.document-library-toolbar`);
+  const [, side = toolbar.padding] = toolbar.padding.split(' ');
+  const naming = solveTracks(toolbar['grid-template-columns'], panel - 2 * pixels(side), pixels(toolbar.gap), [130, 130]);
+
+  const record = at(RECORD);
+  const inner = panel - 2 - 2 * pixels(record.padding);
+  const actions = at(`${RECORD} div.document-record-actions`);
+  const cells = solveTracks(record['grid-template-columns'], inner, pixels(record.gap), [ACTION_WIDTH, pixels(actions['max-width'])]);
+  const beside = cells.sizes.length === 3;
+  return {
+    archive, stacked: outer.sizes.length === 1, beside,
+    copy: Math.floor(cells.sizes[1]),
+    actions: Math.floor(beside ? cells.sizes[2] : actions['grid-column'] === '2' ? cells.sizes[1] : inner),
+    naming: naming.sizes[0],
+    overflow: Math.round(outer.overflow + naming.overflow + cells.overflow)
+  };
+}
+
+test('R39F-F-02: o aviso de arquivo indisponível e o nome do arquivo quebram a linha em qualquer largura', () => {
+  for (const viewport of [390, 760, 761, 860, 861, 901, 1250, 1920]) {
+    for (const target of ['div strong', 'small.document-unavailable-status']) {
+      const text = styleOf(`${RECORD} div.document-record-copy ${target}`, viewport);
+      assert.equal(text['white-space'], 'normal', `${target} em ${viewport} px`);
+      assert.equal(text['overflow-wrap'], 'anywhere', `${target} em ${viewport} px`);
+    }
+    // Os dados de apoio continuam em uma linha só, com reticências.
+    assert.equal(styleOf(`${RECORD} div.document-record-copy small`, viewport)['white-space'], 'nowrap');
+  }
+});
+
+test('R39F-F-07: o nome do arquivo tem espaço, e nada passa do painel, com o menu lateral aberto ou recolhido', () => {
+  for (const sidebarOpen of [true, false]) {
+    for (let viewport = 390; viewport <= 2560; viewport += viewport < 760 || viewport > 1500 ? 37 : 1) {
+      const layout = documentsLayout(viewport, sidebarOpen);
+      const where = `${viewport} px: ${JSON.stringify(layout)}`;
+      assert.ok(layout.copy >= NAME_WIDTH, where);
+      assert.ok(layout.actions >= ACTION_WIDTH, where);
+      assert.ok(layout.naming >= 130, where);
+      assert.equal(layout.overflow, 0, where);
+    }
+  }
+});
+
+test('R39F-F-07: ações abaixo do texto só onde falta espaço; 390 e 1920 px continuam como eram', () => {
+  for (const viewport of [761, 860, 861, 901, 1024, 1100]) {
+    const layout = documentsLayout(viewport);
+    assert.deepEqual([layout.stacked, layout.beside], [true, false], `${viewport} px`);
+  }
+  for (const viewport of [1250, 1280]) {
+    const layout = documentsLayout(viewport);
+    assert.deepEqual([layout.stacked, layout.beside], [false, false], `${viewport} px`);
+    assert.ok(layout.copy >= 417, `${viewport} px: o aviso cabe em uma linha`);
+  }
+  // Coluna do texto medida no navegador na 39F: 246 px em 390 e 576 px em 1920.
+  const phone = documentsLayout(390);
+  assert.deepEqual([phone.stacked, phone.beside, phone.copy, phone.actions], [true, false, 246, 294]);
+  const wide = documentsLayout(1920);
+  assert.deepEqual([wide.stacked, wide.beside, wide.copy, wide.actions], [false, true, 576, 390]);
 });

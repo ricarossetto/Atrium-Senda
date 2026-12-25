@@ -24,6 +24,7 @@ Definir o contrato do gerador de minutas e do acervo documental vinculado a clie
 - OCR nunca substitui o original: o texto derivado usa blob cifrado próprio e metadata rastreia source, checksum, data, motor/versão, idioma, páginas e supervisão.
 - Preview decide o formato por magic bytes/conteúdo, não por MIME fornecido pelo navegador, e nunca executa HTML, SVG ou script.
 - O acervo renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de metadatas. Paginação é preferência de apresentação local, sem Store paralelo, revision, request, auditoria ou timer: filtros de Ativos/Lixeira e de proprietário resetam para a página 1; a navegação entre páginas a preserva. O contador do cabeçalho segue exibindo o total do recorte; o foco profundo (`focusDocument`) ajusta a página do documento.
+- Na lista do acervo, o nome do arquivo e o aviso de arquivo indisponível aparecem inteiros, com quebra de linha. O leiaute segue a largura do acervo, e não a da janela, porque o menu lateral pode estar recolhido: até 1100 px, as ações ficam abaixo do texto; até 860 px, o formulário de envio fica acima da lista.
 - Conversão PDF deste contrato aceita somente texto UTF-8/Markdown inerte e cria novo documento derivado; não promete conversão universal.
 
 ## Allowed operations
@@ -81,6 +82,6 @@ Metadata e auditoria são gravadas atomicamente no estado criptografado com revi
 
 ## Relevant tests
 
-`tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39b_r2_documentos.test.mjs`,
+`tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39b_r2_documentos.test.mjs`, `tests/hardening_r39b_r12_telas.test.mjs`,
 
 `tests/documents_feature.mjs`, `tests/document_type_ids.mjs`, `tests/document_storage_provider.mjs`, `tests/document_storage.mjs`, `tests/document_intelligence.mjs`, `tests/ui_v2_documents.mjs`, `tests/ui_v2_documents_accessibility.mjs`, `tests/ui_v2_document_storage.mjs`, `tests/ui_v2_document_intelligence.mjs`, `tests/visual_ui_v2_documents.mjs`, `tests/ui_v2_documents_pagination.mjs` e `tests/state_migrations.mjs`.
