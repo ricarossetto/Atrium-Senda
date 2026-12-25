@@ -45,6 +45,15 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - A comparação usa a última versão lida ou gravada pela tela (`intimationsBaseline`), que não avança quando a tela só adota a revisão do servidor.
 - A partir de 80% do limite, a resposta traz `sizeWarning` e a tela avisa uma vez por sessão. Acima, `413`: a tela mantém as alterações e diz que não foram salvas.
 
+### Dados derivados e diagnóstico
+
+- O runtime (`runtime.json`) é derivado, mas pode ter coletas que ainda não chegaram ao acervo. Recriá-lo (`POST /api/system/rebuild-runtime` e `POST /api/admin/actions/rebuild-runtime`, a mesma função em `lib/runtime-rebuild.mjs`) grava primeiro no acervo as publicações, os processos e os contatos que só estavam nele, refaz as três coleções a partir do acervo e mantém eventos, tarefas e situação das fontes. As duas rotas registram auditoria.
+- A recriação é recusada, sem mudar nada, com o acervo em recuperação (`423`) ou se uma coleta continuar gravando (`409`). Falha ao consolidar também preserva o runtime.
+- O diagnóstico (`lib/system-diagnostic.mjs`) informa a situação e o motivo quando o acervo não abre; as contagens vêm `null`, e a tela mostra “Indisponível”, nunca zero. O motivo não inclui a mensagem técnica do erro, que pode citar trecho do arquivo.
+- `stateBytes` e `nearLimit` medem o acervo inteiro para qualquer perfil; as contagens são só do que a pessoa pode ver. A partir de 80%, a tela de diagnóstico mostra `sizeWarning`.
+- A última cópia é a de data mais recente entre `backups/` e `migrations/pre-migration/`, pela mesma lista da tela Cópias de segurança. Arquivos de recuperação são contados à parte.
+- `GET /api/admin/diagnostic` confere as chaves que o servidor usa (`AUTH_ENCRYPTION_KEY` e `AUTH_SESSION_SECRET`) e o provedor de IA ativo, sem expor valores.
+
 ### Formato e vínculo das cópias de segurança
 
 - `atrium-encrypted-backup-v2` é o formato gerado. O identificador do escritório entra nos dados autenticados da cifra (AAD) e no conteúdo (`__backupWorkspaceId`); a cópia só abre no escritório de origem. Como o identificador é sorteado na instalação e fica em `security.json`, a cópia não restaura em instalação nova, mesmo com a mesma `AUTH_ENCRYPTION_KEY`. A recuperação em outro computador exige a pasta de dados inteira e o `.env` (`docs/INSTALLATION.md`). Um fluxo para adotar a cópia em instalação vazia é decisão de produto em aberto e não existe hoje; nenhum texto pode prometê-lo.
@@ -87,4 +96,4 @@ A configuração de agenda externa em `/api/calendar/configure` é uma mutação
 
 ## Relevant tests
 
-`tests/store_module.mjs`, `tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39_acervo_grande.test.mjs`, `tests/hardening_r39b_r2_limites.test.mjs`, `tests/hardening_r39_copias_guardadas.test.mjs`, `tests/hardening_r39_copias_tela.test.mjs`, `tests/hardening_r39b_r2_copias_terminal.test.mjs`, `tests/large_state_persistence.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
+`tests/store_module.mjs`, `tests/hardening_r40b_diagnostico.test.mjs`, `tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39_acervo_grande.test.mjs`, `tests/hardening_r39b_r2_limites.test.mjs`, `tests/hardening_r39_copias_guardadas.test.mjs`, `tests/hardening_r39_copias_tela.test.mjs`, `tests/hardening_r39b_r2_copias_terminal.test.mjs`, `tests/large_state_persistence.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.

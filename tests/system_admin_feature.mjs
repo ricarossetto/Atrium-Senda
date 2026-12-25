@@ -136,8 +136,14 @@ for (const id of ['btnExportDiagnosticJson', 'btnOpenFeedbackModal', 'btnClearUi
   assert.equal(elements[id].listeners.get('click')?.length, 1, `${id} deve receber listener dinâmico.`);
 }
 
-feature.exportDiagnostic();
-assert.equal(windowRef.location.href, '/api/system/diagnostic/export');
+const exportPromise = feature.exportDiagnostic();
+assert.equal(diagnosticRequest.url, '/api/system/diagnostic/export');
+resolveDiagnostic(new Response('{}'));
+assert.equal(await exportPromise, true);
+assert.equal(windowRef.location.href, '', 'A exportação não troca de página.');
+assert.deepEqual(revokedUrls.splice(0), ['blob:synthetic-1']);
+createdUrls = 0;
+anchors.length = 0;
 feature.clearUiCache();
 let storageSnapshot = localStorage.snapshot();
 assert.equal('atrium:cache:dashboard' in storageSnapshot, false);

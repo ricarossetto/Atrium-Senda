@@ -98,7 +98,7 @@ import { activeIntimations, publicationsInRecentScope, resolveIntimationId } fro
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r40b.1b';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.12.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.3';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r40b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40b.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r40b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;

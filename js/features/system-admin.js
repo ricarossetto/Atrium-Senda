@@ -10,6 +10,9 @@ const STATUS_LABELS = new Map([
   ['NEW_INSTALL', 'Instalação nova'],
   ['EMPTY', 'Vazio'],
   ['QUARANTINED', 'Em quarentena'],
+  ['RECOVERY_REQUIRED', 'Em recuperação'],
+  ['FUTURE_SCHEMA_ERROR', 'Versão mais nova'],
+  ['UNREADABLE', 'Não pôde ser lido'],
   ['UNKNOWN', 'Não informado'],
   ['ATTENTION', 'Requer atenção'],
   ['STALE', 'Desatualizado'],
@@ -19,6 +22,12 @@ const STATUS_LABELS = new Map([
   ['consulta_sob_demanda', 'Consulta quando solicitada']
 ]);
 const statusLabel = status => STATUS_LABELS.get(status) || status;
+/** Acervo que não abriu não tem contagem nem tamanho: a tela diz isso em vez de mostrar zero. */
+const measured = (value, format = String) => (value === null || value === undefined ? 'Indisponível' : format(value));
+const kilobytes = bytes => `${(bytes / 1024).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB`;
+const storageNotice = storage => storage.recovery?.message || storage.sizeWarning || '';
+const aiConfigured = integrations => (integrations.ai || integrations.gemini)?.status === 'configurado';
+const aiLabel = integrations => (aiConfigured(integrations) ? integrations.ai?.provider || 'Configurado' : 'Não configurado');
 
 export function createSystemAdminFeature({
   store,
@@ -40,6 +49,15 @@ export function createSystemAdminFeature({
 
   const backupFiles = createBackupFilesPanel({ store, byId, windowRef, fetchFn, secureFetch, withReauth, escapeHtml, iconSvg, showToast });
 
+  const downloadBlob = (blob, fileName) => {
+    const url = windowRef.URL.createObjectURL(blob);
+    const anchor = documentRef.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    anchor.click();
+    windowRef.URL.revokeObjectURL(url);
+  };
+
   const feature = {
     async renderDiagnostic() {
       const container = byId('configurationList');
@@ -60,7 +78,7 @@ export function createSystemAdminFeature({
     diagnosticHtml(diagnostic) {
       const d = diagnostic;
       const runtime = d.runtime || { status: 'UNKNOWN', recoveryDetails: null, fileExists: false, lastRuntimeUpdate: null };
-      const runtimeNeedsAttention = runtime.status === 'QUARANTINED';
+      const runtimeNeedsAttention = runtime.status === 'QUARANTINED' || Boolean(storageNotice(d.storage));
       if (isV2()) return feature.diagnosticV2Html(d, runtime, runtimeNeedsAttention);
       return `
           <div class="diagnostic-panel" style="padding: 16px; display: flex; flex-direction: column; gap: 20px;">
@@ -82,13 +100,14 @@ export function createSystemAdminFeature({
                   <span class="status-chip ${runtimeNeedsAttention ? 'warning' : 'connected'}" style="font-size: 10px;">${runtimeNeedsAttention ? 'Atenção' : 'Ativo'}</span>
                 </div>
                 <p style="font-size: 12px; color: var(--muted); margin: 0 0 8px;">${escapeHtml(d.storage.type)}</p>
+                ${storageNotice(d.storage) ? `<p role="status" style="font-size: 12px; color: var(--ivory); margin: 0 0 8px;">${escapeHtml(storageNotice(d.storage))}</p>` : ''}
                 <ul style="margin: 0; padding-left: 18px; font-size: 11.5px; color: var(--muted); line-height: 1.6;">
-                  <li>Contatos: <strong>${d.storage.records.contacts}</strong></li>
-                  <li>Processos: <strong>${d.storage.records.processes}</strong></li>
-                  <li>Tarefas: <strong>${d.storage.records.tasks}</strong></li>
-                  <li>Intimações: <strong>${d.storage.records.intimations}</strong></li>
+                  <li>Contatos: <strong>${escapeHtml(measured(d.storage.records.contacts))}</strong></li>
+                  <li>Processos: <strong>${escapeHtml(measured(d.storage.records.processes))}</strong></li>
+                  <li>Tarefas: <strong>${escapeHtml(measured(d.storage.records.tasks))}</strong></li>
+                  <li>Intimações: <strong>${escapeHtml(measured(d.storage.records.intimations))}</strong></li>
                   <li>Dados derivados: <strong>${escapeHtml(statusLabel(runtime.status))}</strong></li>
-                  <li>Tamanho do arquivo: <strong>${(d.storage.sizeBytes / 1024).toFixed(1)} KB</strong></li>
+                  <li>Tamanho do arquivo: <strong>${escapeHtml(measured(d.storage.sizeBytes, kilobytes))}</strong></li>
                 </ul>
               </div>
 
@@ -114,7 +133,7 @@ export function createSystemAdminFeature({
                 <p style="font-size: 12px; color: var(--muted); margin: 0 0 8px;">${escapeHtml(d.integrations.djen.description)}</p>
                 <ul style="margin: 0; padding-left: 18px; font-size: 11.5px; color: var(--muted); line-height: 1.6;">
                   <li>DataJud CNJ: <strong>${d.integrations.datajud.status === 'configurado' ? 'Chave Ativa' : 'Consulta Pública'}</strong></li>
-                  <li>Assistente de IA: <strong>${d.integrations.gemini.status === 'configurado' ? 'Configurado' : 'Não configurado'}</strong></li>
+                  <li>Assistente de IA: <strong>${escapeHtml(aiLabel(d.integrations))}</strong></li>
                   <li>Última Coleta: <strong>${d.integrations.collector.lastRun ? new Date(d.integrations.collector.lastRun).toLocaleString('pt-BR') : 'Nenhuma'}</strong></li>
                 </ul>
               </div>
@@ -147,7 +166,7 @@ export function createSystemAdminFeature({
               <div style="display: flex; flex-wrap: wrap; gap: 10px;">
                 <button type="button" class="button ghost" id="btnClearUiCache" title="Remove apenas caches transitórios do navegador. Seus processos, tarefas e dados jurídicos permanecem intactos.">${iconSvg('delete')} Limpar cache da interface</button>
                 <button type="button" class="button ghost" id="btnResetVisualPrefs" title="Reseta tema e layout para o padrão. Nenhum dado jurídico é afetado.">${iconSvg('theme-light')} Resetar preferências visuais</button>
-                <button type="button" class="button ghost" id="btnRebuildRuntime" title="Reconstrói dados derivados e runtime no servidor sem afetar processos ou tarefas.">${iconSvg('sync')} Recriar dados derivados</button>
+                <button type="button" class="button ghost" id="btnRebuildRuntime" title="Recria os dados derivados a partir do acervo. O que foi coletado e ainda não estava nele é guardado antes.">${iconSvg('sync')} Recriar dados derivados</button>
                 <button type="button" class="button ghost" id="btnManagePortalSessions" title="Gerencie sessões de login dos portais judiciais. A1, TOTP e processos são preservados.">${iconSvg('court')} Gerenciar sessões do tribunal</button>
               </div>
             </div>
@@ -177,14 +196,14 @@ export function createSystemAdminFeature({
           <div class="diagnostic-v2-grid">
             <article class="diagnostic-v2-card" data-health-state="${runtimeNeedsAttention ? 'attention' : 'ready'}">
               <div class="diagnostic-v2-card-heading"><div><span class="diagnostic-v2-kicker">Estado e persistência</span><h5>Dados jurídicos</h5></div><span class="configuration-status-badge ${runtimeNeedsAttention ? 'warning' : 'success'}">${runtimeNeedsAttention ? 'Requer atenção' : 'Operacional'}</span></div>
-              <p>Estado cifrado (AES-256-GCM)</p>
+              <p${storageNotice(d.storage) ? ' role="status"' : ''}>${escapeHtml(storageNotice(d.storage) || 'Estado cifrado (AES-256-GCM)')}</p>
               <dl class="diagnostic-v2-definition-grid">
-                <div><dt>Contatos</dt><dd>${escapeHtml(d.storage.records.contacts)}</dd></div>
-                <div><dt>Processos</dt><dd>${escapeHtml(d.storage.records.processes)}</dd></div>
-                <div><dt>Tarefas</dt><dd>${escapeHtml(d.storage.records.tasks)}</dd></div>
-                <div><dt>Publicações</dt><dd>${escapeHtml(d.storage.records.intimations)}</dd></div>
+                <div><dt>Contatos</dt><dd>${escapeHtml(measured(d.storage.records.contacts))}</dd></div>
+                <div><dt>Processos</dt><dd>${escapeHtml(measured(d.storage.records.processes))}</dd></div>
+                <div><dt>Tarefas</dt><dd>${escapeHtml(measured(d.storage.records.tasks))}</dd></div>
+                <div><dt>Publicações</dt><dd>${escapeHtml(measured(d.storage.records.intimations))}</dd></div>
                 <div><dt>Dados derivados</dt><dd>${escapeHtml(statusLabel(runtime.status))}</dd></div>
-                <div><dt>Arquivo de estado</dt><dd>${escapeHtml((d.storage.sizeBytes / 1024).toFixed(1))} KB</dd></div>
+                <div><dt>Arquivo de estado</dt><dd>${escapeHtml(measured(d.storage.sizeBytes, kilobytes))}</dd></div>
               </dl>
             </article>
 
@@ -204,7 +223,7 @@ export function createSystemAdminFeature({
               <p>${escapeHtml(d.integrations.djen.description)}</p>
               <dl class="diagnostic-v2-list">
                 <div><dt>DataJud CNJ</dt><dd>${d.integrations.datajud.status === 'configurado' ? 'Chave ativa' : 'Consulta pública'}</dd></div>
-                <div><dt>Assistente de IA</dt><dd>${d.integrations.gemini.status === 'configurado' ? 'Configurado' : 'Não configurado'}</dd></div>
+                <div><dt>Assistente de IA</dt><dd>${escapeHtml(aiLabel(d.integrations))}</dd></div>
                 <div><dt>Última coleta</dt><dd>${escapeHtml(lastCollectorRun)}</dd></div>
               </dl>
             </article>
@@ -228,7 +247,7 @@ export function createSystemAdminFeature({
             <div class="diagnostic-v2-action-grid">
               <button type="button" class="button ghost" id="btnClearUiCache" title="Remove apenas caches transitórios do navegador.">${iconSvg('delete')}Limpar cache da interface</button>
               <button type="button" class="button ghost" id="btnResetVisualPrefs" title="Reseta tema e layout sem apagar a escolha explícita de interface.">${iconSvg('theme-light')}Resetar preferências visuais</button>
-              <button type="button" class="button ghost" id="btnRebuildRuntime" title="Reconstrói dados derivados sem alterar registros jurídicos.">${iconSvg('sync')}Recriar dados derivados</button>
+              <button type="button" class="button ghost" id="btnRebuildRuntime" title="Recria os dados derivados a partir do acervo. O que foi coletado e ainda não estava nele é guardado antes.">${iconSvg('sync')}Recriar dados derivados</button>
               <button type="button" class="button ghost" id="btnManagePortalSessions" title="Abre as integrações judiciais para gerenciar sessões.">${iconSvg('court')}Gerenciar sessões do tribunal</button>
             </div>
           </section>
@@ -244,8 +263,26 @@ export function createSystemAdminFeature({
       byId('btnManagePortalSessions')?.addEventListener('click', () => feature.managePortalSessions());
     },
 
-    exportDiagnostic() {
-      windowRef.location.href = '/api/system/diagnostic/export';
+    async exportDiagnostic() {
+      const button = byId('btnExportDiagnosticJson');
+      if (button) button.disabled = true;
+      try {
+        const response = await fetchFn('/api/system/diagnostic/export', { credentials: 'same-origin' });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.message || 'O servidor não gerou o relatório.');
+        }
+        const fileName = /filename="([^"]+)"/.exec(response.headers?.get('content-disposition') || '')?.[1]
+          || `atrium-diagnostic-${new Date().toISOString().slice(0, 10)}.json`;
+        downloadBlob(await response.blob(), fileName);
+        showToast('Relatório de diagnóstico baixado.', 'success');
+        return true;
+      } catch (error) {
+        showToast(`Não foi possível exportar o diagnóstico. ${error?.message || 'Verifique a conexão e tente de novo.'}`, 'error');
+        return false;
+      } finally {
+        if (button) button.disabled = false;
+      }
     },
 
     clearUiCache() {
@@ -268,11 +305,11 @@ export function createSystemAdminFeature({
       try {
         const response = await secureFetch('/api/system/rebuild-runtime', { method: 'POST' });
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'Falha ao reconstruir dados derivados.');
-        showToast(data.message || 'Runtime reconstruído com sucesso.', 'success');
+        if (!response.ok) throw new Error(data.message || 'Não foi possível recriar os dados derivados.');
+        showToast(data.message || 'Dados derivados recriados.', 'success');
         return true;
       } catch (error) {
-        showToast(error?.message || 'Falha ao reconstruir dados derivados.', 'error');
+        showToast(error?.message || 'Não foi possível recriar os dados derivados.', 'error');
         return false;
       }
     },
@@ -375,16 +412,12 @@ export function createSystemAdminFeature({
         if (!response.ok || !data.ok || !data.backupData) throw new Error(data.message || 'Falha ao criar backup.');
         const BlobConstructor = windowRef.Blob || globalThis.Blob;
         const blob = new BlobConstructor([JSON.stringify(data.backupData, null, 2)], { type: 'application/json' });
-        const url = windowRef.URL.createObjectURL(blob);
-        const anchor = documentRef.createElement('a');
-        anchor.href = url;
-        anchor.download = data.fileName || `atrium-backup-${new Date().toISOString().slice(0, 10)}.atrium-backup`;
-        anchor.click();
-        windowRef.URL.revokeObjectURL(url);
+        const fileName = data.fileName || `atrium-backup-${new Date().toISOString().slice(0, 10)}.atrium-backup`;
+        downloadBlob(blob, fileName);
         showToast('Cópia de segurança gerada e baixada.', 'success');
         if (data.sizeWarning) showToast(data.sizeWarning, 'warning');
         void backupFiles.refresh();
-        return { blob, fileName: anchor.download };
+        return { blob, fileName };
       } catch (error) {
         showToast(`Erro no backup: ${error.message}`, 'error');
         return null;

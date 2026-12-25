@@ -4,7 +4,7 @@ import { readImportedSpreadsheetJson } from './lib/spreadsheet-process.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
-import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isSupportedBackupFormat, stateSizeReport, writeIsolatedRecords } from './lib/state-backup.mjs';
+import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
 import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
 import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
 import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
@@ -80,6 +80,8 @@ import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
+import { rebuildRuntime } from './lib/runtime-rebuild.mjs';
+import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib/system-diagnostic.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -1989,8 +1991,21 @@ async function saveRuntimeUnlocked(payload) {
   runtimeHealth().lastUpdate = envelope.updatedAt;
 }
 
-async function saveRuntime(payload) {
-  return enqueueRuntimeMutation(() => saveRuntimeUnlocked(payload));
+/** Recria os dados derivados a partir do acervo, sem perder coleta que ainda não chegou a ele. */
+async function rebuildWorkspaceRuntime() {
+  const { consolidated, kept } = await rebuildRuntime({
+    readEnvelope: readAppStateEnvelope,
+    readRuntime,
+    mutateRuntime,
+    consolidate: collections => persistExternalCollectionsToCanonical(collections, { trigger: 'manual' }),
+    withoutSuppressed: (processes, state) => withoutSuppressedProcesses(processes, processDiscoverySuppressionSet(state))
+  });
+  const message = kept
+    ? `Ainda não há acervo gravado neste escritório. ${kept} ${plural(kept, 'registro coletado foi mantido', 'registros coletados foram mantidos')} nos dados derivados.`
+    : consolidated
+      ? `Dados derivados recriados a partir do acervo. ${consolidated} ${plural(consolidated, 'registro coletado que ainda não estava no acervo foi guardado', 'registros coletados que ainda não estavam no acervo foram guardados')} nele antes.`
+      : 'Dados derivados recriados a partir do acervo. Nenhum registro foi perdido.';
+  return { consolidated, message };
 }
 
 async function mutateRuntime(mutator) {
@@ -6949,8 +6964,9 @@ const server = http.createServer(async (req, res) => {
         throw Object.assign(new Error('Seu perfil não tem permissão para ver o diagnóstico do sistema.'), { statusCode: 403 });
       }
       const runtime = await readRuntime();
-      const aiKey = await readAiApiKey();
-      const appEnv = await readAppStateEnvelope();
+      const aiProvider = aiProviderDiagnostic(await readActiveProvider());
+      // Acervo ilegível é justamente o que o diagnóstico precisa relatar.
+      const appEnv = await readAppStateEnvelope().catch(() => ({ state: null, revision: null, status: 'UNREADABLE' }));
       const teams = security.listTeams(session.workspaceId);
       const accessMode = security.officeProfile(session.workspaceId).accessMode;
       const diagProcessIndex = buildProcessIndex(appEnv.state?.processes);
@@ -6959,29 +6975,7 @@ const server = http.createServer(async (req, res) => {
       if (appEnv.state && accessMode === 'enforced') {
         state = filterOfficeState(state, session, { teams, processIndex: diagProcessIndex, contactIndex: diagContactIndex });
       }
-
-      let storageSizeBytes = 0;
-      try {
-        if (existsSync(appStateFile())) {
-          const st = await stat(appStateFile());
-          storageSizeBytes = st.size;
-        }
-      } catch {}
-
-      const backupDir = path.join(workspaceDataDirectory(), 'backups');
-      let backupCount = 0;
-      let lastBackup = null;
-      try {
-        if (existsSync(backupDir)) {
-          const files = (await readdir(backupDir)).filter(f => f.endsWith('.json') || f.endsWith('.atrium-backup'));
-          backupCount = files.length;
-          if (files.length > 0) {
-            files.sort();
-            const lastStat = await stat(path.join(backupDir, files[files.length - 1]));
-            lastBackup = lastStat.mtime.toISOString();
-          }
-        }
-      } catch {}
+      const storageSizeBytes = await stat(appStateFile()).then(info => info.size, () => null);
 
       const diagnostic = {
         app: {
@@ -7002,18 +6996,7 @@ const server = http.createServer(async (req, res) => {
         storage: {
           type: 'Encrypted JSON State (AES-256-GCM)',
           encryptedFile: 'data/app-state.json (ou diretório de dados configurado)',
-          sizeBytes: storageSizeBytes,
-          ...stateSizeReport(Buffer.byteLength(JSON.stringify(state)), MAX_STORED_STATE_BYTES),
-          revision: appEnv.revision || 'initial',
-          records: {
-            contacts: Array.isArray(state.contacts) ? state.contacts.length : 0,
-            processes: Array.isArray(state.processes) ? state.processes.length : 0,
-            tasks: Array.isArray(state.tasks) ? state.tasks.length : 0,
-            intimations: Array.isArray(state.intimations) ? state.intimations.length : 0,
-            agenda: Array.isArray(state.agenda) ? state.agenda.length : 0,
-            leads: Array.isArray(state.leads) ? state.leads.length : 0,
-            auditLogs: Array.isArray(state.audit) ? state.audit.length : 0
-          }
+          ...acervoDiagnostic({ envelope: appEnv, health: stateHealth(), visibleState: state, sizeBytes: storageSizeBytes, limitBytes: MAX_STORED_STATE_BYTES })
         },
         security: {
           encryption: 'AES-256-GCM com derivação Scrypt',
@@ -7033,10 +7016,8 @@ const server = http.createServer(async (req, res) => {
             status: 'fonte_publica_sob_demanda',
             description: 'Conselho Nacional de Justiça — API pública consultada sob demanda; indisponibilidade externa não significa falta de configuração'
           },
-          gemini: {
-            status: aiKey ? 'configurado' : 'nao_configurado',
-            description: aiKey ? 'Google Gemini configurado' : 'Não configurado'
-          },
+          ai: aiProvider,
+          gemini: aiProvider, // nome antigo do mesmo dado, lido por telas e relatórios anteriores
           collector: {
             strategy: CLOUD_MODE ? 'agente_remoto_local' : 'coletor_local',
             lastRun: runtime.updatedAt || null,
@@ -7051,10 +7032,7 @@ const server = http.createServer(async (req, res) => {
           fileExists: existsSync(runtimeFile()),
           lastRuntimeUpdate: runtimeHealth().lastUpdate
         },
-        backups: {
-          totalBackups: backupCount,
-          lastBackupDate: lastBackup
-        },
+        backups: await backupsDiagnostic(workspaceDataDirectory()),
         timestamp: new Date().toISOString()
       };
 
@@ -7773,9 +7751,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/system/rebuild-runtime') {
-      assertAdmin(req, true, 'Apenas administradores podem reconstruir o runtime.');
-      await saveRuntime(emptyRuntime());
-      return json(res, 200, { ok: true, message: 'Dados derivados e runtime reconstruídos com sucesso.' });
+      const session = assertAdmin(req, true, 'Apenas administradores podem recriar os dados derivados.');
+      const result = await rebuildWorkspaceRuntime();
+      await appendServerAudit('Dados derivados recriados', result.message, session.username);
+      return json(res, 200, { ok: true, ...result });
     }
 
     // ==========================================
@@ -7801,7 +7780,6 @@ const server = http.createServer(async (req, res) => {
         createWorkspaceFactoryResetService,
         currentSearchIndex,
         currentWorkspaceId,
-        emptyRuntime,
         enqueueAppStateMutation,
         filterAuditEvents,
         isOfficePrincipalMember,
@@ -7813,14 +7791,15 @@ const server = http.createServer(async (req, res) => {
         notificationServiceForWorkspace,
         parseKnownIssuesStats,
         principalProtectionError,
+        readActiveProvider,
         readAiApiKey,
         readAppStateEnvelope,
         readJson,
+        rebuildWorkspaceRuntime,
         resendProvider,
         runtimeFile,
         runtimeHealth,
         saveAppStateDirectUnlocked,
-        saveRuntime,
         security,
         stateHealth
       }, req, res, url);

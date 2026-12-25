@@ -132,7 +132,7 @@ Exportações administrativas geram arquivos locais. Revise o conteúdo antes de
 
 Monitoramento apresenta saúde do Store, runtime derivado, fontes e integrações. Estados de atenção devem ser investigados; não apague arquivos de recovery/quarentena para fazer o aviso desaparecer.
 
-Use **Recriar dados derivados** apenas quando indicado. Essa ação não substitui processos, contatos ou tarefas oficiais.
+Use **Recriar dados derivados** apenas quando indicado. Essa ação não substitui processos, contatos ou tarefas oficiais: o que foi coletado e ainda não estava no acervo é guardado nele antes. Se uma coleta estiver em andamento, aguarde terminar.
 
 ## Integrações judiciais
 
