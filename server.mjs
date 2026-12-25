@@ -1066,7 +1066,7 @@ async function createWorkspaceFactoryResetService(session, req) {
     },
     async snapshot() { return { initialized: true }; },
     async reset() {
-      await saveAppStateDirectUnlocked(canonicalEmptyBackupState(), null, { allowDegraded: true });
+      await saveAppStateDirectUnlocked(emptyBackupState(), null, { allowDegraded: true });
       await saveRuntimeUnlocked(emptyRuntime());
     },
     async restore() {
@@ -5688,7 +5688,7 @@ async function readDocumentContent(document) {
 }
 const JUDICIAL_ADMIN_FORBIDDEN_MESSAGE = 'Você não possui permissão para administrar a integração judicial.';
 
-function canonicalEmptyBackupState() {
+function emptyBackupState() {
   return applySafeDefaults({
     appVersion: APP_VERSION,
     schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -7333,7 +7333,7 @@ const server = http.createServer(async (req, res) => {
         appendServerAudit,
         assertMasterAdmin,
         assertReauthentication,
-        canonicalEmptyBackupState,
+        emptyBackupState,
         createEncryptedBackupPayload,
         createPreRestoreSafetySnapshot,
         currentWorkspaceId,
