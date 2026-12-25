@@ -23,6 +23,7 @@ import { sourceActLabel } from '../lib/publications/source-deadline-consolidatio
 import { normalizeMemberKey } from '../lib/tasks/task-assignees.mjs';
 import { protectTaskDefinitions } from '../lib/tasks/task-catalog-guard.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
+import { NORMALIZE_USE, withoutComments } from './normalize-guard.mjs';
 import { signInOwnerAndIntern } from './r39b-users.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -152,17 +153,23 @@ test('OBS-01: pela rota real, o cabeçalho acentuado de uma tabela colada contin
 });
 
 /** Roda dentro da página do tribunal, sem poder importar nada; não usa o servidor. */
-const IN_PAGE = ['collector/adapters/eproc-full-capture.mjs'];
+const IN_PAGE = 'collector/adapters/eproc-full-capture.mjs';
+/** `lib/bounded-normalize.mjs` é o próprio limite. O classificador recebe uma função do próprio módulo com o nome `normalize`. */
+const REVIEWED_USES = { [IN_PAGE]: 1, 'lib/bounded-normalize.mjs': 1, 'lib/http/ai-classifier-routes.mjs': 2 };
 
 test('OBS-01: nenhum módulo do servidor normaliza texto sem o limite', async () => {
   const files = ['server.mjs'];
   for (const folder of ['lib', 'collector']) {
     for (const entry of await readdir(path.join(ROOT, folder), { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.mjs')) files.push(path.relative(ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+      if (entry.isFile() && /\.[cm]?js$/.test(entry.name)) files.push(path.relative(ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
     }
   }
   assert.ok(files.length > 100, `só ${files.length} módulos encontrados`);
-  const direct = [];
-  for (const file of files) if (/\.normalize\(\s*(?:\)|["'`]NF)/.test(await readFile(path.join(ROOT, file), 'utf8'))) direct.push(file);
-  assert.deepEqual(direct.sort(), IN_PAGE);
+  // Qualquer uso, e não só a chamada com a forma escrita: `String.prototype.normalize.call(texto, 'NFD')` também conta.
+  const uses = {};
+  for (const file of files) {
+    const count = withoutComments(await readFile(path.join(ROOT, file), 'utf8')).match(NORMALIZE_USE)?.length;
+    if (count) uses[file] = count;
+  }
+  assert.deepEqual(uses, REVIEWED_USES);
 });

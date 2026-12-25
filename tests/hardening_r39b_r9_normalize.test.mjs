@@ -7,6 +7,10 @@
  * R10 (REV39B-R9-OBS-03): a guarda também acusa o nome do arquivo em `export const`, `Worker` com outro nome, `eval` e
  * `Function` sem `new`, comentário entre `import` e o parêntese, `import` de `data:` e processo que executa outro arquivo.
  *
+ * R11 (REV39B-R10-OBS-05): e a função `normalize` usada sem chamar pelo ponto (`String.prototype.normalize.call(…)`,
+ * `const { normalize } = ''`, `Reflect.get(…, 'normalize')`), e os módulos do Node que executam código (`node:inspector`,
+ * `node:repl`, `run` de `node:test`, `node:wasi`), extensão nativa e opção do Node passada pelo ambiente.
+ *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
 
@@ -17,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { officeDefaultData } from '../lib/office/office-defaults.mjs';
+import { gap, NORMALIZE_USE, withoutComments } from './normalize-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = file => readFile(path.join(ROOT, file), 'utf8');
@@ -26,33 +31,6 @@ async function scriptsIn(folder) {
   return entries.filter(entry => entry.isFile() && /\.[cm]?js$/.test(entry.name)).map(entry => path.relative(ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
 }
 
-/**
- * Tira só as linhas inteiras de comentário. Tirar comentário no meio da linha exigiria entender aspas e expressões, e um
- * erro ali esconderia código: assim, na dúvida, a guarda acusa a mais. Linha que começa por "*" só é comentário depois
- * de uma linha que abriu o bloco, e o que vem depois de fechar o bloco continua valendo.
- */
-function withoutComments(source) {
-  let isInBlock = false;
-  return source.split('\n').filter(line => {
-    if (isInBlock) {
-      if (line.includes('*/')) {
-        isInBlock = false;
-        return !/^\s*\*?(?:(?!\*\/).)*\*\/\s*$/.test(line);
-      }
-      if (/^\s*(?:\*(?:\s|$)|$)/.test(line)) return false;
-      // Fora do formato de sempre, pode ser um texto que só parece comentário.
-      isInBlock = false;
-      return true;
-    }
-    if (/^\s*\/\//.test(line)) return false;
-    if (!/^\s*\/\*/.test(line)) return true;
-    isInBlock = !line.includes('*/');
-    return !isInBlock && !/^\s*\/\*(?:(?!\*\/).)*\*\/\s*$/.test(line);
-  }).join('\n');
-}
-
-/** Espaços e comentários entre duas partes, lidos de uma vez: sem devolver nada, para o que vem depois ser conferido uma vez só. */
-const gap = name => String.raw`(?=(?<${name}>(?:\s|/\*(?:(?!\*/)[^])*\*/|//[^\n]*\n)*))\k<${name}>`;
 const REMOTE = '(?:data|blob|https?|file):';
 
 /** Formas de carregar código que não aparecem como `import` com o caminho escrito por extenso. */
@@ -68,13 +46,17 @@ const LOADERS = {
   'outro processo': /['"`](?:node:)?(?:child_process|cluster)['"`]/g,
   // Dentro de um arquivo já conferido, outro uso do Node também precisa de conferência.
   'outro Node': /\bfork\b|\bprocess\s*(?:\?\.|\.)\s*execPath\b|['"`]node(?:\.exe)?['"`]|['"`]--(?:import|require|eval|loader|experimental-loader)\b/g,
-  normalize: /\.\s*normalize\s*(?:\?\.\s*)?\(|\[\s*['"`]normalize['"`]\s*\]/g
+  // `node:test` só existe com o prefixo; "test" sozinho é um texto comum.
+  'módulo que executa código': /['"`](?:(?:node:)?(?:inspector(?:\/promises)?|repl|wasi)|node:test(?:\/reporters)?)['"`]/g,
+  'código nativo ou opção do Node': /\bprocess\s*(?:\?\.|\.)\s*(?:dlopen|binding|_linkedBinding)\b|\bNODE_OPTIONS\b|\b(?:loadExtension|enableLoadExtension|allowExtension)\b/g,
+  // Qualquer uso da função, chamada ou não. `path.normalize` trata caminho de arquivo, e não texto.
+  normalize: NORMALIZE_USE
 };
 
 /** `{ forma: quantidade }` dos carregamentos indiretos de um arquivo. */
 function loadersOf(source) {
   const code = withoutComments(source);
-  return Object.fromEntries(Object.entries(LOADERS).filter(([name]) => name !== 'normalize')
+  return Object.fromEntries(Object.entries(LOADERS)
     .map(([name, pattern]) => [name, [...code.matchAll(pattern)].length]).filter(([, count]) => count));
 }
 
@@ -85,7 +67,7 @@ function screenFilesNamedIn(source, screenFiles) {
   return [...new Set([...code.matchAll(/(['"`])([^'"`\n]*\.[cm]?js)(?:[?#][^'"`\n]*)?\1/g)].map(([, , file]) => path.posix.basename(file)).filter(name => screenFiles.has(name)))].sort();
 }
 
-/** Carregamentos indiretos conferidos. Nenhum leva texto de pessoa, documento ou tribunal a um `normalize` sem limite. */
+/** Carregamentos indiretos e usos de `normalize` conferidos. Nenhum leva texto de pessoa, documento ou tribunal a um `normalize` sem limite. */
 const REVIEWED_LOADERS = {
   // `spawn` roda `powershell.exe`, `openssl` e, nas duas vezes com o Node, `collector/agent.mjs`, que esta guarda também lê.
   'server.mjs': { 'outro processo': 1, 'outro Node': 2 },
@@ -95,10 +77,15 @@ const REVIEWED_LOADERS = {
   'lib/judicial-intelligence/document-intelligence/extraction.mjs': { 'outro processo': 1 },
   'lib/judicial-intelligence/security/privacy-audit.mjs': { 'outro processo': 1 },
   'lib/judicial/a1-sandbox.mjs': { 'outro processo': 1 },
+  // O próprio limite de acentos.
+  'lib/bounded-normalize.mjs': { normalize: 1 },
+  // Roda dentro da página do tribunal, sem poder importar nada; não usa o servidor.
+  'collector/adapters/eproc-full-capture.mjs': { normalize: 1 },
   // O leitor do INPI, em Python.
   'lib/inpi/inpi-service.mjs': { 'outro processo': 1 },
   // O programa de linha de comando do modelo de IA, configurado por quem instala.
-  'lib/http/ai-classifier-routes.mjs': { 'outro processo': 1 },
+  // `normalize` ali é uma função do próprio arquivo, recebida como opção em dois pontos, que confere o formato do que está gravado.
+  'lib/http/ai-classifier-routes.mjs': { 'outro processo': 1, normalize: 2 },
   'lib/jev-beta/client.mjs': { 'outro processo': 1 },
   // Conferência pedida no terminal: executa arquivos de `tests/`, em lista fixa, e não atende ninguém.
   'lib/judicial-intelligence/security/workspace-isolation-audit.mjs': { 'outro processo': 1, 'outro Node': 1 },
@@ -210,7 +197,34 @@ test('OBS-04: a guarda reconhece cada forma de carregar, e ignora comentário e 
     ['/* nota */ await import(target);', { 'import() sem caminho fixo': 1 }, []],
     ['/*\n * nota\n */ await import(target);', { 'import() sem caminho fixo': 1 }, []],
     ['const total = 2\n  * eval(text);', { 'código em texto': 1 }, []],
+    // R11: a função usada sem o ponto e o parêntese juntos, e os módulos que executam código.
+    ["String.prototype.normalize.call(text, 'NFD');", { normalize: 1 }, []],
+    ["''.normalize.apply(text, ['NFD']);", { normalize: 1 }, []],
+    ["const form = text.normalize;\nform.call(text, 'NFD');", { normalize: 1 }, []],
+    ["const { normalize } = String.prototype;\nnormalize.call(text, 'NFD');", { normalize: 1 }, []],
+    ["const { trim, normalize: form } = '';", { normalize: 1 }, []],
+    ["const {\n  trim,\n  normalize = null\n} = '';", { normalize: 1 }, []],
+    ["const run = ({ normalize: form }) => form.call(text, 'NFD');", { normalize: 1 }, []],
+    ["for (const { normalize: form } of [text]) form.call(text);", { normalize: 1 }, []],
+    ["Reflect.get(String.prototype, 'normalize').call(text, 'NFD');", { normalize: 1 }, []],
+    ["text['normalize']('NFD');", { normalize: 1 }, []],
+    ["text?.normalize?.('NFD');", { normalize: 1 }, []],
+    ["text./* nota */normalize('NFD');", { normalize: 1 }, []],
+    ["text\n  .normalize(form);", { normalize: 1 }, []],
+    ["import { Session } from 'node:inspector';", { 'módulo que executa código': 1 }, []],
+    ["import inspector from 'node:inspector/promises';", { 'módulo que executa código': 1 }, []],
+    ["const repl = await import('repl');", { 'módulo que executa código': 1 }, []],
+    ["import { run } from 'node:test';\nrun({ files: [target] });", { 'módulo que executa código': 1 }, []],
+    ["import { WASI } from 'node:wasi';", { 'módulo que executa código': 1 }, []],
+    ["process.dlopen(module, file);", { 'código nativo ou opção do Node': 1 }, []],
+    ["const env = { ...process.env, NODE_OPTIONS: options };", { 'código nativo ou opção do Node': 1 }, []],
+    ["database.loadExtension(file);", { 'código nativo ou opção do Node': 1 }, []],
     // Uso comum, sem falso positivo.
+    ["import { normalize, other } from './identity.mjs';\nexport { normalize } from './identity.mjs';\nconst name = normalize(value);", {}, []],
+    ["const store = { load, normalize: normalizeTaskStore, prune };\nif (check({ normalize: normalizeTaskStore })) save();", {}, []],
+    ["path.normalize(file);\npath.posix.normalize(file);\nconst normalized = normalizeBounded(text, 'NFC');", {}, []],
+    ["const kind = 'test';\nconst label = 'inspeção';\nif (/replica/.test(kind)) run();", {}, []],
+    ["// text.normalize('NFD')\n/**\n * String.prototype.normalize.call(text)\n */\nconst size = 1;", {}, []],
     ["const m = await import( './outro.mjs' );", {}, []],
     ["const m = await import(/* nota */ './outro.mjs');", {}, []],
     ["import { scoreRow } from './eval.mjs';\nconst kind = 'eval-case';\nconst type = x.constructor.name; // Function returning array", {}, []],

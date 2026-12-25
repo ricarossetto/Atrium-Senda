@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../js/core/contact-identity.js';
 import { applyClientLinks } from '../lib/contacts/client-links.mjs';
+import { NORMALIZE_USE, withoutComments } from './normalize-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = file => readFile(path.join(ROOT, file), 'utf8');
@@ -73,8 +74,8 @@ test('OBS-04: módulo de js/ carregado pelo servidor só normaliza texto pelos p
   for (const file of [...Object.keys(REVIEWED), 'js/core/cnj.js', 'js/core/routes.js', 'js/core/recurrence.js', 'js/core/suspension-calendar.js', 'js/core/publication-task-treatment.js']) {
     assert.ok(shared.includes(file), `${file} não foi encontrado entre os módulos do servidor`);
   }
-  // Qualquer forma de chamar, inclusive com a forma em uma variável.
-  const normalizing = shared.filter(file => /\.\s*normalize\s*(?:\?\.\s*)?\(|\[\s*['"`]normalize['"`]\s*\]/.test(modules.get(file).source));
+  // Qualquer forma de usar, chamada ou não, inclusive com a forma em uma variável.
+  const normalizing = shared.filter(file => withoutComments(modules.get(file).source).match(NORMALIZE_USE));
   assert.deepEqual(normalizing.sort(), Object.keys(REVIEWED).sort());
   const uses = {};
   for (const [file, { imports }] of modules) {
