@@ -205,3 +205,119 @@ test('R39A-P1-05: a restauração recua o marcador geral e o particular, e é ca
     await context.end();
   }
 });
+
+// ============================================================================
+// R39A-P2-04 — documentos do acervo × arquivos em disco
+// ============================================================================
+
+const ORPHANS = '/api/system/backup/orphan-documents';
+
+async function upload(context, name, content, owner = { ownerType: 'contact', ownerId: 'contato-base' }) {
+  const { revision } = await context.state();
+  const res = await context.post('/api/documents', { ...owner, originalName: name, mime: 'text/plain', contentBase64: Buffer.from(content).toString('base64'), revision });
+  const body = await res.json();
+  assert.ok([201, 409].includes(res.status), JSON.stringify(body));
+  return { status: res.status, body };
+}
+const blobNames = async context => (await readdir(path.join(context.dataDirectory, 'documents', 'blobs'))).sort();
+
+test('R39A-P2-04: documento excluído depois da cópia volta como indisponível, com aviso, e o reenvio devolve o arquivo', async () => {
+  const context = await office({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    const { body: { document } } = await upload(context, 'procuracao-sintetica.txt', 'conteudo sintetico A');
+    const { body: { document: kept } } = await upload(context, 'contrato-sintetico.txt', 'conteudo sintetico B');
+    const { backupData } = await context.backup();
+
+    let { revision } = await context.state();
+    let res = await context.post(`/api/documents/${document.id}/delete`, { revision });
+    assert.equal(res.status, 200, await res.clone().text());
+    ({ revision } = await context.state());
+    res = await fetch(context.url(`/api/documents/${document.id}`), { method: 'DELETE', headers: { ...context.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, confirm: true }) });
+    assert.equal(res.status, 200, await res.clone().text());
+
+    const restored = await (await context.restore(backupData)).json();
+    assert.equal(restored.ok, true, JSON.stringify(restored));
+    assert.deepEqual(restored.documents, { unavailable: 1, orphans: 0, orphanBytes: 0 });
+    assert.match(restored.message, /1 documento voltou sem o arquivo/);
+
+    const documents = (await context.state()).state.documents;
+    assert.ok(documents.find(item => item.id === document.id).contentUnavailableAt, 'o documento sem arquivo fica marcado');
+    assert.equal(documents.find(item => item.id === kept.id).contentUnavailableAt, undefined);
+    for (const route of ['content', 'preview']) {
+      const gone = await context.get(`/api/documents/${document.id}/${route}`);
+      assert.equal(gone.status, 410, route);
+      assert.match((await gone.json()).message, /não está mais no servidor.*Envie o arquivo de novo/);
+    }
+    assert.equal((await context.get(`/api/documents/${kept.id}/content`)).status, 200);
+
+    const again = await upload(context, 'procuracao-sintetica.txt', 'conteudo sintetico A');
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+    assert.equal(again.body.document.id, document.id, 'o reenvio reaproveita o registro existente');
+    assert.equal(again.body.document.contentUnavailableAt, undefined);
+    assert.equal(await (await context.get(`/api/documents/${document.id}/content`)).text(), 'conteudo sintetico A');
+    assert.equal((await upload(context, 'copia.txt', 'conteudo sintetico A')).status, 409, 'com o arquivo presente, conteúdo repetido continua recusado');
+  } finally {
+    await context.end();
+  }
+});
+
+test('R39A-P2-04: arquivo incluído depois da cópia é listado, recuperado ou excluído pelo titular', async () => {
+  const context = await office({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    const { backupData } = await context.backup();
+    await context.save(state => ({ ...state, contacts: [...state.contacts, { id: 'contato-novo', name: 'Cliente Posterior', type: 'pf' }] }));
+    const first = (await upload(context, 'laudo-sintetico.txt', 'laudo sintetico')).body.document;
+    const second = (await upload(context, 'recibo-sintetico.txt', 'recibo sintetico')).body.document;
+    const third = (await upload(context, 'anexo-sintetico.txt', 'anexo sintetico', { ownerType: 'contact', ownerId: 'contato-novo' })).body.document;
+
+    const restored = await (await context.restore(backupData)).json();
+    assert.equal(restored.documents.unavailable, 0);
+    assert.equal(restored.documents.orphans, 3);
+    assert.ok(restored.documents.orphanBytes > 0);
+    assert.match(restored.message, /3 arquivos ficaram sem registro/);
+    assert.equal((await context.state()).state.documents.length, 0);
+
+    const listed = await (await context.get(ORPHANS)).json();
+    assert.deepEqual(listed.documents.map(item => item.name).sort(), ['anexo-sintetico.txt', 'laudo-sintetico.txt', 'recibo-sintetico.txt']);
+    assert.equal(listed.documents.find(item => item.name === 'anexo-sintetico.txt').needsOwner, true);
+    // A lista guardada em disco não expõe nome de documento.
+    const record = await readFile(path.join(context.dataDirectory, 'recovery', 'orphan-documents.json'), 'utf8');
+    assert.doesNotMatch(record, /laudo-sintetico/);
+
+    // Proteções: sem CSRF, sem senha, sem confirmação.
+    const target = { checksum: second.checksum, confirm: true, password: PASSWORD };
+    const { 'X-CSRF-Token': _csrf, ...withoutCsrf } = context.headers;
+    assert.equal((await postJson(context.url(`${ORPHANS}/delete`), target, withoutCsrf)).status, 403);
+    await context.login(); // sessão nova: sem confirmação de senha recente
+    const unconfirmed = await context.post(`${ORPHANS}/delete`, { checksum: second.checksum, confirm: true });
+    assert.equal(unconfirmed.status, 403);
+    assert.equal((await unconfirmed.json()).code, 'REAUTH_REQUIRED');
+    assert.equal((await context.post(`${ORPHANS}/delete`, { ...target, confirm: false })).status, 400);
+    assert.equal((await context.post(`${ORPHANS}/delete`, { ...target, checksum: '../../security' })).status, 404);
+    assert.equal((await blobNames(context)).length, 3);
+
+    let res = await context.post(`${ORPHANS}/recover`, { checksum: first.checksum, password: PASSWORD });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(await (await context.get(`/api/documents/${first.id}/content`)).text(), 'laudo sintetico');
+
+    // O vínculo original não existe no acervo restaurado: é preciso escolher outro.
+    res = await context.post(`${ORPHANS}/recover`, { checksum: third.checksum, password: PASSWORD });
+    assert.equal(res.status, 409);
+    res = await context.post(`${ORPHANS}/recover`, { checksum: third.checksum, ownerType: 'contact', ownerId: 'contato-base', password: PASSWORD });
+    assert.equal(res.status, 200, await res.clone().text());
+
+    res = await context.post(`${ORPHANS}/delete`, target);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.ok(!(await blobNames(context)).includes(`${second.checksum}.json`), 'o arquivo sai do disco');
+    assert.deepEqual((await (await context.get(ORPHANS)).json()).documents, []);
+    // Documento em uso nunca pode ser excluído por esta rota.
+    assert.equal((await context.post(`${ORPHANS}/delete`, { ...target, checksum: first.checksum })).status, 404);
+
+    const { state } = await context.state();
+    assert.deepEqual(state.documents.map(item => item.id).sort(), [first.id, third.id].sort());
+    assert.ok(state.audit.some(entry => entry.action === 'Arquivo sem registro excluído'));
+    assert.ok(state.audit.some(entry => entry.action === 'Documento recuperado do disco'));
+  } finally {
+    await context.end();
+  }
+});

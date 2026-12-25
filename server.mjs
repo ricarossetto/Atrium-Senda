@@ -5642,6 +5642,23 @@ function activeDocumentFromState(state, id) {
   if (document.deletedAt) throw Object.assign(new Error('Restaure o documento antes de usar o pipeline de inteligência.'), { statusCode: 410 });
   return document;
 }
+function documentPrivateOwner(state, document) {
+  const owner = privateOwnerForRecord(document, {
+    termsById: monitoringTermsById(state?.terms),
+    processIndex: buildProcessIndex(state?.processes),
+    contactIndex: buildContactIndex(state?.contacts)
+  });
+  return String(owner || (document?.scope === 'private' ? document.privateOwnerUserId || document.ownerUserId || 'desconhecido' : '') || '');
+}
+
+async function readDocumentContent(document) {
+  try {
+    return await documentStorage.get(document.checksum);
+  } catch (error) {
+    if (error?.statusCode !== 404) throw error;
+    throw Object.assign(new Error('O arquivo deste documento não está mais no servidor: ele foi excluído antes da restauração de uma cópia de segurança. Envie o arquivo de novo para o mesmo contato ou processo.'), { statusCode: 410, code: 'DOCUMENT_CONTENT_UNAVAILABLE' });
+  }
+}
 const JUDICIAL_ADMIN_FORBIDDEN_MESSAGE = 'Você não possui permissão para administrar a integração judicial.';
 
 function canonicalEmptyBackupState() {
@@ -7291,8 +7308,12 @@ const server = http.createServer(async (req, res) => {
         createPreRestoreSafetySnapshot,
         currentWorkspaceId,
         decryptAndValidateBackup,
+        documentActor,
+        documentPrivateOwner,
+        documentStorage,
         enqueueAppStateMutation,
         json,
+        ownerMatchesUser,
         readAppStateEnvelope,
         readJson,
         recoveryDirectory,
@@ -7594,7 +7615,7 @@ const server = http.createServer(async (req, res) => {
       const document = documentForSession(envelope.state, id, session);
       if (!document) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
       if (document.deletedAt) throw Object.assign(new Error('Restaure o documento antes de baixá-lo.'), { statusCode: 410 });
-      const binary = await documentStorage.get(document.checksum);
+      const binary = await readDocumentContent(document);
       applySecurityHeaders(res);
       const downloadName = sanitizeDocumentFilename(document.name, 'documento');
       res.writeHead(200, {
@@ -7616,7 +7637,7 @@ const server = http.createServer(async (req, res) => {
       const envelope = await readAppStateEnvelope();
       documentForSession(envelope.state, id, session);
       const document = activeDocumentFromState(envelope.state, id);
-      const source = await documentStorage.get(document.checksum);
+      const source = await readDocumentContent(document);
       const preview = await withDocumentProcessingSlot(session.workspaceId, () =>
         documentIntelligence.createPreview(source, { mime: document.mime, name: document.name })
       );
@@ -7665,7 +7686,7 @@ const server = http.createServer(async (req, res) => {
       assertDocumentRevision(sourceEnvelope, body.revision);
       documentForSession(sourceEnvelope.state, id, session);
       const sourceDocument = structuredClone(activeDocumentFromState(sourceEnvelope.state, id));
-      const sourceBinary = await documentStorage.get(sourceDocument.checksum);
+      const sourceBinary = await readDocumentContent(sourceDocument);
       const extractionStartedAt = Date.now();
       let extraction;
       try {
@@ -7744,7 +7765,7 @@ const server = http.createServer(async (req, res) => {
       assertDocumentRevision(sourceEnvelope, body.revision);
       documentForSession(sourceEnvelope.state, id, session);
       const sourceDocument = structuredClone(activeDocumentFromState(sourceEnvelope.state, id));
-      const sourceBinary = await documentStorage.get(sourceDocument.checksum);
+      const sourceBinary = await readDocumentContent(sourceDocument);
       const conversion = await withDocumentProcessingSlot(session.workspaceId, () =>
         documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
       );

@@ -45,6 +45,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - O corpo da restauração aceita o maior estado permitido já convertido em base64, mais 2 MB de envelope.
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
 - Antes de sobrescrever, a restauração guarda o acervo atual. Se ele abre, vira cópia cifrada em `backups/safety-snapshot-pre-restore-*`. Se não abre (`FUTURE_SCHEMA_ERROR` ou `RECOVERY_REQUIRED`), o arquivo vai como está para `recovery/app-state-pre-restore-*.json`, e a resposta traz `preservedFile`. Se a cópia falhar, a restauração é cancelada com `503` e nada muda.
+- Documentos sem arquivo e arquivos sem documento são conferidos na restauração (`specs/document-management.md`, “Restauração de cópia de segurança”), e o marcador do DJEN recua para a data da cópia (`specs/publication-treatment.md`).
 - Criação e restauração são registradas na auditoria do escritório.
 
 ## Security boundary

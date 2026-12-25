@@ -17,7 +17,7 @@ Definir o contrato do gerador de minutas e do acervo documental vinculado a clie
 - Metadata oficial vive em `state.documents`; bytes nunca são duplicados dentro do estado.
 - Cada documento pertence diretamente a exatamente um `contact` ou `process` existente.
 - Conteúdo idêntico usa um único blob SHA-256, mesmo quando há referências legítimas por proprietários distintos.
-- Regras documentais dependem do contrato `put/get/exists/delete/metadata/health`, não de paths ou filesystem; o provider CURRENT é local, privado e cifrado.
+- Regras documentais dependem do contrato `put/get/exists/delete/metadata/health` (com `list` no provider local, para conferência), não de paths ou filesystem; o provider CURRENT é local, privado e cifrado.
 - Soft delete precede a exclusão permanente; restore não recria nem altera os bytes.
 - Padrões de nome aceitam somente `{processo}`, `{cliente}`, `{tipo}`, `{data}`, `{tribunal}` e `{oab}`.
 - Preview, OCR e conversão são sempre ações explícitas; renderizar o acervo não inicia processamento.
@@ -65,6 +65,16 @@ Owner ausente/inválido, payload vazio, limite excedido, placeholder desconhecid
 
 Metadata e auditoria são gravadas atomicamente no estado criptografado com revisão. Original, texto extraído e PDF derivado são blobs distintos endereçados por checksum; nenhum derivado substitui o source. Um blob só é removido após a metadata ter sido purgada e quando não houver qualquer outra referência ao checksum.
 
+### Restauração de cópia de segurança
+
+- A cópia leva os dados dos documentos, não os arquivos. Ao restaurar, o servidor compara os dois lados antes de gravar e informa os totais na resposta, em `documents` (`unavailable`, `orphans`, `orphanBytes`), e na auditoria.
+- Documento sem arquivo recebe `contentUnavailableAt`. Baixar, visualizar, extrair texto ou gerar PDF responde `410` com a orientação. Enviar o mesmo conteúdo para o mesmo proprietário devolve o arquivo ao registro existente. Texto extraído cujo arquivo não existe é removido dos dados, porque pode ser refeito.
+- Arquivo sem documento continua cifrado em disco. Os dados do documento que saiu do acervo ficam cifrados em `recovery/orphan-documents.json`, só para identificar o arquivo.
+- `GET /api/system/backup/orphan-documents` lista esses arquivos; `POST …/recover` devolve o documento ao acervo e `POST …/delete` exclui o arquivo definitivamente. As três rotas são só do administrador principal; as duas últimas exigem CSRF e confirmação de senha, conferem de novo a referência dentro da fila de gravação e entram na auditoria. Documento particular de outra pessoa aparece sem nome.
+- Arquivo sem dados conhecidos só entra na lista depois de 10 minutos, para não confundir com extração ou conversão em andamento.
+
 ## Relevant tests
+
+`tests/hardening_r39_restauracao.test.mjs`,
 
 `tests/documents_feature.mjs`, `tests/document_type_ids.mjs`, `tests/document_storage_provider.mjs`, `tests/document_storage.mjs`, `tests/document_intelligence.mjs`, `tests/ui_v2_documents.mjs`, `tests/ui_v2_documents_accessibility.mjs`, `tests/ui_v2_document_storage.mjs`, `tests/ui_v2_document_intelligence.mjs`, `tests/visual_ui_v2_documents.mjs`, `tests/ui_v2_documents_pagination.mjs` e `tests/state_migrations.mjs`.
