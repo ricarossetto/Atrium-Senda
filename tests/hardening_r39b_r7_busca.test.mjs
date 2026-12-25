@@ -125,6 +125,7 @@ test('OBS-07: a máscara leva junto o parêntese ou colchete que fecha o valor e
   ['Senhas: (Abc123, Xyz789), Osvaldo', 'Senhas: [oculto], [oculto], Osvaldo'],
   ['Senhas: pardal (INSS, conta) e Osvaldo', 'Senhas: [oculto] (…, conta) e Osvaldo'],
   ['1) Senha banco: 1234 (Benedito)', '1) Senha banco: [oculto]'],
+  ['Nota (senha: a)b; perito Osvaldo', 'Nota (senha: [oculto]); perito Osvaldo'],
   ['a) senha: pardal (nova) b) perito Osvaldo', 'a) senha: [oculto] b) perito Osvaldo']
 ]));
 
@@ -139,6 +140,23 @@ test('OBS-07: parênteses e colchetes do texto comum, com ou sem par, ficam como
     ['Laudo (fls. 2) e senha: pardal\nPedido a) dano (moral)', 'Laudo (fls. 2) e senha: [oculto]\nPedido a) dano (moral)']
   ]);
   for (const text of ['a) dano moral; b) dano material (art. 14)', 'Contrato [sem data] (cópia', 'Senha bancária (golpe) e perícia]']) assert.equal(hideSecrets(text), text);
+});
+
+test('OBS-07: refazer o par de milhares de parênteses não acumula', () => {
+  for (const [name, text] of Object.entries({
+    'abertos antes': `${'('.repeat(40_000)}senha: ${'a)'.repeat(40_000)}b`,
+    'fechados depois': `senha: a${'('.repeat(40_000)}, ${')'.repeat(40_000)}`,
+    'vários ocultos': '(senha: a)b; '.repeat(6_000)
+  })) {
+    let ms = Infinity;
+    for (let attempt = 0; attempt < 4 && ms >= 250; attempt += 1) {
+      const startedAt = performance.now();
+      hideSecrets(text);
+      ms = Math.min(ms, performance.now() - startedAt);
+      if (ms > 750) break;
+    }
+    assert.ok(ms < 250, `${name}: ${Math.round(ms)} ms`);
+  }
 });
 
 test('OBS-03, OBS-04 e OBS-07: sinais repetidos nas formas novas são percorridos em tempo proporcional', () => {
