@@ -27,7 +27,7 @@ function formatMoment(value) {
 export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secureFetch, withReauth, escapeHtml, iconSvg, showToast }) {
   let files = null;
   let orphans = null;
-  let error = '';
+  let failure = null;
   let busy = false;
   let choosing = '';
   const expanded = new Set();
@@ -39,7 +39,9 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
   async function read(url) {
     const response = await fetchFn(url, { credentials: 'same-origin' });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.ok) throw new Error(data.message || 'Não foi possível carregar as cópias guardadas.');
+    if (!response.ok || !data.ok) {
+      throw Object.assign(new Error(data.message || 'Não foi possível carregar as cópias guardadas.'), { denied: response.status === 403 && Boolean(data.message) });
+    }
     return data;
   }
 
@@ -123,20 +125,24 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
   function render() {
     const target = region();
     if (!target) return;
-    target.innerHTML = error
-      ? `<p class="backup-files-error" role="alert">${escapeHtml(error)}</p><button type="button" class="button ghost" data-backup-action="reload">${iconSvg('sync')}Tentar de novo</button>`
+    // Sem permissão não há o que tentar de novo: a tela só informa.
+    if (failure?.denied) {
+      target.innerHTML = `<p role="status">${escapeHtml(failure.message)}</p>`;
+      return;
+    }
+    target.innerHTML = failure
+      ? `<p class="backup-files-error" role="alert">${escapeHtml(failure.message)}</p><button type="button" class="button ghost" data-backup-action="reload">${iconSvg('sync')}Tentar de novo</button>`
       : files && orphans
         ? filesHtml() + orphansHtml()
         : '<p role="status">Carregando as cópias guardadas…</p>';
   }
 
   async function load() {
-    error = '';
-    try {
-      [files, orphans] = await Promise.all([read(FILES_URL), read(ORPHANS_URL)]);
-    } catch (cause) {
-      error = cause.message;
-    }
+    const results = await Promise.allSettled([read(FILES_URL), read(ORPHANS_URL)]);
+    const failures = results.filter(({ status }) => status === 'rejected').map(({ reason }) => reason);
+    // As duas leituras têm a mesma regra de acesso: a recusa explica a tela melhor do que outra falha.
+    failure = failures.find(({ denied }) => denied) || failures[0] || null;
+    if (!failure) [files, orphans] = results.map(({ value }) => value);
     render();
   }
 

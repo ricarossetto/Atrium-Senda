@@ -15,12 +15,12 @@ const listing = (files, days = 0, expired = 0) => ({
 function screen({ files = listing([]), orphans = { ok: true, documents: [], totalBytes: 0 }, confirm = true, reply, flush = true } = {}) {
   const context = { requests: [], confirms: [], toasts: [], loads: 0, values: {}, responses: { files, orphans } };
   const region = { innerHTML: '', addEventListener(type, handler) { context.click = handler; }, querySelector: () => null };
-  const response = (ok, body) => ({ ok, json: async () => body });
+  const response = (ok, body) => ({ ok, status: body?.status ?? (ok ? 200 : 500), json: async () => body });
   context.panel = createBackupFilesPanel({
     store: { state: { processes: [{ id: 'p:1', number: '<b>1</b>' }], contacts: [{ id: 'c1', name: 'Cliente Teste' }] }, flush: async () => flush, load: async () => { context.loads += 1; } },
     byId: id => (id === 'backupFilesRegion' ? region : id in context.values ? { value: context.values[id] } : null),
     windowRef: { confirm: message => { context.confirms.push(message); return confirm; } },
-    fetchFn: async url => { const body = context.responses[url.endsWith('/files') ? 'files' : 'orphans']; return response(body.ok, body); },
+    fetchFn: async url => { const body = context.responses[url.endsWith('/files') ? 'files' : 'orphans']; if (body instanceof Error) throw body; return response(body.ok, body); },
     secureFetch: async (url, options) => { context.requests.push({ url, body: JSON.parse(options.body) }); return reply ? reply() : response(true, { ok: true, message: 'Feito.' }); },
     withReauth: exec => exec({}),
     escapeHtml: value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
@@ -113,14 +113,42 @@ test('arquivo sem registro: recupera direto ou pede o vínculo', async () => {
 });
 
 test('falha ao carregar aparece com a causa e a opção de tentar de novo', async () => {
-  const tela = screen({ files: { ok: false, message: 'Apenas o administrador principal pode ver e excluir cópias de segurança.' } });
+  for (const [causa, mensagem] of [
+    [new TypeError('Failed to fetch'), /role="alert">Failed to fetch</],
+    [{ ok: false, status: 500, message: 'Não foi possível ler a pasta de cópias.' }, /role="alert">Não foi possível ler a pasta de cópias\.</],
+    [{ ok: false, status: 401, message: 'Sua sessão expirou.' }, /role="alert">Sua sessão expirou\.</],
+    // Recusa sem explicação do ATRIUM pode ser de um intermediário na rede: continua como falha.
+    [{ ok: false, status: 403 }, /role="alert">Não foi possível carregar as cópias guardadas\.</]
+  ]) {
+    const tela = screen({ files: causa });
+    await tela.panel.mount();
+    assert.match(tela.html(), mensagem);
+    assert.match(tela.html(), /class="backup-files-error".*data-backup-action="reload">Tentar de novo</);
+    tela.responses.files = listing([]);
+    await tela.panel.run('reload');
+    assert.match(tela.html(), /Nenhuma cópia guardada até agora/);
+    assert.doesNotMatch(tela.html(), /sem registro no acervo/, 'sem arquivo solto, a seção não aparece');
+  }
+});
+
+test('R39F-F-04: quem não tem permissão vê a informação, sem cor de erro e sem "Tentar de novo"', async () => {
+  const recusa = message => ({ ok: false, status: 403, message });
+  const files = recusa('Apenas o administrador principal pode ver e excluir <b>cópias</b> de segurança.');
+  const orphans = recusa('Apenas o administrador principal pode ver e tratar arquivos sem registro.');
+  // A recusa vale mais do que uma falha de rede na outra leitura.
+  for (const respostas of [{ files, orphans }, { files, orphans: new TypeError('Failed to fetch') }]) {
+    const tela = screen(respostas);
+    await tela.panel.mount();
+    assert.equal(tela.html(), '<p role="status">Apenas o administrador principal pode ver e excluir &lt;b&gt;cópias&lt;/b&gt; de segurança.</p>');
+  }
+
+  // Quem perde a permissão com a tela aberta deixa de ver a lista.
+  const tela = screen({ files: listing([file(1)]) });
   await tela.panel.mount();
-  assert.match(tela.html(), /role="alert">Apenas o administrador principal/);
-  assert.match(tela.html(), /Tentar de novo/);
-  tela.responses.files = listing([]);
-  await tela.panel.run('reload');
-  assert.match(tela.html(), /Nenhuma cópia guardada até agora/);
-  assert.doesNotMatch(tela.html(), /sem registro no acervo/, 'sem arquivo solto, a seção não aparece');
+  assert.match(tela.html(), /data-backup-action="delete-file"/);
+  Object.assign(tela.responses, { files, orphans });
+  await tela.panel.refresh();
+  assert.doesNotMatch(tela.html(), /data-backup-action/);
 });
 
 test('documento sem arquivo não oferece ação que dependa do conteúdo', async () => {
