@@ -1,14 +1,17 @@
 /**
- * Rodada 39B-R4 — REV39B-R3-OBS-02: ninguém fica com todas as vagas de leitura, e quem cancela libera a sua.
+ * Rodada 39B-R4 — REV39B-R3-OBS-02 e OBS-03: ninguém fica com todas as vagas de leitura, e nenhum
+ * processo sobra depois de falha, cancelamento ou queda do servidor.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos e de tamanho moderado.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
-import { readImportedSpreadsheet, spreadsheetReadings } from '../lib/spreadsheet-process.mjs';
+import { SPREADSHEET_PROCESS_LIMITS, readImportedSpreadsheet, spreadsheetReadings } from '../lib/spreadsheet-process.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 import { signInOwnerAndIntern } from './r39b-users.mjs';
 import { CNIS, CONTACTS, workbookBuffer } from './spreadsheet-fixtures.mjs';
@@ -16,13 +19,14 @@ import { CNIS, CONTACTS, workbookBuffer } from './spreadsheet-fixtures.mjs';
 const childFile = fileURLToPath(new URL('./fixtures/spreadsheet-child-stub.mjs', import.meta.url));
 const read = (user, ms, options = {}) => readImportedSpreadsheet({ behavior: 'wait', ms }, { childFile, user, office: 'escritorio', ...options });
 const upload = (rows, filename = 'c.xlsx') => ({ filename, base64: workbookBuffer(rows, 'xlsx', { bookSST: true }).toString('base64') });
-const IDLE = { active: 0, waiting: 0 };
+const IDLE = { processes: 0, active: 0, waiting: 0 };
 
 test('OBS-02: cada pessoa tem uma leitura por vez, e quem chega depois não espera a fila inteira de outra', async () => {
   const order = [];
   const track = (label, user, ms) => read(user, ms).then(() => order.push(label));
   const all = [track('a1', 'a', 400), track('a2', 'a', 50), track('a3', 'a', 50)];
-  assert.deepEqual(spreadsheetReadings(), { active: 1, waiting: 2 });
+  const { active, waiting } = spreadsheetReadings();
+  assert.deepEqual({ active, waiting }, { active: 1, waiting: 2 });
   await assert.rejects(read('a', 50), { statusCode: 429, code: 'SPREADSHEET_BUSY', retryAfter: 15, message: /Você já tem outras planilhas em leitura/ });
   all.push(track('b1', 'b', 700), track('c1', 'c', 50));
   assert.equal(spreadsheetReadings().active, 2);
@@ -89,4 +93,41 @@ test('OBS-02: nas rotas, o titular é atendido com o estágio enviando em série
   } finally {
     await server.stop();
   }
+});
+
+test('OBS-03: processo que não chega a iniciar vira 503 e não deixa registro nem vaga ocupada', async () => {
+  for (const execPath of ['/caminho/inexistente/node', childFile]) {
+    for (let attempt = 0; attempt < SPREADSHEET_PROCESS_LIMITS.running + 1; attempt += 1) {
+      await assert.rejects(read('a', 50, { execPath }), { statusCode: 503, code: 'SPREADSHEET_UNAVAILABLE' });
+    }
+  }
+  assert.deepEqual(spreadsheetReadings(), IDLE);
+  assert.equal(await read('a', 50), 50);
+});
+
+const isRunning = pid => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+test('OBS-03: se o servidor é encerrado à força, a leitura em andamento também termina', async () => {
+  // O papel do servidor é feito por um processo que inicia uma leitura sem fim e informa quem a executa.
+  const server = spawn(process.execPath, ['--input-type=module', '-e', `
+    import childProcess from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { fork } = childProcess;
+    childProcess.fork = (...args) => { const child = fork(...args); child.on('message', () => console.log(child.pid)); return child; };
+    syncBuiltinESMExports();
+    const { readImportedSpreadsheet } = await import(${JSON.stringify(new URL('../lib/spreadsheet-process.mjs', import.meta.url).href)});
+    await readImportedSpreadsheet({ behavior: 'loop' }, { childFile: ${JSON.stringify(childFile)}, timeoutMs: 30_000 });
+  `], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const [output] = await once(server.stdout, 'data');
+  const reader = Number(output);
+  assert.ok(isRunning(reader));
+  server.kill('SIGKILL');
+  await once(server, 'exit');
+  const deadline = Date.now() + 5_000;
+  while (isRunning(reader) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  const survived = isRunning(reader);
+  if (survived) process.kill(reader, 'SIGKILL');
+  assert.equal(survived, false, 'a leitura continuou sem o servidor');
 });
