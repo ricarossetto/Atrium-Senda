@@ -145,3 +145,17 @@ test('REV39B-R2-BLK-02: colunas, estilos, comentários e mesclas legítimos cont
   const report = `<table><tr><td colspan="100%">Relatório</td><td colspan="0"></td></tr><tr><th rowspan="2">Grupo</th><th colspan="2">Dados</th></tr>${'<tr><td rowspan=2>g</td><td>1</td><td>2</td></tr><tr><td>3</td><td colspan="">4</td></tr>'.repeat(1_000)}</table>`;
   assert.equal(readFirstSheet(Buffer.from(report), { filename: 'a.xls' }).matrix.length, 2_002);
 });
+
+test('REV39B-R2-OBS-03: conteúdo em UTF-16 é conferido com o mesmo resultado do UTF-8, sem decodificar o texto inteiro', () => {
+  const utf16 = text => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]);
+  const sheet = '/xl/worksheets/sheet1.xml';
+  const file = edit => withParts(workbookBuffer(CONTACTS), { [sheet]: xml => utf16(edit(xml)) });
+  const names = [['Nome', 'Nota'], ['João Ação', '日本語 „aspas“ ļ']];
+  assert.deepEqual(readFirstSheet(withParts(workbookBuffer(names, 'xlsx', { bookSST: true }), { '/xl/sharedStrings.xml': utf16 }), { filename: 'a.xlsx' }).matrix, names);
+  // Um espaço fora do Latin-1 também separa atributos para o leitor.
+  const link = file(xml => xml.replace('</sheetData>', '</sheetData><hyperlinks><hyperlink \u3000ref="A1:XFD100" location="x"/></hyperlinks>'));
+  assertRefusedQuickly('link com espaço largo', () => readFirstSheet(link, { filename: 'a.xlsx' }), refusedWith(/links sobre mais de 200\.000 células/));
+  assertRefusedQuickly('marcas sem fim em UTF-16', () => readFirstSheet(file(() => `<sheetData>${'<tr '.repeat(262_144)}`), { filename: 'a.xlsx' }), refusedWith(MARKUP));
+  const dense = file(() => `<worksheet><sheetData>${`<row>${'<c><v>1</v></c>'.repeat(1_000)}</row>`.repeat(960)}</sheetData></worksheet>`);
+  assertRefusedQuickly('960 mil células em UTF-16', () => readFirstSheet(dense, { filename: 'a.xlsx' }), refusedWith(/500\.000 células/));
+});
