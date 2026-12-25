@@ -36,6 +36,7 @@ Ao registrar uma varredura de suítes:
 - `tests/run-all.mjs` é o executor geral, não uma suíte, e fica fora da contagem de suítes. Em 25/12/2026, os 219 arquivos que abrem navegador eram 218 suítes e esse executor;
 - as suítes `tests/hardening_*` não fazem parte de `tests/run-all.mjs` nem de `pnpm test:ci-fast`. Execute cada uma pelo nome e registre isso à parte;
 - suítes que precisaram de `ATRIUM_SENDA_UNLOCK_PRO_DEV=1` são identificadas como tal;
+- `tests/hardening_r10.test.mjs`, `tests/hardening_r15.test.mjs` e `tests/hardening_r35_concurrency_soak_mail_fuzz.test.mjs` medem tempo e podem reprovar com a máquina ocupada. Rode-as sozinhas, fora da varredura em paralelo. Se uma falha persistir assim, trate-a como defeito; não aumente o limite;
 - validação visual, suítes de navegador e exportações não exercitadas ficam declaradas como pendentes.
 
 1. `pnpm check`
