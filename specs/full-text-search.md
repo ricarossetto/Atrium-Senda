@@ -45,19 +45,22 @@ O texto pode ser hostil, e a indexação roda na linha que atende todos os escri
 
 Os rótulos reconhecidos são senha, `password`, PIN (também no plural), token, chave de API (`api key`), `secret` e TOTP. `pwd:`, `Pass:` e “código de acesso:” não são rótulos: o que vem depois continua visível.
 
-O lugar pode vir no meio. Com preposição ou entre parênteses, vale qualquer nome: “senha do portal: …”, “senha do Meu INSS (cliente) - …”. Sem preposição, só vale o acesso conhecido (`KNOWN_PLACE`: eproc, PJe, INSS, gov.br, Gmail, portal, certificado e semelhantes), ou alguns deles juntos (“Senha INSS e gov.br: …”, “Senha eproc/PJe: …”), escrito onde começa uma anotação: no começo da linha ou do trecho, depois de quem acessa (“CPF 000.000.000-00 senha gov.br: …”, e-mail, “Login: …”) ou de uma frase que entrega a senha (“Seguem as senhas: …”, “Anotar senha INSS: …”). Outra palavra (“senha bancária: fraude…”) ou o acesso no meio de uma frase (“Falta senha INSS: Benedito ficou…”) é assunto do texto, e só some o valor com cara de senha.
+O lugar pode vir no meio. Com preposição ou entre parênteses, vale qualquer nome: “senha do portal: …”, “senha do Meu INSS (cliente) - …”. Sem preposição, só vale o acesso conhecido (`KNOWN_PLACE`: eproc, PJe, INSS, gov.br, Gmail, portal, certificado e semelhantes), ou alguns deles juntos (“Senha INSS e gov.br: …”, “Senha eproc/PJe: …”), escrito onde começa uma anotação: no começo da linha ou do trecho, depois de quem acessa (“CPF 000.000.000-00 senha gov.br: …”, e-mail, “Login: …”) ou de uma frase que entrega a senha (“Seguem as senhas: …”, “Estas são as senhas: …”, “Anotar senha INSS: …”). “Dever de guardar as senhas: …”, “não são as senhas: …” e “o alvo são as senhas: …” não entregam nada: a senha é o assunto. Outra palavra (“senha bancária: fraude…”) ou o acesso no meio de uma frase (“Falta senha INSS: Benedito ficou…”) é assunto do texto, e só some o valor com cara de senha.
+
+O traço, o marcador ou o número de item entre o rótulo e o valor (“Senha Nubank:” e, na linha de baixo, “- Abc123” ou “1. Abc123”) não faz parte da senha e continua no texto.
 
 Quanto menos o texto indica que ali há uma senha, mais o valor precisa parecer uma:
 
 | Como está escrito | O que é ocultado |
 |---|---|
 | “senha: …”, “senha é: …”, “senhas são: …”, “Senha eproc: …” | qualquer valor, menos uma providência (abaixo) |
+| “senha é a seguinte: …”, “senha é esta: …”, “senhas são as seguintes: …” | o mesmo. Em “a regra da senha é a seguinte: …” e “a tese sobre a senha é a seguinte: …”, só o valor com cara de senha |
 | “Senhas: …” | o primeiro trecho e os seguintes que tenham cara de senha |
-| “Senhas:” e uma por linha | a primeira linha e cada linha seguinte de uma palavra só, com cara de senha, numerada (“2. …”) ou depois do nome do acesso (“gov.br: …”, “eproc - …”). O número do item e o nome do acesso continuam. A lista termina na linha em branco ou na primeira que não seja assim |
+| “Senhas:” e uma por linha | a primeira linha e cada linha seguinte de uma palavra só, com cara de senha, numerada (“2. …”, “2 - …”, “b) …”, “(2) …”, “2º …”, “II - …”) ou depois do nome do acesso (“gov.br: …”, “eproc - …”). O número do item, o traço ou marcador e o nome do acesso continuam. A lista termina na linha em branco ou na primeira que não seja assim |
 | “Login/Senha: maria / Abc123”, “usuário e senha: …” | os dois valores e os trechos seguintes com cara de senha |
 | “senha é …” | qualquer valor, menos palavra de uso comum (“obrigatória”, “pessoal”, “enviada”) |
 | “Senha - …”, “Senha Gmail - …” | valor com número ou símbolo; sem eles, só no começo da linha ou do trecho, e menos palavra comum ou providência |
-| “Senha alterada: …”, “senha bancária: …”, “senha é a mesma do eproc: …” | só o valor com cara de senha. O que tem só algarismos precisa vir depois de “é”, estar sozinho ou ser seguido de outro número, de parênteses ou da situação no singular (“4821 atualizada hoje”, “010180 ok”): “1234 clientes lesados” é quantidade |
+| “Senha alterada: …”, “senha bancária: …”, “senha é a mesma do eproc: …” | só o valor com cara de senha. O que tem só algarismos precisa vir depois de “é”, estar sozinho ou ser seguido de outro número (“1234 5678”, “1234/5678”), de parênteses ou da situação no singular (“4821 atualizada hoje”, “1234 ativa”, “010180 ok”). São quantidade, e continuam, “1234 clientes lesados”, “1234 (mil) ações” e “1234 atualizado pelo IPCA”; “1234/2020” é número com o ano |
 | “Senha Abc123”, “PIN 4821”, “senha do portal Abc123” | só o valor com cara de senha, até quatro palavras depois do rótulo |
 | token e chave com traço, com “é” ou com o lugar sem preposição | só o valor com número ou símbolo |
 
@@ -68,8 +71,8 @@ Quanto menos o texto indica que ali há uma senha, mais o valor precisa parecer 
 
 Limites conhecidos:
 
-- continuam visíveis a senha igual a palavra comum depois de “é” ou de traço, a senha só de letras sem separador (“senha pardal”), a senha em forma de frase que começa por uma providência com palavra de ligação, a senha só de letras depois de um nome que não é acesso conhecido (“Senha cliente: pardal”) ou no meio da frase (“cliente Benedito senha INSS: pardal”, “o cliente informou as senhas: pardal”), a de números seguida de outra anotação depois desse nome (“Senha banco: 1234 do Benedito”), a de várias palavras comuns a partir da segunda linha de uma lista sem número nem nome do acesso, a que vem depois do nome do acesso ou do número do item em “Senha:” no singular (“Senha: eproc - pardal”) e a de nove algarismos ou mais sem separador;
-- pode ser ocultado sem ser segredo o texto comum depois de “senha:” ou de um acesso conhecido (“Senha do cartão: fraude…”, “Senha INSS: fraude…”), o item numerado de uma lista de senhas que não seja providência e a palavra com letra e número logo depois de “senha”, como o nome de um programa com a versão.
+- continuam visíveis a senha igual a palavra comum depois de “é” ou de traço, a senha só de letras sem separador (“senha pardal”), a senha em forma de frase que começa por uma providência com palavra de ligação, a senha só de letras depois de um nome que não é acesso conhecido (“Senha cliente: pardal”) ou no meio da frase (“cliente Benedito senha INSS: pardal”, “o cliente informou as senhas: pardal”), a de números seguida de outra anotação depois desse nome (“Senha banco: 1234 do Benedito”), a de várias palavras comuns a partir da segunda linha de uma lista sem número nem nome do acesso, a que vem depois do nome do acesso, ou do número do item na mesma linha, em “Senha:” no singular (“Senha: eproc - pardal”), a da segunda linha em diante depois de “Senha:” no singular, a lista em que só um espaço separa o número da senha (“1 pardal”) e a de nove algarismos ou mais sem separador;
+- pode ser ocultado sem ser segredo o texto comum depois de “senha:” ou de um acesso conhecido (“Senha do cartão: fraude…”, “Senha INSS: fraude…”), o item numerado de uma lista de senhas que não seja providência, a quantidade depois de outra palavra quando a anotação é um parêntese que não seja o número por extenso (“1234 (várias) ações”) e a palavra com letra e número logo depois de “senha”, como o nome de um programa com a versão.
 
 ## Failure semantics
 
@@ -81,4 +84,4 @@ Nenhuma persistência oficial nova. O índice vive somente em memória, é sincr
 
 ## Relevant tests
 
-`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/hardening_r39b_r5_busca.test.mjs`, `tests/hardening_r39b_r6_busca.test.mjs`, `tests/hardening_r39b_r6_busca_tempo.test.mjs`, `tests/hardening_r39b_r7_acentos_tempo.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
+`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/hardening_r39b_r5_busca.test.mjs`, `tests/hardening_r39b_r6_busca.test.mjs`, `tests/hardening_r39b_r6_busca_tempo.test.mjs`, `tests/hardening_r39b_r7_acentos_tempo.test.mjs`, `tests/hardening_r39b_r7_busca.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
