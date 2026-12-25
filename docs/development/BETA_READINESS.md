@@ -33,6 +33,8 @@ Ao registrar uma varredura de suítes:
 - conte só os arquivos executados até o fim, com log guardado; os que ficaram de fora aparecem em contagem separada, com o motivo;
 - `tests/judicial_sandbox.mjs` só vale em execução local no Windows. Em Linux ele entra como “não executado”, nunca como aprovado;
 - `pnpm test:ci-fast` é uma sequência própria, sem navegador. Declare-a aprovada só com o log da sequência completa;
+- `tests/run-all.mjs` é o executor geral, não uma suíte, e fica fora da contagem de suítes. Em 25/12/2026, os 219 arquivos que abrem navegador eram 218 suítes e esse executor;
+- as suítes `tests/hardening_*` não fazem parte de `tests/run-all.mjs` nem de `pnpm test:ci-fast`. Execute cada uma pelo nome e registre isso à parte;
 - suítes que precisaram de `ATRIUM_SENDA_UNLOCK_PRO_DEV=1` são identificadas como tal;
 - validação visual, suítes de navegador e exportações não exercitadas ficam declaradas como pendentes.
 
