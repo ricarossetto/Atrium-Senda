@@ -51,7 +51,7 @@ import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r40b.4';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r40b.5';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -67,7 +67,7 @@ import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.6.1-r40b.4';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40b.4';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.4';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.5';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -84,7 +84,7 @@ import { createEmailIntegrationFeature } from './features/email-integration.js?v
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r40b.4';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40b.4';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40b.5';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r40b.2';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
@@ -100,7 +100,7 @@ import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.12.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r40b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40b.4';
-import { createReportsFeature } from './features/reports.js?v=3.6.1-r40b.4';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r40b.5';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {

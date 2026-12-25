@@ -1,4 +1,4 @@
-import { buildCsv } from '../../core/csv.js?v=3.6.1-r40b.4';
+import { buildCsv } from '../../core/csv.js?v=3.6.1-r40b.5';
 import { plural } from '../../core/plural.js?v=3.5.0';
 export const CIVEL_TOOLS = Object.freeze([
   { id: 'judicial', label: 'Planilha Judicial (Lei 14.905/24)' },

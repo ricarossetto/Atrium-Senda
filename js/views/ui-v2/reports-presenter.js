@@ -1,4 +1,4 @@
-import { sortProductivityRows } from '../../core/task-performance.js?v=3.6.1-r40b.4';
+import { sortProductivityRows } from '../../core/task-performance.js?v=3.6.1-r40b.5';
 
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 /**

@@ -240,12 +240,12 @@ test('P1-5 e P2-7 (CSV): neutralização de fórmulas preservando números negat
     ]
   });
 
-  assert.ok(civelCsv.includes("debito;'=1+1;"), 'Deve neutralizar =1+1');
-  assert.ok(civelCsv.includes("debito;'+2+2;"), 'Deve neutralizar +2+2');
-  assert.ok(civelCsv.includes("debito;'-3+3;"), 'Deve neutralizar -3+3');
-  assert.ok(civelCsv.includes("debito;'@SUM(A1);"), 'Deve neutralizar @SUM(A1)');
-  assert.ok(civelCsv.includes("debito;' =1+1;"), 'Deve neutralizar espaço + =1+1');
-  assert.ok(civelCsv.includes("debito;'-SUM(A1);"), 'Deve neutralizar -SUM(A1)');
+  assert.ok(civelCsv.includes(`"debito";"'=1+1";`), 'Deve neutralizar =1+1');
+  assert.ok(civelCsv.includes(`"debito";"'+2+2";`), 'Deve neutralizar +2+2');
+  assert.ok(civelCsv.includes(`"debito";"'-3+3";`), 'Deve neutralizar -3+3');
+  assert.ok(civelCsv.includes(`"debito";"'@SUM(A1)";`), 'Deve neutralizar @SUM(A1)');
+  assert.ok(civelCsv.includes(`"debito";"' =1+1";`), 'Deve neutralizar espaço + =1+1');
+  assert.ok(civelCsv.includes(`"debito";"'-SUM(A1)";`), 'Deve neutralizar -SUM(A1)');
   assert.ok(civelCsv.includes(';-123,45;-1234,56;'), 'Deve preservar números negativos legítimos');
 
   const prodCsv = buildProductivityCsv({
@@ -256,9 +256,9 @@ test('P1-5 e P2-7 (CSV): neutralização de fórmulas preservando números negat
     byType: [],
     completions: []
   });
-  assert.ok(prodCsv.includes("' =1+1,"), 'buildProductivityCsv deve neutralizar espaço inicial + fórmula');
-  assert.ok(prodCsv.includes("'-SUM(A1),"), 'buildProductivityCsv deve neutralizar fórmula com sinal negativo');
-  assert.ok(prodCsv.includes(',-2,'), 'buildProductivityCsv deve preservar número negativo puro');
+  assert.ok(prodCsv.includes(`"' =1+1";`), 'buildProductivityCsv deve neutralizar espaço inicial + fórmula');
+  assert.ok(prodCsv.includes(`"'-SUM(A1)";`), 'buildProductivityCsv deve neutralizar fórmula com sinal negativo');
+  assert.ok(prodCsv.includes(';-2;'), 'buildProductivityCsv deve preservar número negativo puro');
 
   // P3: controle inicial (\t ou \r) antes de número negativo deve ser neutralizado com apóstrofo
   const civelCtrlCsv = buildCivelCsv({

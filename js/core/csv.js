@@ -11,10 +11,12 @@ const DELIMITER = /[;,\t\r\n]/;
 const BLANK = /[\s"\u00A0\u200B\uFEFF]/;
 // Inclui as formas largas (＝＋－＠), que algumas planilhas também aceitam como início de fórmula.
 const FORMULA_SIGN = /[=+\-@|\uFF1D\uFF0B\uFF0D\uFF20]/;
+// Tabulação ou retorno de carro no começo também pede apóstrofo: a planilha os descarta e lê o resto.
+const RISKY_START = /^[\s"\u200B\uFEFF]*[=+\-@|\uFF1D\uFF0B\uFF0D\uFF20\t\r]/;
 
 function neutralizeFormulas(text) {
-  let output = '';
-  let atStart = true;
+  let output = RISKY_START.test(text) ? "'" : '';
+  let atStart = false;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
     if (atStart && FORMULA_SIGN.test(char)) {

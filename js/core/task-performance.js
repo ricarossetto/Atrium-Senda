@@ -12,7 +12,7 @@
  * - alcance da meta = pontos do mês / `goal` (não mostra fração sem meta).
  */
 import { formatCnj } from './cnj.js?v=3.5.0';
-import { buildCsv } from './csv.js?v=3.6.1-r40b.4';
+import { buildCsv } from './csv.js?v=3.6.1-r40b.5';
 
 function monthKeyOf(date) {
   return { year: date.getFullYear(), month: date.getMonth() };

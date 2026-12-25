@@ -43,6 +43,7 @@ test('R40A-P2-02: nenhum texto vira fórmula, em qualquer separador, e o conteú
   assert.equal(csvCell(-120.5), '-120,5');
   for (const number of ['-120,50', '-1.234,56', '25%', '1452,60']) assert.equal(csvCell(number), number, 'número continua número');
   assert.equal(csvCell('saldo; -120,50'), '"saldo; -120,50"');
+  for (const text of ['\t-50', '\r-50', ' =1+1']) assert.equal(csvCell(text), `"'${text}"`, 'o apóstrofo vem antes de tudo');
   assert.equal(csvCell('Silva; Souza'), '"Silva; Souza"');
   assert.equal(csvCell('diz "oi"'), '"diz ""oi"""');
   assert.deepEqual([csvCell(null), csvCell(undefined), csvCell(NaN), csvCell('')], ['', '', '', '']);
