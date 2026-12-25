@@ -1,6 +1,7 @@
 /**
  * Rodada 39B-R11 — REV39B-R10-OBS-01: o intervalo de senhas de fila vale só para o trecho dele. O par de senhas que vem
- * depois, na mesma linha, e a palavra anotada ao lado ou embaixo ficam ocultos.
+ * depois, na mesma linha, e a palavra anotada ao lado ou embaixo ficam ocultos. OBS-02: o telefone na primeira linha não
+ * encerra a lista de senhas.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
@@ -72,7 +73,7 @@ test('OBS-01: pela rota real, o titular não acha o par de senhas anotado depois
   try {
     const { owner, intern } = await signInOwnerAndIntern(server);
     const { state, revision } = await (await fetch(`${server.baseUrl}/api/state`, { headers: intern })).json();
-    const tasks = ['Lista de senhas: 1000-1500, gov.br: 7391-6284', 'Senhas do dia: 1000-1500, 7391-6284', 'Senhas disponíveis: 1000-1500 / 7391-6284', 'Senhas do dia: 1000-1500\nrubro']
+    const tasks = ['Lista de senhas:\nOsvaldo (51) 99999-8888, ficha 1000-1500\ngov.br: Verde@55', 'Lista de senhas: 1000-1500, gov.br: 7391-6284', 'Senhas do dia: 1000-1500, 7391-6284', 'Senhas disponíveis: 1000-1500 / 7391-6284', 'Senhas do dia: 1000-1500\nrubro']
       .map((text, index) => ({ id: `fila-${index}`, title: `Atendimento ${index}`, notes: text, description: text }));
     const saved = await postJson(`${server.baseUrl}/api/state`, { state: { ...state, tasks: [...(state?.tasks || []), ...tasks] }, revision }, intern);
     assert.equal(saved.status, 200, await saved.text());
@@ -81,13 +82,48 @@ test('OBS-01: pela rota real, o titular não acha o par de senhas anotado depois
       assert.equal(response.status, 200);
       return (await response.json()).results;
     };
-    for (const secret of ['7391-6284', '7391', '6284', 'rubro']) assert.deepEqual(await search(secret), [], secret);
+    for (const secret of ['7391-6284', '7391', '6284', 'rubro', 'Verde@55']) assert.deepEqual(await search(secret), [], secret);
     const found = await search('1000-1500');
     assert.deepEqual(found.map(item => item.id).sort(), tasks.map(task => task.id));
-    assert.doesNotMatch(JSON.stringify(found), /7391|6284|rubro/);
+    assert.doesNotMatch(JSON.stringify(found), /7391|6284|rubro|verde/i);
   } finally {
     await server.stop();
   }
 });
+
+const PHONE = '(51) 99999-8888';
+
+test('OBS-02: o telefone na primeira linha não encerra a lista, e a senha seguinte fica oculta', async () => {
+  assertHidden([
+    [`Lista de senhas:\nOsvaldo ${PHONE}\ngov.br: Rubro@77`, `Lista de senhas:\nOsvaldo ${PHONE}\ngov.br: [oculto]`],
+    [`Senhas:\nligar para Osvaldo ${PHONE}\ngov.br: Rubro@77`, `Senhas:\nligar para Osvaldo ${PHONE}\ngov.br: [oculto]`],
+    // Sem sinal de que a primeira linha não é a senha, ela some inteira.
+    [`Senhas:\nOsvaldo ${PHONE}\ngov.br: Rubro@77`, 'Senhas:\n[oculto]\ngov.br: [oculto]'],
+    [`Lista de senhas: Osvaldo ${PHONE}\ngov.br: Rubro@77`, `Lista de senhas: Osvaldo ${PHONE}\ngov.br: [oculto]`],
+    [`Senhas alteradas:\nligar para Osvaldo ${PHONE}\n2. Rubro@77`, `Senhas alteradas:\nligar para Osvaldo ${PHONE}\n2. [oculto]`],
+    [`Login/Senha:\nligar para Osvaldo ${PHONE}\nmaria / Rubro@77`, `Login/Senha:\nligar para Osvaldo ${PHONE}\nmaria / [oculto]`],
+    // Vários telefones, telefone sem parênteses e senha só de letras.
+    [`Senhas:\nligar para Osvaldo ${PHONE}\n(51) 3333-4444\n- rubro`, `Senhas:\nligar para Osvaldo ${PHONE}\n(51) 3333-4444\n- [oculto]`],
+    ['Senhas:\nligar para Osvaldo 51 99999-8888\ngov.br: Rubro@77', 'Senhas:\nligar para Osvaldo 51 99999-8888\ngov.br: [oculto]'],
+    ['Senhas:\npardal\nligar para Osvaldo 51 99999-8888\n- rubro', 'Senhas:\n[oculto]\nligar para Osvaldo 51 99999-8888\n- [oculto]'],
+    // A senha na mesma linha do telefone (R10) continua oculta.
+    [`Senhas:\nligar para Osvaldo ${PHONE}\ngov.br: Abc123, celular ${PHONE}`, `Senhas:\nligar para Osvaldo ${PHONE}\ngov.br: [oculto], celular ${PHONE}`]
+  ]);
+  await assertCases([
+    [`Lista de senhas:\nOsvaldo ${PHONE}\ngov.br: Rubro@77`, ['rubro'], ['osvaldo', '99999-8888', 'gov.br']],
+    [`Senhas:\nligar para Osvaldo ${PHONE}\ngov.br: Rubro@77`, ['rubro'], ['osvaldo', '99999-8888']],
+    [`Senhas:\nOsvaldo ${PHONE}\ngov.br: Rubro@77`, ['rubro'], ['gov.br']]
+  ]);
+});
+
+test('OBS-02: a chave já ocultada também não encerra a lista', () => assertHidden([
+  [`Senhas:\nsk-${'a1'.repeat(12)}\ngov.br: Rubro@77`, 'Senhas:\n[oculto]\ngov.br: [oculto]'],
+  [`Senhas:\npardal\nOsvaldo sk-${'a1'.repeat(12)}\ngov.br: Rubro@77`, 'Senhas:\n[oculto]\nOsvaldo [oculto]\ngov.br: [oculto]']
+]));
+
+test('OBS-02: depois do telefone, o texto que não é da lista continua localizável', () => assertVisible([
+  `Lista de senhas:\nOsvaldo ${PHONE}\nReunião com o perito`, `Ação sobre senhas: ligar para ${PHONE}\nO banco falhou no dever de segurança`, `Senhas:\nligar para Osvaldo ${PHONE}\n\ngov.br: Abc123 no contrato`,
+  `Contatos:\nOsvaldo ${PHONE}\nBradesco: 4004-0001`
+]));
 
 test('OBS-01: o índice em memória é refeito com as regras novas', () => assert.ok(SEARCH_INDEX_VERSION >= 17));
