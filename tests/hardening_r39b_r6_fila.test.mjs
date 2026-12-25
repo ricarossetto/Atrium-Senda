@@ -2,6 +2,9 @@
  * Rodada 39B-R6 — REV39B-R5-OBS-06: com a fila cheia, só cede o lugar quem ainda tem outro envio na frente, e a
  * conta é refeita quando um envio termina ou é cancelado.
  *
+ * Desde a REV39B-R6-OBS-02, quem chega de escritório sem nenhum envio toma a vez do envio mais recente do maior
+ * escritório, em vez de ser recusado. Três expectativas daqui acompanham essa regra.
+ *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
 
@@ -56,8 +59,12 @@ test('OBS-06: entre envios repetidos, cede primeiro quem tem mais na frente e, n
   single.push(send('n2', { office: 'z' }));
   await pause(0);
   assert.deepEqual(second.map(({ state }) => state), ['recusado', 'recusado']);
-  // Só restam envios únicos: quem chega agora é recusado.
-  assert.equal(await send('n3', { office: 'w' }).result, 'recusado');
+  // Só restam envios únicos: quem chega de escritório que já tem envio é recusado; o de escritório sem nenhum toma a
+  // vez do mais recente do maior escritório, o "y".
+  assert.equal(await send('n3', { office: 'z' }).result, 'recusado');
+  const [replaced] = single.splice(4, 1);
+  single.push(send('n4', { office: 'w' }));
+  assert.equal(await replaced.result, 'recusado');
   assert.deepEqual(await results([...first, ...single]), Array(10).fill('atendido'));
   assert.deepEqual(spreadsheetReadings(), IDLE);
 });
@@ -73,7 +80,9 @@ test('OBS-06: quem cancela os primeiros envios não fica marcado como repetido',
   assert.equal(spreadsheetReadings().waiting, 6);
   others.push(...people('t', 2));
   isFull();
-  assert.equal(await send('atrasada', { office: 'outro' }).result, 'recusado');
+  const replaced = others.pop();
+  others.push(send('atrasada', { office: 'outro' }));
+  assert.equal(await replaced.result, 'recusado');
   assert.equal(mine[2].state, 'à espera');
   assert.deepEqual(await results([mine[2], ...busy, ...others]), Array(10).fill('atendido'));
   assert.deepEqual(spreadsheetReadings(), IDLE);
@@ -99,7 +108,9 @@ test('OBS-06: terminada a primeira leitura, o segundo envio vira o único e não
   assert.equal(spreadsheetReadings().active, 2);
   const others = people('s', SPREADSHEET_PROCESS_LIMITS.waiting - spreadsheetReadings().waiting);
   isFull();
-  assert.equal(await send('atrasada', { office: 'outro' }).result, 'recusado');
+  const replaced = others.pop();
+  others.push(send('atrasada', { office: 'outro' }));
+  assert.equal(await replaced.result, 'recusado');
   assert.equal(mine[1].state, 'à espera');
   assert.deepEqual(await results([mine[1], ...blocking, ...others]), Array(3 + others.length).fill('atendido'));
 });

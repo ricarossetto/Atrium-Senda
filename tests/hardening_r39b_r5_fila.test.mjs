@@ -42,11 +42,16 @@ test('OBS-06: com um envio por pessoa, a fila cheia recusa quem chega e respeita
   assert.deepEqual(await Promise.all(people), Array(people.length).fill('atendido'));
 });
 
-// Até a rodada 39B-R5, um dos envios únicos do escritório grande cedia o lugar. A REV39B-R5-OBS-06 mudou a regra.
-test('OBS-06: o único envio de uma pessoa não cede o lugar a outro escritório', async () => {
+// Na rodada 39B-R6, quem chegava era recusado, e dez contas de um escritório podiam barrar os demais enquanto
+// insistissem. A REV39B-R6-OBS-02 voltou a dar lugar ao escritório que não tem nenhum envio, e só a ele.
+test('OBS-06: o único envio de uma pessoa só cede o lugar a escritório sem nenhum envio', async () => {
   const large = Array.from({ length: SPREADSHEET_PROCESS_LIMITS.running + SPREADSHEET_PROCESS_LIMITS.waiting }, (_, index) => outcome(read(`g${index}`, 60, 'grande')));
   isFull();
-  assert.equal(await outcome(read('h', 60, 'pequeno')), 'recusado');
-  assert.deepEqual(await Promise.all(large), Array(large.length).fill('atendido'));
+  const small = outcome(read('h', 60, 'pequeno'));
+  isFull();
+  assert.equal(await outcome(read('i', 60, 'pequeno')), 'recusado');
+  assert.equal(await outcome(read('g-atrasada', 60, 'grande')), 'recusado');
+  assert.equal(await small, 'atendido');
+  assert.deepEqual(await Promise.all(large), [...Array(large.length - 1).fill('atendido'), 'recusado']);
   assert.equal(await outcome(read('h', 60, 'pequeno')), 'atendido');
 });
