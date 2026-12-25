@@ -13,8 +13,8 @@ import { hideSecrets } from '../lib/search-secrets.mjs';
 
 const LABELS = [
   'senha:', 'senha: ', 'senha inss: ', 'senha inss - ', 'senha do inss: ', 'senha - ', 'senha é ', 'senha é: ', 'senha ', 'senha banco: ',
-  'token: ', 'token inss: ', 'token - ', 'chave de API: ', 'senhas:', 'senhas: ', 'senhas:\n', 'senhas:\n1. ', 'senhas - ', 'login e senha: ',
-  'senha é a mesma do eproc: ', 'senha: ligar para ', ''
+  'token: ', 'token inss: ', 'token - ', 'chave de API: ', 'senhas:', 'senhas: ', 'senhas:\n', 'senhas:\n1. ', 'senhas são: ', 'senha eproc/PJe: ', 'cpf 000.000.000-00 senha gov.br: ', 'senhas - ', 'login e senha: ',
+  'senha é a mesma do eproc: ', 'senha nubank: 1234 ', 'senha: ligar para ', ''
 ];
 const UNITS = ['."', "'.", '.', ',', ';', ':', '“', '”', '’', '“a, ', '\\"', "\\'", '!', '?', ')', '(', ' ', '\n', ' \n', '\u0301\u0316'];
 const ENDINGS = ['!', 'a', ' b', '[oculto]', ''];
@@ -45,7 +45,7 @@ test('BLK-01: 20 mil sinais repetidos depois de qualquer rótulo são percorrido
 });
 
 test('BLK-01: rótulo repetido com aspas que não fecham também não acumula', () => {
-  for (const unit of ['senha: “a, ', 'senhas: “a, ', 'token: “a e ', 'senha:"', 'senha: “', 'senhas:\n“', 'senha é “a, ', 'senha (a', 'senha abc123 (']) {
+  for (const unit of ['senha: “a, ', 'senhas: “a, ', 'token: “a e ', 'senha:"', 'senha: “', 'senhas:\n“', 'senha é “a, ', 'senha (a', 'senha abc123 (', 'senha inss e ', 'senhas:\n1. a\n', 'seguem as senhas: “']) {
     const text = fill(unit, 40_000);
     const ms = fastest(() => hideSecrets(text), 400);
     assert.ok(ms < 400, `${JSON.stringify(unit)} levou ${Math.round(ms)} ms`);
