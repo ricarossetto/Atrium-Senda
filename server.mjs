@@ -5,7 +5,7 @@ import { readFirstSheet } from './lib/spreadsheet-matrix.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
-import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isEmptyBackupState, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
+import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
 import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
 import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
 import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
@@ -64,6 +64,7 @@ import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
 import { handleStateRoute, isStateRoute, STATE_ROUTE_MISS } from './lib/http/state-routes.mjs';
 import { handleIntegrationsRoute, isIntegrationsRoute, INTEGRATIONS_ROUTE_MISS } from './lib/http/integrations-routes.mjs';
+import { BACKUP_ROUTE_MISS, handleBackupRoute, isBackupRoute } from './lib/http/backup-routes.mjs';
 import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS, resolveMaxWorkspaceStorageBytes } from './lib/http/documents-routes.mjs';
 import { GOOGLE_CALENDAR_ROUTE_MISS, handleGoogleCalendarRoute, isGoogleCalendarRoute } from './lib/http/google-calendar-routes.mjs';
 import { createGoogleCalendarApi } from './lib/calendar-sync/google-calendar-api.mjs';
@@ -7258,85 +7259,31 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, diagnostic });
     }
 
-    // ==========================================
-    // BACKUP & RESTAURAÇÃO INTEGRADA
-    // ==========================================
-    if (req.method === 'POST' && url.pathname === '/api/system/backup/create') {
-      const session = assertMasterAdmin(req, true);
-      if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode criar backups.'), { statusCode: 403 });
-      const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
-      await assertReauthentication(req, stepUpBody, session);
-
-      const health = stateHealth();
-      if (health.status === 'RECOVERY_REQUIRED' || health.status === 'FUTURE_SCHEMA_ERROR') {
-        const preserved = health.recoveryDetails?.file ? ` O arquivo original está preservado em ${health.recoveryDetails.file}.` : '';
-        throw Object.assign(new Error(`O acervo está em modo de recuperação e não pode ser copiado agora: o backup sairia vazio.${preserved}`), { statusCode: 423 });
-      }
-
-      const appEnv = await readAppStateEnvelope();
-      const state = appEnv.state || canonicalEmptyBackupState();
-      const backupDir = path.join(workspaceDataDirectory(), 'backups');
-      await ensurePrivateDir(backupDir);
-
-      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const suffix = randomBytes(4).toString('hex');
-      const backupPayload = createEncryptedBackupPayload(state, { createdBy: session.username });
-
-      const backupFileName = `atrium-backup-${timestamp}-${suffix}.atrium-backup`;
-      const backupFilePath = path.join(backupDir, backupFileName);
-      await writePrivateJsonAtomically(backupFilePath, backupPayload);
-      await appendServerAudit('Backup criado', `Arquivo: ${backupFileName}`, session.displayName || session.username);
-
-      return json(res, 200, {
-        ok: true,
-        fileName: backupFileName,
-        createdAt: backupPayload.createdAt,
-        checksum: backupPayload.checksum,
-        backupData: backupPayload
-      });
-    }
-
-    if (req.method === 'POST' && url.pathname === '/api/system/backup/restore') {
-      const session = assertMasterAdmin(req, true);
-      if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode restaurar backups.'), { statusCode: 403 });
-      let body;
-      try {
-        body = await readJson(req, MAX_BACKUP_RESTORE_BYTES);
-      } catch (error) {
-        if (error instanceof SyntaxError) throw invalidBackup('JSON do arquivo de backup é inválido.');
-        throw error;
-      }
-      await assertReauthentication(req, body, session);
-      const backup = body && Object.prototype.hasOwnProperty.call(body, 'backupData') ? body.backupData : body;
-      const { restoredState, isolatedRecords, legacy } = decryptAndValidateBackup(backup, session?.workspaceId || currentWorkspaceId(), {
-        allowLegacyBackup: body?.allowLegacyBackup === true
-      });
-      const recovering = ['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateHealth().status);
-      if (recovering && isEmptyBackupState(restoredState) && body?.confirmEmptyRestore !== true) {
-        throw invalidBackup('Este backup não tem processos, contatos nem tarefas, e o acervo atual está em modo de recuperação. Restaurá-lo substitui o acervo por um vazio. Se for essa a intenção, confirme a restauração vazia (confirmEmptyRestore).');
-      }
-      const isolatedFile = await writeIsolatedRecords(isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
-      const backupCreatedAt = String(backup?.createdAt || '').slice(0, 40) || 'data não informada';
-      restoredState.audit = [{
-        id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
-        at: new Date().toISOString(),
-        action: 'Backup restaurado',
-        detail: `Backup de ${backupCreatedAt}${legacy ? ' · formato antigo (v1)' : ''}${isolatedFile ? ` · ${contar(isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}` : ''}`.slice(0, 500),
-        actor: String(session.displayName || session.username || 'Sistema').slice(0, 100),
-        source: 'server'
-      }, ...(Array.isArray(restoredState.audit) ? restoredState.audit : [])];
-
-      // Leitura, snapshot e commit na MESMA seção crítica da fila de mutações. Ler o
-      // envelope fora dela fazia o restore competir com outro write em curso: o
-      // revision lido já não era o do commit e o resultado era 409 espúrio, mesmo sem
-      // conflito real. A validação do candidato continua antes de tocar no estado.
-      const saved = await enqueueAppStateMutation(async () => {
-        const currentEnv = await readAppStateEnvelope();
-        const safetySnapshot = await createPreRestoreSafetySnapshot(currentEnv, session);
-        if (safetySnapshot) await waitForRestoreConcurrencyTestWindow();
-        return saveAppStateDirectUnlocked(restoredState, currentEnv.revision, { allowDegraded: true });
-      });
-      return json(res, 200, { ok: true, revision: saved?.revision || null, message: 'Dados restaurados com sucesso a partir do backup.' });
+    if (isBackupRoute(url)) {
+      const routeResult = await handleBackupRoute({
+        APP_VERSION,
+        MAX_BACKUP_RESTORE_BYTES,
+        appendServerAudit,
+        assertMasterAdmin,
+        assertReauthentication,
+        canonicalEmptyBackupState,
+        createEncryptedBackupPayload,
+        createPreRestoreSafetySnapshot,
+        currentWorkspaceId,
+        decryptAndValidateBackup,
+        enqueueAppStateMutation,
+        json,
+        readAppStateEnvelope,
+        readJson,
+        recoveryDirectory,
+        saveAppStateDirectUnlocked,
+        security,
+        stateHealth,
+        waitForRestoreConcurrencyTestWindow,
+        workspaceDataDirectory,
+        writePrivateJsonAtomically
+      }, req, res, url);
+      if (routeResult !== BACKUP_ROUTE_MISS) return routeResult;
     }
 
     // ==========================================
