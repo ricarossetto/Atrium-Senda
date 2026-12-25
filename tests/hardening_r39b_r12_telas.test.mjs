@@ -12,6 +12,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+import { createBackupFilesPanel } from '../js/features/backup-files.js';
+
 const read = file => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 
 // ============================================================================
@@ -293,5 +295,37 @@ test('R39F-F-03: as frases que store_module espera são as que a gravação recu
     clearTimeout(Store.saveTimer);
   } finally {
     Object.assign(globalThis, previous);
+  }
+});
+
+// ============================================================================
+// R39F-F-05 — "Vincular e recuperar" é a ação principal da linha
+// ============================================================================
+
+test('R39F-F-05: "Vincular e recuperar" usa a ação principal do produto, e "Cancelar" continua secundária', async () => {
+  const region = { innerHTML: '', addEventListener() {}, querySelector: () => null };
+  const answers = {
+    files: { ok: true, files: [], totalBytes: 0, retention: { days: 0, keep: 3, options: [{ days: 0, expired: 0 }] } },
+    'orphan-documents': { ok: true, totalBytes: 1, documents: [{ checksum: 'a', name: 'Arquivo sem identificação', size: 1, recoverable: true, needsOwner: true }] }
+  };
+  const panel = createBackupFilesPanel({
+    store: { state: {} }, byId: id => (id === 'backupFilesRegion' ? region : null), windowRef: {}, secureFetch() {}, withReauth() {}, showToast() {},
+    fetchFn: async url => ({ ok: true, status: 200, json: async () => answers[url.split('/').pop()] }), escapeHtml: String, iconSvg: () => ''
+  });
+  await panel.mount();
+  panel.run('choose-owner', { id: 'a' });
+  const buttons = Object.fromEntries([...region.innerHTML.matchAll(/<button type="button" class="([^"]*)"[^>]*>([^<]*)</g)].map(([, classes, label]) => [label, classes]));
+  assert.equal(buttons['Vincular e recuperar'], 'button gold');
+  for (const label of ['Cancelar', 'Excluir', 'Salvar prazo']) assert.equal(buttons[label], 'button ghost', label);
+  assert.equal(Object.values(buttons).filter(classes => classes !== 'button ghost').length, 1, 'uma ação principal por contexto, e nenhum botão sem variante');
+
+  // `gold` é o nome da classe; a cor vem da ação principal da paleta, com alvo de toque de 44 px.
+  const owner = 'section#view-configuration div.backup-files section.backup-files-group ul.backup-files-list li div.backup-files-owner';
+  for (const viewport of [390, 860, 1250, 1920]) {
+    const primary = styleOf(`${owner} button.button.gold`, viewport);
+    assert.match(primary.background, /--v2-action-primary-bg/);
+    assert.match(primary.color, /--v2-action-primary-text/);
+    assert.equal(primary['min-height'], '44px');
+    assert.doesNotMatch(styleOf(`${owner} button.button.ghost`, viewport).background, /--v2-action-primary-bg/);
   }
 });

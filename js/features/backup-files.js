@@ -76,7 +76,7 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
       ? `<div class="backup-files-owner">
           <label for="backupOrphanOwner">Vincular a</label>
           <select id="backupOrphanOwner"${disabled()}>${ownerOptions()}</select>
-          <button type="button" class="button" data-backup-action="recover" data-id="${id}"${disabled()}>Vincular e recuperar</button>
+          <button type="button" class="button gold" data-backup-action="recover" data-id="${id}"${disabled()}>Vincular e recuperar</button>
           <button type="button" class="button ghost" data-backup-action="cancel-owner"${disabled()}>Cancelar</button>
         </div>`
       : '';
