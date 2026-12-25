@@ -54,3 +54,94 @@ test('REV39B-R2-BLK-03/04: "<" solto em texto e imagem dentro do arquivo não im
   const picture = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(Uint8Array.from({ length: 3_000_000 }, () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) >> 16))]);
   assert.deepEqual(readFirstSheet(withParts(workbookBuffer(loose), { '/xl/media/image1.png': picture }), { filename: 'a.xlsx' }).matrix, loose);
 });
+
+const xml2003 = (table, { styles = '', rows = [['Competência', 'Remuneração'], ['01/2024', '1.500,00']], cell = '' } = {}) => Buffer.from(
+  `<?xml version="1.0"?><Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${styles}<Worksheet ss:Name="A"><Table>${table}`
+  + `${rows.map(row => `<Row>${row.map(value => `<Cell${cell}><Data ss:Type="String">${value}</Data></Cell>`).join('')}</Row>`).join('')}</Table></Worksheet></Workbook>`
+);
+const REPEATED = /colunas repetidas demais/;
+const INVALID = /posições, mesclas ou estilos inválidos/;
+
+test('REV39B-R2-BLK-02: posição e repetição impossíveis no XML 2003 são recusadas antes de abrir', () => {
+  const casos = {
+    'coluna na posição 4.294.967.295': ['<Column ss:Index="4294967295"/>', REPEATED],
+    'coluna na posição 5.000.000': ['<Column ss:Index="5000000"/>', REPEATED],
+    'coluna em posição infinita': ['<Column ss:Index="1e999"/>', INVALID],
+    'célula em posição infinita': ['<Row><Cell ss:Index="Infinity"><Data ss:Type="String">x</Data></Cell></Row>', INVALID],
+    'repetições que se anulam na soma': ['<Column ss:Span="-900000000"/><Column ss:Span="900000000"/>', INVALID],
+    'repetição enorme antes da negativa': ['<Column ss:Span="900000000"/><Column ss:Span="-900000000"/>', REPEATED],
+    'repetições pequenas em muitas colunas': ['<Column ss:Span="10000"/>'.repeat(2), REPEATED],
+    'repetições em muitas tabelas': [`${'<Column ss:Span="16000"/></Table><Table>'.repeat(20)}`, REPEATED],
+    'mesmo atributo com dois valores': ['<Column Span="1" ss:Span="900000000"/>', INVALID]
+  };
+  for (const [label, [table, pattern]] of Object.entries(casos)) {
+    const file = xml2003(table);
+    assert.ok(file.length < 2_000, `${label}: o arquivo da prova é pequeno`);
+    assertBothRefuse(label, file, pattern);
+  }
+});
+
+test('REV39B-R2-BLK-02: estilo que herda de si mesmo é recusado antes de abrir', () => {
+  const chain = length => Array.from({ length }, (_, index) => `<Style ss:ID="s${index}" ss:Parent="s${index + 1}"></Style>`).join('');
+  const casos = {
+    'dele mesmo': ['<Style ss:ID="a" ss:Parent="a"></Style>', 'a'],
+    'de outro que herda dele': ['<Style ss:ID="a" ss:Parent="b"></Style><Style ss:ID="b" ss:Parent="a"></Style>', 'a'],
+    'sem identificador': ['<Style ss:Parent="undefined"></Style>', 'undefined'],
+    'redefinido depois': ['<Style ss:ID="a" ss:Parent="b"></Style><Style ss:ID="b"></Style><Style ss:ID="a" ss:Parent="a"></Style>', 'a'],
+    'cadeia longa': [chain(2_000), 's0']
+  };
+  for (const [label, [styles, id]] of Object.entries(casos)) {
+    assertBothRefuse(`estilo ${label}`, xml2003('', { styles: `<Styles>${styles}</Styles>`, cell: ` ss:StyleID="${id}"` }), INVALID);
+  }
+});
+
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const THREADED_REL = 'http://schemas.microsoft.com/office/2017/10/relationships/threadedComment';
+const relationships = items => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.map(([type, target], index) => `<Relationship Id="r${index}" Type="${type}" Target="${target}"/>`).join('')}</Relationships>`;
+const commentsPart = count => `<comments><authors><author>A</author></authors><commentList>${'<comment ref="A1" authorId="0"><text><t>x</t></text></comment>'.repeat(count)}</commentList></comments>`;
+const threadedPart = count => `<ThreadedComments>${'<threadedComment ref="A1" personId="p" id="i"><text>x</text></threadedComment>'.repeat(count)}</ThreadedComments>`;
+const withComments = (rows, comments, threaded = 0) => withParts(workbookBuffer(rows), {
+  '/xl/comments1.xml': commentsPart(comments),
+  '/xl/threadedComments/threadedComment1.xml': threadedPart(threaded),
+  '/xl/worksheets/_rels/sheet1.xml.rels': relationships([[`${REL}/comments`, '../comments1.xml'], [THREADED_REL, '../threadedComments/threadedComment1.xml']])
+});
+
+test('REV39B-R2-BLK-02: comentários demais, simples ou encadeados, são recusados antes de abrir', () => {
+  const COMMENTS = /mais de 10\.000 comentários.*Remova os comentários/;
+  assertBothRefuse('10.001 comentários', withComments(CNIS, 10_001), COMMENTS);
+  assertBothRefuse('comentários e respostas somados', withComments(CNIS, 6_000, 6_000), COMMENTS);
+  const people = withParts(withComments(CNIS, 0, 5_000), { '/xl/persons/person.xml': `<personList>${'<person displayName="A" id="x"/>'.repeat(6_000)}</personList>` });
+  assertBothRefuse('autores demais', people, COMMENTS);
+  // Nomes que só mudam na caixa apontam para a mesma parte, lida outra vez a cada relação.
+  const repeated = withParts(withComments(CNIS, 5_000), { '/xl/worksheets/_rels/sheet1.xml.rels': relationships(['comments1', 'Comments1', 'COMMENTS1', 'cOmments1', 'coMments1'].map(name => [`${REL}/comments`, `../${name}.xml`])) });
+  assertBothRefuse('mesma parte de comentários repetida', repeated, MARKUP);
+});
+
+test('REV39B-R2-BLK-02: mescla que prende o leitor de HTML e linhas além do teto são recusadas antes de abrir', () => {
+  const table = body => Buffer.from(`<table>${body}</table>`);
+  const casos = {
+    'mescla vertical sem largura': [table('<tr><td rowspan="3" colspan="0">a</td></tr><tr><td>b</td></tr>'), INVALID],
+    'mescla com largura negativa': [table('<tr><td>x</td><td rowspan="3" colspan="-1">a</td></tr><tr><td>b</td></tr>'), INVALID],
+    'mescla com largura infinita': [table('<tr><td colspan="1e999">a</td><td>b</td></tr>'), REPEATED],
+    'mesclas verticais que recomeçam a comparação': [table(`<tr>${'<td rowspan="9999">a</td>'.repeat(1_000)}</tr>${'<tr><td>b</td></tr>'.repeat(1_000)}`), REPEATED],
+    'tabelas demais': [Buffer.from('<table></table>'.repeat(10_001)), REPEATED]
+  };
+  for (const [label, [file, pattern]] of Object.entries(casos)) assertBothRefuse(label, file, pattern);
+  const rows = Array.from({ length: 50_002 }, (_, index) => [index]);
+  assertBothRefuse('XLSX com 50.002 linhas', workbookBuffer(rows), /mais de (?:50|5)\.000 linhas.*Divida/);
+  assertBothRefuse('HTML com 50.002 linhas', table('<tr><td>a</td></tr>'.repeat(50_002)), /mais de (?:50|5)\.000 linhas.*Divida/);
+});
+
+test('REV39B-R2-BLK-02: colunas, estilos, comentários e mesclas legítimos continuam aceitos', () => {
+  const legit = xml2003('<Column ss:Index="3" ss:Width="80"/><Column ss:Span="10"/><Column ss:Index="16384"/>', {
+    styles: '<Styles><Style ss:ID="Default" ss:Name="Normal"><NumberFormat/></Style><Style ss:ID="s1" ss:Parent="Default"><NumberFormat ss:Format="Fixed"/></Style></Styles>',
+    rows: CONTACTS, cell: ' ss:StyleID="s1"'
+  });
+  assert.deepEqual(readFirstSheet(legit, { filename: 'a.xls' }).matrix, CONTACTS);
+  // Muitas folhas com colunas definidas não se somam como se fossem uma só.
+  const sheets = Buffer.from(legit.toString().replace('</Workbook>', `${'<Worksheet ss:Name="B"><Table><Column ss:Span="9000"/></Table></Worksheet>'.repeat(5)}</Workbook>`));
+  assert.deepEqual(readFirstSheet(sheets, { filename: 'a.xls' }).matrix, CONTACTS);
+  assert.deepEqual(readFirstSheet(withComments(CONTACTS, 2_000, 2_000), { filename: 'a.xlsx' }).matrix, CONTACTS);
+  const report = `<table><tr><td colspan="100%">Relatório</td><td colspan="0"></td></tr><tr><th rowspan="2">Grupo</th><th colspan="2">Dados</th></tr>${'<tr><td rowspan=2>g</td><td>1</td><td>2</td></tr><tr><td>3</td><td colspan="">4</td></tr>'.repeat(1_000)}</table>`;
+  assert.equal(readFirstSheet(Buffer.from(report), { filename: 'a.xls' }).matrix.length, 2_002);
+});

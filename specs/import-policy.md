@@ -8,7 +8,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 
 ## Canonical authority
 
-`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs`, `lib/spreadsheet-xls-records.mjs` e `lib/spreadsheet-cfb.mjs`.
+`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs`, `lib/spreadsheet-xls-records.mjs`, `lib/spreadsheet-cfb.mjs` e `lib/spreadsheet-repetition.mjs`.
 
 ## Invariants
 
@@ -25,6 +25,9 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
   - conteúdo interno em UTF-16 acima dos mesmos limites de células e textos;
   - registro do XLS que declara mais texto do que contém, ou que termina antes do tamanho que deveria informar;
   - mais de 1.000 marcas sem fim (`<tr ` sem o `>`) ou mais de 8 milhões de marcas em qualquer parte do arquivo, mesmo em uma que a planilha não use;
+  - no XML 2003, coluna ou célula além da posição 16.384, repetição negativa ou infinita e estilo que herda de si mesmo;
+  - no HTML, mescla vertical sem largura e mesclas ou tabelas em quantidade que o leitor levaria segundos para percorrer;
+  - mais de 10.000 comentários e respostas somados;
   - formato de número com mais de 255 caracteres, `CDATA` fora de ordem e folha binária dentro de um XLSX.
 - **Contêiner do XLS lido pelo ATRIUM** (`lib/spreadsheet-cfb.mjs`), sem a biblioteca: cada setor pertence a uma só cadeia. Cadeia em círculo, cadeias que terminam no mesmo trecho ou endereço fora do arquivo são recusados com `400`, e a memória usada não passa do tamanho do arquivo.
 - No XLS, só chegam ao leitor os registros de células, textos, formatos e links. Fórmulas não são interpretadas: vale o valor gravado. O texto total devolvido tem teto de 64 MB, porque um texto guardado uma vez pode ser usado por milhares de células. A abertura é interrompida depois de 30 segundos, como última barreira.
@@ -60,4 +63,4 @@ Somente confirmação válida produz upserts e flush revisionado; preview não p
 
 ## Relevant tests
 
-`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`.
+`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`, `tests/hardening_r39b_r3_ole.test.mjs`, `tests/hardening_r39b_r3_planilhas.test.mjs`.
