@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-r39b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.1';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,
@@ -268,7 +268,7 @@ export function createAgendaFeature({
           following: 'Série de compromissos dividida',
           series: 'Série de compromissos atualizada'
         };
-        store.audit(labels[scope], `${fields.title || defaults.title || 'Compromisso'} · ${formatDate(occurrence.date)} · ${describeRecurrence(defaults.recurrence?.rule)}`);
+        store.audit(labels[scope], `${fields.title || defaults.title || 'Compromisso'} · ${formatDate(occurrence.date)} · ${describeRecurrence(defaults.recurrence?.rule)}`, { type: 'appointment', id: occurrence.seriesId });
         return result.items.find(item => item.id === (result.exceptionId || result.newSeriesId || result.seriesId)) || null;
       }
       const record = {
@@ -293,7 +293,8 @@ export function createAgendaFeature({
         editing
           ? (frequency ? 'Série de compromissos atualizada' : 'Compromisso atualizado')
           : (frequency ? 'Compromisso recorrente cadastrado' : 'Compromisso cadastrado'),
-        `${record.title} · ${formatDate(record.date)}${frequency ? ` · ${describeRecurrence(record.recurrence?.rule)}` : ''}`
+        `${record.title} · ${formatDate(record.date)}${frequency ? ` · ${describeRecurrence(record.recurrence?.rule)}` : ''}`,
+        { type: 'appointment', id: record.id }
       );
       return record;
     },

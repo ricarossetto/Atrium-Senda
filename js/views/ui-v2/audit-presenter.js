@@ -1,11 +1,10 @@
+import { maskTaxIds } from '../../core/tax-id-mask.js?v=3.6.1-r40b.1';
 import { formatOfficeAuditDetail } from '../../core/office-audit-format.js?v=3.5.0';
 
 // A auditoria é lida por gente: códigos internos de acesso são traduzidos, CPF e CNPJ aparecem mascarados e identificador interno sai do texto.
 export function readableAuditDetail(value) {
   const translated = formatOfficeAuditDetail(value);
-  return String(translated ?? '')
-    .replace(/\b(\d{3})\.\d{3}\.\d{3}-(\d{2})\b/g, '$1.***.***-$2')
-    .replace(/\b(\d{2})\.\d{3}\.\d{3}\/\d{4}-(\d{2})\b/g, '$1.***.***/****-$2')
+  return maskTaxIds(translated)
     .replace(/\b(?:task|intimation|proc|process|contact):[\w:.-]{6,}/gi, '(registro)')
     .replace(/\bcan[oô]nic[ao]s?\b/gi, 'oficial');
 }

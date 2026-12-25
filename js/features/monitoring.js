@@ -380,7 +380,7 @@ export function createMonitoringFeature({
         store.state.settings.lawyerName = record.name;
         store.state.settings.lawyerOab = record.registration;
       }
-      store.audit(editing ? 'Termo atualizado' : 'Termo adicionado', `${record.name} · ${record.registration}`);
+      store.audit(editing ? 'Termo atualizado' : 'Termo adicionado', `${record.name} · ${record.registration}`, { type: 'term', id: record.id });
       return record;
     },
 
@@ -394,7 +394,7 @@ export function createMonitoringFeature({
     async saveDataJud(data) {
       if (!store.state.settings) store.state.settings = {};
       store.state.settings.datajudApiKey = data.apiKey || '';
-      store.audit('Configuração DataJud atualizada', `Chave configurada (${(data.apiKey || '').slice(0, 10)}…)`);
+      store.audit('Configuração DataJud atualizada', data.apiKey ? 'Chave atualizada.' : 'Chave removida.');
       store.save();
       feature.render();
       if (!await store.flush()) throw new Error('Não foi possível persistir a configuração. Tente novamente.');

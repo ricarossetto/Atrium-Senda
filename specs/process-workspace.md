@@ -36,6 +36,10 @@ O inspetor do processo permite registrar um **andamento manual** na linha do tem
 - O modal reutiliza o controlador oficial (`processMovement`), com `appShell` inerte e validação de data e descrição.
 - Cobertura: `tests/processes_feature.mjs` e `tests/process_manual_movement.mjs`.
 
+## Exportação dos dados do processo
+
+O arquivo JSON leva o processo, as publicações, as tarefas, os metadados dos documentos e os eventos de auditoria que o escritório pode ver. Ficam de fora o cadastro dos contatos, agenda, financeiro, cálculos, arquivos dos documentos, registros particulares, itens da lixeira, registros absorvidos por outro e qualquer credencial. O campo `notIncluded` declara essas ausências, e o aviso da tela as resume. Teste: `tests/hardening_r40b_exportar_processo.test.mjs`.
+
 ## Security boundary
 
 A lista mostra somente metadados já disponíveis no Store autenticado. Chave de acesso do eproc nunca entra no Store do frontend.

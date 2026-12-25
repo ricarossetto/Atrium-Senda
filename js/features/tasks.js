@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-r39b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.1';
 import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
@@ -1935,7 +1935,7 @@ export function createTasksFeature({
         description: 'Apontamento via Cronômetro TimeSheet'
       });
       task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
-      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
+      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`, { type: 'task', id: task.id });
       const entry = { minutes };
       unsavedTimeSheets.push(entry);
       this.renderKanban();
@@ -1989,7 +1989,7 @@ export function createTasksFeature({
       }
       task.updatedAt = new Date().toISOString();
       const undoTreatment = status === 'concluida' ? onTaskCompleted?.(task, previous) : null;
-      const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`);
+      const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`, { type: 'task', id: task.id });
       if (!await store.flush()) {
         if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
           onRenderAll?.();
@@ -2080,7 +2080,7 @@ export function createTasksFeature({
       task.active = false;
       task.deletedAt = new Date().toISOString();
       task.deletedBy = getCurrentUserName?.() || 'Advogado(a)';
-      const audit = store.audit('Tarefa excluída', task.title);
+      const audit = store.audit('Tarefa excluída', task.title, { type: 'task', id: task.id });
       if (await store.flush()) return true;
       task.active = true;
       delete task.deletedAt;
@@ -2096,7 +2096,7 @@ export function createTasksFeature({
       task.active = true;
       delete task.deletedAt;
       delete task.deletedBy;
-      store.audit('Tarefa restaurada', task.title);
+      store.audit('Tarefa restaurada', task.title, { type: 'task', id: task.id });
       return store.flush();
     },
 
@@ -2123,7 +2123,7 @@ export function createTasksFeature({
       task.completedAt = new Date().toISOString();
       task.completedBy = getCurrentUserName?.() || 'Advogado(a)';
       const undoTreatment = onTaskCompleted?.(task, previousStatus) ?? null;
-      const audit = store.audit('Tarefa concluída', task.title);
+      const audit = store.audit('Tarefa concluída', task.title, { type: 'task', id: task.id });
       if (!await store.flush()) {
         if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
           onRenderAll?.();
@@ -2152,7 +2152,7 @@ export function createTasksFeature({
       task.status = 'triagem';
       delete task.completedAt;
       delete task.completedBy;
-      const audit = store.audit('Tarefa reaberta', task.title);
+      const audit = store.audit('Tarefa reaberta', task.title, { type: 'task', id: task.id });
       if (!await store.flush()) {
         task.status = previousStatus;
         if (previousCompletedAt) task.completedAt = previousCompletedAt;
@@ -2593,7 +2593,7 @@ export function createTasksFeature({
       const addMinutes = Number(data.addMinutes);
       const record = this.buildTask(data, defaults);
       store.upsert('tasks', record);
-      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`);
+      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`, { type: 'task', id: record.id });
       return record;
     },
 

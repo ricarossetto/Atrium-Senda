@@ -8,7 +8,7 @@ import {
   Store,
   isoDate,
   uid
-} from './core/store.js?v=3.5.1-r39b.1';
+} from './core/store.js?v=3.6.1-r40b.1';
 import { applyClientReconciliation } from './core/client-reconciliation.js?v=3.5.0';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.5.0';
@@ -61,13 +61,13 @@ import { createJudicialIntegrationsPresenter } from './views/ui-v2/judicial-inte
 import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-presenter.js?v=3.5.0';
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
-import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
-import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r39b.1';
+import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40b.1';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r40b.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
-import { createAuditFeature } from './features/audit.js?v=3.5.1-r39b.1';
+import { createAuditFeature } from './features/audit.js?v=3.6.1-r40b.1';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
-import { createContactsFeature } from './features/contacts.js?v=3.6.1-r39b.1';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r39b.1';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40b.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -83,24 +83,24 @@ import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r39b.3';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r39b.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r40b.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r38b5.1';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
-import { createLeadsFeature } from './features/leads.js?v=3.6.1-r39b.1';
-import { createLinksFeature } from './features/links.js?v=3.5.1-r39b.1';
-import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r30b.1';
-import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-r39b.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r39b.1';
+import { createLeadsFeature } from './features/leads.js?v=3.6.1-r40b.1';
+import { createLinksFeature } from './features/links.js?v=3.6.1-r40b.1';
+import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1';
+import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r40b.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r40b.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r39b.1';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r40b.1b';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.12.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.3';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r39b.1';
-import { createReportsFeature } from './features/reports.js?v=3.6.1-r39b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40b.1';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r40b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -2791,7 +2791,7 @@ function getAssistantContextSearchComponent() {
         const editing = Boolean(this.modalMode.defaults.id);
         const primaryTerm = Store.state.terms.find(term => term.primary) || Store.state.terms[0];
         const record = { id: this.modalMode.defaults.id || uid('int'), status: this.modalMode.defaults.status || 'nova', unread: this.modalMode.defaults.unread ?? true, term: this.modalMode.defaults.term || `${primaryTerm?.name || 'Advogado(a) Monitorado(a)'} · ${primaryTerm?.registration || 'OAB/UF 000000'}`, createdAt: this.modalMode.defaults.createdAt || new Date().toISOString(), ...this.modalMode.defaults, ...data, updatedAt: new Date().toISOString() };
-        Store.upsert('intimations', record); Store.audit(editing ? 'Intimação atualizada' : 'Intimação registrada', `${record.title}${record.process ? ` · ${record.process}` : ''}`);
+        Store.upsert('intimations', record); Store.audit(editing ? 'Intimação atualizada' : 'Intimação registrada', `${record.title}${record.process ? ` · ${record.process}` : ''}`, { type: 'publication', id: record.id });
       } else if (this.modalMode.mode === 'process') {
         const savedProcess = getProcessesFeature().saveProcess(data, this.modalMode.defaults);
         if (!savedProcess) return;

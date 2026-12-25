@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-r39b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 
 export const LEAD_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
@@ -167,7 +167,7 @@ export function createLeadsFeature({
       const previousUpdatedAt = lead.updatedAt;
       lead.status = status;
       lead.updatedAt = new Date().toISOString();
-      const audit = store.audit('Atendimento movimentado', `${lead.client || 'Interessado'} · ${previous} → ${status}`);
+      const audit = store.audit('Atendimento movimentado', `${lead.client || 'Interessado'} · ${previous} → ${status}`, { type: 'lead', id: lead.id });
       if (await store.flush() !== true) {
         lead.status = previous;
         if (previousUpdatedAt === undefined) delete lead.updatedAt; else lead.updatedAt = previousUpdatedAt;
@@ -422,7 +422,7 @@ export function createLeadsFeature({
         updatedAt: new Date().toISOString()
       };
       store.upsert('leads', record);
-      store.audit(editing ? 'Atendimento atualizado' : 'Novo atendimento registrado', `${record.client} · ${record.serviceType}`);
+      store.audit(editing ? 'Atendimento atualizado' : 'Novo atendimento registrado', `${record.client} · ${record.serviceType}`, { type: 'lead', id: record.id });
       return record;
     }
   };

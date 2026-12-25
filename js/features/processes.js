@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-r39b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.1';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { isOfficeScopeItem } from '../core/office-scope.js?v=3.5.0';
+import { isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.5.0';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -597,9 +597,9 @@ export function createProcessesFeature({
       if (button) {
         button.textContent = 'Dados exportados';
         button.classList.add('is-complete');
-        button.title = 'Exportar novamente o backup técnico deste processo';
+        button.title = 'Exportar novamente os dados deste processo';
       }
-      showToast?.('Backup técnico exportado em JSON. Ele serve para guardar ou transferir os dados do processo; os autos em PDF ficam em “Baixar Autos com A1”.', 'success');
+      showToast?.('Dados do processo exportados em JSON, com andamentos, publicações, tarefas e lista de documentos. Agenda, financeiro, cálculos, arquivos e registros particulares não entram. Os autos em PDF ficam em “Baixar Autos com A1”.', 'success');
       return dossier;
     },
 
@@ -777,7 +777,7 @@ export function createProcessesFeature({
         store.state.processes = (store.state.processes || []).filter(record => record.id !== item.id);
         unlinkProcessReferences(store.state, item);
         if (isExternallyDiscoveredProcess(item)) addProcessSuppression(store.state, item);
-        store.audit('Processo excluído', `${number} · registros vinculados preservados e desvinculados`);
+        store.audit('Processo excluído', `${number} · registros vinculados preservados e desvinculados`, { type: 'process', id: item.id });
         if (!await store.flush()) throw new Error('Não foi possível persistir a exclusão do processo.');
         getPresenter().close({ restoreFocus: false });
         feature.render(byId('processSearch')?.value || '');
@@ -1896,7 +1896,7 @@ export function createProcessesFeature({
       delete persistedRecord.accessKey;
       delete persistedRecord.chaveAcesso;
       if (accessKey) processAccessKeys.set(record.id, accessKey);
-      store.audit(editing ? 'Processo atualizado' : 'Processo cadastrado', `${record.number || record.protocol || 'sem número'} · ${record.client}${record.feeType ? ` · ${record.feeType}` : ''}`);
+      store.audit(editing ? 'Processo atualizado' : 'Processo cadastrado', `${record.number || record.protocol || 'sem número'} · ${record.client}${record.feeType ? ` · ${record.feeType}` : ''}`, { type: 'process', id: record.id });
       pendingTjrsDraft = null;
       pendingTjrsAppliedFields = new Map();
       return record;
@@ -1959,7 +1959,7 @@ export function createProcessesFeature({
         process.lastMovementAt = date;
       }
       process.updatedAt = createdAt;
-      const audit = store.audit('Andamento manual registrado', `${process.number || process.protocol || 'sem número'} · ${description.slice(0, 120)}`);
+      const audit = store.audit('Andamento manual registrado', `${process.number || process.protocol || 'sem número'} · ${description.slice(0, 120)}`, { type: 'process', id: process.id });
       if (await store.flush() !== true) {
         process.movements = previousMovements;
         if (previousLastMovement === undefined) delete process.lastMovement; else process.lastMovement = previousLastMovement;
@@ -2158,6 +2158,23 @@ export function unlinkProcessReferences(state, item) {
   }
 }
 
+/** Registro do escritório que continua valendo: fora da lixeira e não absorvido por outro. */
+function currentOfficeItems(list) {
+  return officeScopeItems(list).filter(record => !record.deletedAt && !record.mergedInto && !record.absorbedInto);
+}
+
+/** O arquivo diz o que não leva, para ninguém contar com ele como cópia completa do processo. */
+export const PROCESS_DOSSIER_OMISSIONS = Object.freeze([
+  'cadastro dos contatos',
+  'compromissos da agenda',
+  'lançamentos financeiros',
+  'cálculos',
+  'arquivos dos documentos',
+  'registros particulares',
+  'itens da lixeira e registros unificados em outro',
+  'senhas e chaves de acesso'
+]);
+
 function buildProcessDossier(state, item) {
   const number = String(item?.number || '').trim();
   const cnj = normalizeCnj(number);
@@ -2169,14 +2186,15 @@ function buildProcessDossier(state, item) {
     format: 'atrium-process-dossier',
     version: 1,
     exportedAt: new Date().toISOString(),
+    notIncluded: [...PROCESS_DOSSIER_OMISSIONS],
     scope: { processId: String(item?.id || ''), processNumber: number },
     process: safe(item),
     provenance: safe({ source: item?.source || '', externalId: item?.externalId || null, datajudAlias: item?.datajudAlias || null, collectedAt: item?.collectedAt || null, datajudUpdatedAt: item?.datajudUpdatedAt || null }),
     movements: safe(Array.isArray(item?.movements) ? item.movements : []),
     linked: {
-      intimations: safe((state.intimations || []).filter(linked)),
-      tasks: safe((state.tasks || []).filter(linked)),
-      documents: safe((state.documents || []).filter(linked).map(document => ({
+      intimations: safe(currentOfficeItems(state.intimations).filter(linked)),
+      tasks: safe(currentOfficeItems(state.tasks).filter(linked)),
+      documents: safe(currentOfficeItems(state.documents).filter(linked).map(document => ({
         id: document.id,
         name: document.name || document.fileName || document.title || '',
         type: document.type || document.mimeType || '',
@@ -2185,7 +2203,9 @@ function buildProcessDossier(state, item) {
         source: document.source || ''
       })))
     },
-    audit: safe((state.audit || []).filter(entry => number && String(entry?.detail || '').includes(number)))
+    audit: safe(officeScopeItems(state.audit).filter(entry => entry.scope !== 'restricted'
+      && ((entry.entityType === 'process' && String(entry.entityId || '') === String(item?.id))
+        || (number && String(entry.detail || '').includes(number)))))
   };
 }
 
@@ -2194,7 +2214,7 @@ function stripSecrets(value) {
   if (!value || typeof value !== 'object') return value;
   const result = {};
   for (const [key, item] of Object.entries(value)) {
-    if (/(?:passphrase|password|secret|token|cookie|apiKey|certificate|pfx)/i.test(key)) continue;
+    if (/passphrase|password|senha|secret|token|cookie|api_?key|access_?key|chave_?(?:de_?)?acesso|private_?key|certificate|certificado|credential|credencial|pfx|totp/i.test(key)) continue;
     result[key] = stripSecrets(item);
   }
   return result;

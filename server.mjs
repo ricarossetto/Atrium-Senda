@@ -75,12 +75,13 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
+import { applyAuditScopes, auditTarget } from './lib/office/audit-scope.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
-import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
+import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
 import { keepNewestSourceChecks, mergeSourceChecks, withoutRetiredSources } from './lib/office/source-status.mjs';
 import { officeStats, restoreContactFinanceFields, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
@@ -1316,7 +1317,7 @@ function projectRuntimeForSession(runtime, session, state) {
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
   };
-  const result = { ...runtime };
+  const result = { ...runtime, sources: neutralizeSourceDetails(runtime.sources, state?.terms) };
   const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
   const filters = {
     processes: record => canAccessProcess(session, record, teams),
@@ -2173,6 +2174,11 @@ async function initServerState() {
   }
 }
 
+/** Quem assina os eventos de auditoria deste escritório (`lib/office/audit-scope.mjs`). */
+function auditMembers() {
+  return typeof security?.listUsers === 'function' ? security.listUsers(currentWorkspaceId()) : [];
+}
+
 async function readAppStateEnvelope() {
   if (stateHealth().status === 'RECOVERY_REQUIRED' || stateHealth().status === 'FUTURE_SCHEMA_ERROR') {
     return { state: null, revision: null, status: stateHealth().status, recoveryDetails: stateHealth().recoveryDetails };
@@ -2180,7 +2186,10 @@ async function readAppStateEnvelope() {
   try {
     if (!existsSync(appStateFile())) return { state: null, revision: null };
     const envelope = JSON.parse(await readFile(appStateFile(), 'utf8'));
-    return { state: applyMonitoringScopes(JSON.parse(security.decrypt(envelope.encrypted))), revision: envelope.revision || envelope.updatedAt || null };
+    const state = applyMonitoringScopes(JSON.parse(security.decrypt(envelope.encrypted)));
+    if (state?.sources) state.sources = neutralizeSourceDetails(state.sources, state.terms);
+    if (state) state.audit = applyAuditScopes(state.audit, [state], { members: auditMembers() });
+    return { state, revision: envelope.revision || envelope.updatedAt || null };
   } catch (error) {
     if (existsSync(appStateFile())) throw new Error('O estado criptografado não pôde ser aberto.', { cause: error });
     return { state: null, revision: null };
@@ -2238,6 +2247,9 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
     const protectedEntries = allProtected.slice(0, maxProtected);
     value.audit = [...protectedEntries, ...clientEntries].sort((a, b) => auditTime(b) - auditTime(a)).slice(0, 1000);
   }
+  // Todo evento novo recebe o escopo do registro citado, por qualquer caminho de gravação. O estado
+  // anterior entra na conta porque o registro pode estar saindo do acervo nesta mesma gravação.
+  value.audit = applyAuditScopes(value.audit, [value, current.state], { members: auditMembers() });
 
   const stateDirectory = workspaceDataDirectory();
   await ensurePrivateDir(stateDirectory);
@@ -2527,7 +2539,9 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         action: String(entry.action || 'Alteração de dados').slice(0, 160),
         detail: String(entry.detail || '').slice(0, 500),
         actor,
-        source: 'client'
+        source: 'client',
+        ...auditTarget(entry),
+        restrictedToUserId: actorUserId
       }));
     const protectedPrevious = previousAudit.filter(entry => entry?.source !== 'client');
     const clientPrevious = previousAudit.filter(entry => entry?.source === 'client');
@@ -6207,11 +6221,6 @@ function monitoredTermsFromState(appState) {
     .concat(processTerms);
 }
 
-function djenTermLabel(term) {
-  if (isProcessMonitoringTerm(term)) return `processo ${formatMonitoredProcessNumber(term.processNumber)}`;
-  return `OAB/${term.oabUf} ${term.oabNumber}`;
-}
-
 function saoPauloIsoDate(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
@@ -6255,7 +6264,7 @@ async function collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, sy
           totalSteps: 4,
           phase: 'djen',
           label: 'Consultando DJEN…',
-          detail: `[1/4] DJEN: Buscando publicações de ${djenTermLabel(term)}…`,
+          detail: `[1/4] DJEN: Buscando publicações de ${sharedTermLabel(term)}…`,
           percent: 18
         });
       }
@@ -6283,7 +6292,7 @@ async function collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, sy
                 phase: 'djen',
                 label: `Consultando DJEN (${18 + termPct}%)`,
                 percent: 18 + termPct,
-                detail: `[1/4] DJEN: Pág. ${page} — ${items}${total ? `/${total}` : ''} intimações (${info}) para ${djenTermLabel(term)}`
+                detail: `[1/4] DJEN: Pág. ${page} — ${items}${total ? `/${total}` : ''} intimações (${info}) para ${sharedTermLabel(term)}`
               });
             }
           : undefined
@@ -6293,7 +6302,7 @@ async function collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, sy
       counters.inboxUpdated += result.inboxUpdated || 0;
       counters.historicalSkipped += result.historicalSkipped || 0;
       if (!result.complete) {
-        counters.failures.push(`${djenTermLabel(term)}: coleta parcial`);
+        counters.failures.push(sharedTermFailure(term, 'coleta parcial'));
         counters.failureRecords.push({
           ...term,
           windowStart: result.start || termWindowStart,
@@ -6302,7 +6311,7 @@ async function collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, sy
         });
       }
     } catch (error) {
-      counters.failures.push(`${djenTermLabel(term)}: ${String(error.message).slice(0, 80)}`);
+      counters.failures.push(sharedTermFailure(term, error.message));
       counters.failureRecords.push({
         ...term,
         windowStart: termWindowStart,
@@ -6717,6 +6726,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (isIntegrationsRoute(url)) {
       const routeResult = await handleIntegrationsRoute({
+        readAppStateEnvelope,
         CLOUD_MODE,
         COLLECTION_ADMIN_MESSAGE,
         JUDICIAL_ADMIN_FORBIDDEN_MESSAGE,
@@ -9610,14 +9620,15 @@ Diretrizes essenciais:
             }, { monitoredTerms }, target, {
               apiKey: appState?.settings?.datajudApiKey,
               processNumbers,
-              onProgress: ({ current, total, number }) => {
+              // O número não entra no andamento: a rota responde a qualquer perfil, e o processo pode ser privado.
+              onProgress: ({ current, total }) => {
                 const scaledPct = Math.round(36 + (current / total) * 35);
                 updateSyncProgress({
                   step: 2,
                   totalSteps: 4,
                   phase: 'datajud',
                   label: `Sincronizando (${scaledPct}%)`,
-                  detail: `[2/4] DataJud: Processo ${current}/${total} (${number})`,
+                  detail: `[2/4] DataJud: processo ${current} de ${total}`,
                   percent: scaledPct
                 });
               }

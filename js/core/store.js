@@ -719,9 +719,14 @@ export const Store = {
       return false;
     }
   },
-  audit(action, detail, actor = 'Advogado') {
-    const author = globalThis.KellerAuth?.currentUser?.displayName || actor;
-    const entry = { id: uid('audit'), at: new Date().toISOString(), action, detail, actor: author };
+  /**
+   * `target` ({ type, id }) aponta o registro citado: é por ele que o servidor sabe se o evento é
+   * particular. Sem ele, o servidor tenta reconhecer o registro pelo texto (`specs/audit-policy.md`).
+   */
+  audit(action, detail, target = null, actor = 'Advogado') {
+    const link = target && typeof target === 'object' && target.type && target.id ? { entityType: String(target.type), entityId: String(target.id) } : {};
+    const author = globalThis.KellerAuth?.currentUser?.displayName || (typeof target === 'string' ? target : actor);
+    const entry = { id: uid('audit'), at: new Date().toISOString(), action, detail, actor: author, ...link };
     this.state.audit.unshift(entry);
     this.state.audit = this.state.audit.slice(0, 250);
     this.save();

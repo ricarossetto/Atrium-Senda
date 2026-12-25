@@ -1,4 +1,4 @@
-import { Store } from '../core/store.js?v=3.5.1-r39b.1';
+import { Store } from '../core/store.js?v=3.6.1-r40b.1';
 import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r38b10.5';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
@@ -28,6 +28,13 @@ function financialTotalPages(total, size) {
 
 // Coleções financeiras que o servidor devolveu à versão oficial no último flush.
 const FINANCE_WRITE_COLLECTIONS = ['officeExpenses', 'financialEntries', 'officeRecurringExpenses', 'officeImportRules', 'processes', 'contacts'];
+
+/** Registro citado na auditoria: contato, processo ou o caixa do escritório. */
+function financeAuditTarget(ownerId) {
+  const id = String(ownerId || '');
+  if (id === 'office') return { type: 'office', id: 'caixa' };
+  return id.startsWith('contact:') ? { type: 'contact', id: id.slice(8) } : { type: 'process', id };
+}
 
 function financeWriteDiscarded(flushed) {
   return Array.isArray(flushed?.discardedCollections)
@@ -657,7 +664,7 @@ export function createFinancialFeature({
         }
         // Só registra a exclusão depois de confirmada: auditoria de despesa que o servidor
         // manteve seria entrada fantasma.
-        store.audit('Despesa excluída', `${removed.description}: ${formatCurrency(removed.amount)}`);
+        store.audit('Despesa excluída', `${removed.description}: ${formatCurrency(removed.amount)}`, financeAuditTarget(editingEntry.ownerId));
         store.save();
         this.closeEntryModal();
         this.render();
@@ -941,7 +948,7 @@ export function createFinancialFeature({
         showToast?.('Você não tem permissão para gravar lançamentos financeiros. Peça a permissão finance.write ao gestor do escritório.', 'error');
         return;
       }
-      store.audit(editingEntry ? 'Lançamento financeiro atualizado' : 'Lançamento financeiro registrado', `${officeEntry ? 'Escritório' : contact ? 'Contato' : process.number || process.client}: ${formatCurrency(grossAmount)} (${status})`);
+      store.audit(editingEntry ? 'Lançamento financeiro atualizado' : 'Lançamento financeiro registrado', `${officeEntry ? 'Escritório' : contact ? 'Contato' : process.number || process.client}: ${formatCurrency(grossAmount)} (${status})`, financeAuditTarget(officeEntry ? 'office' : contact ? `contact:${contact.id}` : process.id));
       store.save();
       this.closeEntryModal();
       this.render();
