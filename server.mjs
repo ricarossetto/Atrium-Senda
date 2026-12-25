@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { contar, plural } from './lib/plural.mjs';
-import { parseUploadedSpreadsheet } from './lib/spreadsheet-import.mjs';
+import { readImportedSpreadsheet } from './lib/spreadsheet-process.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
@@ -9268,7 +9268,7 @@ Diretrizes essenciais:
       }
       enforceSpreadsheetImportRateLimit(req, session);
       const body = await readJson(req, 10_000_000);
-      const parsed = await parseUploadedSpreadsheet(body);
+      const parsed = await readImportedSpreadsheet(body);
       return json(res, 200, { ok: true, ...parsed });
     }
     if (req.method === 'GET' && url.pathname === '/api/sync/status') {

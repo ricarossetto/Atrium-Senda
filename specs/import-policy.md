@@ -8,7 +8,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 
 ## Canonical authority
 
-`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs`, `lib/spreadsheet-xls-records.mjs`, `lib/spreadsheet-cfb.mjs` e `lib/spreadsheet-repetition.mjs`.
+`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs`, `lib/spreadsheet-xls-records.mjs`, `lib/spreadsheet-cfb.mjs` e `lib/spreadsheet-repetition.mjs`. Separação em contatos, processos e tarefas: `lib/spreadsheet-import.mjs`. Isolamento: `lib/spreadsheet-process.mjs`.
 
 ## Invariants
 
@@ -31,6 +31,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
   - formato de número com mais de 255 caracteres, `CDATA` fora de ordem e folha binária dentro de um XLSX.
 - **Contêiner do XLS lido pelo ATRIUM** (`lib/spreadsheet-cfb.mjs`), sem a biblioteca: cada setor pertence a uma só cadeia. Cadeia em círculo, cadeias que terminam no mesmo trecho ou endereço fora do arquivo são recusados com `400`, e a memória usada não passa do tamanho do arquivo.
 - No XLS, só chegam ao leitor os registros de células, textos, formatos e links. Fórmulas não são interpretadas: vale o valor gravado. O texto total devolvido tem teto de 64 MB, porque um texto guardado uma vez pode ser usado por milhares de células. A abertura é interrompida depois de 30 segundos, como última barreira.
+- **Planilha enviada por pessoa é lida em um processo separado** (`readImportedSpreadsheet` e `readCnisSpreadsheet`), nas duas rotas. O servidor não lê nem converte nada na linha que atende os escritórios. O processo tem 1 GB de memória e 40 segundos, não recebe chaves nem senhas do servidor e é encerrado ao responder. Se o arquivo esgotar o tempo ou a memória, só ele é recusado, com `400`. Dois processos rodam por vez, oito envios esperam a vez e o seguinte recebe `429`. Se o processo não puder iniciar, a resposta é `503`. Os relatórios baixados dos portais (eproc e PJe) passam pela mesma conferência prévia, sem o processo separado.
 - O inventário do PJe lê todas as folhas pela mesma conferência (`readAllSheets`), com as células somadas.
 - Na importação e no CNIS, só a primeira folha é lida. Formatos aceitos: XLSX, XLS (inclusive o HTML e o XML que os sistemas salvam como `.xls`) e CSV/texto. ODS, XLSB, SYLK, DIF, dBase e Lotus são recusados com orientação para salvar em um dos aceitos.
 - **Importação por terminal** (`scripts/import-spreadsheet.mjs`, `pnpm import:spreadsheet`): exige o servidor parado (usa a mesma trava do diretório de dados), grava uma cópia cifrada antes da primeira alteração, valida o estado pelas regras do servidor e escreve de forma atômica. Registros existentes são preservados; só `--replace-previous` remove os que vieram de importação anterior. Homônimos permanecem separados: a união exige documento igual.
@@ -63,4 +64,4 @@ Somente confirmação válida produz upserts e flush revisionado; preview não p
 
 ## Relevant tests
 
-`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`, `tests/hardening_r39b_r3_ole.test.mjs`, `tests/hardening_r39b_r3_planilhas.test.mjs`.
+`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`, `tests/hardening_r39b_r3_ole.test.mjs`, `tests/hardening_r39b_r3_planilhas.test.mjs`, `tests/hardening_r39b_r3_isolamento.test.mjs`.
