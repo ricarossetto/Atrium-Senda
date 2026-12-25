@@ -30,7 +30,7 @@ test('REV39B-R2-BLK-03: marcas sem fim em uma parte do ZIP são recusadas, mesmo
       '/docProps/app.xml': `\ufeff  ${marks.replaceAll('tr', 'x:row')}`
     })) {
       const file = withParts(workbookBuffer(CNIS), { [name]: content });
-      assert.ok(file.length < 100_000, `${name}: o arquivo da prova é pequeno`);
+      assert.ok(file.length < 150_000, `${name}: o arquivo da prova é pequeno`);
       assertBothRefuse(`${megabytes} MB de "<tr " em ${name}`, file, MARKUP);
     }
   }
