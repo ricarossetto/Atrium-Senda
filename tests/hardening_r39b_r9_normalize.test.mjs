@@ -4,6 +4,9 @@
  * `vm`, `Worker` e leitura do arquivo pelo nome. Cada uso conhecido está listado aqui com o motivo; um novo reprova até
  * alguém conferir se há texto normalizado sem limite.
  *
+ * R10 (REV39B-R9-OBS-03): a guarda também acusa o nome do arquivo em `export const`, `Worker` com outro nome, `eval` e
+ * `Function` sem `new`, comentário entre `import` e o parêntese, `import` de `data:` e processo que executa outro arquivo.
+ *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
 
@@ -25,17 +28,46 @@ async function scriptsIn(folder) {
 
 /**
  * Tira só as linhas inteiras de comentário. Tirar comentário no meio da linha exigiria entender aspas e expressões, e um
- * erro ali esconderia código: assim, na dúvida, a guarda acusa a mais.
+ * erro ali esconderia código: assim, na dúvida, a guarda acusa a mais. Linha que começa por "*" só é comentário depois
+ * de uma linha que abriu o bloco, e o que vem depois de fechar o bloco continua valendo.
  */
-const withoutComments = source => source.split('\n').filter(line => !/^\s*(?:\/\/|\*(?:[\s/]|$)|\/\*(?:(?!\*\/).)*(?:\*\/\s*)?$)/.test(line)).join('\n');
+function withoutComments(source) {
+  let isInBlock = false;
+  return source.split('\n').filter(line => {
+    if (isInBlock) {
+      if (line.includes('*/')) {
+        isInBlock = false;
+        return !/^\s*\*?(?:(?!\*\/).)*\*\/\s*$/.test(line);
+      }
+      if (/^\s*(?:\*(?:\s|$)|$)/.test(line)) return false;
+      // Fora do formato de sempre, pode ser um texto que só parece comentário.
+      isInBlock = false;
+      return true;
+    }
+    if (/^\s*\/\//.test(line)) return false;
+    if (!/^\s*\/\*/.test(line)) return true;
+    isInBlock = !line.includes('*/');
+    return !isInBlock && !/^\s*\/\*(?:(?!\*\/).)*\*\/\s*$/.test(line);
+  }).join('\n');
+}
+
+/** Espaços e comentários entre duas partes, lidos de uma vez: sem devolver nada, para o que vem depois ser conferido uma vez só. */
+const gap = name => String.raw`(?=(?<${name}>(?:\s|/\*(?:(?!\*/)[^])*\*/|//[^\n]*\n)*))\k<${name}>`;
+const REMOTE = '(?:data|blob|https?|file):';
 
 /** Formas de carregar código que não aparecem como `import` com o caminho escrito por extenso. */
 const LOADERS = {
-  'import() sem caminho fixo': /(?<![\w$.])import\s*\(\s*(?!(['"`])[^'"`$\n]+\1\s*[,)])/g,
+  'import() sem caminho fixo': new RegExp(String.raw`(?<![\w$.])import${gap('a')}(?:\.${gap('b')}(?:defer|source)${gap('c')})?\(${gap('d')}(?!(['"${'`'}])(?!${REMOTE})[^'"${'`'}$\n]+\5\s*[,)])`, 'g'),
+  'import de endereço': new RegExp(String.raw`(?:\bfrom|(?<![\w$.])import)\s*['"]${REMOTE}`, 'g'),
   createRequire: /\bcreateRequire\b|(?<![\w$.])require\s*\(\s*['"`]|\bgetBuiltinModule\b|['"]node:module['"]|(?:from|import)\s*\(?\s*['"]module['"]/g,
-  vm: /['"](?:node:)?vm['"]/g,
-  Worker: /\bnew\s+Worker\s*\(/g,
-  'código em texto': /(?<![\w$.])eval\s*\(|\bnew\s+Function\s*\(/g,
+  vm: /['"`](?:node:)?vm['"`]/g,
+  // O módulo conta também: `Worker` pode vir com outro nome.
+  Worker: /['"`](?:node:)?worker_threads['"`]|\bnew\s+(?:[\w$]+\s*\.\s*)*Worker\b/g,
+  // `eval` e `Function` como valor, chamados ou não: "(0, eval)(…)", "const run = eval;".
+  'código em texto': /(?<![\w$/'"`-])(?:eval|Function)(?=\s*(?:[(),;\]}]|\?\.|\.(?!m?js\b)|$))|\.\s*constructor\s*(?:\?\.\s*)?\(|\[\s*['"`](?:eval|Function|constructor)['"`]\s*\]/gm,
+  'outro processo': /['"`](?:node:)?(?:child_process|cluster)['"`]/g,
+  // Dentro de um arquivo já conferido, outro uso do Node também precisa de conferência.
+  'outro Node': /\bfork\b|\bprocess\s*(?:\?\.|\.)\s*execPath\b|['"`]node(?:\.exe)?['"`]|['"`]--(?:import|require|eval|loader|experimental-loader)\b/g,
   normalize: /\.\s*normalize\s*(?:\?\.\s*)?\(|\[\s*['"`]normalize['"`]\s*\]/g
 };
 
@@ -48,12 +80,30 @@ function loadersOf(source) {
 
 /** Nomes de arquivo de `js/` escritos entre aspas, fora dos imports por extenso, que a guarda da R8 já segue. */
 function screenFilesNamedIn(source, screenFiles) {
-  const code = withoutComments(source).replace(/(?:^|[;\n])\s*(?:import|export)\s[^'"`;]*?(?:from\s+)?['"][^'"\n]+['"]/g, ';');
+  // Só sai o que a guarda da R8 segue: `import … from`, `export … from` e `import '…'`. `export const X = '…'` fica.
+  const code = withoutComments(source).replace(/(?:^|[;\n])\s*(?:(?:import|export)\s[^'"`;=()]*?\sfrom\s+|import\s+)['"][^'"\n]+['"]/g, ';');
   return [...new Set([...code.matchAll(/(['"`])([^'"`\n]*\.[cm]?js)(?:[?#][^'"`\n]*)?\1/g)].map(([, , file]) => path.posix.basename(file)).filter(name => screenFiles.has(name)))].sort();
 }
 
 /** Carregamentos indiretos conferidos. Nenhum leva texto de pessoa, documento ou tribunal a um `normalize` sem limite. */
 const REVIEWED_LOADERS = {
+  // `spawn` roda `powershell.exe`, `openssl` e, nas duas vezes com o Node, `collector/agent.mjs`, que esta guarda também lê.
+  'server.mjs': { 'outro processo': 1, 'outro Node': 2 },
+  // Programas de fora, sem código do ATRIUM: `pdftotext`, `pdftoppm`, `tesseract`, PowerShell, OpenSSL e `git`.
+  'lib/calc/cnis-ocr.mjs': { 'outro processo': 1 },
+  'lib/documents/document-intelligence.mjs': { 'outro processo': 1 },
+  'lib/judicial-intelligence/document-intelligence/extraction.mjs': { 'outro processo': 1 },
+  'lib/judicial-intelligence/security/privacy-audit.mjs': { 'outro processo': 1 },
+  'lib/judicial/a1-sandbox.mjs': { 'outro processo': 1 },
+  // O leitor do INPI, em Python.
+  'lib/inpi/inpi-service.mjs': { 'outro processo': 1 },
+  // O programa de linha de comando do modelo de IA, configurado por quem instala.
+  'lib/http/ai-classifier-routes.mjs': { 'outro processo': 1 },
+  'lib/jev-beta/client.mjs': { 'outro processo': 1 },
+  // Conferência pedida no terminal: executa arquivos de `tests/`, em lista fixa, e não atende ninguém.
+  'lib/judicial-intelligence/security/workspace-isolation-audit.mjs': { 'outro processo': 1, 'outro Node': 1 },
+  // `fork` de `lib/spreadsheet-process-child.mjs`, com a vigia abaixo em `--import`: caminhos conferidos no teste próprio.
+  'lib/spreadsheet-process.mjs': { 'outro processo': 1, 'outro Node': 4 },
   // Caminhos fixos em constantes do próprio arquivo, conferidos abaixo: módulos de `lib/`.
   'lib/judicial/eproc/enrichment/public-search-runtime.mjs': { 'import() sem caminho fixo': 2 },
   // Executa `js/office-data.js` isolado. O arquivo normaliza sem limite, mas só os dados de fábrica dele: ver o teste próprio.
@@ -61,7 +111,7 @@ const REVIEWED_LOADERS = {
   // Só dá um prazo a uma função do próprio módulo; não executa arquivo nenhum.
   'lib/spreadsheet-matrix.mjs': { vm: 1 },
   // Executa o próprio arquivo, para encerrar a leitura quando o servidor termina.
-  'lib/spreadsheet-process-watchdog.mjs': { Worker: 1 }
+  'lib/spreadsheet-process-watchdog.mjs': { Worker: 2 }
 };
 
 /** Arquivos de `js/` citados pelo nome. */
@@ -96,6 +146,16 @@ test('OBS-04: os caminhos em constantes apontam para lib/, e não para js/', asy
   }
 });
 
+test('OBS-03 (R10): os arquivos executados em outro processo são de lib/ e de collector/', async () => {
+  const server = await read('server.mjs');
+  assert.match(server, /^const COLLECTOR_AGENT_FILE = path\.join\(ROOT, 'collector', 'agent\.mjs'\);$/m);
+  assert.equal(server.match(/spawn\(process\.execPath, \[COLLECTOR_AGENT_FILE\], \{/g).length, server.match(/process\.execPath/g).length);
+  const reader = await read('lib/spreadsheet-process.mjs');
+  for (const [name, file] of [['CHILD_FILE', 'spreadsheet-process-child.mjs'], ['WATCHDOG', 'spreadsheet-process-watchdog.mjs']]) {
+    assert.match(reader, new RegExp(`^const ${name} = [^\\n]*new URL\\('\\./${file.replace('.', '\\.')}', import\\.meta\\.url\\)`, 'm'));
+  }
+});
+
 test('OBS-04: os dados de fábrica não recebem texto de fora e devolvem só dados, sem função', async () => {
   const source = await read('js/office-data.js');
   // Um `normalize`, em uma função interna. Outro uso, ou essa função na saída, precisa de nova conferência.
@@ -123,6 +183,39 @@ test('OBS-04: a guarda reconhece cada forma de carregar, e ignora comentário e 
     ["import vm from 'node:vm';\nvm.runInThisContext(await readFile(path.join(ROOT, 'js', 'office-data.js'), 'utf8'));", { vm: 1 }, ['office-data.js']],
     ["const { Script } = await import('vm');", { vm: 1 }, []],
     ["new Worker(new URL('../js/core/x.js?v=1.2', import.meta.url));", { Worker: 1 }, ['x.js']],
+    // R10: formas que a guarda da R9 aceitava.
+    ["export const FILE = '../js/office-data.js';", {}, ['office-data.js']],
+    ["export default '../js/office-data.js';", {}, ['office-data.js']],
+    ["import x from './a.mjs'\nexport const FILE = '../js/office-data.js'", {}, ['office-data.js']],
+    ["import{ um }from'../js/core/x.js';", {}, ['x.js']],
+    ["import wt from 'node:worker_threads';\nnew wt.Worker(file);", { Worker: 2 }, []],
+    ["import { Worker as Line } from 'worker_threads';\nnew Line(file);", { Worker: 1 }, []],
+    ['(0, eval)(text);', { 'código em texto': 1 }, []],
+    ['const run = eval;\nrun(text);', { 'código em texto': 1 }, []],
+    ["globalThis['eval'](text);", { 'código em texto': 1 }, []],
+    ['globalThis.eval(text);', { 'código em texto': 1 }, []],
+    ['Function(text)();', { 'código em texto': 1 }, []],
+    ['const Build = Function\nBuild(text)();', { 'código em texto': 1 }, []],
+    ['(async () => {}).constructor(text)();', { 'código em texto': 1 }, []],
+    ['const m = await import/* */(target);', { 'import() sem caminho fixo': 1 }, []],
+    ['const m = await import // nota\n(target);', { 'import() sem caminho fixo': 1 }, []],
+    ['const m = await import(/* nota */ target);', { 'import() sem caminho fixo': 1 }, []],
+    ['const m = await import.defer(target);', { 'import() sem caminho fixo': 1 }, []],
+    ["const m = await import('data:text/javascript,export default 1');", { 'import() sem caminho fixo': 1 }, []],
+    ["import x from 'data:text/javascript,export default 1';", { 'import de endereço': 1 }, []],
+    ["import { fork } from 'node:child_process';\nfork(target);", { 'outro processo': 1, 'outro Node': 2 }, []],
+    ["import * as processes from 'child_process';\nprocesses.spawn(process.execPath, [target]);", { 'outro processo': 1, 'outro Node': 1 }, []],
+    ["run('node', ['--import', target]);", { 'outro Node': 2 }, []],
+    // Fecha o comentário e continua com código, ou só parece comentário.
+    ['/* nota */ await import(target);', { 'import() sem caminho fixo': 1 }, []],
+    ['/*\n * nota\n */ await import(target);', { 'import() sem caminho fixo': 1 }, []],
+    ['const total = 2\n  * eval(text);', { 'código em texto': 1 }, []],
+    // Uso comum, sem falso positivo.
+    ["const m = await import( './outro.mjs' );", {}, []],
+    ["const m = await import(/* nota */ './outro.mjs');", {}, []],
+    ["import { scoreRow } from './eval.mjs';\nconst kind = 'eval-case';\nconst type = x.constructor.name; // Function returning array", {}, []],
+    ["/*\n * import(target)\n *\n * new Worker(x), eval(y) e 'js/x.js'\n */\nclass A { constructor(x) { super(x); } }", {}, []],
+    ["typeof x === 'function' && x instanceof Object", {}, []],
     ['new Function(await readFile(file))();', { 'código em texto': 1 }, []],
     ["import { um } from '../js/core/x.js?v=1.2';\nexport { dois } from '../js/core/x.js';", {}, []],
     ["const m = await import('./outro.mjs');", {}, []],
