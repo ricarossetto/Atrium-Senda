@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SPREADSHEET_PROCESS_LIMITS, readCnisSpreadsheet, readImportedSpreadsheet } from '../lib/spreadsheet-process.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
+import { signInOwnerAndIntern } from './r39b-users.mjs';
 import { CNIS, CONTACTS, MAX_BLOCK_MS, cyclicOle, fanOle, withParts, workbookBuffer } from './spreadsheet-fixtures.mjs';
 
 const childFile = fileURLToPath(new URL('./fixtures/spreadsheet-child-stub.mjs', import.meta.url));
@@ -77,26 +78,6 @@ test('a recusa e o resultado chegam iguais aos da leitura direta', async () => {
   assert.equal((await readCnisSpreadsheet(upload(workbookBuffer(CNIS), 'c.xlsx'))).resumo.competencias, 2);
 });
 
-const OWNER_PASSWORD = 'Senha-Titular-R39B-2026!';
-const INTERN_PASSWORD = 'Senha-Estagio-R39B-2026!';
-
-async function signIn(server) {
-  let res = await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'titular.r39r3', displayName: 'Advogada Teste', email: 'titular.r39r3@example.test', password: OWNER_PASSWORD });
-  const { setupToken } = await res.json();
-  res = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken, skipMfa: true });
-  const owner = { Cookie: res.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await res.json()).csrfToken };
-
-  const username = 'estagio.r39r3';
-  res = await postJson(`${server.baseUrl}/api/auth/register`, { username, displayName: 'Estagiário Teste', email: `${username}@example.test`, password: INTERN_PASSWORD, officeRoleId: 'intern' }, owner);
-  await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: (await res.json()).setupToken, skipMfa: true });
-  const { users } = await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: owner })).json();
-  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: users.find(user => user.username === username).id, status: 'active', password: OWNER_PASSWORD }, owner);
-  res = await postJson(`${server.baseUrl}/api/auth/login`, { username, password: INTERN_PASSWORD });
-  const body = await res.json();
-  assert.equal(res.status, 200, JSON.stringify(body));
-  return { owner, intern: { Cookie: res.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': body.csrfToken } };
-}
-
 const xml = (table, styles = '') => Buffer.from(`<?xml version="1.0"?><Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${styles}<Worksheet ss:Name="A"><Table>${table}<Row><Cell ss:StyleID="a"><Data ss:Type="String">x</Data></Cell></Row></Table></Worksheet></Workbook>`);
 const comments = '<comment ref="A1" authorId="0"><text><t>x</t></text></comment>'.repeat(10_001);
 const dense = `<worksheet><sheetData>${`<row>${'<c><v>1</v></c>'.repeat(1_000)}</row>`.repeat(960)}</sheetData></worksheet>`;
@@ -117,7 +98,7 @@ const HOSTILE = {
 test('as provas da revisão são recusadas nas duas rotas com /api/health livre, também para o estágio', async () => {
   const server = await startTestServer();
   try {
-    const { owner, intern } = await signIn(server);
+    const { owner, intern } = await signInOwnerAndIntern(server);
     const large = [['Nome', 'Telefone'], ...Array.from({ length: 20_000 }, (_, index) => [`Cliente Teste ${index}`, `5199${index}`])];
     const envios = [
       ...Object.entries(HOSTILE).flatMap(([label, buffer]) => [

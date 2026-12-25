@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { contar, plural } from './lib/plural.mjs';
-import { readImportedSpreadsheet } from './lib/spreadsheet-process.mjs';
+import { readImportedSpreadsheetJson } from './lib/spreadsheet-process.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
@@ -4281,7 +4281,8 @@ function json(res, status, payload, headers = {}) {
     ...apiContractHeaders(),
     ...headers
   });
-  res.end(JSON.stringify(payload));
+  // Bytes já são o JSON pronto, montado fora desta linha de execução.
+  res.end(Buffer.isBuffer(payload) ? payload : JSON.stringify(payload));
 }
 const MAX_JSON_DEPTH = 40;
 function assertJsonMaxDepth(root, maxDepth = MAX_JSON_DEPTH) {
@@ -9268,8 +9269,8 @@ Diretrizes essenciais:
       }
       enforceSpreadsheetImportRateLimit(req, session);
       const body = await readJson(req, 10_000_000);
-      const parsed = await readImportedSpreadsheet(body);
-      return json(res, 200, { ok: true, ...parsed });
+      const answer = await readImportedSpreadsheetJson(body);
+      return json(res, 200, answer);
     }
     if (req.method === 'GET' && url.pathname === '/api/sync/status') {
       assertAuthenticated(req);

@@ -26,7 +26,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
 - **Proteção contra outros sites**: o servidor recusa domínio desconhecido, requisição iniciada por outra página e corpo que não seja JSON, inclusive na tela de cadastro inicial. Quem acessa por um nome próprio na rede deve informá-lo em `ATRIUM_ALLOWED_HOSTS`.
 - **Contas**: ativar a verificação em duas etapas troca a sessão; mudar o e-mail cancela links de redefinição pendentes; redefinir a senha libera a conta bloqueada; e o tempo de resposta do login não indica se a conta existe.
-- **Planilhas**: um arquivo pequeno que declara uma área enorme, aplica links a faixas inteiras ou traz conteúdo interno malformado é recusado sem paralisar o servidor. A leitura da importação e do CNIS roda em um processo separado, com limite de tempo e de memória. São recusadas planilhas com mais de 10.000 comentários.
+- **Planilhas**: um arquivo pequeno que declara uma área enorme, aplica links a faixas inteiras ou traz conteúdo interno malformado é recusado sem paralisar o servidor. A leitura da importação e do CNIS roda em um processo separado, com limite de tempo e de memória, e a resposta tem teto de 64 MB. São recusadas planilhas com mais de 10.000 comentários.
 - **Convites**: o link volta a funcionar quando o cadastro não é concluído no prazo.
 
 ## 3.6.0 — 2026-12-22
