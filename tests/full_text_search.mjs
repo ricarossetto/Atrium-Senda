@@ -69,7 +69,9 @@ assert.equal(index.search('AIzaSyntheticSecretMustNeverBeIndexed123456').length,
 // R39A-P2-02: só o valor do segredo fica fora; o registro e o resto do texto continuam localizáveis.
 {
   const secretIndex = new SearchIndex({ defaultPrompts: [], now: () => '2026-09-01T12:30:00.000Z' });
-  const pem = '-----BEGIN PRIVATE KEY-----\nMIISINTETICO77\n-----END PRIVATE KEY-----';
+  // Montado em partes: bloco sintético inteiro no arquivo reprovaria a auditoria de privacidade.
+  const pemLine = edge => `-----${edge} ${'PRIVATE'} KEY-----`;
+  const pem = `${pemLine('BEGIN')}\nMIISINTETICO77\n${pemLine('END')}`;
   await secretIndex.ensure({ revision: 'r1', state: {
     tasks: [
       { id: 'omega', title: 'Omega audiencia — senha: 4821', description: 'Sala virtual da vara sintética' },

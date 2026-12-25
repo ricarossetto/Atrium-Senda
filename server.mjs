@@ -5669,7 +5669,7 @@ function activeDocumentFromState(state, id) {
   if (document.deletedAt) throw Object.assign(new Error('Restaure o documento antes de usar o pipeline de inteligência.'), { statusCode: 410 });
   return document;
 }
-function documentPrivateOwner(state, document) {
+function privateOwnerOfDocument(state, document) {
   const owner = privateOwnerForRecord(document, {
     termsById: monitoringTermsById(state?.terms),
     processIndex: buildProcessIndex(state?.processes),
@@ -7339,7 +7339,7 @@ const server = http.createServer(async (req, res) => {
         currentWorkspaceId,
         decryptAndValidateBackup,
         documentActor,
-        documentPrivateOwner,
+        privateOwnerOfDocument,
         documentStorage,
         enqueueAppStateMutation,
         json,
