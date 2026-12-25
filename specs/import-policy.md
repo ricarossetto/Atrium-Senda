@@ -8,7 +8,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 
 ## Canonical authority
 
-`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs` e `lib/spreadsheet-xls-records.mjs`.
+`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs`, `lib/spreadsheet-xls-records.mjs` e `lib/spreadsheet-cfb.mjs`.
 
 ## Invariants
 
@@ -25,6 +25,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
   - conteúdo interno em UTF-16 acima dos mesmos limites de células e textos;
   - registro do XLS que declara mais texto do que contém, ou que termina antes do tamanho que deveria informar;
   - formato de número com mais de 255 caracteres, `CDATA` fora de ordem e folha binária dentro de um XLSX.
+- **Contêiner do XLS lido pelo ATRIUM** (`lib/spreadsheet-cfb.mjs`), sem a biblioteca: cada setor pertence a uma só cadeia. Cadeia em círculo, cadeias que terminam no mesmo trecho ou endereço fora do arquivo são recusados com `400`, e a memória usada não passa do tamanho do arquivo.
 - No XLS, só chegam ao leitor os registros de células, textos, formatos e links. Fórmulas não são interpretadas: vale o valor gravado. O texto total devolvido tem teto de 64 MB, porque um texto guardado uma vez pode ser usado por milhares de células. A abertura é interrompida depois de 30 segundos, como última barreira.
 - O inventário do PJe lê todas as folhas pela mesma conferência (`readAllSheets`), com as células somadas.
 - Na importação e no CNIS, só a primeira folha é lida. Formatos aceitos: XLSX, XLS (inclusive o HTML e o XML que os sistemas salvam como `.xls`) e CSV/texto. ODS, XLSB, SYLK, DIF, dBase e Lotus são recusados com orientação para salvar em um dos aceitos.
