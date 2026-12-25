@@ -24,7 +24,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
   - links sobre mais de 200.000 células somadas, no XLSX (`hyperlink`) e no XLS (`HLink` e `HLinkTooltip`);
   - conteúdo interno em UTF-16 acima dos mesmos limites de células e textos;
   - registro do XLS que declara mais texto do que contém, ou que termina antes do tamanho que deveria informar;
-  - mais de 1.000 marcas sem fim (`<tr ` sem o `>`) ou mais de 8 milhões de marcas em qualquer parte do arquivo, mesmo em uma que a planilha não use;
+  - mais de 1.000 marcas sem fim (`<tr ` sem o `>`) ou mais de 8 milhões de marcas em qualquer parte do arquivo, mesmo em uma que a planilha não use e com qualquer texto antes da primeira. Imagem, macro e objeto incorporado têm bytes iguais aos de uma marca; neles, o teto de marcas sem fim só vale quando o conteúdo começa por `<`, e o arquivo que os declara como folha, texto ou estilo é recusado;
   - no XML 2003, coluna ou célula além da posição 16.384, repetição negativa ou infinita e estilo que herda de si mesmo;
   - no HTML, mescla vertical sem largura e mesclas ou tabelas em quantidade que o leitor levaria segundos para percorrer;
   - mais de 10.000 comentários e respostas somados;
@@ -67,4 +67,4 @@ Somente confirmação válida produz upserts e flush revisionado; preview não p
 
 ## Relevant tests
 
-`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`, `tests/hardening_r39b_r3_ole.test.mjs`, `tests/hardening_r39b_r3_planilhas.test.mjs`, `tests/hardening_r39b_r3_isolamento.test.mjs`, `tests/hardening_r39b_r4_resposta.test.mjs`, `tests/hardening_r39b_r4_fila.test.mjs`.
+`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`, `tests/hardening_r39b_r3_ole.test.mjs`, `tests/hardening_r39b_r3_planilhas.test.mjs`, `tests/hardening_r39b_r3_isolamento.test.mjs`, `tests/hardening_r39b_r4_resposta.test.mjs`, `tests/hardening_r39b_r4_fila.test.mjs`, `tests/hardening_r39b_r4_planilhas.test.mjs`.
