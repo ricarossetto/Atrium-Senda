@@ -14,7 +14,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Auditoria de privacidade**: nível desconhecido em `--fail-on` agora é erro, em vez de aprovação silenciosa.
 - **Restauração de cópia**: um acervo que não abre é guardado antes de ser substituído; a próxima sincronização volta a buscar no DJEN desde a data da cópia, em até 60 dias; e documentos sem arquivo ou arquivos sem registro são informados. Arquivo que é ou pode ser de documento particular não é vinculado ao escritório: só pode ser excluído ou voltar ao vínculo particular original.
 - **Acervo grande**: copiar e restaurar aceitam até 64 MB. Salvar pela tela continua com o limite de 16 MB, mas sem contar as publicações, porque o navegador envia só as alteradas. Os dois limites avisam a partir de 80%.
-- **Cópias guardadas no servidor**: o administrador principal vê a lista, exclui cópias e pode definir um prazo de guarda. Sem prazo definido, nada é excluído.
+- **Cópias guardadas no servidor**: o administrador principal vê a lista, inclusive das cópias feitas pelo terminal, exclui cópias e pode definir um prazo de guarda. Sem prazo definido, nada é excluído.
 - **Importação de dados anteriores**: registros que não cabem no acervo são guardados à parte e informados.
 - **Situação do e-mail**: avisos do provedor não se perdem em caso de falha e a situação não volta atrás com eventos fora de ordem.
 - **Busca**: textos que parecem conter senha deixam de sumir do resultado; só o segredo é ocultado, inteiro, mesmo quando tem várias palavras.

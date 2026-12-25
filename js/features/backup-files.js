@@ -8,6 +8,7 @@ const KIND_LABELS = {
   manual: 'Cópia manual',
   preventive: 'Cópia preventiva, feita antes de uma restauração',
   update: 'Cópia feita antes de uma atualização',
+  import: 'Cópia feita antes de uma importação de planilha',
   recovery: 'Arquivo de recuperação'
 };
 
