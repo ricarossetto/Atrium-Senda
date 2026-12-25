@@ -66,6 +66,16 @@ Não copie `data/`, `.env`, PFX, perfis judiciais, chaves nem bases de produçã
 
 O administrador pode exportar um backup cifrado (`.atrium-backup`) pela tela de administração; a restauração valida formato, checksum, schema e migrações, e cria um snapshot de segurança antes da troca atômica. Nunca restaure arquivo de origem desconhecida. Veja o [manual](USER_MANUAL.md).
 
+A cópia `.atrium-backup` restaura somente na instalação em que foi criada. Ela é cifrada com `AUTH_ENCRYPTION_KEY` e vinculada ao identificador do escritório, que fica na pasta de dados. Em uma instalação nova, a restauração responde que o arquivo pertence a outro escritório.
+
+### Recuperar em outro computador
+
+1. No computador antigo, encerre o ATRIUM e copie a **pasta de dados inteira** para um local seguro. Faça isso periodicamente, além das cópias `.atrium-backup`.
+2. Guarde também o arquivo `.env` da instalação, separado da pasta. Sem a `AUTH_ENCRYPTION_KEY` dele, os dados não abrem.
+3. No computador novo, instale a mesma versão ou uma mais nova e não crie outro escritório.
+4. Com o ATRIUM encerrado, coloque a pasta de dados e o `.env` nos locais usados pela instalação e abra o programa.
+5. Entre com o usuário de sempre e confira processos, publicações, tarefas e documentos.
+
 ## Diagnóstico e recuperação
 
 Para falha de login ou integração, observe o status exibido na UI e o diagnóstico sanitizado na tela de administração. Backup/restore exigem a rota oficial autenticada e step-up; nunca manipule SQLite, cofres ou estado real diretamente. Para dados de teste descartáveis, use apenas o diretório temporário dos helpers de teste.

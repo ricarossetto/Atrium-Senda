@@ -47,7 +47,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 
 ### Formato e vínculo das cópias de segurança
 
-- `atrium-encrypted-backup-v2` é o formato gerado. O identificador do escritório entra nos dados autenticados da cifra (AAD) e no conteúdo (`__backupWorkspaceId`); a cópia só abre no escritório de origem.
+- `atrium-encrypted-backup-v2` é o formato gerado. O identificador do escritório entra nos dados autenticados da cifra (AAD) e no conteúdo (`__backupWorkspaceId`); a cópia só abre no escritório de origem. Como o identificador é sorteado na instalação e fica em `security.json`, a cópia não restaura em instalação nova, mesmo com a mesma `AUTH_ENCRYPTION_KEY`. A recuperação em outro computador exige a pasta de dados inteira e o `.env` (`docs/INSTALLATION.md`). Um fluxo para adotar a cópia em instalação vazia é decisão de produto em aberto e não existe hoje; nenhum texto pode prometê-lo.
 - `atrium-encrypted-backup-v1` foi emitido até a versão 3.6.0 sem esse vínculo. Só é aceito em instalação com um único escritório, com reautenticação e `allowLegacyBackup: true`, depois de conferidos checksum e estrutura do estado. Com mais de um escritório, a resposta é 400.
 - Uma cópia leva e traz de volta um acervo de até 64 MB (`MAX_STORED_STATE_BYTES`); o corpo da restauração aceita esse tamanho em base64, mais 2 MB de envelope. Acima disso, criar a cópia responde `413` e orienta a guardar a pasta de dados inteira. A partir de 80%, a criação devolve `sizeWarning`, e o diagnóstico mostra `stateBytes`, `stateLimitBytes` e `nearLimit`.
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.

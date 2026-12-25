@@ -16,7 +16,7 @@
 >
 > Para escritórios que precisam de **produtividade real, acesso pelo celular/qualquer lugar, equipe sem custo adicional por usuário e automação jurídica avançada**, conheça o **[ATRIUM Pro na nuvem](https://atrium.adv.br/discover/)**:
 > - **14 dias de degustação gratuita com TODAS as funções liberadas (sem cartão de crédito).**
-> - **Migração em 1 minuto:** comece no Senda hoje e importe seu arquivo `.atrium-backup` direto em **[atrium.adv.br](https://atrium.adv.br)** quando quiser subir de nível, sem perder nenhum processo ou contato.
+> - **Já usa o Senda?** A cópia `.atrium-backup` só abre na instalação em que foi criada. Antes de contratar, combine a transferência dos dados com a equipe: [contato@atrium.adv.br](mailto:contato@atrium.adv.br).
 
 ---
 
@@ -60,7 +60,7 @@ O **ATRIUM Senda** é a edição **Básica e Local** do ecossistema ATRIUM. Ele 
 | **Contatos** | Cadastro de clientes e partes vinculadas aos processos |
 | **Cálculos** | Central Cível e Financeira (Lei 14.905/24, Correção/Deflação, PRICE/SAC, SFH/SACRE, TVM, Reajuste e `.HTM`), Trabalhista e Previdenciário/CNIS |
 | **Integrações judiciais** | DJEN, DataJud, eproc nacional e PJe nacional — somente leitura local |
-| **Auditoria e Backup** | Registro local de ações e exportação `.atrium-backup` compatível com o **ATRIUM Pro** |
+| **Auditoria e Backup** | Registro local de ações e cópia de segurança cifrada `.atrium-backup`, que restaura nesta mesma instalação |
 
 > **Nota:** Módulos avançados de gestão e inteligência (**Financeiro Jurídico, Cobranças pelo Mercado Pago, Documentos com OCR, CRM/Leads, Relatórios de Produtividade, Assistente de Redação e o robô Atrium IA**) são exclusivos do plano **[ATRIUM Pro na nuvem](https://atrium.adv.br/discover/#planos)**.
 
@@ -115,15 +115,15 @@ Abra `http://127.0.0.1:4173`. No Windows, o `ATRIUM.bat` automatiza as verifica�
 
 ---
 
-## Como migrar do Senda para o ATRIUM Pro na nuvem em 1 minuto
+## Como levar seus dados do Senda para o ATRIUM Pro na nuvem
 
 Começou pelo Senda e sentiu falta de acessar pelo celular, trabalhar em equipe, emitir cobranças pelo Mercado Pago, gerenciar documentos com OCR ou usar o robô **Atrium IA**?
 
-1. No Senda, abra **Configurações → Segurança / Backup** e clique em **Exportar Backup (`.atrium-backup`)**.
-2. Crie sua conta gratuita de 14 dias em **[https://atrium.adv.br/login?auth=register](https://atrium.adv.br/login?auth=register)**.
-3. Importe o arquivo `.atrium-backup`: todos os seus processos, publicações, tarefas e contatos entram na nuvem imediatamente.
+A cópia `.atrium-backup` é cifrada com a chave da sua instalação e fica vinculada ao identificador do seu escritório. Por isso, ela não abre em outra instalação nem em uma conta nova na nuvem.
 
-Dúvidas sobre a edição na nuvem: [contato@atrium.adv.br](mailto:contato@atrium.adv.br).
+1. Crie sua conta gratuita de 14 dias em **[https://atrium.adv.br/login?auth=register](https://atrium.adv.br/login?auth=register)** e conheça o serviço.
+2. Antes de encerrar o uso do Senda, combine a transferência dos dados com a equipe: [contato@atrium.adv.br](mailto:contato@atrium.adv.br).
+3. Mantenha a instalação do Senda e a pasta de dados até conferir tudo na nuvem.
 
 ---
 
@@ -131,6 +131,9 @@ Dúvidas sobre a edição na nuvem: [contato@atrium.adv.br](mailto:contato@atriu
 
 - Os dados locais ficam em `data/` dentro da instalação, ou em `%APPDATA%\ATRIUM\data` no app desktop.
 - Backups `.atrium-backup` são arquivos JSON cifrados com AES-256-GCM e checksum SHA-256, exportáveis pela tela de administração.
+- A cópia `.atrium-backup` serve para voltar no tempo **na mesma instalação**. Ela não restaura em uma instalação nova, mesmo com a chave correta, porque depende do identificador do escritório guardado na pasta de dados.
+- Para se proteger de perda do computador, guarde também a **pasta de dados inteira**, copiada com o ATRIUM desligado, e o arquivo `.env`. O passo a passo está em [Instalação](docs/INSTALLATION.md#recuperar-em-outro-computador).
+- A cópia não leva os arquivos anexados em Documentos; eles só existem na pasta de dados.
 - A chave `AUTH_ENCRYPTION_KEY` é indispensável para recuperar estado e backups cifrados locais: guarde-a em local seguro. No **[ATRIUM Pro na nuvem](https://atrium.adv.br)**, backups diários e infraestrutura são gerenciados automaticamente pela equipe do ATRIUM.
 
 Leia [.github/SECURITY.md](.github/SECURITY.md) e as [fronteiras de segurança](specs/security-boundaries.md).

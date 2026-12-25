@@ -65,7 +65,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r39b.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-r39b.1';
-import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r38b11.1';
+import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r39b.1';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r39b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -97,7 +97,7 @@ import { classifyIntimationAct, createPublicationsFeature } from './features/pub
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r39b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.1';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.2';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r39b.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r39b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;

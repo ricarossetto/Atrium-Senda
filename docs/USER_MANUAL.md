@@ -174,7 +174,11 @@ Ao restaurar, o backend:
 4. cria snapshot pré-restauração;
 5. grava o novo estado de forma atômica.
 
-Não restaure backup desconhecido. Faça uma cópia do diretório `data/` antes de atualização ou recuperação.
+A cópia só restaura na mesma instalação. Se o computador se perder, ela sozinha não basta, nem com a chave: guarde também uma cópia da pasta de dados inteira, feita com o ATRIUM desligado. Veja [Recuperar em outro computador](INSTALLATION.md#recuperar-em-outro-computador).
+
+Depois de restaurar, o ATRIUM informa os documentos que voltaram sem o arquivo e os arquivos que ficaram sem registro. Também volta a buscar no DJEN as publicações desde a data da cópia, em até 60 dias.
+
+Não restaure backup desconhecido. Faça uma cópia da pasta de dados antes de atualização ou recuperação.
 
 ## Tema claro e escuro
 

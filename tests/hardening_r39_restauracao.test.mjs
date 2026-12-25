@@ -251,3 +251,41 @@ test('R39A-P2-04: arquivo incluído depois da cópia é listado, recuperado ou e
     await context.end();
   }
 });
+
+// ============================================================================
+// R39A-P1-03 — o que a documentação promete é o que acontece
+// ============================================================================
+
+test('R39A-P1-03: a cópia não abre em instalação nova; a pasta de dados inteira com a mesma chave, sim', async () => {
+  const origin = await office();
+  const { keys } = origin;
+  let fresh = null;
+  let moved = null;
+  try {
+    const { backupData } = await origin.backup();
+    await origin.stop();
+
+    fresh = await office({ env: keys });
+    const refused = await fresh.restore(backupData);
+    assert.equal(refused.status, 400);
+    assert.match((await refused.json()).message, /pertence a outro escritório/);
+    await fresh.end();
+
+    // Procedimento de docs/INSTALLATION.md: pasta de dados copiada com o programa encerrado.
+    moved = await office({ env: keys, copyFrom: origin.dataDirectory });
+    assert.deepEqual((await moved.state()).state.contacts.map(item => item.id), ['contato-base']);
+    assert.equal((await moved.restore(backupData)).status, 200, 'na pasta copiada, a cópia continua válida');
+  } finally {
+    await moved?.end();
+    await origin.end();
+  }
+});
+
+test('R39A-P1-03: textos públicos não prometem restauração em instalação nova', async () => {
+  const read = file => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
+  for (const file of ['README.md', 'docs/BETA_TESTER_GUIDE.md', 'docs/INSTALLATION.md', 'docs/USER_MANUAL.md', 'js/features/configuration.js', 'js/features/system-admin.js']) {
+    const text = await read(file);
+    assert.doesNotMatch(text, /migra[çr][^.\n]*1 minuto|restaure em um diretório vazio|importe (?:o|seu) arquivo `?(?:<code>)?\.atrium-backup/i, file);
+    assert.match(text, /só abre n|na mesma instalação|somente na instalação|só abre nesta/i, `${file} informa a restrição`);
+  }
+});

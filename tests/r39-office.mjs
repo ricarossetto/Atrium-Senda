@@ -1,7 +1,7 @@
 /** Escritório sintético com servidor de verdade, para as suítes da rodada 39B. */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -11,7 +11,7 @@ import { postJson, startTestServer } from './helpers.mjs';
 
 export const PASSWORD = 'Senha-Titular-R39B-2026!';
 
-export async function office({ env = {}, withState = true } = {}) {
+export async function office({ env = {}, withState = true, copyFrom = null } = {}) {
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'r39b-restore-'));
   const keys = { AUTH_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AUTH_SESSION_SECRET: randomBytes(48).toString('base64url'), ...env };
   const context = { dataDirectory, keys, server: null, headers: null };
@@ -56,6 +56,12 @@ export async function office({ env = {}, withState = true } = {}) {
   };
   context.restore = backupData => context.post('/api/system/backup/restore', { backupData, password: PASSWORD });
 
+  if (copyFrom) {
+    await cp(copyFrom, dataDirectory, { recursive: true });
+    await context.start();
+    await context.login();
+    return context;
+  }
   await context.start();
   let res = await postJson(context.url('/api/auth/setup'), { username: 'titular.r39', displayName: 'Advogada Teste', email: 'titular.r39@example.test', password: PASSWORD });
   const setup = await res.json();

@@ -306,7 +306,7 @@ export function createSystemAdminFeature({
             <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: var(--muted); line-height: 1.6;">
               <li>Cada backup possui <strong>checksum SHA-256</strong> e é protegido com <strong>criptografia AES-256-GCM</strong>.</li>
               <li>Antes de qualquer restauração, o sistema cria automaticamente um snapshot de emergência pré-restauração.</li>
-              <li>A restauração preserva a integridade de todas as chaves e usuários cadastrados.</li>
+              <li>A cópia só abre nesta instalação. Para se proteger de perda do computador, guarde também a pasta de dados inteira.</li>
             </ul>
           </div>
         </div>`;
@@ -337,7 +337,7 @@ export function createSystemAdminFeature({
               <span class="backup-v2-index">02</span>
               <p class="eyebrow">Restaurar</p>
               <h5>Restaurar uma cópia existente</h5>
-              <p>A restauração é uma ação sensível. O sistema pedirá confirmação antes de enviar o arquivo.</p>
+              <p>A cópia só abre nesta instalação. Para se proteger de perda do computador, guarde também a pasta de dados inteira.</p>
               <label class="button configuration-restore-button" for="inputRestoreBackup">${iconSvg('upload')}Selecionar arquivo para restaurar</label>
               <input type="file" id="inputRestoreBackup" accept=".atrium-backup,.json" class="configuration-restore-input">
             </article>
