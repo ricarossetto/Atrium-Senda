@@ -1,12 +1,14 @@
 /**
  * Rodada 39B-R10 — REV39B-R9-BLK-01: a senha anotada na mesma linha de um telefone com DDD fica oculta, e o telefone
- * sozinho na linha continua localizável.
+ * sozinho na linha continua localizável. OBS-01: frase que imita etapa de roteiro e senha depois do item na mesma linha
+ * ficam ocultas; intervalo de senhas de fila e valor corrigido até ontem ou até esta data continuam localizáveis.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { SEARCH_INDEX_VERSION } from '../lib/search-index.mjs';
 import { hideSecrets } from '../lib/search-secrets.mjs';
@@ -96,4 +98,93 @@ test('BLK-01: pela rota real, o titular localiza o telefone e não vê a senha q
   }
 });
 
-test('BLK-01: o índice em memória é refeito com as regras novas', () => assert.ok(SEARCH_INDEX_VERSION >= 16));
+test('OBS-01: depois de traço ou seta, só a etapa conhecida é de roteiro; o resto pode ser a senha', () => {
+  assertHidden([
+    ['Senha - acesso de cavalo azul', 'Senha - [oculto]'],
+    ['Senha - confirmação por pardal', 'Senha - [oculto]'],
+    ['Senha - validação de cavalo azul', 'Senha - [oculto]'],
+    ['Senha - código enviado por pardal', 'Senha - [oculto]'],
+    ['Senha \u2192 código do Benedito', 'Senha \u2192 [oculto]'],
+    ['Senha -> acesso de cavalo azul', 'Senha -> [oculto]'],
+    ['Senha - acesso de Abc123', 'Senha - [oculto]'],
+    ['Senha - código do portal Abc123', 'Senha - [oculto]']
+  ]);
+  assertVisible([
+    'Senha - confirmação por SMS', 'Senha - código enviado por e-mail', 'Senha - código enviado ao cliente', 'Senha - código recebido no celular', 'Senha - login no portal', 'Senha - acesso ao sistema',
+    'Senha - acesso de terceiros', 'Senha - validação em duas etapas', 'Senha - confirmação de identidade', 'Senha - validação por meio do aplicativo', 'Senha - token',
+    'Fluxo: senha \u2192 código por SMS \u2192 acesso', 'Senha \u2192 autenticação por biometria', 'Passo 1: senha - passo 2: token'
+  ]);
+});
+
+test('OBS-01: texto jurídico comum depois de traço continua localizável', () => assertVisible([
+  'Fraude bancária e senha - acesso indevido por terceiros', 'Fornecimento da senha - responsabilidade do banco', 'Golpe com senha bancária - dever de segurança', 'Tema 466 e uso de senha - fortuito interno',
+  'Redefinir senha - ligar para o cliente', 'Senha - obrigatória para o acesso', 'Senha bancária - responsabilidade objetiva', 'Vazamento de senhas - dano moral presumido'
+]));
+
+test('OBS-01: o número do item e o nome do acesso na mesma linha não são a senha', () => {
+  assertHidden([
+    ['Senha --> 1. Abc123', 'Senha --> 1. [oculto]'],
+    ['Senha >> INSS - Abc123', 'Senha >> INSS - [oculto]'],
+    ['Senha -> 1. Abc123', 'Senha -> 1. [oculto]'],
+    ['Senha: 1. Abc123', 'Senha: 1. [oculto]'],
+    ['Senha: eproc - Abc123', 'Senha: eproc - [oculto]'],
+    ['Senha: 1. 482133', 'Senha: 1. [oculto]'],
+    ['Senha: 1. 482133, falar com Osvaldo', 'Senha: 1. [oculto], falar com Osvaldo'],
+    ['Senha bancária: 1. Abc123', 'Senha bancária: 1. [oculto]'],
+    ['token -> INSS - Abc123 do Osvaldo', 'token -> INSS - [oculto] do Osvaldo'],
+    // Depois de seta, também a senha só de letras.
+    ['Senha --> 1. pardal', 'Senha --> 1. [oculto]'],
+    ['Senha >> INSS - cavalo azul', 'Senha >> INSS - [oculto]']
+  ]);
+  // O item que traz texto não some.
+  for (const [text, kept] of [
+    ['Senha: a) responsabilidade do banco; b) dano moral', 'responsabilidade do banco; b) dano moral'], ['Senha: 1. trocar a cada mês', 'trocar a cada mês'], ['Senha: 1. 1234 clientes lesados', '1234 clientes lesados'],
+    ['Senha \u2192 1. informar CPF', 'informar CPF'], ['Senha \u2192 2. token', 'token']
+  ]) assert.ok(hideSecrets(text).endsWith(kept), hideSecrets(text));
+});
+
+test('OBS-01: o intervalo redondo é de senhas de fila; o par que não é redondo pode ser de senhas', () => {
+  assertVisible([
+    'Senhas disponíveis: 1000-1500', 'Senhas do dia: 1000-1500', 'Lista de senhas: 1000-1500', 'Senhas disponíveis: 1001-1500 no balcão', 'Senhas do dia: 1000-1500 por dia', 'Senhas do dia: 1-80',
+    'Senhas do dia: 1000-1500, distribuídas pela manhã', 'Senhas de hoje: 1000-1500', 'Senhas para atendimento: 1000-1500'
+  ]);
+  assertHidden([
+    ['Senhas disponíveis: 1234-5678', 'Senhas disponíveis: [oculto]'],
+    ['Senhas do dia: 1234-5678', 'Senhas do dia: [oculto]'],
+    ['Lista de senhas: 1234-5678', 'Lista de senhas: [oculto]'],
+    ['Senhas do dia: 1500-1000', 'Senhas do dia: [oculto]'],
+    ['Senhas do dia: pardal', 'Senhas do dia: [oculto]'],
+    ['Senhas do dia: 1000-1500, Abc123', 'Senhas do dia: 1000-1500, [oculto]'],
+    // Sem palavra de fila, o par é de senhas, ainda que redondo.
+    ['Senhas: 1000-1500', 'Senhas: [oculto]'],
+    ['Senhas INSS: 1000-1500', 'Senhas INSS: [oculto]'],
+    ['Senha do dia: 1000-1500', 'Senha do dia: [oculto]']
+  ]);
+});
+
+test('OBS-01: valor atualizado até ontem ou até esta data é quantia; a senha atualizada, não', () => {
+  assertVisible([
+    'Senha bancária: 1234 atualizado até ontem', 'Senha bancária: 1234 atualizado até anteontem', 'Senha bancária: 1234 atualizado até esta data', 'Senha bancária: 1234 atualizado até essa data', 'Senha bancária: 1234 atualizado até este mês',
+    'Senha bancária: 1234 atualizado até hoje', 'Senha bancária: 1234 atualizado até a data do pagamento', 'Senha bancária: 1234 atualizado até o dia do depósito'
+  ]);
+  assertHidden([
+    ['Senha Nubank: 4821 atualizada até dezembro', 'Senha Nubank: [oculto]'],
+    ['Senha Nubank: 4821 atualizada até ontem', 'Senha Nubank: [oculto]'],
+    ['Senha Nubank: 4821 atualizada até esta data', 'Senha Nubank: [oculto]'],
+    ['PIN Nubank: 4821 atualizado até ontem', 'PIN Nubank: [oculto]'],
+    ['Senha INSS: 4821 atualizado até esta data', 'Senha INSS: [oculto]']
+  ]);
+});
+
+test('OBS-01: depois de "a senha é a seguinte -", a frase inteira some, e a especificação declara isso', async () => {
+  assertHidden([
+    ['A senha é a seguinte - pardal', 'A senha é a seguinte - [oculto]'],
+    ['A senha é a seguinte - cavalo azul', 'A senha é a seguinte - [oculto]'],
+    ['A senha é a seguinte - O réu sustenta que o banco falhou no dever de segurança', 'A senha é a seguinte - [oculto]'],
+    ['A senha é a seguinte verificação', 'A senha é a seguinte [oculto]']
+  ]);
+  const spec = await readFile(new URL('../specs/full-text-search.md', import.meta.url), 'utf8');
+  assert.match(spec, /pode ser ocultado sem ser segredo a frase inteira depois de “a senha é a seguinte -”[^\n]*“verificação”, “dificuldade”, “chave”/);
+});
+
+test('BLK-01 e OBS-01: o índice em memória é refeito com as regras novas', () => assert.ok(SEARCH_INDEX_VERSION >= 16));
