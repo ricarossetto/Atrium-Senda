@@ -80,6 +80,8 @@ Preferências e destinatários por workspace, eventos deduplicados, outbox com r
 - O escritorio canonico `ws-4c0597cc-8aab-4a1c-8b2f-700c793eab32` e o `defaultWorkspaceId` e persiste em `data/` (raiz); o `data/notifications.sqlite` da raiz e o banco canonico desse tenant — nao e residuo legado.
 - Workspaces nao padrao usam `NotificationDatabase.forWorkspace` em `data/workspaces/<id>/notifications.sqlite` (criado on-demand); nenhum existe hoje.
 - Webhooks do Resend resolvem o tenant exclusivamente por routing tags assinadas (`atrium_tenant`/`atrium_outbox`); outbox ids anteriores a um restore/reset respondem `OUTBOX_NOT_FOUND` fail-safe, sem varredura entre tenants.
+- Registrar o evento do provedor e atualizar a entrega é uma transação só. Se a entrega ainda não foi registrada ou o banco falha, nada é gravado e a resposta é `503`, para o provedor reenviar o mesmo evento. Envio já encerrado sem entrega registrada não pede reenvio, mas devolução permanente e reclamação continuam bloqueando o endereço.
+- A situação da entrega só avança: `SENT` < `DELAYED` < `DELIVERED` < `FAILED` < `SUPPRESSED` < `BOUNCED` < `COMPLAINED`. Evento atrasado guarda a própria data sem rebaixar a situação. Cobertura: `tests/hardening_r39_webhook_email.test.mjs`.
 - Nenhuma migracao de layout e necessaria para o funcionamento; o historico de outbox/deliveries existente e preservado.
 ## Security boundary
 
