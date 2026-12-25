@@ -2,6 +2,8 @@ import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r3
 import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
+/** Quantos eventos de auditoria a tela mantém: o mesmo limite do servidor. */
+const AUDIT_RETENTION = 1000;
 
 export const EXTERNAL_CALENDAR_SOURCE_ID = 'external-calendar';
 export const LEGACY_EXTERNAL_CALENDAR_SOURCE_ID = 'advbox-calendar';
@@ -728,7 +730,7 @@ export const Store = {
     const author = globalThis.KellerAuth?.currentUser?.displayName || (typeof target === 'string' ? target : actor);
     const entry = { id: uid('audit'), at: new Date().toISOString(), action, detail, actor: author, ...link };
     this.state.audit.unshift(entry);
-    this.state.audit = this.state.audit.slice(0, 250);
+    this.state.audit = this.state.audit.slice(0, AUDIT_RETENTION);
     this.save();
     return entry;
   },

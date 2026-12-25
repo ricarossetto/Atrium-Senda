@@ -25,7 +25,7 @@ O painel separado de análise operacional montado na mesma view tem contrato em 
 
 - Renderizar o painel de performance no hero do dashboard e a aba Relatórios.
 - Filtrar por período, responsável e tipo de atividade; ordenar a tabela-resumo (nome, concluídas, pontos).
-- Exportar CSV local (dois blocos: produtividade por responsável e conclusões do período).
+- Exportar CSV local (cabeçalho com período, filtros e data de emissão, mais dois blocos: produtividade por responsável e conclusões do período).
 - Alternar o gráfico para a tabela acessível equivalente.
 
 ## Forbidden operations
@@ -37,7 +37,15 @@ O painel separado de análise operacional montado na mesma view tem contrato em 
 
 ## State model
 
-Nenhum estado persistido. Filtros e ordenação vivem em memória da feature; o relatório (`computeProductivityReport`) é recriado a cada renderização a partir do estado oficial. `buildProductivityCsv` produz texto CSV puro (dois blocos, citação RFC 4180 de células com vírgula/aspas).
+Nenhum estado persistido. Filtros e ordenação vivem em memória da feature; o relatório (`computeProductivityReport`) é recriado a cada renderização a partir do estado oficial. O relatório calcula sempre todas as linhas; só a apresentação limita quantas aparecem na tela.
+
+Contrato do CSV (`buildProductivityCsv`, com as células de `js/core/csv.js`, única fonte de CSV do frontend):
+
+- Pronto para planilha em português: BOM UTF-8, separador `;`, linhas em CRLF e vírgula decimal, sem separador de milhar. Datas com hora no horário de Brasília (`dd/mm/aaaa hh:mm`).
+- Começa com título, período, responsável, tipo de atividade e data de emissão.
+- Leva todas as linhas do período, sem corte. A tabela por responsável segue a ordenação escolhida na tela; as conclusões vão da mais recente para a mais antiga. Empates têm desempate fixo, e o mesmo dado gera sempre o mesmo arquivo.
+- Todo texto vai entre aspas. Texto que a planilha leria como fórmula (`=`, `+`, `-`, `@`, `|` e as formas largas) recebe um apóstrofo no começo da célula e depois de `;`, `,`, tabulação ou quebra de linha. Número negativo continua número.
+- Processo com vinte dígitos sai com a pontuação CNJ, para a planilha não arredondar.
 
 ## Security boundary
 
@@ -55,4 +63,4 @@ Nada é salvo. A exportação CSV não grava estado; filtros voltam ao padrão (
 
 ## Relevant tests
 
-`tests/task_performance.test.mjs`, `tests/reports_feature.mjs`, `tests/ui_v2_reports.mjs`, `tests/visual_ui_v2_reports.mjs`, `tests/dashboard_feature.mjs` e `tests/ui_v2_dashboard.mjs`.
+`tests/hardening_r40b_exportacoes.test.mjs`, `tests/task_performance.test.mjs`, `tests/reports_feature.mjs`, `tests/ui_v2_reports.mjs`, `tests/visual_ui_v2_reports.mjs`, `tests/dashboard_feature.mjs` e `tests/ui_v2_dashboard.mjs`.

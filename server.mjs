@@ -73,10 +73,11 @@ import { createGoogleCalendarService } from './lib/calendar-sync/google-calendar
 import { COLLECTION_ADMIN_MESSAGE, handleJudicialRoute, isJudicialRoute, JUDICIAL_ROUTE_MISS } from './lib/http/judicial-routes.mjs';
 import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/http/profile-routes.mjs';
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
+import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-export-route.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { applyAuditScopes, auditTarget } from './lib/office/audit-scope.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
@@ -6620,6 +6621,12 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && accessMatch?.[2] === 'access-grants') return await handleProcessAccessRevoke(accessContext, req, res, url, accessMatch);
   }
 
+  if (isAuditExportRoute(req, url)) {
+    return await handleAuditExportRoute({
+      json, assertAuthenticated, readAppStateEnvelope, projectStateForSession,
+      auditRestricted: session => isSecretaryWorkspaceRestricted(session) || !canReadAuditTrail(session)
+    }, req, res);
+  }
   if (isNotificationInboxRoute(url)) {
     const outcome = await handleNotificationInboxRoute({
       json,

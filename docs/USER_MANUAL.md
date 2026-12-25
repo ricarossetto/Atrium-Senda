@@ -156,7 +156,7 @@ O sino abre pendências baseadas em publicações, tarefas e avisos internos rea
 
 ## Auditoria
 
-A Auditoria registra ações relevantes, ator, data e detalhe permitido. Use filtros e exportação para conferência. Não espere que segredos, senhas, chave Gemini ou conteúdo sensível proibido apareçam no log — essa ausência é intencional.
+A Auditoria registra ações relevantes, ator, data e detalhe permitido. Use filtros e exportação para conferência. O arquivo exportado leva todos os eventos que você pode ver, com o total e o período; o ATRIUM guarda os 1.000 mais recentes. Não espere que segredos, senhas, chave Gemini ou conteúdo sensível proibido apareçam no log — essa ausência é intencional.
 
 ## Configurações
 

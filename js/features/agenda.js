@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,

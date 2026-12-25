@@ -8,18 +8,20 @@ Manter ledger de ações relevantes com ator autoritativo, minimização de PII 
 
 ## Canonical authority
 
-`js/core/store.js`, `js/features/audit.js`, `server.mjs`, `lib/office/audit-scope.mjs` (alcance de cada evento) e `js/views/ui-v2/audit-presenter.js`.
+`js/core/store.js`, `js/features/audit.js`, `server.mjs`, `lib/office/audit-scope.mjs` (alcance de cada evento), `lib/http/audit-export-route.mjs` (exportação) e `js/views/ui-v2/audit-presenter.js`.
 
 ## Invariants
 
 - Novos registros são ordenados do mais recente para o mais antigo.
 - Backend usa ator autenticado em mutações autoritativas.
 - Filtros/busca/exportação não mutam o ledger.
-- O ledger renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de eventos, sem reordenar nem apagar. Paginação é preferência de apresentação local: filtros, busca e tamanho resetam para a página 1; a navegação entre páginas a preserva. Exportação segue integral.
+- O ledger renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de eventos, sem reordenar nem apagar. Paginação é preferência de apresentação local: filtros, busca e tamanho resetam para a página 1; a navegação entre páginas a preserva. A exportação não depende da página nem da janela do navegador.
 - Audit de contatos não inclui CPF/RG/telefone/e-mail/endereço/notas.
 - Cada evento tem um alcance, decidido pelo servidor em `lib/office/audit-scope.mjs`: `office` (quem pode ver a auditoria), `private` (só o titular do registro particular) ou `restricted` (a ação aparece para todos, e o detalhe só para quem a praticou, porque o registro não foi localizado). O alcance enviado pelo navegador é ignorado; a tela informa apenas o tipo e o id do registro.
 - O alcance é resolvido pelo registro atual e pelo anterior à gravação: excluir ou mudar o vínculo de um registro particular não revela o que já foi auditado. Eventos antigos, sem alcance gravado, são classificados na leitura e regravados no próximo salvamento.
 - A mesma regra vale para tela, busca, assistente, exportação e `GET /api/admin/audit`.
+- A exportação sai do servidor, em `GET /api/audit/export`, com sessão e a mesma projeção de acesso de `/api/state`: quem não vê a auditoria recebe `403`. O arquivo JSON informa `total`, `period` (`from`/`to`), `exportedAt`, `retentionLimit` e `detailsHidden` (eventos cujo detalhe não foi exibido para esta pessoa), além de `events`. A tela salva o que estiver pendente antes de pedir o arquivo e, em caso de falha, mostra o erro sem gerar um arquivo parcial.
+- Servidor e navegador guardam os 1.000 eventos mais recentes.
 - CPF e CNPJ são mascarados na gravação, na leitura e na tela (`js/core/tax-id-mask.js`). A auditoria de credencial registra só que a chave foi atualizada ou removida, sem parte dela.
 
 ## Allowed operations
@@ -36,7 +38,7 @@ Manter ledger de ações relevantes com ator autoritativo, minimização de PII 
 
 ## State model
 
-Entradas imutáveis por ID com `at`, `action`, `detail` e `actor`; limites de retenção atuais são aplicados pelas autoridades existentes.
+Entradas imutáveis por ID com `at`, `action`, `detail` e `actor`; o limite de 1.000 eventos é aplicado pelo servidor ao gravar.
 
 ## Security boundary
 

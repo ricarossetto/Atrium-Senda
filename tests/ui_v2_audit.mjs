@@ -33,11 +33,11 @@ assert.match(portalSource, /renderAudit\(filter = 'all', query = ''\) \{ return 
 assert.doesNotMatch(featureSource, /\b(?:fetch|secureFetch)\s*\(|localStorage|sessionStorage|setInterval|setTimeout/);
 assert.doesNotMatch(featureSource, /store\.audit\s*\(|\.splice\s*\(|\.sort\s*\(|\.reverse\s*\(/);
 const auditPresenterImports = presenterSource.match(/^\s*import\s.*$/gm) || [];
-assert.equal(auditPresenterImports.length, 1, 'Audit presenter só importa o formatador compartilhado de auditoria de acessos.');
-assert.match(auditPresenterImports[0], /core\/office-audit-format\.js/);
+assert.equal(auditPresenterImports.length, 2, 'Audit presenter só importa o formatador de auditoria de acessos e a máscara de CPF/CNPJ.');
+assert.match(auditPresenterImports.join('\n'), /core\/office-audit-format\.js[\s\S]*core\/tax-id-mask\.js|core\/tax-id-mask\.js[\s\S]*core\/office-audit-format\.js/);
 assert.doesNotMatch(presenterSource, /\bStore\b|store\.state|secureFetch|\bfetch\s*\(|\.save\s*\(|\.flush\s*\(|\baudit\s*\(|localStorage|sessionStorage|setInterval|setTimeout/);
 assert.doesNotMatch(presenterSource, /\.sort\s*\(|\.reverse\s*\(|innerHTML|insertAdjacentHTML/);
-assert.match(storeSource, /audit\(action, detail, actor = 'Advogado'\)[\s\S]{0,1000}\.unshift\(entry\)[\s\S]{0,400}\.slice\(0,\s*250\)[\s\S]{0,400}this\.save\(\)/);
+assert.match(storeSource, /audit\(action, detail, target = null, actor = 'Advogado'\)[\s\S]{0,1000}\.unshift\(entry\)[\s\S]{0,400}\.slice\(0,\s*AUDIT_RETENTION\)[\s\S]{0,400}this\.save\(\)/);
 
 for (const id of ['view-audit', 'auditFilters', 'auditSearch', 'btnExportAuditLog', 'btnClearAuditLog', 'auditCountBadge', 'auditList']) {
   assert.equal((indexSource.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} deve permanecer único.`);

@@ -1,8 +1,8 @@
-import { Store } from '../core/store.js?v=3.6.1-r40b.1';
+import { Store } from '../core/store.js?v=3.6.1-r40b.4';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
 import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r33b.1';
 import { buildActivityInbox } from '../core/activity-inbox.js?v=3.5.0';
-import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r27b.1';
+import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r40b.4';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';
 import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-steps.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';

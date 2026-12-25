@@ -261,9 +261,9 @@ test('R27A-P3-02: csvCell neutraliza \\u0000= e | em task-performance.js e calcu
     ],
     completions: []
   });
-  assert.ok(prodCsv.includes("'=1+1,"), 'Deve remover NUL e neutralizar =1+1');
-  assert.ok(prodCsv.includes("'|calc,"), 'Deve neutralizar pipe inicial');
-  assert.ok(prodCsv.includes('\n-120,50,') || prodCsv.includes('"-120,50",'), 'Deve preservar número negativo puro');
+  assert.ok(prodCsv.includes(`"'=1+1";`), 'Deve remover NUL e neutralizar =1+1');
+  assert.ok(prodCsv.includes(`"'|calc";`), 'Deve neutralizar pipe inicial');
+  assert.ok(prodCsv.includes('\n-120,50;'), 'Deve preservar número negativo puro');
 
   const civelCsv = buildCivelCsv({
     modalidade: 'planilha_debito',
@@ -272,8 +272,8 @@ test('R27A-P3-02: csvCell neutraliza \\u0000= e | em task-performance.js e calcu
       { especie: 'debito', descricao: '|calc', data: '2026-01-01', valorOriginal: -50, fatorCorrecao: 1, valorCorrigido: -50, juros: 0, total: -50 }
     ]
   });
-  assert.ok(civelCsv.includes(";'=CMD();"), 'Cível CSV deve neutralizar \\u0000=');
-  assert.ok(civelCsv.includes(";'|calc;"), 'Cível CSV deve neutralizar |');
+  assert.ok(civelCsv.includes(`;"'=CMD()";`), 'Cível CSV deve neutralizar \\u0000=');
+  assert.ok(civelCsv.includes(`;"'|calc";`), 'Cível CSV deve neutralizar |');
   assert.ok(!civelCsv.includes('\u0000'), 'Cível CSV não deve preservar byte NUL');
 });
 

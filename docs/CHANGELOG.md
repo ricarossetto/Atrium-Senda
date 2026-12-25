@@ -22,6 +22,8 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Relato de erro**: a tela só diz que o relato foi registrado quando ele foi mesmo gravado, e um registro danificado é guardado à parte em vez de ser apagado. O limite por hora vale para cada pessoa. A prévia é idêntica ao que o servidor guarda.
 - **Recriar dados derivados**: não descarta mais publicações, processos e contatos coletados que ainda não estavam no acervo; eles são guardados antes. A ação fica registrada na auditoria.
 - **Diagnóstico**: quando o acervo não abre, a tela informa a situação em vez de mostrar contagens zeradas. O tamanho considera o acervo inteiro, com aviso a partir de 80% do limite. A data da última cópia e o provedor de IA passam a ser os reais, e a exportação mostra o erro na própria tela.
+- **Relatório de produtividade em CSV**: abre direto na planilha em português, com `;`, vírgula decimal e datas no horário de Brasília. Informa período, filtros e data de emissão, leva todas as conclusões e segue a ordem da tela.
+- **Exportação da auditoria**: leva todos os eventos guardados no servidor que a pessoa pode ver, com total e período, e não só os que estavam no navegador.
 - **Redefinição do escritório**: remove também os relatos de erro e se recupera de uma queda no meio da operação.
 - **Notificações**: a conclusão de uma tarefa excluída deixa de mostrar cliente e processo.
 - **Documentos**: em telas de largura média, a lista volta a mostrar o nome dos arquivos; as ações ficam abaixo do texto quando falta espaço, e nomes longos quebram a linha em vez de aparecer cortados.

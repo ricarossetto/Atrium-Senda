@@ -1,6 +1,6 @@
-import { Store } from '../core/store.js?v=3.6.1-r40b.1';
-import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.6.1-r27b.1';
-import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.5.0';
+import { Store } from '../core/store.js?v=3.6.1-r40b.4';
+import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.6.1-r40b.4';
+import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.6.1-r40b.4';
 import { officeScopeItems } from '../core/office-scope.js?v=3.5.0';
 
 const todayIsoSaoPaulo = (now = new Date()) => {
@@ -92,7 +92,7 @@ export function createReportsFeature({
     exportCsv() {
       const report = currentReport || this.compute();
       try {
-        const blob = new (globalThis.Blob || windowRef.Blob)([buildProductivityCsv(report)], { type: 'text/csv;charset=utf-8' });
+        const blob = new (globalThis.Blob || windowRef.Blob)([buildProductivityCsv(report, { sort })], { type: 'text/csv;charset=utf-8' });
         const url = globalThis.URL.createObjectURL(blob);
         const anchor = documentRef.createElement('a');
         anchor.href = url;
