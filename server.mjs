@@ -57,6 +57,7 @@ import { createFabricaClient } from './lib/calc/fabrica.mjs';
 import { InpiService } from './lib/inpi/inpi-service.mjs';
 import { createInpiHttpHandler } from './lib/http/inpi-routes.mjs';
 import { assertJsonContentType, createRequestGuard } from './lib/http/request-guard.mjs';
+import { spreadsheetReader } from './lib/http/spreadsheet-reader.mjs';
 import { createHealthHttpHandler, isHealthRoute } from './lib/http/health-routes.mjs';
 import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
@@ -3176,7 +3177,8 @@ function enforceSpreadsheetImportRateLimit(req, session) {
   bucket.count += 1;
   spreadsheetImportWindows.set(key, bucket);
   if (bucket.count > 20) {
-    throw Object.assign(new Error('Limite temporário de importações de planilha atingido. Aguarde um minuto.'), { statusCode: 429 });
+    const retryAfter = Math.max(1, Math.ceil((bucket.startedAt + 60_000 - now) / 1000));
+    throw Object.assign(new Error('Limite temporário de importações de planilha atingido. Aguarde um minuto.'), { statusCode: 429, retryAfter });
   }
 }
 
@@ -9269,7 +9271,7 @@ Diretrizes essenciais:
       }
       enforceSpreadsheetImportRateLimit(req, session);
       const body = await readJson(req, 10_000_000);
-      const answer = await readImportedSpreadsheetJson(body);
+      const answer = await readImportedSpreadsheetJson(body, spreadsheetReader(session, res));
       return json(res, 200, answer);
     }
     if (req.method === 'GET' && url.pathname === '/api/sync/status') {

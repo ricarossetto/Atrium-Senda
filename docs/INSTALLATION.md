@@ -52,7 +52,7 @@ O ATRIUM abre o acervo inteiro na memória para ler, salvar, copiar e restaurar.
 | 30 MB | cerca de 1 GB | 4 GB de RAM |
 | perto de 64 MB, o máximo de uma cópia | de 1,4 a 1,7 GB | 8 GB de RAM, com 2 GB livres |
 
-Importar uma planilha abre um processo separado enquanto o arquivo é lido. Uma planilha comum usa cerca de 0,1 GB a mais; uma no limite de 500 mil células, até cerca de 0,8 GB. Até duas são lidas ao mesmo tempo.
+Importar uma planilha abre um processo separado enquanto o arquivo é lido. Uma planilha comum usa cerca de 0,1 GB a mais; uma no limite de 500 mil células, até cerca de 0,8 GB. Até duas são lidas ao mesmo tempo, uma por pessoa.
 
 Com acervo perto do limite, salvar, copiar ou restaurar pode deixar as outras telas esperando alguns segundos. Com pouca memória livre, o servidor pode encerrar no meio da operação; o acervo gravado antes dela é preservado. O diagnóstico do sistema mostra o tamanho do arquivo de estado, que é cerca de um terço maior que o acervo por estar cifrado.
 
