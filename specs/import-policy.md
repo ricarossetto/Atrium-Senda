@@ -8,7 +8,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 
 ## Canonical authority
 
-`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`.
+`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs` e `lib/spreadsheet-matrix.mjs`.
 
 ## Invariants
 
@@ -19,6 +19,8 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 - Importação em lote: vários arquivos podem ser analisados na mesma revisão (`importerFileList`); a prévia consolidada soma linhas e categorias por arquivo e o commit é único, com um `store.flush()` revisionado.
 - Resultado parcial é honesto: arquivo ilegível aparece com erro real na revisão e no audit, o lote íntegro navega ao final e o lote com falha permanece na revisão com o resultado por arquivo, sem esconder a pendência.
 - A consolidação por arquivo informa novos, conciliados e ignorados; registro manual significativo continua preservado pelo merge oficial.
+- **Teto conferido antes de abrir e antes de converter** (`readFirstSheet`): `/api/import/spreadsheet`, `/api/calc/cnis/importar` e os relatórios XLS do eproc usam a mesma função. Ela conta as células do arquivo antes de abri-lo e confere a área declarada antes de montar a matriz. Importação: 50.000 linhas e 500.000 células; CNIS: 5.000 linhas e 250.000 células. A área inclui posições vazias, então uma célula perdida em `XFD1000` é recusada com `400`, e a mensagem mostra até onde a área vai. Nenhuma linha é cortada em silêncio.
+- Só a primeira folha é lida. Formatos aceitos: XLSX, XLS (inclusive o HTML e o XML que os sistemas salvam como `.xls`) e CSV/texto. ODS, XLSB, SYLK, DIF, dBase e Lotus são recusados com orientação para salvar em um dos aceitos.
 - **Importação por terminal** (`scripts/import-spreadsheet.mjs`, `pnpm import:spreadsheet`): exige o servidor parado (usa a mesma trava do diretório de dados), grava uma cópia cifrada antes da primeira alteração, valida o estado pelas regras do servidor e escreve de forma atômica. Registros existentes são preservados; só `--replace-previous` remove os que vieram de importação anterior. Homônimos permanecem separados: a união exige documento igual.
 
 ## Allowed operations

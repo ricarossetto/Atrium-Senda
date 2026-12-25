@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { contar, plural } from './lib/plural.mjs';
-import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
+import { SPREADSHEET_LIMITS } from './lib/spreadsheet-guard.mjs';
+import { readFirstSheet } from './lib/spreadsheet-matrix.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
@@ -196,9 +197,7 @@ import {
 } from './lib/state-migrations.mjs';
 
 import ExcelJS from 'exceljs';
-import * as xlsxModule from 'xlsx';
 import { publicClientAddress } from './lib/http/client-address.mjs';
-const XLSX = xlsxModule.default || xlsxModule;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
@@ -4795,6 +4794,10 @@ function findHeaderRow(matrix) {
   return bestRow;
 }
 
+function spreadsheetLimitError(limit, unit) {
+  return Object.assign(new Error(`A planilha tem mais de ${limit.toLocaleString('pt-BR')} ${unit} e não foi processada.`), { statusCode: 400 });
+}
+
 async function parseUploadedSpreadsheet(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw Object.assign(new Error('Dados de planilha inválidos.'), { statusCode: 400 });
@@ -4811,16 +4814,10 @@ async function parseUploadedSpreadsheet(input) {
   }
   let matrix = [];
   if (base64) {
-    const buffer = assertSafeSpreadsheetBuffer(Buffer.from(base64, 'base64'), {
-      filename,
-      requireZipForXlsx: true
-    });
     try {
-      const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
-      const sheetName = wb.SheetNames[0];
-      if (!sheetName) throw Object.assign(new Error('A planilha está vazia.'), { statusCode: 400 });
-      const sheet = wb.Sheets[sheetName];
-      matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      const lida = readFirstSheet(Buffer.from(base64, 'base64'), { filename, requireZipForXlsx: true, readOptions: { cellDates: false } });
+      if (!lida) throw Object.assign(new Error('A planilha está vazia.'), { statusCode: 400 });
+      matrix = lida.matrix;
     } catch (err) {
       if (err?.statusCode) throw err;
       throw Object.assign(new Error(`Não foi possível processar a planilha: ${err.message}`), { statusCode: 400 });
@@ -4859,6 +4856,9 @@ async function parseUploadedSpreadsheet(input) {
       cells.push(sanitizeString(current).trim());
       return cells;
     };
+    // Conferido antes de separar: um texto só de separadores viraria milhões de células.
+    if (lines.length > SPREADSHEET_LIMITS.rows) throw spreadsheetLimitError(SPREADSHEET_LIMITS.rows, 'linhas');
+    if (content.split(delimiter).length + lines.length > SPREADSHEET_LIMITS.cells * 2) throw spreadsheetLimitError(SPREADSHEET_LIMITS.cells, 'células');
     matrix = lines.map(line => splitCsvLineRfc4180(line, delimiter));
   } else {
     throw Object.assign(new Error('Nenhum dado de planilha enviado.'), { statusCode: 400 });
@@ -4870,11 +4870,11 @@ async function parseUploadedSpreadsheet(input) {
 
   if (!matrix.length) throw Object.assign(new Error('A planilha não contém dados legíveis.'), { statusCode: 400 });
   if (matrix.length > SPREADSHEET_LIMITS.rows) {
-    throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.rows.toLocaleString('pt-BR')} linhas e não foi processada.`), { statusCode: 400 });
+    throw spreadsheetLimitError(SPREADSHEET_LIMITS.rows, 'linhas');
   }
   const totalCells = matrix.reduce((total, row) => total + (Array.isArray(row) ? row.length : 0), 0);
   if (totalCells > SPREADSHEET_LIMITS.cells) {
-    throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.cells.toLocaleString('pt-BR')} células e não foi processada.`), { statusCode: 400 });
+    throw spreadsheetLimitError(SPREADSHEET_LIMITS.cells, 'células');
   }
 
   const FORBIDDEN_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
