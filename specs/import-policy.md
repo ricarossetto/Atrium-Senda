@@ -24,6 +24,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
   - links sobre mais de 200.000 células somadas, no XLSX (`hyperlink`) e no XLS (`HLink` e `HLinkTooltip`);
   - conteúdo interno em UTF-16 acima dos mesmos limites de células e textos;
   - registro do XLS que declara mais texto do que contém, ou que termina antes do tamanho que deveria informar;
+  - mais de 1.000 marcas sem fim (`<tr ` sem o `>`) ou mais de 8 milhões de marcas em qualquer parte do arquivo, mesmo em uma que a planilha não use;
   - formato de número com mais de 255 caracteres, `CDATA` fora de ordem e folha binária dentro de um XLSX.
 - **Contêiner do XLS lido pelo ATRIUM** (`lib/spreadsheet-cfb.mjs`), sem a biblioteca: cada setor pertence a uma só cadeia. Cadeia em círculo, cadeias que terminam no mesmo trecho ou endereço fora do arquivo são recusados com `400`, e a memória usada não passa do tamanho do arquivo.
 - No XLS, só chegam ao leitor os registros de células, textos, formatos e links. Fórmulas não são interpretadas: vale o valor gravado. O texto total devolvido tem teto de 64 MB, porque um texto guardado uma vez pode ser usado por milhares de células. A abertura é interrompida depois de 30 segundos, como última barreira.
