@@ -101,7 +101,7 @@ import { createCollectorRegistry } from './lib/collectors/collector-jobs.mjs';
 import { buildLegacyEprocJobView } from './lib/judicial/eproc/legacy-job-view.mjs';
 import { redactEprocSecrets, redactEprocSecretsInPlace } from './lib/judicial/eproc/key-redaction.mjs';
 import { reconcileManagedEprocCoverage } from './lib/judicial/coverage-reconciliation.mjs';
-import { resolveDjenCaptureWindow, nextDjenMarker, selectDjenTermsForRun } from './lib/judicial/djen-window.mjs';
+import { djenDaysToCover, resolveDjenCaptureWindow, nextDjenMarker, rewindDjenMarker, selectDjenTermsForRun, DJEN_INITIAL_LOOKBACK_DAYS } from './lib/judicial/djen-window.mjs';
 import {
   normalizeDjenCaptureErrorsQueue,
   reconcileDjenCaptureErrors,
@@ -6046,6 +6046,25 @@ function hasPendingFailuresForScopeTerms(queue, scope, scopeTerms = []) {
   });
 }
 
+/**
+ * Recua os marcadores do DJEN (geral e particular) para a data da cópia restaurada. Sem
+ * marcador, a próxima captura já é a inicial, de 60 dias. Falha aqui cancela a restauração:
+ * seguir deixaria um intervalo de publicações sem busca e sem aviso.
+ */
+async function rewindDjenMarkersForRestore(backupCreatedAt) {
+  let days = 0;
+  for (const scope of ['office', 'private']) {
+    if (!existsSync(djenSyncMarkerFile(scope))) continue;
+    const rewound = rewindDjenMarker(await readDjenSyncMarker(scope), { backupCreatedAt });
+    if (!await saveDjenSyncMarker(rewound, scope)) {
+      throw Object.assign(new Error('A restauração foi cancelada: não foi possível ajustar a busca de publicações para a data da cópia. Nada foi alterado no acervo. Tente de novo.'), { statusCode: 503 });
+    }
+    if (rewound.initialCaptureCompletedAt) days = Math.max(days, djenDaysToCover(rewound.recoverSince));
+  }
+  if (!days) return null;
+  return { lookbackDays: Math.min(days, DJEN_INITIAL_LOOKBACK_DAYS), beyondLimit: days > DJEN_INITIAL_LOOKBACK_DAYS };
+}
+
 function publicationFunnelFile() {
   return path.join(workspaceDataDirectory(), 'publication-funnel-weekly.json');
 }
@@ -7277,6 +7296,7 @@ const server = http.createServer(async (req, res) => {
         readAppStateEnvelope,
         readJson,
         recoveryDirectory,
+        rewindDjenMarkersForRestore,
         saveAppStateDirectUnlocked,
         security,
         stateHealth,
@@ -9738,7 +9758,7 @@ Diretrizes essenciais:
         const djenInboxAdded = djenCounters.inboxAdded;
         const djenInboxUpdated = djenCounters.inboxUpdated;
         const djenHistoricalSkipped = djenCounters.historicalSkipped;
-        console.log(`  [OK] DJEN concluído (${djenCounters.initialCapture ? 'captura inicial de 60 dias' : 'janela de 2 dias'}): ${djenRecords} ${plural(djenRecords, 'publicação', 'publicações')} ${plural(djenRecords, 'lida', 'lidas')} no total (+${djenInboxAdded} ${plural(djenInboxAdded, 'nova', 'novas')} na inbox, ${djenInboxUpdated} ${plural(djenInboxUpdated, 'atualizada', 'atualizadas')}, ${djenHistoricalSkipped} ${plural(djenHistoricalSkipped, 'histórica', 'históricas')} ${plural(djenHistoricalSkipped, 'arquivada', 'arquivadas')}).`);
+        console.log(`  [OK] DJEN concluído (${djenCounters.initialCapture ? 'captura inicial de 60 dias' : `janela de ${djenCounters.lookbackDays} dias`}): ${djenRecords} ${plural(djenRecords, 'publicação', 'publicações')} ${plural(djenRecords, 'lida', 'lidas')} no total (+${djenInboxAdded} ${plural(djenInboxAdded, 'nova', 'novas')} na inbox, ${djenInboxUpdated} ${plural(djenInboxUpdated, 'atualizada', 'atualizadas')}, ${djenHistoricalSkipped} ${plural(djenHistoricalSkipped, 'histórica', 'históricas')} ${plural(djenHistoricalSkipped, 'arquivada', 'arquivadas')}).`);
         updateSyncProgress({
           step: 2,
           totalSteps: 4,
@@ -10005,10 +10025,14 @@ Diretrizes essenciais:
             scope,
             djenSyncRun.scopeTerms?.[scope] || []
           );
-          await saveDjenSyncMarker(nextDjenMarker(marker, {
-            completedAt: scopeCounters.completedAt || djenSyncRun.counters.completedAt,
-            initialCaptureCompleted: !scopeHasPendingFailures
-          }), scope);
+          await enqueueAppStateMutation(async () => {
+            // Cópia restaurada durante a coleta: o marcador recuado vale, este já não descreve o acervo.
+            if ((await readDjenSyncMarker(scope)).restoredAt !== marker.restoredAt) return;
+            await saveDjenSyncMarker(nextDjenMarker(marker, {
+              completedAt: scopeCounters.completedAt || djenSyncRun.counters.completedAt,
+              initialCaptureCompleted: !scopeHasPendingFailures
+            }), scope);
+          });
         }
       }
 
