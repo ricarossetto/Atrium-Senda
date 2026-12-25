@@ -8,7 +8,7 @@ Localizar conteúdo jurídico e operacional já autorizado em Processos, Contato
 
 ## Canonical authority
 
-`lib/search-index.mjs`, `server.mjs`, `js/components/global-search.js` e `js/portal.js`.
+`lib/search-index.mjs`, `lib/search-secrets.mjs` (ocultação de senhas e chaves), `server.mjs`, `js/components/global-search.js` e `js/portal.js`.
 
 ## Invariants
 
