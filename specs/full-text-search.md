@@ -35,9 +35,11 @@ Snapshot em memória, versionado, ligado à revision oficial e composto por entr
 
 ## Security boundary
 
-`/api/search` exige sessão autenticada. `/api/search/rebuild` exige administrador e CSRF. Campos são selecionados por allowlist, padrões de segredo são descartados e a UI escapa todo texto antes do highlight.
+`/api/search` exige sessão autenticada. `/api/search/rebuild` exige administrador e CSRF. Campos são selecionados por allowlist e a UI escapa todo texto antes do highlight.
 
 Credenciais, chaves, tokens, senhas, TOTP e dados de sessão não são fontes do índice.
+
+Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. O valor vai até o fim das aspas ou da palavra e inclui as palavras seguintes que tenham número. Identificador com segredo não é indexado.
 
 ## Failure semantics
 

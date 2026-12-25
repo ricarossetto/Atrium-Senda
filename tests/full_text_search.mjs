@@ -65,6 +65,35 @@ for (const query of ['perícia rara', 'quartzo', 'âmbar', 'Entidade Jade', 'ID-
   assert.equal(index.search(query).some(item => item.entityType === 'document'), true, `Metadado documental deve ser localizável por ${query}.`);
 }
 assert.equal(index.search('AIzaSyntheticSecretMustNeverBeIndexed123456').length, 0, 'Segredo explícito deve ser descartado do índice.');
+
+// R39A-P2-02: só o valor do segredo fica fora; o registro e o resto do texto continuam localizáveis.
+{
+  const secretIndex = new SearchIndex({ defaultPrompts: [], now: () => '2026-09-01T12:30:00.000Z' });
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIISINTETICO77\n-----END PRIVATE KEY-----';
+  await secretIndex.ensure({ revision: 'r1', state: {
+    tasks: [
+      { id: 'omega', title: 'Omega audiencia — senha: 4821', description: 'Sala virtual da vara sintética' },
+      { id: 'sigma', title: 'Sigma perícia', description: 'Link com senha: "abre te sesamo" para o perito Benedito' },
+      { id: 'kappa', title: 'Kappa reunião', description: 'token=ZXCV9988 5932-77 e depois confirmar com a recepção' },
+      { id: 'delta', title: 'Delta configuração', description: `{"password":"valorjson31"} ${pem} otpauth://totp/x?secret=JBSWYSINTETICO conferir quartzo` },
+      { id: 'token: 123', title: 'Identificador inválido' }
+    ],
+    contacts: [{ id: 'c1', name: 'Cliente Omega', notes: 'Senha:\n7391\nPrefere contato pela manhã' }]
+  } });
+  const ids = query => secretIndex.search(query).map(item => item.id);
+  assert.ok(ids('omega').includes('omega'), 'a tarefa aparece mesmo com a senha no título');
+  assert.deepEqual(ids('vara sintética'), ['omega']);
+  assert.deepEqual(ids('benedito'), ['sigma']);
+  assert.deepEqual(ids('recepção'), ['kappa']);
+  assert.deepEqual(ids('quartzo'), ['delta']);
+  assert.deepEqual(ids('Identificador inválido'), []);
+  for (const secret of ['4821', 'sesamo', 'ZXCV9988', '5932-77', 'valorjson31', 'MIISINTETICO77', 'JBSWYSINTETICO', '7391']) {
+    assert.deepEqual(ids(secret), [], `o segredo não pode ser localizado: ${secret}`);
+  }
+  const shown = JSON.stringify(['omega', 'sigma', 'kappa', 'delta', 'cliente'].flatMap(query => secretIndex.search(query)));
+  assert.match(shown, /Omega audiencia — senha: \[oculto\]/);
+  assert.doesNotMatch(shown, /4821|sesamo|ZXCV9988|5932-77|valorjson31|MIISINTETICO77|JBSWYSINTETICO|7391/, 'o segredo não aparece no título nem no trecho');
+}
 assert.deepEqual(index.search('previdenciária').map(item => item.relevance), [...index.search('previdenciária').map(item => item.relevance)].sort((a, b) => b - a));
 
 sync = await index.ensure({ state: unitState, revision: 'revision-1' });
