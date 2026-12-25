@@ -9,8 +9,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseCnisPlanilha } from '../lib/calc/cnis-planilha.mjs';
+import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { readFirstSheet } from '../lib/spreadsheet-matrix.mjs';
-import { CNIS, CONTACTS, assertRefusedQuickly, refusedWith, withParts, workbookBuffer } from './spreadsheet-fixtures.mjs';
+import { CNIS, CONTACTS, MAX_BLOCK_MS, assertRefusedQuickly, refusedWith, withParts, workbookBuffer } from './spreadsheet-fixtures.mjs';
 
 const MARKUP = /marcações incompletas ou em excesso/;
 
@@ -158,4 +159,18 @@ test('REV39B-R2-OBS-03: conteúdo em UTF-16 é conferido com o mesmo resultado d
   assertRefusedQuickly('marcas sem fim em UTF-16', () => readFirstSheet(file(() => `<sheetData>${'<tr '.repeat(262_144)}`), { filename: 'a.xlsx' }), refusedWith(MARKUP));
   const dense = file(() => `<worksheet><sheetData>${`<row>${'<c><v>1</v></c>'.repeat(1_000)}</row>`.repeat(960)}</sheetData></worksheet>`);
   assertRefusedQuickly('960 mil células em UTF-16', () => readFirstSheet(dense, { filename: 'a.xlsx' }), refusedWith(/500\.000 células/));
+});
+
+test('REV39B-R2-BLK-02: planilha com milhares de colunas não procura o cabeçalho de novo a cada linha', async () => {
+  const headers = ['Cliente', 'Telefone', ...Array.from({ length: 16_000 }, (_, index) => `Campo Extra ${index}`)];
+  const content = [headers.join(';'), ...Array.from({ length: 25 }, (_, index) => `Cliente Teste ${index};5199${index}`)].join('\n');
+  let ms = Infinity;
+  for (let attempt = 0; attempt < 3 && ms >= MAX_BLOCK_MS; attempt += 1) {
+    const startedAt = performance.now();
+    const { contacts } = await parseUploadedSpreadsheet({ filename: 'largo.csv', content });
+    ms = Math.min(ms, performance.now() - startedAt);
+    assert.equal(contacts.length, 25);
+    assert.equal(contacts[24].mobile, '519924');
+  }
+  assert.ok(ms < MAX_BLOCK_MS, `a separação levou ${Math.round(ms)} ms`);
 });
