@@ -2545,6 +2545,9 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       if (Array.isArray(value.tasks) && value.tasks.length > 0) {
         notificationServiceForWorkspace(wsId).checkDeadlines(wsId, value.tasks, { processes: value.processes }).catch(err => console.warn('[NotificationEngine] Erro ao verificar prazos:', err.message));
       }
+      const remainingTaskIds = new Set((Array.isArray(value.tasks) ? value.tasks : []).map(task => String(task?.id || '')));
+      const removedTaskIds = [...previousTasksById.keys()].filter(id => id && !remainingTaskIds.has(id));
+      if (removedTaskIds.length > 0) notificationServiceForWorkspace(wsId).forgetTasks(wsId, removedTaskIds);
       if (completionTransitions.length > 0) {
         const members = typeof security?.listUsers === 'function' ? security.listUsers(wsId) : [];
         const actorMember = members.find(member => member.username === session?.username);
@@ -2933,9 +2936,6 @@ function recordErrorReport(entry) {
   return errorReportsWriteChain;
 }
 
-const errorReportWindows = new Map();
-function enforceErrorReportRateLimit(workspaceId) {
-  const key = String(workspaceId || 'local');
 /** Troca os relatos de um escritório sem tocar nos demais. Falha é lançada: a redefinição depende disso. */
 function replaceWorkspaceErrorReports(workspaceId, reports) {
   const operation = errorReportsWriteChain.then(async () => {
@@ -2949,6 +2949,9 @@ function replaceWorkspaceErrorReports(workspaceId, reports) {
   return operation;
 }
 
+const errorReportWindows = new Map();
+function enforceErrorReportRateLimit(workspaceId) {
+  const key = String(workspaceId || 'local');
   const current = Date.now();
   pruneRateLimitWindows(errorReportWindows, current, 3_600_000, 1000);
   const bucket = errorReportWindows.get(key);
@@ -6884,21 +6887,22 @@ const server = http.createServer(async (req, res) => {
           );
           if (secretaryRestricted && isPublicationOrigin) return false;
           const task = item?.taskId ? tasksById.get(String(item.taskId)) : null;
-          if (task) {
-            if (!privateScopeAllowed(session, task, scopeIndices)) return false;
-            if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
-            if (accessMode === 'enforced' && !canAccessTask(session, task, processIndex, teams)) return false;
-            return true;
-          }
-          const procNum = String(item?.process || '').trim();
-          if (procNum) {
-            const proc = processIndex.get(procNum) || processIndex.get(procNum.replace(/\D/g, '')) || null;
-            if (proc) {
-              if (!privateScopeAllowed(session, proc, scopeIndices)) return false;
-              if (accessMode === 'enforced' && !canAccessProcess(session, proc, teams)) return false;
-            }
-          }
-          return true;
+          // A notificação guarda título, cliente e processo de quando foi criada. Sem a tarefa
+          // de origem, mostrá-la exporia dado que o escritório já excluiu.
+          if (!task || task.deletedAt) return false;
+          if (!privateScopeAllowed(session, task, scopeIndices)) return false;
+          if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
+          return accessMode !== 'enforced' || canAccessTask(session, task, processIndex, teams);
+        }).map(item => {
+          // Título, processo e cliente vêm da tarefa como está hoje, não da cópia antiga.
+          const task = tasksById.get(String(item.taskId));
+          const process = String(task.process || '');
+          return {
+            ...item,
+            title: String(task.title || 'Tarefa concluída').slice(0, 160),
+            process,
+            detail: [item.actor ? `Concluída por ${item.actor}` : '', process || String(task.client || '')].filter(Boolean).join(' · ')
+          };
         });
       }
     }, req, res, url);

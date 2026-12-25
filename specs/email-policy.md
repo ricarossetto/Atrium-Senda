@@ -43,6 +43,7 @@ Garantir a separação entre e-mail judicial manual e notificações operacionai
 - Um único e-mail por destinatário/dia, às **19h BRT** (`America/Sao_Paulo`), após o ciclo de sincronização das 19h e sem depender do sucesso dele.
 - O digest contém somente conclusões de tarefas do recorte desde o último digest, com título, autor da conclusão, data/hora, processo/cliente acessível e link. Sem texto judicial completo, anexo, prazo inferido ou instrução de ato.
 - A audiência é a união dos envolvidos na tarefa e no processo (delegado, seguidores, responsáveis/equipes do processo e criador), filtrada pelo acesso. Sem envolvidos resolvidos, vai para gestores/`tasks.assign`, nunca para todos os membros.
+- A notificação de conclusão na tela e no resumo depende da tarefa de origem. Tarefa excluída ou na lixeira não aparece; o texto exibido vem da tarefa atual, não da cópia guardada no evento. Excluir a tarefa apaga o evento do banco, e todo evento de conclusão é apagado depois de 90 dias (`TASK_COMPLETION_RETENTION_DAYS`).
 - Sem conclusões no recorte, não há e-mail. Retry não duplica o e-mail lógico; falha de entrega é registrada.
 - O digest não entra no boletim das 20h e não consome a quota de três boletins/dia. A preferência do digest é própria; o padrão é ligado.
 - Implementado em 6.45.3: evento `TASK_COMPLETED`, central autenticada, digest transacional das 19h e scheduler. A UI de preferências do digest e a política de opt-out permanecem no escopo de `specs/office-teams-access.md`; nenhuma automação de prazo, ciência ou tratamento é criada.
