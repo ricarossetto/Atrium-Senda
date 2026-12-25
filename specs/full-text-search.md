@@ -41,6 +41,15 @@ Credenciais, chaves, tokens, senhas, TOTP e dados de sessão não são fontes do
 
 Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. Entre aspas, o valor termina com elas. Sem aspas, vai até o fim da linha ou o próximo separador: pontuação seguida de espaço (`,` `;` `.` `)` `]` `|`), ou traço, barra e ponto médio entre espaços. Isso cobre senha em blocos ou em frase (“senha: abcd efgh ijkl mnop”) e pode ocultar palavras comuns escritas depois dela sem separador. Em chave, token e TOTP, que o sistema gera, uma palavra de ligação (“e”, “para”, “com”) também encerra o valor. Identificador com segredo não é indexado.
 
+Os rótulos reconhecidos são senha, `password`, PIN, token, chave de API, `secret` e TOTP, também com o lugar no meio: “senha do portal: …”, “PIN do certificado: …”, “senha (gov.br): …”. Com traço ou com “é”, a primeira palavra do valor decide, porque a frase pode ser comum:
+
+- valor com número ou símbolo é sempre ocultado (“senha é Abc123”, “Token - 5932-77”);
+- em “senha é …”, qualquer outra palavra também é ocultada, menos as de uso comum (“obrigatória”, “pessoal”, “enviada”);
+- em “Senha - …” sem número nem símbolo, o valor só é ocultado no começo da linha ou do trecho. “Redefinir senha - ligar para o cliente” continua localizável;
+- para token e chave com traço ou “é”, só é ocultado o valor com número ou símbolo.
+
+Uma senha igual a uma palavra comum, escrita com “é” ou com traço, continua visível.
+
 ## Failure semantics
 
 Falha ao ler um blob OCR omite apenas aquele texto derivado e preserva metadata/original. Índice ausente ou inválido é reconstruído do Store e dos blobs cifrados; falha remota da busca mantém o fallback local sem mutação.
@@ -51,4 +60,4 @@ Nenhuma persistência oficial nova. O índice vive somente em memória, é sincr
 
 ## Relevant tests
 
-`tests/full_text_search.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
+`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
