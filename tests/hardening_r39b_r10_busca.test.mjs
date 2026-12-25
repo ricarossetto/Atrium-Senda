@@ -155,6 +155,9 @@ test('OBS-01: o intervalo redondo é de senhas de fila; o par que não é redond
     ['Senhas do dia: 1500-1000', 'Senhas do dia: [oculto]'],
     ['Senhas do dia: pardal', 'Senhas do dia: [oculto]'],
     ['Senhas do dia: 1000-1500, Abc123', 'Senhas do dia: 1000-1500, [oculto]'],
+    ['Senhas do dia: 1000-1500\nAbc123\n- rubro77', 'Senhas do dia: 1000-1500\n[oculto]\n- [oculto]'],
+    ['Lista de senhas: 1000-1500\n1. Abc123 (51) 99999-8888', 'Lista de senhas: 1000-1500\n1. [oculto]'],
+    ['Senhas disponíveis: 1000-1500\nfalar com Osvaldo', 'Senhas disponíveis: 1000-1500\nfalar com Osvaldo'],
     // Sem palavra de fila, o par é de senhas, ainda que redondo.
     ['Senhas: 1000-1500', 'Senhas: [oculto]'],
     ['Senhas INSS: 1000-1500', 'Senhas INSS: [oculto]'],
