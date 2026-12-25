@@ -4,6 +4,7 @@ import {
   readResponseTextWithLimit,
   DEFAULT_MAX_HTTP_BODY_BYTES
 } from '../../lib/core/http-body-limit.mjs';
+import { normalizeBounded } from '../../lib/bounded-normalize.mjs';
 
 const API_BASE = 'https://api-publica.datajud.cnj.jus.br';
 export const OFFICIAL_DEFAULT_KEY = 'cDZHYzlZa0JadVREZDJCendQbXY6SkJlTzNjLV9TRENyQk1RdnFKZGRQdw==';
@@ -816,7 +817,7 @@ function termIdentity(term) {
 function normalizePole(value) { return normalizeText(value || '').toUpperCase(); }
 function normalizeDocument(value) { return String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase(); }
 function normalizeIdentity(value) {
-  return normalizeText(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return normalizeBounded(normalizeText(value), 'NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 function uniqueStrings(values) { return [...new Set((Array.isArray(values) ? values : []).map(value => String(value || '').trim()).filter(Boolean))]; }
 

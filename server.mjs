@@ -199,6 +199,7 @@ import {
 
 import ExcelJS from 'exceljs';
 import { publicClientAddress } from './lib/http/client-address.mjs';
+import { normalizeBounded } from './lib/bounded-normalize.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
@@ -5150,7 +5151,7 @@ function parseAiJsonArray(text) {
 }
 
 function normalizedIdentity(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
+  return normalizeBounded(String(value || ''), 'NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
 }
 
 function clientReconciliationCases({ appState = {}, processes = [], intimations = [], tasks = [], contacts = [] } = {}) {

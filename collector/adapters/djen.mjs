@@ -2,6 +2,7 @@ import { mergeExternalContacts, mergeExternalProcesses } from './datajud.mjs';
 import { derivePublicationDate } from '../../lib/core/business-days.mjs';
 
 import { readResponseJsonWithLimit, DEFAULT_MAX_HTTP_BODY_BYTES } from '../../lib/core/http-body-limit.mjs';
+import { normalizeBounded } from '../../lib/bounded-normalize.mjs';
 
 const DEFAULT_ENDPOINT = 'https://comunicaapi.pje.jus.br/api/v1/comunicacao';
 
@@ -499,7 +500,7 @@ function publicationMatchesTerm(item, term) {
 }
 
 function normalizeIdentity(value) {
-  return normalizeText(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+  return normalizeBounded(normalizeText(value), 'NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
 }
 
 function normalizePole(value) {

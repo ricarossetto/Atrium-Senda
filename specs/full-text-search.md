@@ -41,7 +41,7 @@ Credenciais, chaves, tokens, senhas, TOTP e dados de sessão não são fontes do
 
 Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. Entre aspas, o valor termina com elas. Sem aspas, vai até o fim da linha ou o próximo separador: pontuação seguida de espaço (`,` `;` `.` `)` `]` `|`), ou traço, barra e ponto médio entre espaços. Isso cobre senha em blocos ou em frase (“senha: abcd efgh ijkl mnop”) e pode ocultar palavras comuns escritas depois dela sem separador. Em chave, token e TOTP, que o sistema gera, uma palavra de ligação (“e”, “para”, “com”) também encerra o valor. Identificador com segredo não é indexado.
 
-O texto pode ser hostil, e a indexação roda na linha que atende todos os escritórios: o custo de ocultar e de normalizar cresce junto com o tamanho, com qualquer conteúdo. Regra nova não pode procurar até o fim da linha a partir de cada posição (`tests/hardening_r39b_r6_busca_tempo.test.mjs`). Acentos além do trigésimo na mesma letra são desconsiderados (`lib/bounded-normalize.mjs`).
+O texto pode ser hostil, e a indexação roda na linha que atende todos os escritórios: o custo de ocultar e de normalizar cresce junto com o tamanho, com qualquer conteúdo. Regra nova não pode procurar até o fim da linha a partir de cada posição (`tests/hardening_r39b_r6_busca_tempo.test.mjs`). Acentos além do trigésimo na mesma letra são desconsiderados (`lib/bounded-normalize.mjs`). O limite vale para todo texto normalizado no servidor, e não só na busca: módulo de `lib/`, `collector/` ou `server.mjs` não chama `normalize` direto (`tests/hardening_r39b_r7_acentos_tempo.test.mjs`).
 
 Os rótulos reconhecidos são senha, `password`, PIN (também no plural), token, chave de API (`api key`), `secret` e TOTP. `pwd:`, `Pass:` e “código de acesso:” não são rótulos: o que vem depois continua visível.
 
@@ -81,4 +81,4 @@ Nenhuma persistência oficial nova. O índice vive somente em memória, é sincr
 
 ## Relevant tests
 
-`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/hardening_r39b_r5_busca.test.mjs`, `tests/hardening_r39b_r6_busca.test.mjs`, `tests/hardening_r39b_r6_busca_tempo.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
+`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/hardening_r39b_r5_busca.test.mjs`, `tests/hardening_r39b_r6_busca.test.mjs`, `tests/hardening_r39b_r6_busca_tempo.test.mjs`, `tests/hardening_r39b_r7_acentos_tempo.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.

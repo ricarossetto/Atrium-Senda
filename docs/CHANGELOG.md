@@ -27,6 +27,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Proteção contra outros sites**: o servidor recusa domínio desconhecido, requisição iniciada por outra página e corpo que não seja JSON, inclusive na tela de cadastro inicial. Quem acessa por um nome próprio na rede deve informá-lo em `ATRIUM_ALLOWED_HOSTS`.
 - **Contas**: ativar a verificação em duas etapas troca a sessão; mudar o e-mail cancela links de redefinição pendentes; redefinir a senha libera a conta bloqueada; e o tempo de resposta do login não indica se a conta existe.
 - **Busca**: um texto com milhares de sinais de pontuação, aspas ou acentos repetidos não paralisa mais o servidor ao ser indexado.
+- **Leitura do CNIS e demais textos**: acentos repetidos aos milhares, colados ou dentro de um PDF, não param mais o servidor. O mesmo limite vale para contatos, documentos, publicações e textos de tribunal.
 - **Planilhas**: um arquivo pequeno que declara uma área enorme, aplica links a faixas inteiras ou traz conteúdo interno malformado é recusado sem paralisar o servidor. A leitura da importação e do CNIS roda em um processo separado, com limite de tempo e de memória, e a resposta tem teto de 64 MB e prazo de entrega. Cada pessoa tem uma leitura por vez, e cancelar o envio libera a vaga. São recusadas planilhas com mais de 10.000 comentários.
 - **Convites**: o link volta a funcionar quando o cadastro não é concluído no prazo.
 
