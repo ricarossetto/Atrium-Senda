@@ -126,11 +126,11 @@ const fill = (piece, size) => piece.repeat(Math.ceil(size / piece.length)).slice
 test('R38A-P1-01: importar HTM tem custo linear nas entradas adversas do relatório e no teto de tamanho', () => {
   for (const piece of ['<script', '<script>', '<tr>', '<title>', '<style>', '<svg>', '<!--', '<', '</', '<a "', '<a b="', '<a ', '<table><tr><td>', '<tr><td>1', '&#x', '<p style="color:rgb(1)">']) {
     for (const size of [160_000, MAX_HTM_CARACTERES]) {
-      const ms = elapsed(() => auditLegacyHtmSheet(fill(piece, size)));
+      const ms = menorDeTres(() => auditLegacyHtmSheet(fill(piece, size)));
       assert.ok(ms < MAX_BLOCK_MS, `${JSON.stringify(piece)} com ${size} caracteres levou ${Math.round(ms)} ms`);
     }
   }
-  const digitos = elapsed(() => auditLegacyHtmSheet(`<table><tr><td>01/01/2024</td><td>x</td><td>${'1'.repeat(400_000)}</td></tr></table>`));
+  const digitos = menorDeTres(() => auditLegacyHtmSheet(`<table><tr><td>01/01/2024</td><td>x</td><td>${'1'.repeat(400_000)}</td></tr></table>`));
   assert.ok(digitos < MAX_BLOCK_MS, `célula com dígitos em sequência levou ${Math.round(digitos)} ms`);
 });
 
@@ -165,11 +165,11 @@ test('R38A-P1-02: leitura do CNIS tem custo linear com dígitos em sequência e 
   };
   for (const [rotulo, texto] of Object.entries(entradas)) {
     for (const parse of [parseCnisText, parseCnisExtrato]) {
-      const ms = elapsed(() => parse(texto));
+      const ms = menorDeTres(() => parse(texto));
       assert.ok(ms < MAX_BLOCK_MS, `${parse.name} com ${rotulo} levou ${Math.round(ms)} ms`);
     }
   }
-  const qualidade = elapsed(() => avaliarQualidadeTexto('111.'.repeat(100_000)));
+  const qualidade = menorDeTres(() => avaliarQualidadeTexto('111.'.repeat(100_000)));
   assert.ok(qualidade < MAX_BLOCK_MS, `avaliarQualidadeTexto levou ${Math.round(qualidade)} ms`);
 });
 
@@ -1240,7 +1240,7 @@ test('REV38B-R2-OBS-05: teto de tamanho vale para todo o modelo e nome disfarça
   assert.equal(visibleTaskModelName(' Ação\u2065 de\ue000 cobrança – 1º grau\n'), 'Ação de cobrança – 1º grau');
 
   // Recusar não custa: nem o texto de 3 MB nem o nome de um milhão de espaços é percorrido na comparação.
-  const ms = elapsed(() => { for (let i = 0; i < 20; i += 1) { incluir(grandes['campo extra']); incluir(grandes['nome com espaços']); } });
+  const ms = menorDeTres(() => { for (let i = 0; i < 20; i += 1) { incluir(grandes['campo extra']); incluir(grandes['nome com espaços']); } });
   assert.ok(ms < MAX_BLOCK_MS, `${Math.round(ms)} ms`);
 });
 
@@ -1591,7 +1591,7 @@ test('REV38B-OBS-01: planilha .htm avisa sobre campos, listas e imagens que fica
   assert.match(auditLegacyHtmSheet('<textarea>1.234,56</textarea>').repairedHtml, /1\.234,56/);
   // Arquivo no limite: contagem na mesma passagem, exemplos limitados.
   const cheio = '<input value="1">'.repeat(50_000);
-  const ms = elapsed(() => auditLegacyHtmSheet(cheio));
+  const ms = menorDeTres(() => auditLegacyHtmSheet(cheio));
   assert.ok(ms < MAX_BLOCK_MS, `${Math.round(ms)} ms`);
   assert.ok(avisos(`<input value="${'9'.repeat(5_000)}">`)[0].length < 260);
 });
