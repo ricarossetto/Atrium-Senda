@@ -1,7 +1,7 @@
 /**
- * Rodada 39B-R7 — REV39B-R6-OBS-03 e OBS-04: lista numerada com traço ou letra, senha com marca de lista,
+ * Rodada 39B-R7 — REV39B-R6-OBS-03, OBS-04 e OBS-07: lista numerada com traço ou letra, senha com marca de lista,
  * "a seguinte: …", par de números e senha ativa ficam ocultos; dever de guarda, negação, quantidade por extenso e
- * correção monetária continuam localizáveis.
+ * correção monetária continuam localizáveis; e a máscara não deixa parêntese ou colchete sem par.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
@@ -112,7 +112,36 @@ test('OBS-04: quantidade por extenso e correção monetária continuam; a anota�
   ['Senha INSS Benedito: 010180 ok', ['010180'], ['inss', 'benedito']]
 ]));
 
-test('OBS-03 e OBS-04: sinais repetidos nas formas novas são percorridos em tempo proporcional', () => {
+test('OBS-07: a máscara leva junto o parêntese ou colchete que fecha o valor e não deixa sinal sem par', () => assertHidden([
+  ['Senha é : pardal', 'Senha é : [oculto]'],
+  ['Senhas são : pardal', 'Senhas são : [oculto]'],
+  ['Senha banco: 1234 (Benedito)', 'Senha banco: [oculto]'],
+  ['Senha banco: 1234 (Benedito) e perito Osvaldo', 'Senha banco: [oculto] e perito Osvaldo'],
+  ['Senha banco: 1234 (Benedito, esposa)', 'Senha banco: [oculto] (…, esposa)'],
+  ['Senha: (pardal)', 'Senha: [oculto]'],
+  ['Senha: [pardal]', 'Senha: [oculto]'],
+  ['Senha: pardal [nova] ok', 'Senha: [oculto] ok'],
+  ['token: abc123 (robô) e Osvaldo', 'token: [oculto] e Osvaldo'],
+  ['Senhas: (Abc123, Xyz789), Osvaldo', 'Senhas: [oculto], [oculto], Osvaldo'],
+  ['Senhas: pardal (INSS, conta) e Osvaldo', 'Senhas: [oculto] (…, conta) e Osvaldo'],
+  ['1) Senha banco: 1234 (Benedito)', '1) Senha banco: [oculto]'],
+  ['a) senha: pardal (nova) b) perito Osvaldo', 'a) senha: [oculto] b) perito Osvaldo']
+]));
+
+test('OBS-07: parênteses e colchetes do texto comum, com ou sem par, ficam como estavam', () => {
+  assertHidden([
+    ['Cliente (senha: pardal) e perito Osvaldo', 'Cliente (senha: [oculto]) e perito Osvaldo'],
+    ['Acesso [senha INSS: pardal], ver anexo (fls. 10)', 'Acesso [senha INSS: [oculto]], ver anexo (fls. 10)'],
+    ['a) senha: pardal', 'a) senha: [oculto]'],
+    ['Senha é pardal]', 'Senha é [oculto]]'],
+    ['Senha (gov.br): Abc123', 'Senha (gov.br): [oculto]'],
+    ['Senha (Abc123).', 'Senha ([oculto]).'],
+    ['Laudo (fls. 2) e senha: pardal\nPedido a) dano (moral)', 'Laudo (fls. 2) e senha: [oculto]\nPedido a) dano (moral)']
+  ]);
+  for (const text of ['a) dano moral; b) dano material (art. 14)', 'Contrato [sem data] (cópia', 'Senha bancária (golpe) e perícia]']) assert.equal(hideSecrets(text), text);
+});
+
+test('OBS-03, OBS-04 e OBS-07: sinais repetidos nas formas novas são percorridos em tempo proporcional', () => {
   const labels = ['senhas:\n', 'senha nubank:\n- ', 'senha é a seguinte: ', 'senhas são as seguintes:\n1 - ', 'senha banco: 1234 (', 'senha banco: 1234/', 'são as senhas: ', 'senha é ', 'senha:'];
   const units = ['1 - ', 'a) ', '- ', '(', ')', '[', ']', '()', ')(', 'mil ', '(mil ', ' :', 'a seguinte', '1234/', ' ', '\n', 'a (b, ', 'senha: a (b, c) '];
   for (const label of labels) {
