@@ -12,12 +12,21 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Importação de planilha pelo terminal**: preserva os registros existentes, mantém homônimos separados, faz uma cópia antes de gravar e não roda com o servidor ligado. Para remover a importação anterior, use `--replace-previous`.
 - **Scripts de manutenção**: diagnóstico, remoção de contatos duplicados e redefinição das conexões judiciais usam o mesmo `.env` e a mesma pasta de dados do servidor, alcançam todos os escritórios e não gravam nada no modo de diagnóstico.
 - **Auditoria de privacidade**: nível desconhecido em `--fail-on` agora é erro, em vez de aprovação silenciosa.
+- **Restauração de cópia**: um acervo que não abre é guardado antes de ser substituído; a próxima sincronização volta a buscar no DJEN desde a data da cópia, em até 60 dias; e documentos sem arquivo ou arquivos sem registro são informados e podem ser recuperados.
+- **Acervo grande**: salvar, copiar e restaurar aceitam até 64 MB, com aviso a partir de 80% do limite. O navegador envia só as publicações alteradas.
+- **Cópias guardadas no servidor**: o administrador principal vê a lista, exclui cópias e pode definir um prazo de guarda. Sem prazo definido, nada é excluído.
+- **Importação de dados anteriores**: registros que não cabem no acervo são guardados à parte e informados.
+- **Situação do e-mail**: avisos do provedor não se perdem em caso de falha e a situação não volta atrás com eventos fora de ordem.
+- **Busca**: textos que parecem conter senha deixam de sumir do resultado; só o segredo é ocultado.
+- **Redefinição do escritório**: remove também os relatos de erro e se recupera de uma queda no meio da operação.
+- **Notificações**: a conclusão de uma tarefa excluída deixa de mostrar cliente e processo.
 
 ### Segurança
 
 - **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
 - **Proteção contra outros sites**: o servidor recusa domínio desconhecido, requisição iniciada por outra página e corpo que não seja JSON, inclusive na tela de cadastro inicial. Quem acessa por um nome próprio na rede deve informá-lo em `ATRIUM_ALLOWED_HOSTS`.
 - **Contas**: ativar a verificação em duas etapas troca a sessão; mudar o e-mail cancela links de redefinição pendentes; redefinir a senha libera a conta bloqueada; e o tempo de resposta do login não indica se a conta existe.
+- **Planilhas**: um arquivo pequeno que declara uma área enorme é recusado sem paralisar o servidor.
 - **Convites**: o link volta a funcionar quando o cadastro não é concluído no prazo.
 
 ## 3.6.0 — 2026-12-22

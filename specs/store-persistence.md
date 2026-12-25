@@ -53,7 +53,16 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
 - Antes de sobrescrever, a restauração guarda o acervo atual. Se ele abre, vira cópia cifrada em `backups/safety-snapshot-pre-restore-*`. Se não abre (`FUTURE_SCHEMA_ERROR` ou `RECOVERY_REQUIRED`), o arquivo vai como está para `recovery/app-state-pre-restore-*.json`, e a resposta traz `preservedFile`. Se a cópia falhar, a restauração é cancelada com `503` e nada muda.
 - Documentos sem arquivo e arquivos sem documento são conferidos na restauração (`specs/document-management.md`, “Restauração de cópia de segurança”), e o marcador do DJEN recua para a data da cópia (`specs/publication-treatment.md`).
-- Criação e restauração são registradas na auditoria do escritório.
+- Criação, restauração e exclusão são registradas na auditoria do escritório.
+
+### Cópias guardadas no servidor
+
+`lib/backup-files.mjs` e `lib/http/backup-files-routes.mjs`. Todas as rotas exigem o administrador principal; as que alteram também exigem CSRF, confirmação de senha e `confirm: true`.
+
+- `GET /api/system/backup/files` lista as cópias manuais e preventivas (`backups/`), as feitas antes de atualização (`migrations/pre-migration/`) e os arquivos de recuperação (`recovery/`). Só entram arquivos comuns com nome gerado pelo ATRIUM; `orphan-documents.json` e atalhos ficam de fora.
+- `POST …/files/delete` exclui um item. O identificador é comparado com a lista montada na hora, nunca usado como caminho.
+- `POST …/files/retention` grava o prazo de guarda em `backup-policy.json`: sem prazo (padrão), 30, 90, 180 ou 365 dias. O prazo vale ao salvar, na partida, a cada 12 horas e depois de criar ou restaurar uma cópia. As três cópias mais recentes ficam, qualquer que seja a idade, e os arquivos de `recovery/` só saem por exclusão manual.
+- Arquivo de prazo ausente ou ilegível vale como guarda sem prazo. Com o acervo em `RECOVERY_REQUIRED` ou `FUTURE_SCHEMA_ERROR`, nada é excluído, e a exclusão manual responde `423`.
 
 ## Security boundary
 

@@ -64,6 +64,7 @@ import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
 import { handleStateRoute, isStateRoute, STATE_ROUTE_MISS } from './lib/http/state-routes.mjs';
 import { handleIntegrationsRoute, isIntegrationsRoute, INTEGRATIONS_ROUTE_MISS } from './lib/http/integrations-routes.mjs';
+import { enforceBackupRetention } from './lib/http/backup-files-routes.mjs';
 import { BACKUP_ROUTE_MISS, handleBackupRoute, isBackupRoute } from './lib/http/backup-routes.mjs';
 import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS, resolveMaxWorkspaceStorageBytes } from './lib/http/documents-routes.mjs';
 import { GOOGLE_CALENDAR_ROUTE_MISS, handleGoogleCalendarRoute, isGoogleCalendarRoute } from './lib/http/google-calendar-routes.mjs';
@@ -10299,6 +10300,16 @@ for (const workspace of (security.state.workspaces || [{ id: security.state.defa
     console.warn(`[INPI Service]: Aviso ao sincronizar acervo inicial do INPI no workspace "${workspace.id}":`, inpiInitErr.message);
   }
 }
+
+// Prazo de guarda das cópias de segurança: na partida e a cada 12 horas. Sem prazo escolhido, não faz nada.
+async function enforceBackupRetentionForAllWorkspaces() {
+  for (const workspace of security.state.workspaces || []) {
+    if (factoryResetWorkspaces.has(workspace.id)) continue;
+    await workspaceRequestContext.run({ workspaceId: workspace.id }, () => enforceBackupRetention({ appendServerAudit, stateHealth, workspaceDataDirectory }));
+  }
+}
+await enforceBackupRetentionForAllWorkspaces();
+setInterval(() => { void enforceBackupRetentionForAllWorkspaces(); }, 12 * 60 * 60 * 1000).unref();
 
 // Edição aberta: sem varreduras automáticas. A coleta judicial e INPI acontece
 // apenas por ação manual autenticada (botão ou rota), e o Domicílio Eletrônico

@@ -178,6 +178,8 @@ A cópia só restaura na mesma instalação. Se o computador se perder, ela sozi
 
 Depois de restaurar, o ATRIUM informa os documentos que voltaram sem o arquivo e os arquivos que ficaram sem registro. Também volta a buscar no DJEN as publicações desde a data da cópia, em até 60 dias.
 
+As cópias também ficam guardadas na pasta de dados. Em **Configurações → Sistema → Cópias de segurança**, o administrador principal vê a lista, exclui as que não precisa mais e pode definir um prazo de guarda. Sem prazo definido, nada é excluído. Com prazo, as três cópias mais recentes sempre ficam. Dados excluídos do acervo continuam nas cópias antigas até que elas saiam.
+
 Não restaure backup desconhecido. Faça uma cópia da pasta de dados antes de atualização ou recuperação.
 
 ## Tema claro e escuro
