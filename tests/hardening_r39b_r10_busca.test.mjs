@@ -134,7 +134,10 @@ test('OBS-01: o número do item e o nome do acesso na mesma linha não são a se
     ['token -> INSS - Abc123 do Osvaldo', 'token -> INSS - [oculto] do Osvaldo'],
     // Depois de seta, também a senha só de letras.
     ['Senha --> 1. pardal', 'Senha --> 1. [oculto]'],
-    ['Senha >> INSS - cavalo azul', 'Senha >> INSS - [oculto]']
+    ['Senha >> INSS - cavalo azul', 'Senha >> INSS - [oculto]'],
+    // E a que vem depois do nome de quem acessa.
+    ['Senha >> INSS / Abc123', 'Senha >> [oculto] / [oculto]'],
+    ['Senha --> 2) Osvaldo Abc123 rubro77, falar com o perito', 'Senha --> [oculto]) Osvaldo [oculto], falar com o perito']
   ]);
   // O item que traz texto não some.
   for (const [text, kept] of [
@@ -156,6 +159,7 @@ test('OBS-01: o intervalo redondo é de senhas de fila; o par que não é redond
     ['Senhas do dia: pardal', 'Senhas do dia: [oculto]'],
     ['Senhas do dia: 1000-1500, Abc123', 'Senhas do dia: 1000-1500, [oculto]'],
     ['Senhas do dia: 1000-1500\nAbc123\n- rubro77', 'Senhas do dia: 1000-1500\n[oculto]\n- [oculto]'],
+    ['Senhas do dia:\n1000-1500\nOsvaldo: Abc123\n1. rubro77 do balcão', 'Senhas do dia:\n1000-1500\nOsvaldo: [oculto]\n1. [oculto]'],
     ['Lista de senhas: 1000-1500\n1. Abc123 (51) 99999-8888', 'Lista de senhas: 1000-1500\n1. [oculto]'],
     ['Senhas disponíveis: 1000-1500\nfalar com Osvaldo', 'Senhas disponíveis: 1000-1500\nfalar com Osvaldo'],
     // Sem palavra de fila, o par é de senhas, ainda que redondo.
@@ -175,7 +179,8 @@ test('OBS-01: valor atualizado até ontem ou até esta data é quantia; a senha 
     ['Senha Nubank: 4821 atualizada até ontem', 'Senha Nubank: [oculto]'],
     ['Senha Nubank: 4821 atualizada até esta data', 'Senha Nubank: [oculto]'],
     ['PIN Nubank: 4821 atualizado até ontem', 'PIN Nubank: [oculto]'],
-    ['Senha INSS: 4821 atualizado até esta data', 'Senha INSS: [oculto]']
+    ['Senha INSS: 4821 atualizado até esta data', 'Senha INSS: [oculto]'],
+    ['Senha bancária: 1234-5678 atualizado até ontem', 'Senha bancária: [oculto]']
   ]);
 });
 
