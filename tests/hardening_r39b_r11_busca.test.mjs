@@ -1,13 +1,15 @@
 /**
  * Rodada 39B-R11 — REV39B-R10-OBS-01: o intervalo de senhas de fila vale só para o trecho dele. O par de senhas que vem
  * depois, na mesma linha, e a palavra anotada ao lado ou embaixo ficam ocultos. OBS-02: o telefone na primeira linha não
- * encerra a lista de senhas.
+ * encerra a lista de senhas. OBS-03: a senha depois de parêntese, de item com o nome de quem acessa, na linha de baixo de
+ * "Senhas: …" e embaixo de "Senhas →" fica oculta; texto comum, etapa de roteiro e número de documento continuam.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { SEARCH_INDEX_VERSION } from '../lib/search-index.mjs';
 import { hideSecrets } from '../lib/search-secrets.mjs';
@@ -125,5 +127,97 @@ test('OBS-02: depois do telefone, o texto que não é da lista continua localiz�
   `Lista de senhas:\nOsvaldo ${PHONE}\nReunião com o perito`, `Ação sobre senhas: ligar para ${PHONE}\nO banco falhou no dever de segurança`, `Senhas:\nligar para Osvaldo ${PHONE}\n\ngov.br: Abc123 no contrato`,
   `Contatos:\nOsvaldo ${PHONE}\nBradesco: 4004-0001`
 ]));
+
+test('OBS-03: o parêntese no meio da frase não separa a senha do rótulo', () => {
+  assertHidden([
+    ['Senha - confirmação por (2) Rubro@77', 'Senha - [oculto] [oculto]'],
+    ['Senha - código do (portal) Rubro@77', 'Senha - [oculto] [oculto]'],
+    ['Senha - código do [portal] Rubro@77', 'Senha - [oculto] [oculto]'],
+    ['Senha - confirmação por (2) e (3) Rubro@77', 'Senha - [oculto] e (3) [oculto]'],
+    ['Senha: eproc (portal) Rubro@77', 'Senha: [oculto] [oculto]'],
+    ['Senha >> (portal) 4821', 'Senha >> [oculto] [oculto]'],
+    // O número depois do DDD é telefone.
+    ['Senha: Osvaldo (51) 99998888', 'Senha: [oculto] 99998888']
+  ]);
+  assertVisible([
+    'Senha - confirmação por SMS', 'Senha - acesso de terceiros', 'Senha - código enviado por SMS (portal) ao cliente', 'Fornecimento da senha - responsabilidade do banco (Súmula 479) reconhecida',
+    'Vazamento de senha - acesso (indevido) ao sistema'
+  ]);
+});
+
+test('OBS-03: depois do item e do nome de quem acessa, a senha fica oculta, também a só de números', async () => {
+  for (const [text, expected] of [
+    ['Senha --> 1. Bradesco 7391', 'Senha --> [oculto]. Bradesco [oculto]'],
+    ['Senha --> 2) Osvaldo: 7391, falar com o perito', 'Senha --> [oculto]) Osvaldo: [oculto], falar com o perito'],
+    ['Senha >> INSS / 7391', 'Senha >> [oculto] / [oculto]'],
+    ['Senha: 1. Bradesco 7391', 'Senha: [oculto]. Bradesco [oculto]'],
+    ['Senha: 1. Osvaldo Rubro@77', 'Senha: [oculto]. Osvaldo [oculto]'],
+    ['Senha - a) Bradesco 7391', 'Senha - a) Bradesco [oculto]'],
+    ['Senha - gov.br: ab#cd | Bradesco: Rubro@77', 'Senha - gov.br: [oculto] | Bradesco: [oculto]'],
+    ['Senha -> INSS: Abc123. Bradesco: 4821', 'Senha -> INSS: [oculto]. Bradesco: [oculto]'],
+    ['Senha - a) 7391-6284 / Rubro@77', 'Senha - a) [oculto] / [oculto]'],
+    ['Senha - confirmação por 2) Rubro@77', 'Senha - [oculto]) [oculto]']
+  ]) assert.equal(hideSecrets(text), expected, text);
+  // Número de documento, quantidade, providência e telefone continuam. O número do item some, como antes.
+  for (const [text, kept] of [
+    ['Senha --> 1. Processo 7391', 'Processo 7391'], ['Senha --> 1. Tema 1061 do STJ', 'Tema 1061 do STJ'], ['Senha --> 1. Bradesco 7391 clientes lesados', '7391 clientes lesados'],
+    ['Senha \u2192 1. informar 1234 ao cliente', 'informar 1234 ao cliente'], ['Senha --> 1. saldo de 1500', 'saldo de 1500'], ['Senha --> 1. fone 40040001', 'fone 40040001'],
+    ['Senha: a) cláusula do contrato CT2024X', 'cláusula do contrato CT2024X']
+  ]) assert.ok(hideSecrets(text).endsWith(kept), hideSecrets(text));
+  await assertCases([['Senha --> 1. Bradesco 7391', ['7391'], ['bradesco']], ['Senha --> 1. Processo 7391', [], ['7391']]]);
+});
+
+test('OBS-03: embaixo de "Senhas: pardal", o nome seguido de senha é da lista', async () => {
+  assertHidden([
+    ['Senhas: pardal\nOsvaldo Rubro@77', 'Senhas: [oculto]\nOsvaldo [oculto]'],
+    ['Senhas: pardal\nOsvaldo / Rubro@77', 'Senhas: [oculto]\nOsvaldo / [oculto]'],
+    ['Senhas: pardal\nBradesco: 4821', 'Senhas: [oculto]\nBradesco: [oculto]'],
+    ['Senhas: pardal\nBradesco 4821\nOsvaldo / Rubro@77\ngov.br: Abc123', 'Senhas: [oculto]\nBradesco [oculto]\nOsvaldo / [oculto]\ngov.br: [oculto]'],
+    ['Senhas: pardal\nBanco Teste: 4821 atualizada ontem\nOsvaldo -> Rubro@77 (esposa)', 'Senhas: [oculto]\nBanco Teste: [oculto] atualizada ontem\nOsvaldo -> [oculto] (esposa)'],
+    ['Senhas: pardal\n- a do Osvaldo: Rubro@77 / Verde@55', 'Senhas: [oculto]\n- a do Osvaldo: [oculto] / [oculto]'],
+    ['Senhas: pardal\n2. Osvaldo: maria / Rubro@77', 'Senhas: [oculto]\n2. Osvaldo: maria / [oculto]'],
+    ['Senhas: pardal\nBradesco: 4821, falar com Osvaldo', 'Senhas: [oculto]\nBradesco: [oculto], falar com Osvaldo']
+  ]);
+  for (const line of [
+    'Osvaldo comprou 1500 cotas', 'Benedito 1234 clientes lesados', 'O valor: 1500', 'Saldo da conta: 1500', 'Rua Andradas 1234', 'Audiência 1430', 'Reunião na sala B1204', 'Contrato CT2024-15', 'Lei 8078', 'OAB/RS 000000',
+    'REsp 1633785/SP do Bradesco', 'Osvaldo nasceu em 12/03/1980', 'Osvaldo osvaldo@example.test', 'O cliente comprou um celular A5420 ontem', 'Processo 5000307-90.2026.8.21.0001', 'falar com o perito Osvaldo'
+  ]) assertHidden([[`Senhas: pardal\n${line}`, `Senhas: [oculto]\n${line}`]]);
+  await assertCases([['Senhas: pardal\nOsvaldo / Rubro@77\nBradesco: 4821', ['rubro', '4821'], ['osvaldo', 'bradesco']], ['Senhas: pardal\nOsvaldo comprou 1500 cotas', [], ['1500']]]);
+});
+
+test('OBS-03: seta ou traço no fim da linha anuncia a senha que vem embaixo', async () => {
+  assertHidden([
+    ['Senhas \u2192\npardal\n- rubro\ngov.br: Rubro@77', 'Senhas \u2192\n[oculto]\n- [oculto]\ngov.br: [oculto]'],
+    ['Senhas -\npardal\n- rubro', 'Senhas -\n[oculto]\n- [oculto]'],
+    ['Senhas >>\n1. pardal\n2. rubro', 'Senhas >>\n1. [oculto]\n2. [oculto]'],
+    ['Senhas INSS –\n\npardal', 'Senhas INSS –\n\n[oculto]'],
+    ['Login/Senha \u2192\nmaria / Rubro@77', 'Login/Senha \u2192\n[oculto] / [oculto]'],
+    ['Senha \u2192\nRubro@77', 'Senha \u2192\n[oculto]'],
+    ['Senha INSS -\r\n- pardal', 'Senha INSS -\r\n- [oculto]'],
+    ['Esqueci as senhas -\nAbc123', 'Esqueci as senhas -\n[oculto]']
+  ]);
+  assertVisible([
+    'Senhas -\nligar para o cliente', 'Senha \u2192\ncódigo por SMS', 'Troca de senha -\nO banco falhou', 'Bloqueio de senhas -\nresponsabilidade do banco', 'Redefinir a senha -\nBenedito ligou ontem', 'a senha-\nmestra', 'Senhas -\n\n\npardal'
+  ]);
+  await assertCases([['Senhas \u2192\npardal\ngov.br: Rubro@77', ['pardal', 'rubro'], ['gov.br']]]);
+});
+
+test('OBS-03: ocultar de novo pode tirar mais uma palavra, mas não traz senha de volta; a busca oculta uma vez só', async () => {
+  // O nome antes de "[oculto]" pode ser uma senha de letras: na dúvida, some. Está declarado na especificação.
+  assert.equal(hideSecrets('Senha \u2192 a) Bradesco Rubro@77'), 'Senha \u2192 a) Bradesco [oculto]');
+  assert.equal(hideSecrets('Senha \u2192 a) Bradesco [oculto]'), 'Senha \u2192 a) [oculto]');
+  const labels = ['Senha \u2192 ', 'Senha: ', 'Senhas: ', 'Senhas -\n', 'Lista de senhas: 1000-1500, '];
+  const items = ['', '1. ', 'a) ', 'Osvaldo ', 'gov.br: ', '(portal) '];
+  const secrets = ['Rubro@77', 'Abc123', 'ab#cd'];
+  for (const label of labels) for (const item of items) for (const first of secrets) for (const second of secrets.filter(secret => secret !== first)) {
+    const once = hideSecrets(`${label}${item}${first}\nOsvaldo / ${second}`);
+    const twice = hideSecrets(once);
+    for (const secret of [first, second]) assert.ok(!twice.includes(secret) || once.includes(secret), once);
+    assert.ok(!once.includes(first), once);
+  }
+  // Cada campo passa por uma chamada, no texto original.
+  const source = await readFile(new URL('../lib/search-index.mjs', import.meta.url), 'utf8');
+  assert.equal(source.match(/\bhideSecrets\(/g).length, 2);
+});
 
 test('OBS-01: o índice em memória é refeito com as regras novas', () => assert.ok(SEARCH_INDEX_VERSION >= 17));
