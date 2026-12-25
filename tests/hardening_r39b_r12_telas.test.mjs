@@ -264,3 +264,34 @@ test('R39F-F-07: ações abaixo do texto só onde falta espaço; 390 e 1920 px c
   const wide = documentsLayout(1920);
   assert.deepEqual([wide.stacked, wide.beside, wide.copy, wide.actions], [false, true, 576, 390]);
 });
+
+// ============================================================================
+// R39F-F-03 — a suíte de navegador `store_module` espera as mensagens atuais
+// ============================================================================
+
+test('R39F-F-03: as frases que store_module espera são as que a gravação recusada mostra', async () => {
+  // `store_module` abre navegador e não roda em toda rodada; aqui, os mesmos casos passam pelo Store de verdade.
+  const [, list] = /async function assertSafeHttpReasons\(\) \{\s*const scenarios = (\[[\s\S]*?\n {2}\]);/.exec(await read('tests/store_module.mjs')) || [];
+  const scenarios = new Function(`return ${list}`)();
+  assert.deepEqual(scenarios.map(({ status }) => status), [400, 401, 403, 413, 423, 500]);
+  const previous = Object.fromEntries(['KellerAuth', 'localStorage', 'dispatchEvent'].map(name => [name, globalThis[name]]));
+  const failures = [];
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  globalThis.dispatchEvent = event => failures.push(event);
+  try {
+    const { Store } = await import('../js/core/store.js?r39b-r12');
+    for (const { status, backendMessage, expected } of scenarios) {
+      globalThis.KellerAuth = { secureFetch: async () => new Response(JSON.stringify({ message: backendMessage }), { status, headers: { 'Content-Type': 'application/json' } }) };
+      Store.state = { audit: [], settings: { marker: 'Cliente Teste Protegido' } };
+      Store.revision = 'r0';
+      assert.equal(await Store.flush(), false, `${status}: a recusa não vira sucesso`);
+      const { detail } = failures.pop();
+      assert.equal(detail.status, status);
+      assert.match(detail.reason, expected, String(status));
+      assert.doesNotMatch(JSON.stringify(detail), /Cliente Teste Protegido|MARCADOR_SIGILOSO/, String(status));
+    }
+    clearTimeout(Store.saveTimer);
+  } finally {
+    Object.assign(globalThis, previous);
+  }
+});
