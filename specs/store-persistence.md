@@ -55,6 +55,10 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - Documentos sem arquivo e arquivos sem documento são conferidos na restauração (`specs/document-management.md`, “Restauração de cópia de segurança”), e o marcador do DJEN recua para a data da cópia (`specs/publication-treatment.md`).
 - Criação, restauração e exclusão são registradas na auditoria do escritório.
 
+### Memória e tempo de resposta
+
+O acervo é lido, validado, cifrado e gravado inteiro, no processo que atende as requisições. O pico medido foi de cerca de 0,2 GB com 1 MB, 1 GB com 30 MB e 1,4 a 1,7 GB com 58 MB; nesse último caso, `/api/health` esperou até 3,3 segundos durante a gravação. O requisito fica em `docs/INSTALLATION.md`. Reduzir esses números exige gravar por partes ou em outra thread, o que muda o formato ou a concorrência da persistência e depende de missão própria.
+
 ### Cópias guardadas no servidor
 
 `lib/backup-files.mjs` e `lib/http/backup-files-routes.mjs`. Todas as rotas exigem o administrador principal; as que alteram também exigem CSRF, confirmação de senha e `confirm: true`.
