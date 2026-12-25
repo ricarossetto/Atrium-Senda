@@ -1084,7 +1084,11 @@ async function createWorkspaceFactoryResetService(session, req) {
   };
   // Relatos de erro ficam em um arquivo único da instalação, fora da pasta que a redefinição move.
   const errorReportsAdapter = {
-    async snapshot() { return (await readErrorReports()).filter(report => report?.workspaceId === workspaceId); },
+    async snapshot() {
+      // Registro danificado não impede a redefinição: `reset` guarda o arquivo com outro nome.
+      const reports = await readErrorReports().catch(error => { if (error?.damaged) return []; throw error; });
+      return reports.filter(report => report?.workspaceId === workspaceId);
+    },
     async reset() { await replaceWorkspaceErrorReports(workspaceId, []); },
     async restore({ snapshot }) { await replaceWorkspaceErrorReports(workspaceId, snapshot); }
   };
@@ -2918,10 +2922,31 @@ function errorReportsFile() {
 }
 
 async function readErrorReports() {
+  let text;
   try {
-    const parsed = JSON.parse(await readFile(errorReportsFile(), 'utf8'));
-    return Array.isArray(parsed?.reports) ? parsed.reports : [];
-  } catch {
+    text = await readFile(errorReportsFile(), 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    // Pasta no lugar do arquivo é registro danificado; disco ou permissão com falha não é.
+    if (error?.code === 'EISDIR') throw Object.assign(new Error('O registro de relatos de erro está danificado.'), { damaged: true });
+    throw error;
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed?.reports)) return parsed.reports;
+  } catch { /* conteúdo ilegível: tratado abaixo */ }
+  throw Object.assign(new Error('O registro de relatos de erro está danificado.'), { damaged: true });
+}
+
+/** Lê para gravar em seguida. Registro danificado é guardado com outro nome antes de recomeçar: nada é apagado. */
+async function readErrorReportsForWrite() {
+  try {
+    return await readErrorReports();
+  } catch (error) {
+    if (!error?.damaged) throw error;
+    const preserved = `error-reports.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(3).toString('hex')}.json`;
+    await rename(errorReportsFile(), path.join(path.dirname(errorReportsFile()), preserved));
+    console.warn(`[Erro] Registro de relatos danificado; guardado como ${preserved} antes de recomeçar.`);
     return [];
   }
 }
@@ -2942,21 +2967,22 @@ async function saveErrorReports(reports) {
 }
 
 let errorReportsWriteChain = Promise.resolve();
+/** Resolve com `true` só quando o relato foi mesmo gravado. */
 function recordErrorReport(entry) {
-  errorReportsWriteChain = errorReportsWriteChain
-    .then(async () => {
-      const reports = await readErrorReports();
-      reports.unshift(entry);
-      await saveErrorReports(reports);
-    })
-    .catch(() => {});
-  return errorReportsWriteChain;
+  const write = errorReportsWriteChain
+    .then(async () => saveErrorReports([entry, ...await readErrorReportsForWrite()]))
+    .catch(error => {
+      console.warn('[Erro] Falha ao registrar relato de erro:', error?.code || error?.message || error);
+      return false;
+    });
+  errorReportsWriteChain = write;
+  return write;
 }
 
 /** Troca os relatos de um escritório sem tocar nos demais. Falha é lançada: a redefinição depende disso. */
 function replaceWorkspaceErrorReports(workspaceId, reports) {
   const operation = errorReportsWriteChain.then(async () => {
-    const current = await readErrorReports();
+    const current = await readErrorReportsForWrite();
     const others = current.filter(report => report?.workspaceId !== workspaceId);
     if (others.length === current.length && !reports.length) return;
     const next = [...others, ...reports].sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
@@ -2966,18 +2992,43 @@ function replaceWorkspaceErrorReports(workspaceId, reports) {
   return operation;
 }
 
+const HOUR_MS = 3_600_000;
 const errorReportWindows = new Map();
-function enforceErrorReportRateLimit(workspaceId) {
-  const key = String(workspaceId || 'local');
+const errorReportOfficeWindows = new Map();
+/** Cada pessoa tem o próprio limite por hora; o teto do escritório só segura abuso combinado. */
+const reserveErrorReportSlot = session => reserveHourlySlot([
+  { windows: errorReportWindows, key: sessionLimitKey(session), limit: 20, message: 'Muitos relatos de erro em sequência. Aguarde alguns minutos antes de enviar outro.' },
+  { windows: errorReportOfficeWindows, key: String(session?.workspaceId || currentWorkspaceId()), limit: 200, message: 'O escritório enviou muitos relatos de erro na última hora. Aguarde alguns minutos antes de enviar outro.' }
+]);
+
+function sessionLimitKey(session) {
+  return `${session?.workspaceId || currentWorkspaceId()}:${session?.id || session?.username || ''}`;
+}
+
+/**
+ * Reserva uma vaga na hora corrente em cada limite informado. A vaga é tomada antes da gravação,
+ * para envios simultâneos não passarem do limite, e devolvida por `release` se a gravação falhar.
+ * Só registro aceito conta: envio inválido ou recusado não consome o limite da pessoa.
+ */
+function reserveHourlySlot(limits) {
   const current = Date.now();
-  pruneRateLimitWindows(errorReportWindows, current, 3_600_000, 1000);
-  const bucket = errorReportWindows.get(key);
-  const window = !bucket || current - bucket.startedAt >= 3_600_000 ? { startedAt: current, count: 0 } : bucket;
-  window.count += 1;
-  errorReportWindows.set(key, window);
-  if (window.count > 20) {
-    throw Object.assign(new Error('Muitos relatos de erro em sequência. Aguarde alguns minutos antes de enviar outro.'), { statusCode: 429 });
+  const reserved = limits.map(({ windows, key, limit, message }) => {
+    pruneRateLimitWindows(windows, current, HOUR_MS, 1000);
+    const bucket = windows.get(key);
+    const window = !bucket || current - bucket.startedAt >= HOUR_MS ? { startedAt: current, count: 0 } : bucket;
+    if (window.count >= limit) {
+      throw Object.assign(new Error(message), {
+        statusCode: 429,
+        retryAfter: Math.max(1, Math.ceil((window.startedAt + HOUR_MS - current) / 1000))
+      });
+    }
+    return { windows, key, window };
+  });
+  for (const { windows, key, window } of reserved) {
+    window.count += 1;
+    windows.set(key, window);
   }
+  return { release: () => { for (const { window } of reserved) window.count = Math.max(0, window.count - 1); } };
 }
 
 async function callActiveModel(systemInstruction, contents, { operation = 'assistente' } = {}) {
@@ -3435,30 +3486,10 @@ function recordFeedbackEntry(entry) {
   return write;
 }
 
-const FEEDBACK_WINDOW_MS = 3_600_000;
-const FEEDBACK_LIMIT_PER_WINDOW = 10;
 const feedbackWindows = new Map();
-/**
- * Reserva uma das vagas da janela para um registro já validado. A vaga é tomada antes da gravação,
- * para envios simultâneos não passarem do limite, e devolvida por `release` se a gravação falhar.
- * Só registro aceito conta: envio inválido ou recusado não consome o limite da pessoa.
- */
-function reserveFeedbackSlot(session) {
-  const key = `${session?.workspaceId || currentWorkspaceId()}:${session?.id || session?.username || ''}`;
-  const current = Date.now();
-  pruneRateLimitWindows(feedbackWindows, current, FEEDBACK_WINDOW_MS, 1000);
-  const bucket = feedbackWindows.get(key);
-  const window = !bucket || current - bucket.startedAt >= FEEDBACK_WINDOW_MS ? { startedAt: current, count: 0 } : bucket;
-  if (window.count >= FEEDBACK_LIMIT_PER_WINDOW) {
-    throw Object.assign(new Error('Você enviou muitos feedbacks em sequência. Aguarde alguns minutos antes de enviar outro.'), {
-      statusCode: 429,
-      retryAfter: Math.max(1, Math.ceil((window.startedAt + FEEDBACK_WINDOW_MS - current) / 1000))
-    });
-  }
-  window.count += 1;
-  feedbackWindows.set(key, window);
-  return { release: () => { window.count = Math.max(0, window.count - 1); } };
-}
+const reserveFeedbackSlot = session => reserveHourlySlot([
+  { windows: feedbackWindows, key: sessionLimitKey(session), limit: 10, message: 'Você enviou muitos feedbacks em sequência. Aguarde alguns minutos antes de enviar outro.' }
+]);
 
 async function appendServerAudit(action, detail, actor = 'Administrador') {
   try {
@@ -7084,7 +7115,6 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/system/error-report') {
       const session = assertAuthenticated(req, true);
       const workspaceId = currentWorkspaceId();
-      enforceErrorReportRateLimit(workspaceId);
       const body = await readJson(req, 60_000);
       const report = normalizeErrorReport({
         scope: body.scope,
@@ -7092,7 +7122,8 @@ const server = http.createServer(async (req, res) => {
         details: body.details,
         appVersion: APP_VERSION
       });
-      await recordErrorReport({
+      const slot = reserveErrorReportSlot(session);
+      const stored = await recordErrorReport({
         ...report,
         workspaceId,
         actor: String(session?.displayName || session?.username || '').slice(0, 120) || null
@@ -7112,19 +7143,32 @@ const server = http.createServer(async (req, res) => {
       } catch (error) {
         emailStatus = error?.statusCode === 409 ? 'not_configured' : 'error';
         emailMessage = String(error?.message || '').slice(0, 300);
-        console.warn(`[Erro] Relato ${report.code} registrado; envio por e-mail indisponível (${emailStatus}).`);
+        console.warn(`[Erro] Relato ${report.code} ${stored ? 'registrado' : 'não registrado'}; envio por e-mail indisponível (${emailStatus}).`);
+      }
+      if (!stored && emailStatus !== 'sent') {
+        slot.release();
+        return json(res, 503, {
+          ok: false,
+          code: report.code,
+          stored: false,
+          emailStatus,
+          emailMessage,
+          message: 'O relato não foi registrado nem enviado. Anote o código e tente de novo em alguns minutos.'
+        });
       }
       return json(res, 200, {
         ok: true,
         code: report.code,
-        stored: true,
+        stored,
         emailStatus,
         emailMessage,
-        message: emailStatus === 'sent'
-          ? 'Relato enviado ao suporte da plataforma.'
-          : emailStatus === 'not_configured'
-            ? 'Relato registrado no servidor. O e-mail do suporte ainda não está configurado neste escritório.'
-            : 'Relato registrado no servidor; o envio por e-mail falhou e o suporte segue com o registro.'
+        message: !stored
+          ? 'Relato enviado ao suporte da plataforma, mas não foi possível guardar uma cópia no servidor.'
+          : emailStatus === 'sent'
+            ? 'Relato enviado ao suporte da plataforma.'
+            : emailStatus === 'not_configured'
+              ? 'Relato registrado no servidor. O e-mail do suporte ainda não está configurado neste escritório.'
+              : 'Relato registrado no servidor; o envio por e-mail falhou e o suporte segue com o registro.'
       });
     }
 

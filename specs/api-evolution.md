@@ -27,7 +27,7 @@ Permitir evolução compatível da API interna atual e preparar uma fronteira fu
 - Prefixo versionado desconhecido exige autenticação e falha com 404/código estável; nunca faz fallback para arquivo estático ou rota interna.
 - Headers de versão descrevem o contrato, não compatibilidade pública nem garantia de suporte externo.
 - **Comandos assíncronos (202 + `idCommand`)**: operações longas que não devem segurar a conexão podem responder `202 { ok, idCommand, status, statusUrl }` e são consultadas em `GET /api/commands/:idCommand` (sessão; escopo por workspace). O registro é em memória (`lib/http/async-commands.mjs`), com TTL de 30 minutos, teto de 50 comandos e estados `running`/`done`/`error`; `done` carrega exatamente o payload da rota síncrona e `error` a mensagem real — nunca sucesso fabricado. A adoção é opt-in por rota (`?async=1` ou `body.async === true`), preservando o contrato síncrono existente; o retry da fila DJEN é o primeiro consumidor.
-- **Relato de erro**: `POST /api/system/error-report` (sessão + CSRF + limite de 20/hora por workspace) recebe `{ scope, message, details }`, reaplica a redação no servidor, devolve `{ code, stored, emailStatus }` e nunca responde sucesso quando o registro falha; detalhes do contrato de privacidade em `security-boundaries.md`.
+- **Relato de erro**: `POST /api/system/error-report` (sessão + CSRF + limite de 20/hora por pessoa e 200/hora por escritório, com `429` e `Retry-After`) recebe `{ scope, message, details }`, reaplica a redação no servidor e devolve `{ code, stored, emailStatus }`. `stored` diz se o relato foi mesmo gravado; sem gravação e sem e-mail, a resposta é `503`; detalhes do contrato de privacidade em `security-boundaries.md`.
 
 ## Compatibility policy
 
