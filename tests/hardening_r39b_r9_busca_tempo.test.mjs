@@ -36,9 +36,10 @@ const REPORTED = [
 ];
 const LABELS = [
   'Senha é a seguinte ', 'Senha é a seguinte - ', 'Senha é a seguinte: ', 'Senha é a seguinte', 'Senhas são as seguintes ', 'Senhas são as seguintes - ', 'Senhas são as seguintes - - ', 'Senha é o seguinte ', 'Senha será a seguinte ',
+  'Senha é a seguinte\n', 'Senhas são as seguintes -\n', 'Senhas são as seguintes\n1. ', 'senha --> ', 'Passo 1: senha -> passo ', 'senhas:\na\n#2 ', 'senhas: a, fone ', 'senha nubank: 4821 atualizado até ',
   'senha -> ', 'senha -> - ', 'senha: - ', 'senha: - 1. ', 'senha:\n1. ', 'senha:\n- [2] ', 'senhas:\n-> ', 'senhas:\n[1] ', 'senha nubank:\n- ', 'senha inss - ', 'senha é ', 'senha ', 'token -> ', 'token: - ', ''
 ];
-const UNITS = [' ', '\t', ' \t', 'a', '1', 'a1', 'é', '(a', '- ', '->', 'eproc/', '1234-', 'a ', '\r\n', '[2] '];
+const UNITS = [' ', '\t', ' \t', 'a', '1', 'a1', 'é', '(a', '- ', '->', 'eproc/', '1234-', 'a ', '\r\n', '[2] ', '>> ', '{2} ', '#2 ', '4004-0001 '];
 const ENDINGS = [' b', ' - b', '\n[2] rubro', ' [oculto]', '\n- b', '!'];
 
 // As primeiras chamadas só montam as expressões, uma vez por processo, e não medem a leitura.
