@@ -16,15 +16,20 @@ export function importLegacyState(legacyState) {
   });
 }
 
-export function persistState(state, revision) {
+/**
+ * `changedIntimations`: publicações que mudaram nesta tela desde a última gravação. Quando vem,
+ * a lista completa não viaja — o servidor já a tem, e ela é a maior parte do acervo.
+ */
+export function persistState(state, revision, { changedIntimations = null } = {}) {
   // Coleções server-authoritative não viajam no flush: o servidor restaura `documents`
   // e `communications` do estado consolidado (`saveClientAppState`) e enviá-las de volta só
   // inflava o corpo — o acervo documental cresce e o flush precisa continuar leve.
   const { documents, communications, ...clientState } = state && typeof state === 'object' ? state : {};
+  if (changedIntimations) delete clientState.intimations;
   return authenticatedRequest('/api/state', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state: clientState, revision })
+    body: JSON.stringify({ state: clientState, revision, ...(changedIntimations ? { changedIntimations } : {}) })
   });
 }
 

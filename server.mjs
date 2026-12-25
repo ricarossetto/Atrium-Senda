@@ -5,7 +5,7 @@ import { readFirstSheet } from './lib/spreadsheet-matrix.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
 import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
-import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
+import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isSupportedBackupFormat, stateSizeReport, writeIsolatedRecords } from './lib/state-backup.mjs';
 import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
 import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
 import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
@@ -3103,9 +3103,13 @@ const AI_ATTACHMENT_MAX_BYTES = 20_000_000;
 // limite seguro de persistência"). É limite de transporte, não de conteúdo: cada coleção
 // continua validada por `validateAppState` (máx. 100k itens e caps por domínio).
 const MAX_CLIENT_STATE_BYTES = 16_000_000;
+// Maior acervo que uma cópia de segurança leva e traz de volta. É separado do limite de envio da
+// tela porque o servidor grava publicações que a tela não reenvia: com o mesmo teto, um acervo
+// de 21 MB gerava uma cópia que a própria instalação recusava (R39A-P1-04).
+const MAX_STORED_STATE_BYTES = 64_000_000;
 // O backup embute o estado cifrado em base64 (4/3 do tamanho). A folga cobre o envelope, os
 // campos de confirmação e o que o servidor acrescenta ao estado ao salvar.
-const MAX_BACKUP_RESTORE_BYTES = Math.ceil(MAX_CLIENT_STATE_BYTES * 4 / 3) + 2 * 1024 * 1024;
+const MAX_BACKUP_RESTORE_BYTES = Math.ceil(MAX_STORED_STATE_BYTES * 4 / 3) + 2 * 1024 * 1024;
 const AI_ATTACHMENT_TTL_MS = Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS) > 0
   ? Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS)
   : 60 * 60 * 1000;
@@ -7225,6 +7229,7 @@ const server = http.createServer(async (req, res) => {
           type: 'Encrypted JSON State (AES-256-GCM)',
           encryptedFile: 'data/app-state.json (ou diretório de dados configurado)',
           sizeBytes: storageSizeBytes,
+          ...stateSizeReport(Buffer.byteLength(JSON.stringify(state)), MAX_STORED_STATE_BYTES),
           revision: appEnv.revision || 'initial',
           records: {
             contacts: Array.isArray(state.contacts) ? state.contacts.length : 0,
@@ -7299,6 +7304,7 @@ const server = http.createServer(async (req, res) => {
       const routeResult = await handleBackupRoute({
         APP_VERSION,
         MAX_BACKUP_RESTORE_BYTES,
+        MAX_STORED_STATE_BYTES,
         appStateFile,
         appendServerAudit,
         assertMasterAdmin,

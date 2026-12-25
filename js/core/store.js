@@ -1,4 +1,4 @@
-import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0';
+import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
 import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
@@ -18,6 +18,7 @@ const EXTERNAL_CALENDAR_DEFAULT_SOURCE = Object.freeze({
 
 export const STORE_PERSISTENCE_CONFLICT_EVENT = 'atrium:store-persistence-conflict';
 export const ATRIUM_STORE_PERSISTENCE_ERROR_EVENT = 'atrium:store-persistence-error';
+export const STORE_SIZE_WARNING_EVENT = 'atrium:store-size-warning';
 export const STORE_PERSISTENCE_ERROR_MESSAGE = 'Não foi possível salvar: o servidor não confirmou a gravação.';
 
 export const isoDate = (offset = 0, baseDate = new Date()) => {
@@ -200,6 +201,8 @@ export const Store = {
   flushPromise: Promise.resolve(),
   lastFlush: null,
   lastRebaseFailure: null,
+  intimationsBaseline: null,
+  sizeWarningShown: false,
   canonicalRefreshPending: false,
   canonicalRefreshSourceRevision: null,
   async load({ expectedFingerprint, expectedRevision, canApply = () => true } = {}) {
@@ -340,6 +343,7 @@ export const Store = {
     }
     if (!guarded) this.ensureShape({ seedConfigurationDefaults });
     this.persistedFingerprint = persisted ? this.persistenceFingerprint() : null;
+    this.intimationsBaseline = this.persistedFingerprint;
     this.canonicalRefreshPending = false;
     this.canonicalRefreshSourceRevision = null;
     if (!guarded && serverReachable && !persisted && this.stateStatus === 'NEW_INSTALL') this.save();
@@ -564,6 +568,26 @@ export const Store = {
       discardedCollections: Array.isArray(last?.discardedCollections) ? [...last.discardedCollections] : []
     };
   },
+  /**
+   * Publicações diferentes da última versão conhecida do servidor. `null` pede o envio da lista
+   * completa: primeira gravação, ou sem base para comparar. A base é o que foi lido ou gravado
+   * por último, não `persistedFingerprint`: este também muda quando a tela só adota uma revisão,
+   * e uma publicação ainda não enviada pareceria salva. No pior caso vão registros a mais.
+   */
+  changedIntimations() {
+    if (!this.revision || !this.intimationsBaseline || !Array.isArray(this.state?.intimations)) return null;
+    let base;
+    try {
+      base = JSON.parse(this.intimationsBaseline).intimations;
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(base)) return null;
+    const known = new Map(base.map(item => [String(item?.id || ''), JSON.stringify(item)]));
+    // Registro sem identificador não pode ser reconhecido pelo servidor.
+    if (this.state.intimations.some(item => !item?.id)) return null;
+    return this.state.intimations.filter(item => known.get(String(item.id)) !== JSON.stringify(item));
+  },
   async performFlush() {
     if (this.canonicalRefreshPending) {
       globalThis.dispatchEvent(new CustomEvent(STORE_PERSISTENCE_CONFLICT_EVENT, {
@@ -576,11 +600,11 @@ export const Store = {
       return { ok: true, discardedCollections: [], revision: this.revision };
     }
     try {
-      let response = await persistState(this.state, this.revision);
+      let response = await persistState(this.state, this.revision, { changedIntimations: this.changedIntimations() });
       for (let attempt = 0; response.status === 409 && attempt < 3; attempt += 1) {
         if (!(await this.rebaseOnServerState())) break;
         sent = this.persistenceFingerprint();
-        response = await persistState(this.state, this.revision);
+        response = await persistState(this.state, this.revision, { changedIntimations: this.changedIntimations() });
       }
       if (response.status === 409) {
         globalThis.dispatchEvent(new CustomEvent(STORE_PERSISTENCE_CONFLICT_EVENT, {
@@ -596,7 +620,12 @@ export const Store = {
       const payload = await response.json().catch(() => ({}));
       this.revision = payload.revision || this.revision;
       localStorage.removeItem(STORAGE_KEY);
+      if (payload.sizeWarning && !this.sizeWarningShown) {
+        this.sizeWarningShown = true;
+        globalThis.dispatchEvent(new CustomEvent(STORE_SIZE_WARNING_EVENT, { detail: Object.freeze(payload.sizeWarning) }));
+      }
       this.persistedFingerprint = sent;
+      this.intimationsBaseline = sent;
       // O servidor grava o flush inteiro, mas pode devolver coleções à versão oficial
       // (ex.: financeiro sem `finance.write`). Repassar isso é o que impede a tela de
       // anunciar sucesso de uma gravação que não aconteceu.
@@ -678,6 +707,7 @@ export const Store = {
         this.state = { ...rebased, documents: documents ?? localDocuments, communications: communications ?? localCommunications };
         this.revision = fresh.revision;
         this.persistedFingerprint = nextFingerprint;
+        this.intimationsBaseline = nextFingerprint;
         return true;
       } catch {
         this.lastRebaseFailure = 'error';
@@ -748,7 +778,7 @@ function persistenceFailureDetail(status, backendMessage) {
   if (numericStatus === 400) reason = safeBackendMessage || 'o estado é incompatível com a versão atual.';
   else if (numericStatus === 401) reason = 'a sessão expirou. Entre novamente antes de salvar.';
   else if (numericStatus === 403) reason = 'a sessão atual não tem permissão para gravar.';
-  else if (numericStatus === 413) reason = 'os dados excedem o limite seguro de persistência.';
+  else if (numericStatus === 413) reason = 'os dados desta tela passaram do limite de 16 MB por gravação. Suas alterações continuam aqui, mas ainda não foram salvas. Avise quem administra o escritório.';
   else if (numericStatus === 423) reason = 'o sistema está em modo de recuperação e bloqueou a gravação.';
   else if (numericStatus && numericStatus >= 500) reason = 'o servidor não conseguiu concluir a gravação.';
   else if (numericStatus) reason = safeBackendMessage || `o servidor recusou a gravação (HTTP ${numericStatus}).`;

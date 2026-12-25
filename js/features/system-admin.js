@@ -377,6 +377,7 @@ export function createSystemAdminFeature({
         anchor.click();
         windowRef.URL.revokeObjectURL(url);
         showToast('Cópia de segurança gerada e baixada.', 'success');
+        if (data.sizeWarning) showToast(data.sizeWarning, 'warning');
         return { blob, fileName: anchor.download };
       } catch (error) {
         showToast(`Erro no backup: ${error.message}`, 'error');

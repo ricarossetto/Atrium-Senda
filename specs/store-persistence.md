@@ -38,11 +38,18 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 
 `lib/legacy-state-normalizer.mjs` ajusta o que versões anteriores aceitavam e a validação atual recusa: textos acima do limite, situação `contato` de lead (vira `novo`), honorários negativos ou escritos como `R$ 1.500,00` e itens nulos. O valor anterior fica no próprio registro, em `legacy<Campo>`, e cada ajuste consta em `migrationHistory` e na auditoria com coleção e identificador. Registro sem conserto possível sai do estado e vai, cifrado, para `recovery/isolated-records-*.json`. A cópia do estado original é feita antes de qualquer ajuste. As regras de validação ficam em `lib/state-record-rules.mjs`, usadas pela abertura e pela gravação.
 
+### Tamanho da gravação feita pela tela
+
+- `POST /api/state` aceita 16 MB por envio (`MAX_CLIENT_STATE_BYTES`). `documents` e `communications` nunca viajam. As publicações também não: a tela envia em `changedIntimations` só as que criou ou alterou, e o servidor recompõe a lista a partir do acervo, com a mesma visibilidade da leitura. Publicação ausente nunca é apagada.
+- A lista completa em `state.intimations` continua aceita (primeira gravação e clientes antigos), mas não junto com `changedIntimations` (`400`).
+- A comparação usa a última versão lida ou gravada pela tela (`intimationsBaseline`), que não avança quando a tela só adota a revisão do servidor.
+- A partir de 80% do limite, a resposta traz `sizeWarning` e a tela avisa uma vez por sessão. Acima, `413`: a tela mantém as alterações e diz que não foram salvas.
+
 ### Formato e vínculo das cópias de segurança
 
 - `atrium-encrypted-backup-v2` é o formato gerado. O identificador do escritório entra nos dados autenticados da cifra (AAD) e no conteúdo (`__backupWorkspaceId`); a cópia só abre no escritório de origem.
 - `atrium-encrypted-backup-v1` foi emitido até a versão 3.6.0 sem esse vínculo. Só é aceito em instalação com um único escritório, com reautenticação e `allowLegacyBackup: true`, depois de conferidos checksum e estrutura do estado. Com mais de um escritório, a resposta é 400.
-- O corpo da restauração aceita o maior estado permitido já convertido em base64, mais 2 MB de envelope.
+- Uma cópia leva e traz de volta um acervo de até 64 MB (`MAX_STORED_STATE_BYTES`); o corpo da restauração aceita esse tamanho em base64, mais 2 MB de envelope. Acima disso, criar a cópia responde `413` e orienta a guardar a pasta de dados inteira. A partir de 80%, a criação devolve `sizeWarning`, e o diagnóstico mostra `stateBytes`, `stateLimitBytes` e `nearLimit`.
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
 - Antes de sobrescrever, a restauração guarda o acervo atual. Se ele abre, vira cópia cifrada em `backups/safety-snapshot-pre-restore-*`. Se não abre (`FUTURE_SCHEMA_ERROR` ou `RECOVERY_REQUIRED`), o arquivo vai como está para `recovery/app-state-pre-restore-*.json`, e a resposta traz `preservedFile`. Se a cópia falhar, a restauração é cancelada com `503` e nada muda.
 - Documentos sem arquivo e arquivos sem documento são conferidos na restauração (`specs/document-management.md`, “Restauração de cópia de segurança”), e o marcador do DJEN recua para a data da cópia (`specs/publication-treatment.md`).
@@ -66,4 +73,4 @@ A configuração de agenda externa em `/api/calendar/configure` é uma mutação
 
 ## Relevant tests
 
-`tests/store_module.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
+`tests/store_module.mjs`, `tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39_acervo_grande.test.mjs`, `tests/large_state_persistence.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
