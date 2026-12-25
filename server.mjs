@@ -1078,6 +1078,12 @@ async function createWorkspaceFactoryResetService(session, req) {
       if (factoryResetWorkspaces.size === 0) notificationWorker.start();
     }
   };
+  // Relatos de erro ficam em um arquivo único da instalação, fora da pasta que a redefinição move.
+  const errorReportsAdapter = {
+    async snapshot() { return (await readErrorReports()).filter(report => report?.workspaceId === workspaceId); },
+    async reset() { await replaceWorkspaceErrorReports(workspaceId, []); },
+    async restore({ snapshot }) { await replaceWorkspaceErrorReports(workspaceId, snapshot); }
+  };
   return new FactoryResetService({
     dataDirectory: DATA_DIR,
     workspaceDirectory,
@@ -1092,7 +1098,7 @@ async function createWorkspaceFactoryResetService(session, req) {
       code: proof?.code,
       remoteAddress: publicClientAddress(req)
     }),
-    adapters: [coordinationAdapter]
+    adapters: [coordinationAdapter, errorReportsAdapter]
   });
 }
 
@@ -2930,6 +2936,19 @@ function recordErrorReport(entry) {
 const errorReportWindows = new Map();
 function enforceErrorReportRateLimit(workspaceId) {
   const key = String(workspaceId || 'local');
+/** Troca os relatos de um escritório sem tocar nos demais. Falha é lançada: a redefinição depende disso. */
+function replaceWorkspaceErrorReports(workspaceId, reports) {
+  const operation = errorReportsWriteChain.then(async () => {
+    const current = await readErrorReports();
+    const others = current.filter(report => report?.workspaceId !== workspaceId);
+    if (others.length === current.length && !reports.length) return;
+    const next = [...others, ...reports].sort((a, b) => String(b?.createdAt || '').localeCompare(String(a?.createdAt || '')));
+    if (!await saveErrorReports(next)) throw new Error('Os relatos de erro do escritório não puderam ser removidos.');
+  });
+  errorReportsWriteChain = operation.catch(() => {});
+  return operation;
+}
+
   const current = Date.now();
   pruneRateLimitWindows(errorReportWindows, current, 3_600_000, 1000);
   const bucket = errorReportWindows.get(key);
