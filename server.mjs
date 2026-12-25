@@ -7263,6 +7263,7 @@ const server = http.createServer(async (req, res) => {
       const routeResult = await handleBackupRoute({
         APP_VERSION,
         MAX_BACKUP_RESTORE_BYTES,
+        appStateFile,
         appendServerAudit,
         assertMasterAdmin,
         assertReauthentication,

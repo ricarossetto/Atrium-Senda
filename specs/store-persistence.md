@@ -44,6 +44,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - `atrium-encrypted-backup-v1` foi emitido até a versão 3.6.0 sem esse vínculo. Só é aceito em instalação com um único escritório, com reautenticação e `allowLegacyBackup: true`, depois de conferidos checksum e estrutura do estado. Com mais de um escritório, a resposta é 400.
 - O corpo da restauração aceita o maior estado permitido já convertido em base64, mais 2 MB de envelope.
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
+- Antes de sobrescrever, a restauração guarda o acervo atual. Se ele abre, vira cópia cifrada em `backups/safety-snapshot-pre-restore-*`. Se não abre (`FUTURE_SCHEMA_ERROR` ou `RECOVERY_REQUIRED`), o arquivo vai como está para `recovery/app-state-pre-restore-*.json`, e a resposta traz `preservedFile`. Se a cópia falhar, a restauração é cancelada com `503` e nada muda.
 - Criação e restauração são registradas na auditoria do escritório.
 
 ## Security boundary
