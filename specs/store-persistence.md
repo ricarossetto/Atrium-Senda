@@ -82,4 +82,4 @@ A configuração de agenda externa em `/api/calendar/configure` é uma mutação
 
 ## Relevant tests
 
-`tests/store_module.mjs`, `tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39_acervo_grande.test.mjs`, `tests/large_state_persistence.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
+`tests/store_module.mjs`, `tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39_acervo_grande.test.mjs`, `tests/hardening_r39b_r2_limites.test.mjs`, `tests/large_state_persistence.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
