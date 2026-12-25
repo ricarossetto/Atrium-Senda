@@ -96,6 +96,31 @@ assert.equal(index.search('AIzaSyntheticSecretMustNeverBeIndexed123456').length,
   assert.match(shown, /Omega audiencia — senha: \[oculto\]/);
   assert.doesNotMatch(shown, /4821|sesamo|ZXCV9988|5932-77|valorjson31|MIISINTETICO77|JBSWYSINTETICO|7391/, 'o segredo não aparece no título nem no trecho');
 }
+
+// REV39B-OBS-03: o valor inteiro fica fora, também em blocos ou em frase, e o que vem depois do separador continua localizável.
+{
+  const cases = [
+    ['Senha de aplicativo — senha: abcd efgh ijkl mnop', ['abcd', 'efgh', 'ijkl', 'mnop'], []],
+    ['senha: cavalo de batalha correto, cliente Benedito', ['cavalo', 'batalha', 'correto'], ['benedito']],
+    ['Password = Gr@mpo;azul.99 final; perito Osvaldo', ['gr@mpo', 'azul.99', 'final'], ['osvaldo']],
+    ['Acesso (senha: verde limão) da vara Jade', ['verde', 'limão'], ['vara jade']],
+    ['senha: rubro negro\nligar para Leopoldina', ['rubro', 'negro'], ['leopoldina']],
+    ['senha: roxo claro - portal Ametista', ['roxo', 'claro'], ['ametista']],
+    ['senha: “pardal cinza” do cliente Tobias', ['pardal', 'cinza'], ['tobias']],
+    ['{"senha":"tom\\"bo raso","cidade":"Gramado"}', ['raso'], ['gramado']],
+    ['totp: JBSW YEDP EHPK PXPA para o portal Topázio', ['jbsw', 'yedp', 'ehpk', 'pxpa'], ['topázio']],
+    ['senha: “sem fim aberto', ['fim', 'aberto'], []]
+  ];
+  const caseIndex = new SearchIndex({ defaultPrompts: [], now: () => '2026-09-01T12:30:00.000Z' });
+  await caseIndex.ensure({ revision: 'r1', state: { tasks: cases.map(([description], position) => ({ id: `caso-${position}`, title: `Registro ${position}`, description })) } });
+  for (const [position, [text, hidden, kept]] of cases.entries()) {
+    const found = query => caseIndex.search(query).some(item => item.id === `caso-${position}`);
+    for (const part of hidden) assert.equal(found(part), false, `“${part}” não pode ser localizado em: ${text}`);
+    for (const part of kept) assert.equal(found(part), true, `“${part}” precisa ser localizado em: ${text}`);
+    const shown = JSON.stringify(caseIndex.search(`Registro ${position}`)).toLowerCase();
+    for (const part of hidden) assert.ok(!shown.includes(part), `“${part}” não pode aparecer no resultado de: ${text}`);
+  }
+}
 assert.deepEqual(index.search('previdenciária').map(item => item.relevance), [...index.search('previdenciária').map(item => item.relevance)].sort((a, b) => b - a));
 
 sync = await index.ensure({ state: unitState, revision: 'revision-1' });

@@ -39,7 +39,7 @@ Snapshot em memória, versionado, ligado à revision oficial e composto por entr
 
 Credenciais, chaves, tokens, senhas, TOTP e dados de sessão não são fontes do índice.
 
-Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. O valor vai até o fim das aspas ou da palavra e inclui as palavras seguintes que tenham número. Identificador com segredo não é indexado.
+Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. Entre aspas, o valor termina com elas. Sem aspas, vai até o fim da linha ou o próximo separador: pontuação seguida de espaço (`,` `;` `.` `)` `]` `|`), ou traço, barra e ponto médio entre espaços. Isso cobre senha em blocos ou em frase (“senha: abcd efgh ijkl mnop”) e pode ocultar palavras comuns escritas depois dela sem separador. Em chave, token e TOTP, que o sistema gera, uma palavra de ligação (“e”, “para”, “com”) também encerra o valor. Identificador com segredo não é indexado.
 
 ## Failure semantics
 

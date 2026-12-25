@@ -17,7 +17,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Cópias guardadas no servidor**: o administrador principal vê a lista, exclui cópias e pode definir um prazo de guarda. Sem prazo definido, nada é excluído.
 - **Importação de dados anteriores**: registros que não cabem no acervo são guardados à parte e informados.
 - **Situação do e-mail**: avisos do provedor não se perdem em caso de falha e a situação não volta atrás com eventos fora de ordem.
-- **Busca**: textos que parecem conter senha deixam de sumir do resultado; só o segredo é ocultado.
+- **Busca**: textos que parecem conter senha deixam de sumir do resultado; só o segredo é ocultado, inteiro, mesmo quando tem várias palavras.
 - **Redefinição do escritório**: remove também os relatos de erro e se recupera de uma queda no meio da operação.
 - **Notificações**: a conclusão de uma tarefa excluída deixa de mostrar cliente e processo.
 
