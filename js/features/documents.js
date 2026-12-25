@@ -714,6 +714,8 @@ ${id.lawyerOab} - ${id.officeName}`;
       const isA1 = (document.metadata?.origin || '').includes('eproc') || (document.metadata?.tags || []).includes('a1-oficial');
       const a1Badge = isA1 ? `<span class="process-doc-a1-badge" style="display:inline-block; margin-right:6px; font-size:11px; padding:2px 6px; border-radius:4px; background:var(--success-soft, #ecfdf5); color:var(--success, #059669); font-weight:700;">Oficial A1</span>` : '';
       const allowDelete = canDeleteDocument(document);
+      // Registro que voltou de uma cópia sem o arquivo: o que depende do conteúdo não é oferecido.
+      const hasContent = !document.contentUnavailableAt;
 
       return `
       <article class="document-record${document.deletedAt ? ' is-deleted' : ''}" data-document-id="${escapeHtml(document.id)}" tabindex="-1">
@@ -730,6 +732,7 @@ ${id.lawyerOab} - ${id.officeName}`;
           ${document.metadata?.tags?.length ? `<div class="document-metadata-tags" aria-label="Tags">${document.metadata.tags.map(tag => `<span>${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
           ${document.metadata?.summary ? `<p class="document-metadata-summary">${escapeHtml(document.metadata.summary)}</p>` : ''}
           ${document.metadata?.relatedDocumentIds?.length ? `<small>${plural(document.metadata.relatedDocumentIds.length, 'documento relacionado', 'documentos relacionados')}</small>` : ''}
+          ${hasContent ? '' : '<small class="document-unavailable-status">Arquivo indisponível. Envie o mesmo arquivo de novo para voltar a usar.</small>'}
           ${document.intelligence?.ocr ? `<small class="document-intelligence-status">Texto extraído sob supervisão · ${escapeHtml(String(document.intelligence.ocr.characterCount || 0))} caracteres</small>` : ''}
         </div>
         <div class="document-record-actions">
@@ -737,7 +740,7 @@ ${id.lawyerOab} - ${id.officeName}`;
             ? (allowDelete
               ? `<button class="button ghost" type="button" data-document-action="restore">Restaurar</button><button class="button danger" type="button" data-document-action="purge">Excluir definitivamente</button>`
               : '')
-            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button><button class="button ghost" type="button" data-document-action="preview">Preview</button><button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>${canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}<button class="button ghost" type="button" data-document-action="download">Baixar</button>${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
+            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button>${hasContent ? '<button class="button ghost" type="button" data-document-action="preview">Preview</button>' : ''}${hasContent || document.intelligence?.ocr ? `<button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>` : ''}${hasContent && canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}${hasContent ? '<button class="button ghost" type="button" data-document-action="download">Baixar</button>' : ''}${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
         </div>
       </article>`;
     }).join('')

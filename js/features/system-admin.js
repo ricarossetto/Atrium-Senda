@@ -32,10 +32,13 @@ export function createSystemAdminFeature({
   closeModal = () => {},
   withReauth = exec => exec({}),
   setTheme = () => {},
-  switchView = () => {}
+  switchView = () => {},
+  createBackupFilesPanel = () => ({ mount() {}, refresh() {} })
 } = {}) {
   const byId = id => documentRef.getElementById(id);
   const isV2 = () => documentRef.documentElement?.dataset?.ui === 'v2';
+
+  const backupFiles = createBackupFilesPanel({ store, byId, windowRef, fetchFn, secureFetch, withReauth, escapeHtml, iconSvg, showToast });
 
   const feature = {
     async renderDiagnostic() {
@@ -313,6 +316,7 @@ export function createSystemAdminFeature({
       }
       byId('btnCreateBackupNow')?.addEventListener('click', () => feature.createBackup());
       byId('inputRestoreBackup')?.addEventListener('change', event => feature.restoreBackup(event.target.files?.[0], event.target));
+      void backupFiles.mount();
     },
 
     backupsV2Html() {
@@ -351,6 +355,7 @@ export function createSystemAdminFeature({
               </ul>
             </aside>
           </div>
+          <div class="backup-files" id="backupFilesRegion"></div>
         </section>`;
     },
 
@@ -378,6 +383,7 @@ export function createSystemAdminFeature({
         windowRef.URL.revokeObjectURL(url);
         showToast('Cópia de segurança gerada e baixada.', 'success');
         if (data.sizeWarning) showToast(data.sizeWarning, 'warning');
+        void backupFiles.refresh();
         return { blob, fileName: anchor.download };
       } catch (error) {
         showToast(`Erro no backup: ${error.message}`, 'error');
@@ -412,6 +418,9 @@ export function createSystemAdminFeature({
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.ok) throw new Error(data.message || 'Falha ao restaurar dados.');
         showToast('Backup restaurado com sucesso! Atualizando o sistema…', 'success');
+        // O que exige ação da pessoa fica na tela até ela confirmar a leitura; a atualização apaga o aviso.
+        const needsAttention = data.preservedFile || data.isolatedFile || data.documents?.unavailable || data.documents?.orphans || data.djen?.lookbackDays > 2;
+        if (needsAttention && data.message) windowRef.alert?.(data.message);
         windowRef.setTimeout(() => windowRef.location.reload(), 1200);
         return true;
       } catch (error) {

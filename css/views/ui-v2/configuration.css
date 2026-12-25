@@ -595,6 +595,31 @@ html[data-ui="v2"] .backup-v2-protections span { display: block; }
 html[data-ui="v2"] .backup-v2-protections strong { color: var(--v2-color-foreground); font-size: 12px; }
 html[data-ui="v2"] .backup-v2-protections span { margin-top: 3px; color: var(--v2-color-muted-foreground); font-size: 12px; line-height: 1.4; }
 
+/* Cópias guardadas no servidor: mesma família da grade de cópias, em lista densa. */
+html[data-ui="v2"] .backup-files { display: grid; gap: var(--v2-space-3); margin-top: var(--v2-space-3); }
+html[data-ui="v2"] .backup-files > .button { justify-self: start; min-height: 44px; }
+html[data-ui="v2"] .backup-files > p { margin: 0; color: var(--v2-color-foreground-secondary); font-size: 12px; }
+html[data-ui="v2"] .backup-files > .backup-files-error { color: var(--v2-color-danger); }
+html[data-ui="v2"] .backup-files-group { min-width: 0; padding: var(--v2-space-5); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: var(--v2-radius-lg); }
+html[data-ui="v2"] .backup-files-group h5 { margin: 0; color: var(--v2-color-foreground); font-size: 13px; }
+html[data-ui="v2"] .backup-files-group > p { margin: var(--v2-space-2) 0 0; color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.55; }
+html[data-ui="v2"] .backup-files-group > .backup-files-total { margin-top: var(--v2-space-4); font-weight: 700; font-variant-numeric: tabular-nums; }
+html[data-ui="v2"] .backup-files-group .button { min-height: 44px; }
+html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v2-space-2) var(--v2-space-3); }
+html[data-ui="v2"] .backup-files-retention { margin-top: var(--v2-space-4); }
+html[data-ui="v2"] .backup-files-retention small { flex: 1 1 100%; color: var(--v2-color-muted-foreground); font-size: 12px; line-height: 1.4; }
+html[data-ui="v2"] .backup-files-owner { flex: 1 1 100%; }
+html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) label { color: var(--v2-color-foreground-secondary); font-size: 12px; font-weight: 600; }
+html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) select { min-width: 0; max-width: 100%; min-height: 44px; padding: 0 var(--v2-space-3); color: var(--v2-color-foreground); background: var(--v2-color-surface); border: 1px solid var(--v2-color-border); border-radius: var(--v2-radius-sm); font-size: 13px; }
+html[data-ui="v2"] .backup-files-owner select { flex: 1 1 220px; }
+html[data-ui="v2"] .backup-files-list { margin: var(--v2-space-2) 0 0; padding: 0; list-style: none; }
+html[data-ui="v2"] .backup-files-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--v2-space-2) var(--v2-space-3); padding: var(--v2-space-2) 0; border-top: 1px solid var(--v2-color-border-subtle); }
+html[data-ui="v2"] .backup-files-list > li > div:first-child { flex: 1 1 220px; min-width: 0; }
+html[data-ui="v2"] .backup-files-list strong, html[data-ui="v2"] .backup-files-list span { display: block; overflow-wrap: anywhere; }
+html[data-ui="v2"] .backup-files-list strong { color: var(--v2-color-foreground); font-size: 13px; }
+html[data-ui="v2"] .backup-files-list span { margin-top: 2px; color: var(--v2-color-foreground-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+html[data-ui="v2"] .backup-files-actions { display: flex; flex-wrap: wrap; gap: var(--v2-space-2); }
+
 /* Configuration CRUD and feedback reuse the canonical modal as V2 sheets. */
 html[data-ui="v2"] #modalBackdrop:is([data-modal-mode="configuration"], [data-modal-mode="feedback"]) { place-items: stretch end; padding: 0; }
 html[data-ui="v2"] #modalBackdrop:is([data-modal-mode="configuration"], [data-modal-mode="feedback"]) > .modal { width: min(560px, 100vw); height: 100dvh; max-height: 100dvh; display: flex; flex-direction: column; border-block: 0; border-right: 0; border-radius: var(--v2-radius-xl) 0 0 var(--v2-radius-xl); box-shadow: var(--v2-shadow-elevated); animation: v2-sheet-in var(--v2-duration-slow) var(--v2-ease-standard) both; }
@@ -821,6 +846,7 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   html[data-ui="v2"] .backup-v2-grid { grid-template-columns: 1fr; }
   html[data-ui="v2"] .diagnostic-v2-action-grid { grid-template-columns: 1fr; }
   html[data-ui="v2"] .backup-v2-protections { grid-column: auto; }
+  html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) select { flex: 1 1 100%; font-size: 16px; }
   html[data-ui="v2"] .backup-v2-protections ul { grid-template-columns: 1fr; }
   html[data-ui="v2"] #modalBackdrop:is([data-modal-mode="configuration"], [data-modal-mode="feedback"]) > .modal,
   html[data-ui="v2"] .office-setup-modal { width: 100vw; border: 0; border-radius: 0; }

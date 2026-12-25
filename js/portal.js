@@ -79,7 +79,7 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
+import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r39b.3';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
@@ -97,7 +97,8 @@ import { classifyIntimationAct, createPublicationsFeature } from './features/pub
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r39b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.2';
+import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.3';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r39b.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r39b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
@@ -1263,7 +1264,8 @@ function getAssistantContextSearchComponent() {
       closeModal: () => App.closeModal(),
       withReauth: exec => getReauth().withReauth(exec),
       setTheme: theme => App.setTheme(theme),
-      switchView: view => App.switchView(view)
+      switchView: view => App.switchView(view),
+      createBackupFilesPanel
     });
     return systemAdminFeature;
   }

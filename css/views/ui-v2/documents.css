@@ -189,6 +189,7 @@ html[data-ui="v2"] .document-record-copy span { margin-top: 3px; color: var(--v2
 html[data-ui="v2"] .document-record-copy small { margin-top: 2px; color: var(--v2-color-foreground-muted); font-size: 12px; }
 html[data-ui="v2"] .document-record-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--v2-space-2); max-width: 390px; }
 html[data-ui="v2"] .document-record-actions .button { min-height: 40px; padding-inline: 10px; font-size: 12px; }
+html[data-ui="v2"] .document-unavailable-status { color: var(--v2-color-danger) !important; font-weight: 700; }
 html[data-ui="v2"] .document-intelligence-status { color: var(--v2-color-success) !important; font-weight: 700; }
 html[data-ui="v2"] .document-metadata-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 html[data-ui="v2"] .document-metadata-tags > span { display: inline-flex; width: auto; padding: 3px 7px; overflow: visible; color: var(--v2-color-primary); background: var(--v2-color-primary-subtle); border: 1px solid color-mix(in srgb, var(--v2-color-primary) 24%, var(--v2-color-border)); border-radius: var(--v2-radius-round); font-size: 12px; font-weight: 750; white-space: normal; }

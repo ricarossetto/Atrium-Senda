@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { applyBackupRetention, deleteBackupFile, expiredBackupFiles, listBackupFiles, readBackupRetention, writeBackupRetention } from '../lib/backup-files.mjs';
+import { handleBackupFilesRoute } from '../lib/http/backup-files-routes.mjs';
 import { postJson } from './helpers.mjs';
 import { PASSWORD, office } from './r39-office.mjs';
 
@@ -90,6 +91,7 @@ test('R39A-P3-01: titular lista, exclui e define o prazo no servidor, com senha,
   assert.equal(lista.retention.days, 0);
   assert.deepEqual(lista.retention.options.find(option => option.days === 30), { days: 30, expired: 2 });
 
+  assert.equal((await fetch(context.url('/js/features/backup-files.js'))).status, 200, 'o servidor entrega o módulo da tela');
   // Sem sessão, sem CSRF, sem senha recente e sem confirmação.
   assert.equal((await fetch(context.url(FILES))).status, 401);
   assert.equal((await postJson(context.url(`${FILES}/delete`), { file: antigas[0], confirm: true, password: PASSWORD }, { Cookie: context.headers.Cookie })).status, 403);
@@ -161,4 +163,20 @@ test('R39A-P3-01: com o acervo em recuperação, nenhuma cópia é excluída', a
   assert.match((await res.json()).message, /única forma de voltar/);
   assert.equal(JSON.parse(await readFile(path.join(context.dataDirectory, 'backup-policy.json'), 'utf8')).retentionDays, 30);
   assert.equal((await (await context.get(FILES)).json()).files.filter(file => file.kind === 'manual').length, 5);
+});
+
+test('R39A-P3-01: quem não é o administrador principal é barrado antes de qualquer leitura ou exclusão', async t => {
+  const directory = await folder(t, [manual(1)]);
+  const csrf = [];
+  const intocavel = name => () => { throw new Error(`${name} não pode ser chamada`); };
+  const ctx = {
+    assertMasterAdmin: (_req, requireCsrf, message) => { csrf.push(requireCsrf); throw Object.assign(new Error(message), { statusCode: 403 }); },
+    workspaceDataDirectory: () => directory,
+    ...Object.fromEntries(['appendServerAudit', 'assertReauthentication', 'json', 'readJson', 'stateHealth'].map(name => [name, intocavel(name)]))
+  };
+  for (const [method, route] of [['GET', FILES], ['POST', `${FILES}/delete`], ['POST', `${FILES}/retention`]]) {
+    await assert.rejects(handleBackupFilesRoute(ctx, { method }, {}, { pathname: route }), error => error.statusCode === 403 && /administrador principal/.test(error.message));
+  }
+  assert.deepEqual(csrf, [false, true, true]);
+  assert.equal((await listBackupFiles(directory)).length, 1);
 });

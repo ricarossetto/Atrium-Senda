@@ -207,6 +207,11 @@ const legacyBackupData = { ...backupData, format: 'atrium-encrypted-backup-v1' }
 const legacyRestoreFile = { name: 'legado-synthetic.atrium-backup', async text() { return JSON.stringify(legacyBackupData); } };
 assert.equal(await feature.restoreBackup(legacyRestoreFile, { value: 'selected' }), true);
 assert.deepEqual(secureRequests.filter(request => request.url.endsWith('/backup/restore')).at(-1).body, { backupData: legacyBackupData, allowLegacyBackup: true }, 'backup v1 só é enviado com a confirmação explícita');
+const restoreNotices = [];
+windowRef.alert = message => restoreNotices.push(message);
+secureResponses.set('/api/system/backup/restore', { ok: true, async json() { return { ok: true, documents: { unavailable: 0, orphans: 2 }, message: '2 arquivos ficaram sem registro' }; } });
+assert.equal(await feature.restoreBackup(restoreFile, { value: 'selected' }), true);
+assert.deepEqual(restoreNotices, ['2 arquivos ficaram sem registro'], 'o que exige ação é lido antes de a tela atualizar');
 reloads = 1;
 secureResponses.set('/api/system/backup/restore', { ok: false, async json() { return { message: 'Restore sintético rejeitado' }; } });
 assert.equal(await feature.restoreBackup(restoreFile, { value: 'selected' }), false);
