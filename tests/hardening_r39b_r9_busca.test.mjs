@@ -89,7 +89,7 @@ test('OBS-02: a palavra que completa "a seguinte" é da frase; as outras são a 
 test('OBS-02: o passo seguinte de um roteiro não é a senha', () => {
   assertVisible([
     'Passo 1: senha \u2192 passo 2: token', 'Passo 1: senha -> passo 2: token', 'Passo 1: senha - passo 2: token', 'Passo 1: senhas \u2192 passo 2: token', 'Passo 1: senhas -> passo 2: token',
-    'Fluxo: senha \u2192 código por SMS \u2192 acesso', 'Senha INSS \u2192 etapa 2: biometria'
+    'Fluxo: senha \u2192 código por SMS \u2192 acesso', 'Senha INSS \u2192 etapa 2: biometria', 'Passo 1: senha >> passo 2: token'
   ]);
   assertHidden([
     ['senha \u2192 pardal', 'senha \u2192 [oculto]'],
@@ -113,7 +113,15 @@ test('OBS-02: as marcas de lista novas não são a senha, e toda linha é oculta
     ['Senhas:\neproc --> pardal\ngov.br >> rubro negro', 'Senhas:\neproc --> [oculto]\ngov.br >> [oculto]'],
     ['Senhas:\n#Abc123\n~x1y2z3', 'Senhas:\n[oculto]\n[oculto]'],
     ['Senha --> pardal', 'Senha --> [oculto]'],
+    ['Senha >> pardal', 'Senha >> [oculto]'],
+    ['Senhas são as seguintes >> rubro negro', 'Senhas são as seguintes >> [oculto]'],
     ['Senhas:\npardal\n>> ligar para Osvaldo', 'Senhas:\n[oculto]\n>> ligar para Osvaldo']
+  ]);
+  // Item vazio não encerra a lista.
+  assertHidden([
+    ['Senhas:\n-\n- pardal', 'Senhas:\n-\n- [oculto]'],
+    ['Senhas: -\n2. Abc123', 'Senhas: -\n2. [oculto]'],
+    ['Senhas:\npardal\n-\n- rubro', 'Senhas:\n[oculto]\n-\n- [oculto]']
   ]);
   assertVisible(['Senha:\n-', 'Senhas:\n>>', 'Pedidos:\n>> gratuidade\n#2 senha bancária: fraude']);
 });
