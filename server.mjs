@@ -48,6 +48,7 @@ import {
 import { DocumentIntelligenceService } from './lib/documents/document-intelligence.mjs';
 import { normalizeDocumentMetadata, sanitizeDocumentForClient, sanitizeDocumentsForClient } from './lib/documents/document-metadata.mjs';
 import { SearchIndex, parseDefaultPromptsSource } from './lib/search-index.mjs';
+import { prepareSecretHiding } from './lib/search-secrets.mjs';
 import { RegistryService } from './lib/registry/registry-service.mjs';
 import { createRegistryHttpHandler } from './lib/http/registry-routes.mjs';
 import { createCalcSource } from './lib/calc/source.mjs';
@@ -10077,6 +10078,8 @@ function handleListenError(error) {
   throw error;
 }
 server.once('error', handleListenError);
+// Antes de aceitar conexões: depois, a primeira busca pararia o servidor por quase um segundo.
+prepareSecretHiding();
 server.listen(PORT, HOST, () => {
   server.off('error', handleListenError);
   console.log(`ATRIUM ${APP_VERSION} — Escritório Integrado: http://${HOST}:${PORT}`);
