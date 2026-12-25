@@ -11,7 +11,7 @@ import { postJson, startTestServer } from './helpers.mjs';
 
 export const PASSWORD = 'Senha-Titular-R39B-2026!';
 
-export async function office({ env = {} } = {}) {
+export async function office({ env = {}, withState = true } = {}) {
   const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'r39b-restore-'));
   const keys = { AUTH_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AUTH_SESSION_SECRET: randomBytes(48).toString('base64url'), ...env };
   const context = { dataDirectory, keys, server: null, headers: null };
@@ -64,6 +64,7 @@ export async function office({ env = {} } = {}) {
   const verified = await res.json();
   assert.equal(res.status, 200, JSON.stringify(verified));
   context.headers = { Cookie: res.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': verified.csrfToken };
+  if (!withState) return context;
   res = await context.post('/api/state', { state: baseState(), revision: null });
   assert.equal(res.status, 200, await res.clone().text());
   return context;

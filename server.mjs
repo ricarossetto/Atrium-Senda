@@ -7462,6 +7462,7 @@ const server = http.createServer(async (req, res) => {
         readAppStateEnvelope,
         readJson,
         readPublicAppStateEnvelope,
+        recoveryDirectory,
         restoreRecordsUnseenByClient,
         runStateMigrations,
         sanitizeArray,

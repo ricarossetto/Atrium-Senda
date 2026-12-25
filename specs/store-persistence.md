@@ -36,7 +36,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 
 ### Abertura de estados de versões anteriores
 
-`lib/legacy-state-normalizer.mjs` ajusta o que versões anteriores aceitavam e a validação atual recusa: textos acima do limite, situação `contato` de lead (vira `novo`), honorários negativos ou escritos como `R$ 1.500,00` e itens nulos. O valor anterior fica no próprio registro, em `legacy<Campo>`, e cada ajuste consta em `migrationHistory` e na auditoria com coleção e identificador. Registro sem conserto possível sai do estado e vai, cifrado, para `recovery/isolated-records-*.json`. A cópia do estado original é feita antes de qualquer ajuste. As regras de validação ficam em `lib/state-record-rules.mjs`, usadas pela abertura e pela gravação.
+`lib/legacy-state-normalizer.mjs` ajusta o que versões anteriores aceitavam e a validação atual recusa: textos acima do limite, situação `contato` de lead (vira `novo`), honorários negativos ou escritos como `R$ 1.500,00` e itens nulos. O valor anterior fica no próprio registro, em `legacy<Campo>`, e cada ajuste consta em `migrationHistory` e na auditoria com coleção e identificador. Registro sem conserto possível sai do estado e vai, cifrado, para `recovery/isolated-records-*.json`. Isso vale para a abertura, para a restauração e para a importação de dados anteriores (`POST /api/state/import-legacy`); as duas últimas informam a quantidade e o arquivo em `isolatedRecords` e `isolatedFile`. A cópia do estado original é feita antes de qualquer ajuste. As regras de validação ficam em `lib/state-record-rules.mjs`, usadas pela abertura e pela gravação.
 
 ### Tamanho da gravação feita pela tela
 
