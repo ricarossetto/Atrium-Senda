@@ -28,6 +28,14 @@ O Frontend modular concluído não cria um segundo runtime, um segundo Store nem
 
 A promoção depende da validação local do escopo alterado e das suítes aplicáveis. O registro de cada execução deve informar comando, resultado e limitações.
 
+Ao registrar uma varredura de suítes:
+
+- conte só os arquivos executados até o fim, com log guardado; os que ficaram de fora aparecem em contagem separada, com o motivo;
+- `tests/judicial_sandbox.mjs` só vale em execução local no Windows. Em Linux ele entra como “não executado”, nunca como aprovado;
+- `pnpm test:ci-fast` é uma sequência própria, sem navegador. Declare-a aprovada só com o log da sequência completa;
+- suítes que precisaram de `ATRIUM_SENDA_UNLOCK_PRO_DEV=1` são identificadas como tal;
+- validação visual, suítes de navegador e exportações não exercitadas ficam declaradas como pendentes.
+
 1. `pnpm check`
 2. `pnpm test:ui-v2`
 3. `pnpm test:ui-v2-final`
