@@ -82,7 +82,7 @@ Transição e audit são gravados atomicamente; metadados contraditórios são r
 ### Janela de captura e restauração de cópia (DJEN)
 
 - A primeira captura do escritório busca 60 dias; as seguintes, 2 dias. O marcador fica em `djen-sync.json` (termos do escritório) e `djen-sync-private.json` (termos particulares), fora da cópia de segurança.
-- Restaurar uma cópia recua os dois marcadores para a data dela (`recoverSince`). A captura seguinte volta até a véspera dessa data, com teto de 60 dias, e a janela só fecha quando todos os termos do escopo foram lidos sem falha. Uma restauração feita durante a coleta prevalece sobre o marcador que a coleta gravaria.
+- Restaurar uma cópia recua os dois marcadores para a data dela (`recoverSince`). A captura seguinte volta até a véspera dessa data, com teto de 60 dias. Se a cópia for anterior à captura inicial, não tem nada do que essa captura trouxe, e a busca volta aos 60 dias. A janela só fecha quando todos os termos do escopo foram lidos sem falha. Uma restauração feita durante a coleta prevalece sobre o marcador que a coleta gravaria.
 - A resposta da restauração informa `djen.lookbackDays`; com cópia de mais de 60 dias, `djen.beyondLimit` avisa que o período anterior precisa ser conferido no DJEN. Se o marcador não puder ser gravado, a restauração é cancelada com `503`.
 - Fora da restauração, ficar mais de 2 dias sem sincronizar continua deixando um intervalo sem busca: calcular a janela desde a última captura é decisão de produto em aberto.
 - Cobertura: `tests/djen-capture-window.test.mjs` e `tests/hardening_r39_restauracao.test.mjs`.
