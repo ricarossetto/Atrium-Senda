@@ -608,7 +608,8 @@ html[data-ui="v2"] .backup-files-group .button { min-height: 44px; }
 html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v2-space-2) var(--v2-space-3); }
 html[data-ui="v2"] .backup-files-retention { margin-top: var(--v2-space-4); }
 html[data-ui="v2"] .backup-files-retention small { flex: 1 1 100%; color: var(--v2-color-muted-foreground); font-size: 12px; line-height: 1.4; }
-html[data-ui="v2"] .backup-files-owner { flex: 1 1 100%; }
+/* Sem o mínimo zerado, o nome mais longo da caixa de seleção define a largura e empurra os botões para fora do painel. */
+html[data-ui="v2"] .backup-files-owner { flex: 1 1 100%; min-width: 0; }
 html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) label { color: var(--v2-color-foreground-secondary); font-size: 12px; font-weight: 600; }
 html[data-ui="v2"] :is(.backup-files-retention, .backup-files-owner) select { min-width: 0; max-width: 100%; min-height: 44px; padding: 0 var(--v2-space-3); color: var(--v2-color-foreground); background: var(--v2-color-surface); border: 1px solid var(--v2-color-border); border-radius: var(--v2-radius-sm); font-size: 13px; }
 html[data-ui="v2"] .backup-files-owner select { flex: 1 1 220px; }
