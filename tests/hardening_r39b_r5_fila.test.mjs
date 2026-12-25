@@ -42,11 +42,11 @@ test('OBS-06: com um envio por pessoa, a fila cheia recusa quem chega e respeita
   assert.deepEqual(await Promise.all(people), Array(people.length).fill('atendido'));
 });
 
-test('OBS-06: no empate, cede o lugar o escritório com mais envios', async () => {
+// Até a rodada 39B-R5, um dos envios únicos do escritório grande cedia o lugar. A REV39B-R5-OBS-06 mudou a regra.
+test('OBS-06: o único envio de uma pessoa não cede o lugar a outro escritório', async () => {
   const large = Array.from({ length: SPREADSHEET_PROCESS_LIMITS.running + SPREADSHEET_PROCESS_LIMITS.waiting }, (_, index) => outcome(read(`g${index}`, 60, 'grande')));
   isFull();
+  assert.equal(await outcome(read('h', 60, 'pequeno')), 'recusado');
+  assert.deepEqual(await Promise.all(large), Array(large.length).fill('atendido'));
   assert.equal(await outcome(read('h', 60, 'pequeno')), 'atendido');
-  const results = await Promise.all(large);
-  assert.equal(results.indexOf('recusado'), large.length - 1);
-  assert.equal(results.filter(result => result === 'recusado').length, 1);
 });
