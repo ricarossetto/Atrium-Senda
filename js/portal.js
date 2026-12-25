@@ -97,7 +97,7 @@ import { classifyIntimationAct, createPublicationsFeature } from './features/pub
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r39b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
-import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.3';
+import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.4';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r39b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r39b.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r39b.1';

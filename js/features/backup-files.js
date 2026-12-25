@@ -78,7 +78,7 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
         </div>`
       : '';
     return `<li>
-      <div><strong>${name}</strong><span>${escapeHtml(formatSize(item.size))}${item.documentType ? ` · ${escapeHtml(item.documentType)}` : ''}</span></div>
+      <div><strong>${name}</strong><span>${escapeHtml(formatSize(item.size))}${item.documentType ? ` · ${escapeHtml(item.documentType)}` : ''}</span>${item.note ? `<span>${escapeHtml(item.note)}</span>` : ''}</div>
       <div class="backup-files-actions">
         ${item.recoverable && !chooser ? `<button type="button" class="button ghost" data-backup-action="${item.needsOwner ? 'choose-owner' : 'recover'}" data-id="${id}" aria-label="Recuperar ${name}"${disabled()}>${iconSvg('sync')}Recuperar</button>` : ''}
         <button type="button" class="button ghost" data-backup-action="delete-orphan" data-id="${id}" aria-label="Excluir ${name}"${disabled()}>${iconSvg('delete')}Excluir</button>
@@ -113,6 +113,7 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
       <section class="backup-files-group" aria-labelledby="backupOrphansTitle">
         <h5 id="backupOrphansTitle">Arquivos sem registro no acervo</h5>
         <p>Estão no disco, mas nenhum documento do acervo aponta para eles. Isso acontece depois de restaurar uma cópia mais antiga.</p>
+        ${orphans.warning ? `<p role="alert">${escapeHtml(orphans.warning)}</p>` : ''}
         <p class="backup-files-total">${contar(orphans.documents.length, 'arquivo', 'arquivos')} · ${formatSize(orphans.totalBytes)}</p>
         ${rows('orphans', orphans.documents, orphanRow)}
       </section>`;

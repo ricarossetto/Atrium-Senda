@@ -5670,12 +5670,13 @@ function activeDocumentFromState(state, id) {
   return document;
 }
 function privateOwnerOfDocument(state, document) {
-  const owner = privateOwnerForRecord(document, {
-    termsById: monitoringTermsById(state?.terms),
-    processIndex: buildProcessIndex(state?.processes),
-    contactIndex: buildContactIndex(state?.contacts)
-  });
-  return String(owner || (document?.scope === 'private' ? document.privateOwnerUserId || document.ownerUserId || 'desconhecido' : '') || '');
+  const processIndex = buildProcessIndex(state?.processes);
+  const contactIndex = buildContactIndex(state?.contacts);
+  const owner = privateOwnerForRecord(document, { termsById: monitoringTermsById(state?.terms), processIndex, contactIndex });
+  if (owner) return String(owner);
+  // Registro particular sem responsável declarado continua particular.
+  const linked = (document?.ownerType === 'process' ? processIndex : contactIndex).get(String(document?.ownerId || ''));
+  return document?.scope === 'private' || linked?.scope === 'private' ? 'desconhecido' : '';
 }
 
 async function readDocumentContent(document) {

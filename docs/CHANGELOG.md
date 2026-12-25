@@ -12,7 +12,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Importação de planilha pelo terminal**: preserva os registros existentes, mantém homônimos separados, faz uma cópia antes de gravar e não roda com o servidor ligado. Para remover a importação anterior, use `--replace-previous`.
 - **Scripts de manutenção**: diagnóstico, remoção de contatos duplicados e redefinição das conexões judiciais usam o mesmo `.env` e a mesma pasta de dados do servidor, alcançam todos os escritórios e não gravam nada no modo de diagnóstico.
 - **Auditoria de privacidade**: nível desconhecido em `--fail-on` agora é erro, em vez de aprovação silenciosa.
-- **Restauração de cópia**: um acervo que não abre é guardado antes de ser substituído; a próxima sincronização volta a buscar no DJEN desde a data da cópia, em até 60 dias; e documentos sem arquivo ou arquivos sem registro são informados e podem ser recuperados.
+- **Restauração de cópia**: um acervo que não abre é guardado antes de ser substituído; a próxima sincronização volta a buscar no DJEN desde a data da cópia, em até 60 dias; e documentos sem arquivo ou arquivos sem registro são informados. Arquivo que é ou pode ser de documento particular não é vinculado ao escritório: só pode ser excluído ou voltar ao vínculo particular original.
 - **Acervo grande**: salvar, copiar e restaurar aceitam até 64 MB, com aviso a partir de 80% do limite. O navegador envia só as publicações alteradas.
 - **Cópias guardadas no servidor**: o administrador principal vê a lista, exclui cópias e pode definir um prazo de guarda. Sem prazo definido, nada é excluído.
 - **Importação de dados anteriores**: registros que não cabem no acervo são guardados à parte e informados.
