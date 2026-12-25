@@ -59,7 +59,7 @@ Nome/tamanho/tipo e conteúdo são validados; dados externos não viram HTML exe
 
 ## Failure semantics
 
-Erro de parsing/validação/flush mantém estado anterior e não mostra falso sucesso; conflitos permanecem explícitos.
+Erro de parsing/validação/flush mantém estado anterior e não mostra falso sucesso; conflitos permanecem explícitos. A mensagem da biblioteca de planilhas nunca chega à pessoa: arquivo ilegível ou HTML sem tabela recebe orientação em português.
 
 ## Persistence semantics
 

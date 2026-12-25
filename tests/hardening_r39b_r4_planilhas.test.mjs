@@ -1,5 +1,6 @@
 /**
- * Rodada 39B-R4 — REV39B-R3-OBS-08: as marcas sem fim têm teto com qualquer conteúdo antes delas.
+ * Rodada 39B-R4 — REV39B-R3-OBS-05 e OBS-08: arquivo ilegível recebe mensagem clara em português, e as marcas
+ * sem fim têm teto com qualquer conteúdo antes delas.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos e pequenos.
  */
@@ -7,6 +8,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { parseCnisPlanilha } from '../lib/calc/cnis-planilha.mjs';
+import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { readFirstSheet } from '../lib/spreadsheet-matrix.mjs';
 import { CNIS, assertRefusedQuickly, refusedWith, withParts, workbookBuffer } from './spreadsheet-fixtures.mjs';
 
@@ -55,4 +58,27 @@ test('OBS-08: imagem, macro e objeto incorporado legítimos continuam aceitos', 
     '/xl/worksheets/_rels/sheet1.xml.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>'
   });
   assert.deepEqual(read(file)().matrix, CNIS);
+});
+
+test('OBS-05: arquivo que a biblioteca não consegue ler recebe orientação em português', async () => {
+  const xml = body => Buffer.from(`<?xml version="1.0"?><Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">${body}</Workbook>`);
+  const files = {
+    'XML 2003 com fim de folha sem começo': xml('</Worksheet>'),
+    'XML 2003 cortado': xml('<Worksheet ss:Name="A"><Table><Row></Table></Row>'),
+    'HTML sem tabela': Buffer.from('<html><body><p>Sessão encerrada</p></body></html>'),
+    'HTML com tabela sem fim': Buffer.from('<html><table><tr><td>a</td></tr></html>'),
+    'XLSX sem a pasta de trabalho': withParts(workbookBuffer(CNIS), { '/[Content_Types].xml': '<Types xmlns="http://example.test/outro"></Types>' })
+  };
+  for (const [label, file] of Object.entries(files)) {
+    const base64 = file.toString('base64');
+    for (const [reader, attempt] of [['importação', async () => parseUploadedSpreadsheet({ filename: 'a.xls', base64 })], ['CNIS', async () => parseCnisPlanilha({ filename: 'a.xls', base64 })]]) {
+      await assert.rejects(attempt, error => {
+        assert.match(error.message, /^(?:Não foi possível ler a planilha|O arquivo não tem nenhuma tabela)/, `${label} (${reader}): ${error.message}`);
+        assert.doesNotMatch(error.message, /undefined|invalid|could not|unknown|cannot|error/i, label);
+        assert.equal(reader === 'CNIS' || error.statusCode === 400, true, label);
+        return true;
+      });
+    }
+  }
+  await assert.rejects(async () => parseUploadedSpreadsheet({ filename: 'a.xls', base64: files['HTML sem tabela'].toString('base64') }), /nenhuma tabela para ler\. Se ele abre/);
 });
