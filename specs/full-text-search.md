@@ -41,26 +41,33 @@ Credenciais, chaves, tokens, senhas, TOTP e dados de sessão não são fontes do
 
 Quando um texto do escritório traz um segredo (“senha: …”, `token=…`, chave privada, `otpauth://`), só o valor é trocado por `[oculto]` antes de indexar. O registro e o resto do texto continuam localizáveis, e o valor não aparece em resultado, título nem trecho. Entre aspas, o valor termina com elas. Sem aspas, vai até o fim da linha ou o próximo separador: pontuação seguida de espaço (`,` `;` `.` `)` `]` `|`), ou traço, barra e ponto médio entre espaços. Isso cobre senha em blocos ou em frase (“senha: abcd efgh ijkl mnop”) e pode ocultar palavras comuns escritas depois dela sem separador. Em chave, token e TOTP, que o sistema gera, uma palavra de ligação (“e”, “para”, “com”) também encerra o valor. Identificador com segredo não é indexado.
 
-Os rótulos reconhecidos são senha, `password`, PIN (também no plural), token, chave de API, `secret` e TOTP. O lugar pode vir no meio, com ou sem preposição: “senha do portal: …”, “senha (gov.br): …”, “Senha INSS: …”. Quanto menos o texto indica que ali há uma senha, mais o valor precisa parecer uma:
+Os rótulos reconhecidos são senha, `password`, PIN (também no plural), token, chave de API (`api key`), `secret` e TOTP. `pwd:`, `Pass:` e “código de acesso:” não são rótulos: o que vem depois continua visível.
+
+O lugar pode vir no meio. Com preposição ou entre parênteses, vale qualquer nome: “senha do portal: …”, “senha do Meu INSS (cliente) - …”. Sem preposição, só vale o acesso conhecido (`KNOWN_PLACE`: eproc, PJe, INSS, gov.br, Gmail, portal, certificado e semelhantes) escrito no começo da linha ou do trecho: “Senha INSS: …”. Outra palavra (“senha bancária: fraude…”) ou o acesso no meio de uma frase (“Falta senha INSS: Benedito ficou…”) é assunto do texto, e só some o valor com cara de senha.
+
+Quanto menos o texto indica que ali há uma senha, mais o valor precisa parecer uma:
 
 | Como está escrito | O que é ocultado |
 |---|---|
 | “senha: …”, “senha é: …”, “Senha eproc: …” | qualquer valor, menos uma providência (abaixo) |
 | “Senhas: …” | o primeiro trecho e os seguintes que tenham cara de senha |
+| “Senhas:” e uma por linha | cada linha de uma palavra só, com cara de senha ou depois do nome do acesso (“gov.br: …”). A lista termina na linha em branco ou na primeira que não seja assim |
 | “Login/Senha: maria / Abc123”, “usuário e senha: …” | os dois valores e os trechos seguintes com cara de senha |
 | “senha é …” | qualquer valor, menos palavra de uso comum (“obrigatória”, “pessoal”, “enviada”) |
 | “Senha - …”, “Senha Gmail - …” | valor com número ou símbolo; sem eles, só no começo da linha ou do trecho, e menos palavra comum ou providência |
-| “Senha alterada: …”, “senha é a mesma do eproc: …” | só o valor com cara de senha |
+| “Senha alterada: …”, “senha bancária: …”, “senha é a mesma do eproc: …” | só o valor com cara de senha |
 | “Senha Abc123”, “PIN 4821”, “senha do portal Abc123” | só o valor com cara de senha, até quatro palavras depois do rótulo |
 | token e chave com traço, com “é” ou com o lugar sem preposição | só o valor com número ou símbolo |
 
-- **Cara de senha:** pelo menos cinco caracteres, com letra e número ou símbolo, ou de quatro a sete algarismos. Não contam e-mail, endereço de página, data, hora, ano, número de processo, CPF, telefone e sigla de tribunal.
-- **Providência:** frase que começa por uma ação ou compromisso do escritório (“ligar para…”, “reunião com…”, “aguardando…”, “cliente não lembra…”) e não tem nenhuma palavra com cara de senha. “Cliente esqueceu a senha do portal: ligar para Leopoldina” continua localizável.
+- **Cara de senha:** pelo menos cinco caracteres, com letra e número ou símbolo, ou de quatro a oito algarismos. Não contam e-mail, endereço de página, data, hora, ano, telefone com mais de oito algarismos, CPF, sigla de tribunal, lei e julgado (“CDC/2002”, “REsp 1633785/SP”, “Tema 1061/STJ”). Só algarismos também não contam depois de palavras como processo, protocolo, REsp, OAB e CPF.
+- **Número de processo** no padrão do CNJ nunca é ocultado quando está sozinho.
+- **Data** é ocultada em “senha: 12/03/1980”, porque data de nascimento é senha comum. Continua visível depois de token ou chave, do acesso sem preposição (“Senha INSS: 12/03/2027”) e em “vencimento da senha: …”.
+- **Providência:** frase que começa por uma ação ou compromisso do escritório, tem palavra de ligação (“ligar para…”, “reunião com…”, “pedir ao…”) ou diz com quem é (“aguardando o cliente…”, “cliente não lembra…”) e não tem nenhuma palavra com cara de senha. “Cliente esqueceu a senha do portal: ligar para Leopoldina” continua localizável; “Senha: consulta azul 99” é ocultada.
 
 Limites conhecidos:
 
-- continuam visíveis a senha igual a palavra comum depois de “é” ou de traço, a senha só de letras sem separador (“senha pardal”) e a senha em forma de frase que começa por uma providência;
-- pode ser ocultada sem ser segredo a palavra com letra e número logo depois de “senha”, como o nome de um programa com a versão.
+- continuam visíveis a senha igual a palavra comum depois de “é” ou de traço, a senha só de letras sem separador (“senha pardal”), a senha em forma de frase que começa por uma providência com palavra de ligação, a senha só de letras depois de um nome que não é acesso conhecido (“Senha cliente: pardal”) ou no meio da frase (“cliente Benedito senha INSS: pardal”), a de várias palavras comuns a partir da segunda linha de uma lista e a de nove algarismos ou mais sem separador;
+- pode ser ocultado sem ser segredo o texto comum depois de “senha:” ou de um acesso conhecido (“Senha do cartão: fraude…”, “Senha INSS: fraude…”) e a palavra com letra e número logo depois de “senha”, como o nome de um programa com a versão.
 
 ## Failure semantics
 
@@ -72,4 +79,4 @@ Nenhuma persistência oficial nova. O índice vive somente em memória, é sincr
 
 ## Relevant tests
 
-`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
+`tests/full_text_search.mjs`, `tests/hardening_r39b_r3_busca.test.mjs`, `tests/hardening_r39b_r4_busca.test.mjs`, `tests/hardening_r39b_r5_busca.test.mjs`, `tests/ui_v2_full_text_search.mjs`, `tests/shared_components.mjs` e `tests/spec_contracts.mjs`.
