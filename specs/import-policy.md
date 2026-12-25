@@ -8,7 +8,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 
 ## Canonical authority
 
-`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs` e `lib/spreadsheet-matrix.mjs`.
+`scripts/import-spreadsheet.mjs`, `scripts/import-legal-data.mjs`, `js/features/importer.js` e rotas de importação em `server.mjs`. Limites e leitura de planilha: `lib/spreadsheet-guard.mjs`, `lib/spreadsheet-matrix.mjs` e `lib/spreadsheet-xls-records.mjs`.
 
 ## Invariants
 
@@ -20,7 +20,14 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 - Resultado parcial é honesto: arquivo ilegível aparece com erro real na revisão e no audit, o lote íntegro navega ao final e o lote com falha permanece na revisão com o resultado por arquivo, sem esconder a pendência.
 - A consolidação por arquivo informa novos, conciliados e ignorados; registro manual significativo continua preservado pelo merge oficial.
 - **Teto conferido antes de abrir e antes de converter** (`readFirstSheet`): `/api/import/spreadsheet`, `/api/calc/cnis/importar` e os relatórios XLS do eproc usam a mesma função. Ela conta as células do arquivo antes de abri-lo e confere a área declarada antes de montar a matriz. Importação: 50.000 linhas e 500.000 células; CNIS: 5.000 linhas e 250.000 células. A área inclui posições vazias, então uma célula perdida em `XFD1000` é recusada com `400`, e a mensagem mostra até onde a área vai. Nenhuma linha é cortada em silêncio.
-- Só a primeira folha é lida. Formatos aceitos: XLSX, XLS (inclusive o HTML e o XML que os sistemas salvam como `.xls`) e CSV/texto. ODS, XLSB, SYLK, DIF, dBase e Lotus são recusados com orientação para salvar em um dos aceitos.
+- **O que o arquivo manda percorrer também tem teto.** Um arquivo de 1,5 KB com um link sobre `A1:XFD1048576` pediria 17 bilhões de células ao abrir. São recusados com `400`, antes da abertura:
+  - links sobre mais de 200.000 células somadas, no XLSX (`hyperlink`) e no XLS (`HLink` e `HLinkTooltip`);
+  - conteúdo interno em UTF-16 acima dos mesmos limites de células e textos;
+  - registro do XLS que declara mais texto do que contém, ou que termina antes do tamanho que deveria informar;
+  - formato de número com mais de 255 caracteres, `CDATA` fora de ordem e folha binária dentro de um XLSX.
+- No XLS, só chegam ao leitor os registros de células, textos, formatos e links. Fórmulas não são interpretadas: vale o valor gravado. O texto total devolvido tem teto de 64 MB, porque um texto guardado uma vez pode ser usado por milhares de células. A abertura é interrompida depois de 30 segundos, como última barreira.
+- O inventário do PJe lê todas as folhas pela mesma conferência (`readAllSheets`), com as células somadas.
+- Na importação e no CNIS, só a primeira folha é lida. Formatos aceitos: XLSX, XLS (inclusive o HTML e o XML que os sistemas salvam como `.xls`) e CSV/texto. ODS, XLSB, SYLK, DIF, dBase e Lotus são recusados com orientação para salvar em um dos aceitos.
 - **Importação por terminal** (`scripts/import-spreadsheet.mjs`, `pnpm import:spreadsheet`): exige o servidor parado (usa a mesma trava do diretório de dados), grava uma cópia cifrada antes da primeira alteração, valida o estado pelas regras do servidor e escreve de forma atômica. Registros existentes são preservados; só `--replace-previous` remove os que vieram de importação anterior. Homônimos permanecem separados: a união exige documento igual.
 
 ## Allowed operations
@@ -51,4 +58,4 @@ Somente confirmação válida produz upserts e flush revisionado; preview não p
 
 ## Relevant tests
 
-`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`.
+`tests/importer.mjs`, `tests/importer_feature.mjs`, `tests/ui_v2_importer.mjs`, `tests/ui_v2_importer_accessibility.mjs`, `tests/hardening_r39_planilhas.test.mjs`, `tests/hardening_r39b_r2_planilhas.test.mjs`.
