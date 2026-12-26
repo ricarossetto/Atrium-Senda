@@ -109,7 +109,9 @@ export async function screenOf(person) {
       if (index >= 0) store.state.tasks[index] = { ...store.state.tasks[index], ...task }; else store.state.tasks.unshift(task);
     }
     for (const process of data.processes || []) feature.upsertExternalProcess(process);
-    if (data.canonicalRevision) store.revision = data.canonicalRevision;
+    // A resposta traz a revisão gravada do acervo no campo terminado em `Revision`.
+    const saved = Object.entries(data).find(([key, value]) => key.endsWith('Revision') && value);
+    if (saved) store.revision = saved[1];
     assert.equal(await store.flush(), true);
   };
   const remove = async (cnj, scope = 'office') => {

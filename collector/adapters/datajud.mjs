@@ -541,14 +541,14 @@ function mergeIntoRegistration(record, normalizedNumber, group, registrations, {
   const clients = discoveredContacts.filter(contact => contact.contactRole === 'cliente');
   const opponents = discoveredContacts.filter(contact => contact.contactRole === 'adverso');
   const contacts = mergeRegistrationContacts(discoveredContacts, group, registrations, target, reaches);
-  const relatedCanonicalClients = contacts.filter(contact => contact.contactRole === 'cliente'
+  const relatedClients = contacts.filter(contact => contact.contactRole === 'cliente'
     && (contact.relatedProcessNumbers || []).some(processNumber => digits(processNumber) === digits(normalizedNumber)));
-  const canonicalClients = clients.length ? clients : relatedCanonicalClients;
-  if (canonicalClients.length === 1) {
-    incomingProcess.client = canonicalClients[0].name;
-    const canonicalClientIndex = contactMatchIndex(contacts, canonicalClients[0]);
-    const canonicalClient = canonicalClientIndex >= 0 ? contacts[canonicalClientIndex] : null;
-    if (canonicalClient?.id) incomingProcess.contactId = canonicalClient.id;
+  const officialClients = clients.length ? clients : relatedClients;
+  if (officialClients.length === 1) {
+    incomingProcess.client = officialClients[0].name;
+    const officialClientIndex = contactMatchIndex(contacts, officialClients[0]);
+    const officialClient = officialClientIndex >= 0 ? contacts[officialClientIndex] : null;
+    if (officialClient?.id) incomingProcess.contactId = officialClient.id;
   }
   if (opponents.length === 1) {
     incomingProcess.counterpart = opponents[0].name;
