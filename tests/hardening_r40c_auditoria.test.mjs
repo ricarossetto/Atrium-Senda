@@ -268,8 +268,13 @@ test('REV40B-OBS-07: classificar custa uma leitura do acervo, não uma por event
   const linked = elapsed(() => applyAuditScopes([event('n', 'Tarefa concluída', 'Tarefa 7', auditRecords(['task', 't-7']))], [state]));
   const marked = elapsed(() => applyAuditScopes(many, [state]));
   console.log(`60 mil registros: 1.000 eventos antigos ${thousand.toFixed(0)} ms; 1 antigo ${single.toFixed(0)} ms; 1 com registro ${linked.toFixed(0)} ms; já marcados ${marked.toFixed(1)} ms`);
-  // Folga larga para máquina ocupada: antes eram 1.500 ms e 700 ms.
-  assert.ok(thousand < 700, `1.000 eventos antigos: ${thousand.toFixed(0)} ms`);
-  assert.ok(single < 400 && linked < 300, `um evento: ${single.toFixed(0)} ms e ${linked.toFixed(0)} ms`);
-  assert.ok(marked < 20, `eventos já marcados não leem o acervo: ${marked.toFixed(1)} ms`);
+  // O que prova o custo é quantas vezes o acervo é lido: o tempo oscila com a máquina ocupada.
+  let reads = 0;
+  Object.defineProperty(tasks[29_999], 'title', { enumerable: true, get() { reads += 1; return 'Tarefa 29999'; } });
+  const readsOf = run => { reads = 0; run(); return reads; };
+  const once = readsOf(() => applyAuditScopes(legacy(1), [state]));
+  assert.ok(once >= 1 && once <= 3, `${once} leituras do registro para um evento`);
+  assert.equal(readsOf(() => applyAuditScopes(legacy(1000), [state])), once, 'mil eventos leem o acervo tanto quanto um');
+  assert.equal(readsOf(() => applyAuditScopes(many, [state])), 0, 'eventos já marcados não leem o acervo');
+  assert.ok(thousand < 5_000 && single < 5_000 && linked < 5_000, 'folga larga: em máquina livre, menos de 0,4 s');
 });
