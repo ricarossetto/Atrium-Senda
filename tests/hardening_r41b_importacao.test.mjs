@@ -1,6 +1,7 @@
 /**
- * Rodadas 41B a 41E — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
- * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, REV41C-OBS-02, 03, 04, 06 e 07, REV41D-BLK-01 e REV41D-OBS-03.
+ * Rodadas 41B a 41F — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
+ * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, REV41C-OBS-02, 03, 04, 06 e 07, REV41D-BLK-01, REV41D-OBS-03, REV41E-BLK-01 e
+ * REV41E-OBS-01, 02, 03 e 05.
  * A leitura usa a função do servidor; a gravação usa o importador, o Store e o servidor reais.
  */
 import assert from 'node:assert/strict';
@@ -16,6 +17,7 @@ import { isFillerDocument, normalizeContactDocument } from '../js/core/contact-i
 import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { scenario } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
+import { OTHERS, checkSheet, drawSheets } from './r41f-planilhas.mjs';
 
 const CASE_1 = '5001111-12.2099.8.21.0001';
 const CASE_2 = '5002222-12.2099.8.21.0001';
@@ -612,6 +614,9 @@ test('REV41D-BLK-01: dado de outra pessoa da linha não entra no cadastro do cli
   }
   // Cliente vazio: o contato que deu nome ao registro fica com os dados dele, e não com os do cliente.
   assert.deepEqual(people(await read('Cliente;CPF do cliente;Telefone;Contato;CPF do contato', `;${ANA_CPF};5190001;Bia Teste;${BIA_CPF}`)), [['Bia Teste', BIA_CPF, '']]);
+  // REV41E-OBS-05: sem o CPF do contato, o do cliente não ocupa o lugar dele.
+  const contactOnly = await read('Cliente;CPF do cliente;Contato;CPF do contato', `;${ANA_CPF};Bia Teste;`, `Ana Teste;${ANA_CPF};Bia Teste;`);
+  assert.deepEqual([people(contactOnly), contactOnly.notices], [[['Bia Teste', '', ''], ['Ana Teste', ANA_CPF, '']], ['Em parte das linhas, há dados que não serão importados: “CPF do cliente” (1 linha), “Contato” (1 linha). Confira essas linhas na planilha.']]);
   // A linha com os dados do cliente e a sem eles, na mesma planilha.
   const mixed = await read('Autor;CPF;Réu;CPF', `Ana Teste;${ANA_CPF};Bia Teste;${BIA_CPF}`, `Caio Teste;;Bia Teste;${BIA_CPF}`);
   assert.deepEqual([people(mixed), mixed.unusedColumns], [[['Ana Teste', ANA_CPF, ''], ['Caio Teste', '', '']], ['CPF (2)']]);
@@ -724,4 +729,193 @@ test('REV41D-OBS-03: em lista de título e prazo, a linha sem título é avisada
   }
   // Sem coluna de prazo, "Título" não é de tarefa: o aviso continua dizendo quais colunas faltam.
   assert.match((await read('Título;Valor', ';10')).notices.join(), /faltam as colunas/);
+});
+
+const FULL = { document: ANA_CPF, mobile: '5190001' };
+/** Como `TWO_PEOPLE`, com um quinto item: as colunas citadas no aviso, `lido` ou `fora`. Sem ele, não pode haver aviso. */
+const OWN_COLUMNS = [
+  // REV41E-BLK-01, causa A: o título que nomeia a parte contrária é dela, e o que vem depois também.
+  ['Autor;CPF;Réu;CPF do réu;Telefone;E-mail', `Ana Teste;${ANA_CPF};Bia Teste;${BIA_CPF};5190002;bia@example.test`, { document: ANA_CPF }, ['CPF do réu', 'Telefone', 'E-mail']],
+  ['Cliente;CPF;Telefone;Parte contrária;CPF da parte contrária;Telefone;E-mail', `Ana Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF};5190002;bia@example.test`, FULL, ['CPF da parte contrária', 'Telefone (2)', 'E-mail']],
+  ['Autor;CPF;Réu;CPF do requerido;Celular', `Ana Teste;${ANA_CPF};Bia Teste;${BIA_CPF};5190002`, { document: ANA_CPF }, ['CPF do requerido', 'Celular']],
+  ['CPF;Autor;CPF do réu;Telefone;Réu', `${ANA_CPF};Ana Teste;${BIA_CPF};5190002;Bia Teste`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
+  ['Réu;Autor;CPF do autor;CPF do réu;Telefone', `Bia Teste;Ana Teste;${ANA_CPF};${BIA_CPF};5190002`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
+  ['Nome;CPF;Telefone;Cônjuge;Telefone do cônjuge;E-mail', `Ana Teste;${ANA_CPF};5190001;Bia Teste;5190002;bia@example.test`, FULL, ['Cônjuge', 'Telefone do cônjuge', 'E-mail']],
+  // Causa B: dado pessoal entre o nome e o telefone é da mesma pessoa.
+  ...['RG', 'Endereço', 'Estado civil', 'Profissão', 'Data de nascimento', 'Nome da mãe', 'RG;Endereço;Profissão'].map(middle => [`Autor;CPF;Réu;${middle};Telefone;E-mail`, `Ana Teste;${ANA_CPF};Bia Teste;${middle.replace(/[^;]+/g, 'x')};5190002;bia@example.test`, { document: ANA_CPF }, [...middle.split(';'), 'Telefone', 'E-mail']]),
+  // Causa C: outros títulos da parte contrária.
+  ['Cliente;CPF;Contraparte;CNPJ', 'Ana Teste;;Bia Teste;00.000.002/0001-72', {}, ['CNPJ']],
+  ['Autor;CPF;Polo passivo;CPF;Telefone;E-mail', `Ana Teste;${ANA_CPF};Bia Teste;${BIA_CPF};5190002;bia@example.test`, { document: ANA_CPF }, ['CPF (2)', 'Telefone', 'E-mail']],
+  ['Cliente;CPF;Telefone;Contraparte;CNPJ;Celular', 'Ana Teste;;;Bia Teste;00.000.002/0001-72;5190002', {}, ['CNPJ', 'Celular']],
+  // REV41E-OBS-01: o telefone e o e-mail do juízo não são alternativa.
+  ['Cliente;Telefone;Vara;Telefone', 'Ana Teste;;1ª Vara Teste;5190002', { city: '1ª Vara Teste' }, ['Telefone (2)']],
+  ['Cliente;E-mail;Comarca;E-mail;Processo', `Ana Teste;;Esteio;vara@example.test;${CASE_1}`, { city: 'Esteio' }, ['E-mail (2)']],
+  ['Cliente;Telefone;Tribunal;Telefone;E-mail', 'Ana Teste;5190001;Tribunal Teste;5190002;vara@example.test', { mobile: '5190001', city: 'Tribunal Teste' }, ['Telefone (2)', 'E-mail']],
+  ['Cliente;Telefone;Comarca;Telefone;CPF', `Ana Teste;5190001;Esteio;5190002;${ANA_CPF}`, { ...FULL, city: 'Esteio' }, ['Telefone (2)']],
+  ['Cliente;Telefone;Órgão julgador;Telefone', 'Ana Teste;;Órgão Teste;5190002', { city: 'Órgão Teste' }, ['Telefone (2)']],
+  ['Cliente;Telefone;Destinatário;Telefone', 'Ana Teste;;Bia Teste;5190002', {}, ['Destinatário', 'Telefone (2)']],
+  // REV41E-OBS-02: quando um dado se repete ao lado de um título incerto, tudo ao lado dele é de outra pessoa.
+  ...['Titular', 'Empresa', 'Empregador', 'Locatário', 'Coautor', 'Nome 2'].map(title => [`Cliente;CPF;Telefone;${title};CPF;Telefone;E-mail`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF};5190002;bia@example.test`, FULL, [title, 'CPF (2)', 'Telefone (2)', 'E-mail']]),
+  ['Cliente;CPF;Empresa;CNPJ;E-mail', `Ana Teste;${ANA_CPF};Bia Teste;00.000.002/0001-72;bia@example.test`, { document: ANA_CPF }, ['Empresa', 'CNPJ', 'E-mail']],
+  ['Cliente;Coautor;WhatsApp do coautor', 'Ana Teste;Bia Teste;5190002', {}, ['Coautor', 'WhatsApp do coautor']],
+  // Título que o ATRIUM não conhece: a alternativa fica de fora, com aviso quando o cliente fica sem o dado.
+  ...['Cuidador', 'Enteado', 'Neto', 'Curatelado', 'Menor', 'Zelador'].flatMap(title => [
+    [`Autor;CPF;Telefone;${title};CNPJ;Celular`, 'Ana Teste;;;Bia Teste;00.000.002/0001-72;5190002', {}, [title, 'CNPJ', 'Celular'], { fora: [['CNPJ', title], ['Celular', title]] }],
+    [`Autor;CPF;Telefone;${title};CNPJ;Celular`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;00.000.002/0001-72;5190002`, FULL, [title, 'CNPJ', 'Celular']]
+  ]),
+  ['Zelador;Telefone;Nome;Telefone', 'Bia Teste;5190002;Ana Teste;5190001', { mobile: '5190001' }, ['Zelador', 'Telefone']],
+  ['Cliente;Cuidador;Telefone do cuidador', 'Ana Teste;Bia Teste;5190002', {}, ['Cuidador', 'Telefone do cuidador']],
+  // Dado e anotação separam títulos iguais, sem virar outra pessoa.
+  ...['Endereço', 'Data de nascimento', 'Observações'].map(title => [`Autor;Telefone;${title};Telefone;E-mail`, 'Ana Teste;5190001;x;5190002;ana@example.test', { mobile: '5190001', email: 'ana@example.test' }, [title, 'Telefone (2)']]),
+  ['Nome;Celular;Observações;Telefone', 'Ana Teste;;x;5190001', { mobile: '5190001' }, ['Observações']],
+  // REV41E-OBS-03: a coluna que não se repete é lida, com aviso, depois de quem costuma ter cadastro próprio.
+  ...['Testemunha', 'Procurador', 'Advogado', 'Representante', 'Cônjuge', 'Sócio', 'Contato', 'Titular'].map(title => [`Cliente;${title};CPF;Telefone`, `Ana Teste;Bia Teste;${ANA_CPF};5190001`, FULL, [title], { lido: [['CPF', title], ['Telefone', title]] }]),
+  ['Autor;Réu;Advogado;Telefone;E-mail', 'Ana Teste;Bia Teste;Caio Teste;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test' }, ['Advogado'], { lido: [['Telefone', 'Advogado'], ['E-mail', 'Advogado']] }],
+  ['Autor;Réu;RG;Telefone', 'Ana Teste;Bia Teste;x;5190001', { mobile: '5190001' }, ['RG'], { lido: [['Telefone', 'Réu']] }],
+  ['CPF;Réu;Telefone;Autor', `${ANA_CPF};Bia Teste;5190001;Ana Teste`, FULL, [], { lido: [['CPF', 'Réu']] }],
+  ['Autor;Réu;CPF do réu;CPF;Telefone', `Ana Teste;Bia Teste;${BIA_CPF};${ANA_CPF};5190001`, FULL, ['CPF do réu'], { lido: [['CPF', 'Réu'], ['Telefone', 'Réu']] }],
+  ['Cliente;Empresa;CNPJ;Telefone', 'Ana Teste;Bia Teste;00.000.001/0001-91;5190001', { document: '00.000.001/0001-91', mobile: '5190001' }, ['Empresa'], { lido: [['CNPJ', 'Empresa'], ['Telefone', 'Empresa']] }],
+  ...['Nome da mãe', 'Nome do pai', 'Responsável', 'Destinatário', 'Empresa', 'Apelido'].map(title => [`Nome;${title};CPF;Telefone`, `Ana Teste;Bia Teste;${ANA_CPF};5190001`, FULL, [title]]),
+  ['Nome;Nome da mãe;CPF;Telefone;Cônjuge;CPF', `Ana Teste;Eva Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF}`, FULL, ['Nome da mãe', 'Cônjuge', 'CPF (2)']],
+  ...['Vara', 'Processo'].map(title => [`Autor;Réu;${title};CPF;Telefone`, `Ana Teste;Bia Teste;${title === 'Vara' ? '1ª Vara Teste' : CASE_1};${ANA_CPF};5190001`, { ...FULL, city: title === 'Vara' ? '1ª Vara Teste' : '' }, []])
+];
+/** O que os avisos dizem de cada coluna: `lido` como do cliente ou `fora`, e ao lado de quem. */
+function toldAbout(notices) {
+  const cited = pattern => notices.filter(notice => pattern.test(notice)).flatMap(notice => [...notice.matchAll(/“([^”]+)”, (?:antes|depois) de “([^”]+)”/g)].map(([, column, title]) => [column, title]));
+  return { lido: cited(/serão importados como sendo do cliente/), fora: cited(/não serão importados, porque vêm ao lado/) };
+}
+
+test('REV41E-BLK-01 e OBS-01 a 03: cada pessoa com as suas colunas, em CSV e em XLSX: nada de outra entra calado no cadastro do cliente', async () => {
+  for (const [header, line, expected, unused, told = {}] of OWN_COLUMNS) {
+    const content = `${header}\n${line}`;
+    for (const input of [{ filename: 'a.csv', content }, { filename: 'a.xlsx', base64: xlsxOf(content) }]) {
+      const { contacts, unusedColumns, notices } = await parseUploadedSpreadsheet(input);
+      assert.deepEqual(contacts.map(item => [item.name, ...personal(item)]), [['Ana Teste', ...personal(expected)]], `${input.filename}: ${content}`);
+      assert.deepEqual([unusedColumns, toldAbout(notices)], [unused, { lido: [], fora: [], ...told }], content);
+      assert.equal(notices.length, Object.keys(told).length, `${content}: ${notices}`);
+    }
+  }
+  const text = async (...lines) => (await read(...lines)).notices;
+  assert.deepEqual(await text('Cliente;Procurador;CPF', `Ana Teste;Bia Teste;${ANA_CPF}`), ['Há dados ao lado da coluna da parte contrária ou de outra pessoa que serão importados como sendo do cliente: “CPF”, depois de “Procurador”. Se forem da outra pessoa, retire essas colunas da planilha e envie de novo.']);
+  assert.deepEqual(await text('Autor;Telefone;Cuidador;Celular', 'Ana Teste;;Bia Teste;5190002'), ['Há dados que não serão importados, porque vêm ao lado de uma coluna que pode ser o nome de outra pessoa: “Celular”, depois de “Cuidador”. Se forem do cliente, ponha essas colunas logo depois do nome dele e envie de novo.']);
+  // O aviso conta as colunas que não couberam nele.
+  const many = Array.from({ length: 15 }, (_, index) => `Telefone${' '.repeat(index)}`.trim());
+  assert.match((await text(`Autor;Cônjuge;CPF;${many.join(';')}`, `Ana Teste;Bia Teste;${ANA_CPF}${';1'.repeat(15)}`)).join(), /“CPF”, depois de “Cônjuge”; “Telefone”, depois de “Cônjuge”\. Se/);
+});
+
+test('REV41E-BLK-01: todo título da parte contrária separa os dados dela, vira parte contrária do processo e nunca o cliente', async () => {
+  const defendants = ['Réu', 'Contraparte', 'Contrapartes', 'Polo passivo', 'Nome do polo passivo', 'Réu / Polo passivo', 'Parte passiva', 'Apelado', 'Apelada', 'Recorrido', 'Recorrida(s)', 'Agravado', 'Agravada', 'Reconvindo', 'Reconvinda'];
+  for (const title of [...defendants, 'Executado', 'Demandado', 'Embargada', 'Impetrado', 'Devedor']) {
+    const theirs = `Bia Teste;${BIA_CPF};5190002;bia@example.test`;
+    for (const own of ['', ANA_CPF]) {
+      for (const [header, line] of [
+        [`Autor;CPF;${title};CPF;Telefone;E-mail`, `Ana Teste;${own};${theirs}`],
+        [`${title};CPF;Telefone;E-mail;Autor;CPF`, `${theirs};Ana Teste;${own}`],
+        [`CPF;Autor;CPF;Telefone;E-mail;${title}`, `${own};Ana Teste;${BIA_CPF};5190002;bia@example.test;Bia Teste`]
+      ]) {
+        const { contacts, processes } = await read(header, line);
+        assert.deepEqual(contacts.map(item => [item.name, ...personal(item)]), [['Ana Teste', own, '', '', '']], header);
+        assert.deepEqual(processes.map(item => [item.client, item.opposingParty]), defendants.includes(title) ? [['Ana Teste', 'Bia Teste']] : [], header);
+      }
+    }
+    assert.deepEqual(toldAbout((await read(`Autor;${title};CPF`, `Ana Teste;Bia Teste;${ANA_CPF}`)).notices).lido, [['CPF', title]], title);
+  }
+  // "Passivo" e "Polo", sozinhos, não são nome de ninguém: não criam processo.
+  for (const title of ['Passivo', 'Polo']) assert.deepEqual((await read(`Cliente;CPF;${title}`, `Ana Teste;${ANA_CPF};1000`)).processes, [], title);
+});
+
+test('REV41E-OBS-05: planilhas sorteadas, em que cada pessoa tem as suas colunas: nenhum dado da outra entra calado, nenhum do cliente se perde', async () => {
+  for (const kind of ['contraria', 'ligada']) {
+    const total = { read: 0, told: 0 };
+    for (const sheet of drawSheets({ seed: 41, count: 1_500, others: OTHERS[kind] })) {
+      const { read: opened, leaked, lost } = await checkSheet(parseUploadedSpreadsheet, sheet);
+      total.read += opened;
+      total.told += leaked.filter(({ told }) => told).length;
+      assert.deepEqual([leaked.filter(({ told, onlyCity }) => !told && !onlyCity), lost], [[], []], sheet.content);
+    }
+    // O sorteio alcança as planilhas em que só o aviso protege; sem isso, não provaria nada.
+    assert.equal(total.read, 1_500, kind);
+    assert.ok(total.told > 50, `${kind}: ${total.told}`);
+  }
+  // Com título incerto ou desconhecido, o que fica de fora sempre aparece na revisão.
+  for (const kind of ['incerta', 'desconhecida']) {
+    for (const sheet of drawSheets({ seed: 41, count: 800, others: OTHERS[kind] })) {
+      assert.deepEqual((await checkSheet(parseUploadedSpreadsheet, sheet)).lost.filter(({ told }) => !told), [], sheet.content);
+    }
+  }
+});
+
+test('REV41E-BLK-01: milhares de colunas com o nome de outra pessoa no título não deixam a leitura lenta', async () => {
+  const repeat = (count, title) => Array.from({ length: count }, (_, index) => title(index)).join(';');
+  for (const [label, header, line, document] of [
+    ['CPF do réu', `Autor;Réu;${repeat(10_000, () => 'CPF do réu')};${repeat(10_000, () => 'CPF')}`, `Ana Teste;Bia Teste;${';'.repeat(10_000)}${ANA_CPF}`, ANA_CPF],
+    ['títulos desconhecidos', `Nome;CPF;${repeat(16_000, index => (index % 2 ? 'CPF' : `Zelador ${index}`))}`, `Ana Teste;${ANA_CPF}`, ANA_CPF],
+    ['nome no título do dado', `Nome;${repeat(16_000, index => (index % 2 ? `Telefone do zelador${index - 1}` : `Zelador${index}`))}`, 'Ana Teste;Bia Teste;5190002', '']
+  ]) {
+    const started = performance.now();
+    const { contacts: [contact] } = await read(header, ...Array(20).fill(line));
+    assert.deepEqual([contact.name, contact.document, contact.mobile], ['Ana Teste', document, ''], label);
+    assert.ok(performance.now() - started < 10_000, `${label}: ${Math.round(performance.now() - started)} ms`);
+  }
+});
+
+/** Envia pela tela de importação, confirma e devolve os avisos e o que ficou gravado. */
+function sender(context, stored) {
+  const file = (content, asXlsx) => (asXlsx
+    ? { name: 'planilha.xlsx', arrayBuffer: async () => new Uint8Array(Buffer.from(xlsxOf(content), 'base64')).buffer }
+    : { name: 'planilha.csv', arrayBuffer: async () => new TextEncoder().encode(content).buffer });
+  return async (content, person, asXlsx = false) => {
+    const importer = importerOf(await openTab(person, context.url), person);
+    await importer.feature.handleUpload([file(content, asXlsx)]);
+    const notices = importer.elements.importerNotices.innerHTML;
+    assert.equal(await importer.feature.commit(), true, JSON.stringify(importer.toasts));
+    return { notices, contacts: (await stored()).contacts.map(item => [item.name, item.document || '', item.mobile || '', item.email || '', item.city || '']).sort() };
+  };
+}
+
+test('REV41E-BLK-01: até o acervo, nos dois modos, em CSV e em XLSX, com a cliente ou a ré já cadastrada', async () => {
+  await scenario(async ({ context, people: members, read: stored, write, inBothModes }) => {
+    const contact = (id, name, more) => ({ id, name, contactRole: 'cliente', scope: 'office', registeredAt: '2020-01-01', ...more });
+    const send = sender(context, stored);
+    // Só quem vê o cadastro existente: em "enforced", os outros criam um contato separado. São 20 planilhas por minuto de cada pessoa.
+    const senders = [members.gestor, members.titular];
+    const BIA_CNPJ = '00.000.002/0001-72';
+    const [caseA, caseC] = [OWN_COLUMNS[0], ['Cliente;CPF;Telefone;Contraparte;CNPJ;Celular', `Ana Teste;;;Bia Teste;${BIA_CNPJ};5190002`]];
+    const onlyName = ['Ana Teste', '', '', '', ''];
+    let sent = 0;
+    await inBothModes(async mode => {
+      for (const [label, [header, line], registered, expected] of [
+        ['causa A, acervo vazio', caseA, [], [['Ana Teste', ANA_CPF, '', '', '']]],
+        ['causa A, Ana só com CPF', caseA, [contact('ana', 'Ana Teste', { document: ANA_CPF })], [['Ana Teste', ANA_CPF, '', '', '']]],
+        ['causa C, acervo vazio', caseC, [], [onlyName]],
+        ['causa C, Bia já cadastrada', caseC, [contact('bia', 'Bia Teste', { document: BIA_CNPJ })], [onlyName, ['Bia Teste', BIA_CNPJ, '', '', '']]],
+        ['causa C, Ana com o mesmo telefone', caseC, [contact('ana', 'Ana Teste', { mobile: '5190002' })], [['Ana Teste', '', '5190002', '', '']]]
+      ]) {
+        for (const asXlsx of [false, true]) {
+          await write({ audit: [], contacts: registered });
+          const { notices, contacts } = await send(`${header}\n${line}`, senders[(sent += 1) % senders.length], asXlsx);
+          assert.deepEqual(contacts, expected, `${mode}: ${label}`);
+          assert.match(notices, /colunas têm dados que não serão importados/, `${mode}: ${label}`);
+          assert.doesNotMatch(notices, /nomes diferentes/, `${mode}: ${label}`);
+        }
+      }
+    });
+  }, ['gestor']);
+});
+
+test('REV41E-OBS-01 a 03: até o acervo, nos dois modos, com o que foi lido e o que ficou de fora na revisão', async () => {
+  await scenario(async ({ context, people: members, read: stored, write, inBothModes }) => {
+    const send = sender(context, stored);
+    const senders = [members.gestor, members.titular, members.associada, members.socio, members.secretaria];
+    const picked = OWN_COLUMNS.filter(([header]) => /;(?:RG|Vara|Comarca|Destinatário|Titular|Cuidador|Procurador|Polo passivo);|;Contraparte;CNPJ$/.test(header));
+    assert.ok(picked.length >= 10, String(picked.length));
+    await inBothModes(async mode => {
+      for (const [index, [header, line, expected, unused, told = {}]] of picked.entries()) {
+        await write({ audit: [] });
+        const { notices, contacts } = await send(`${header}\n${line}`, senders[index % senders.length]);
+        assert.deepEqual(contacts, [['Ana Teste', ...personal(expected)]], `${mode}: ${header}`);
+        for (const column of [...unused, ...Object.values(told).flat(2)]) assert.ok(notices.includes(`“${column}”`), `${mode}: ${header}: ${column}`);
+      }
+    });
+  }, ['gestor', 'associada', 'socio', 'secretaria']);
 });
