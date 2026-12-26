@@ -572,9 +572,10 @@ function mergeIntoRegistration(record, normalizedNumber, group, registrations, {
   } else target.processes.push(mergeExternalProcessRecord(null, { ...incomingProcess, ...ownership }));
   const processRecord = existing || target.processes.at(-1);
 
+  // Particular sem escopo gravado: os demais já passaram pelo reparo, que mantém o cliente provado do escritório.
   const reservedClients = new Set(registrations.groups
     .filter(other => !reaches(other.key))
-    .flatMap(other => other.records.map(item => normalizeIdentity(item.client)))
+    .flatMap(other => other.records.filter(item => ownerKey(item) === 'office').map(item => normalizeIdentity(item.client)))
     .filter(Boolean));
   const isNewMovement = latestAt && (!previousAt || timestamp(latestAt) > timestamp(previousAt));
   const recentEnough = latestAt && Date.now() - timestamp(latestAt) <= Math.max(1, Number(portal.movementLookbackDays || 7)) * 86_400_000;
