@@ -42,13 +42,22 @@ function namesSecretFor(name, value) {
 // Nome e separador, também em JSON (`"senha": "x"`) e em JSON dentro de texto (`\"senha\":\"x\"`).
 const NAME_AND_SEPARATOR = /([A-Za-z_][\w.-]{0,79})(\\{0,3}["'`]?\]?\s{0,5}(?:=>|[:=])\s{0,5})/g;
 // "senha do usuário:", "senha do certificado A1:", "senha provisória:", "a senha dele é:": o nome é a frase inteira.
-const OWNER = '[ \\t]{1,5}(?:d[aeo]s?|ao|para[ \\t]{1,5}[ao])[ \\t]{1,5}[\\p{L}\\d_-]{1,40}';
-const KIND = '[ \\t]{1,5}(?:nov[ao]|atual|antig[ao]|provis[óo]ri[ao]|tempor[áa]ri[ao]|inicial|padr[ãa]o|mestr[ae]|del[ea]s?)(?![\\p{L}\\d_-])';
+const END_OF_WORD = '(?![\\p{L}\\d_-])';
+// Palavra da frase, com ponto no meio (`gov.br`). A situação da senha ("inválida", "expirada") não é o nome dela.
+const NOUN = '[\\p{L}\\d_-]{1,40}(?:\\.[\\p{L}\\d_-]{1,20}){0,3}';
+const STATUS = `(?:(?!(?:advogad|certificad|juizad|associad|delegad|empregad|estad)[ao])\\p{L}{0,30}(?:ad|id)[ao]s?|incorret[ao]s?|errone[ao]|ausente|obrigat[óo]ri[ao]|n[ãa]o|sem|com|em|erros?|falhas?|senha|password|token|segredo|chave|pin)${END_OF_WORD}`;
+const NAMED_PERSON = `(?:dr|dra|sr|sra|prof|profa|des|desa)\\.?[ \\t]{1,5}${NOUN}(?:[ \\t]{1,5}(?!(?:${STATUS}|(?:é|e|era|foi|será|is|was)${END_OF_WORD}))${NOUN}){0,4}`;
+const OWNER = `[ \\t]{1,5}(?:d[aeo]s?|ao|para(?:[ \\t]{1,5}[ao])?)[ \\t]{1,5}(?:${NAMED_PERSON}|${NOUN})`;
+const KINDS = `(?:nov[ao]|atual|antig[ao]|provis[óo]ri[ao]|tempor[áa]ri[ao]|inicial|padr[ãa]o|mestr[ae]|del[ea]s?|judicial|digital|eletr[ôo]nic[ao]|pessoal|principal|administrativ[ao])`;
+const KIND = `(?:[ \\t]{1,5}${KINDS}${END_OF_WORD}|[ \\t]{0,5}\\([ \\t]{0,5}${KINDS}[ \\t]{0,5}\\))`;
 const MODEL = '[ \\t]{1,5}\\p{L}{1,3}\\d{1,3}(?![\\p{L}\\d_-])';
 const VERB = '[ \\t]{1,5}(?:é|e|era|foi|será|is|was)(?![\\p{L}\\d_-])';
-const PHRASE_AND_SEPARATOR = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|chave|pin|credencial)(?=[ \\t])(?:${OWNER}|${KIND}|${MODEL}){0,5}(?:${VERB})?)(\\\\{0,3}["'\`]?[ \\t]{0,5}[:=]\\s{0,5})`, 'giu');
+const PHRASE_AND_SEPARATOR = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|chave|pin|credencial)(?=[ \\t(])(?:${OWNER}|${KIND}|${MODEL}){0,5}(?:${VERB})?)(\\\\{0,3}["'\`]?[ \\t]{0,5}[:=]\\s{0,5})`, 'giu');
 // A mesma frase sem separador: "a senha do usuario e X", "a senha dele é X", "senha provisória X".
 const LOOSE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:${OWNER}){1,4}(?:${KIND}|${MODEL}){0,2}${VERB}|(?:${KIND}){1,2}(?:${VERB})?|${VERB}|[ \\t]{1,5}(?:de acesso|da api|do usuário|incorret[ao]|inválid[ao]|invalid))?[ \\t]{1,5}["'\`]?)([^\\s"'\`<>]+)`, 'giu');
+// Qualquer outra frase curta com a senha ("senha de quem assina no PJe - X"): só sai o que tem forma de credencial.
+const ANY_WORDS = `(?:[ \\t]{1,5}(?!${STATUS})${NOUN}\\.?|[ \\t]{0,5}\\((?![ \\t]{0,5}${STATUS})[^()\\n]{1,40}\\)){0,12}`;
+const FREE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|pin|credencial)${ANY_WORDS}?)([ \\t]{0,5}[:=][ \\t]{0,5}|[ \\t]{1,5}[-\\u2013\\u2014][ \\t]{1,5}|[ \\t]{1,5}(?:é|era|foi|será|is|was)[ \\t]{1,5})(["'\`]?)([^\\s"'\`<>]+)`, 'giu');
 // Valor entre aspas com quebra de linha no meio: só quando as aspas fecham logo adiante e o texto segue como o de um campo.
 const CLOSED = '(?=[\\s,;)}\\]]|$)';
 const SECRET_VALUE = new RegExp(
@@ -104,6 +113,16 @@ function redactLooseValue(match, name, link, value) {
   return !core.startsWith('[') && looksSecret(core) ? `${name}${link}${REMOVED}${value.slice(core.length)}` : match;
 }
 
+/** Data, hora, valor, versão, endereço e número de processo não são credencial, mesmo com número ou sinal no meio. */
+const PLAIN_VALUE = /^(?:https?:|R\$|v?\d{1,4}(?:[/:.,-]\d{1,4}){1,5}(?:Z|h|%)?$|\d{1,3}%?$|\d{4}-\d{2}-\d{2}|\d{7}-\d{2}\.|\d{20}$)/i;
+
+/** Frase livre: além da forma de credencial, um hífen sozinho ("e-mail", "não-informado") não basta. */
+function redactFreePhrase(match, name, link, quote, value) {
+  const core = value.replace(/[.,;:!?)\]}]+$/, '');
+  if (core.startsWith('[') || core.length < 4 || PLAIN_VALUE.test(core) || !(/\d/.test(core) || /[^\p{L}\d-]/u.test(core) || /[a-z][A-Z]/.test(core))) return match;
+  return `${name}${link}${quote}${REMOVED}${value.slice(core.length)}`;
+}
+
 /** `<password>x</password>`, também com a marcação escapada (`&lt;`). */
 function redactTaggedValues(text) {
   let output = '';
@@ -155,6 +174,9 @@ function redactSecrets(text) {
     .replace(/\b(bearer)([ \t]{1,5})(?!\[)([^\s"'`,;)]+)/gi, `$1$2${REMOVED}`)
     .replace(/\b(basic)([ \t]{1,5})(?=[A-Za-z0-9+/_-]*[A-Z\d=])([A-Za-z0-9+/_-]{8,}={0,2})/gi, `$1$2${REMOVED}`)
     .replace(LOOSE_PHRASE, redactLooseValue)
+    .replace(FREE_PHRASE, redactFreePhrase)
+    // `docker login -p x` leva senha; `docker run -p 8080:80` leva porta.
+    .replace(/(\b(?:(?:docker|podman|nerdctl|buildah|skopeo|oras|helm[ \t]{1,5}registry)[ \t]{1,5}login\b[^\n;&|]{0,500}?[ \t](?:-p[ \t=]{0,5}|--password[ \t=]{1,5})|sshpass[ \t]{1,5}-p[ \t]{0,5}))(?!\[removido\])("[^"\n]*"|'[^'\n]*'|[^\s"']+)/g, (match, command, value) => `${command}${removeValue(value)}`)
     .replace(/\beyJ[\w-]{5,}(?:\.[\w-]+){1,2}/g, '[JWT removido]')
     .replace(/\b(?:sk|pk|rk|gh[a-z]|xox[a-z]|whsec|re)[-_][A-Za-z0-9_-]{16,}|\bAIza[\w-]{20,}|\bAKIA[A-Z0-9]{12,}/g, '[credencial removida]');
 }
