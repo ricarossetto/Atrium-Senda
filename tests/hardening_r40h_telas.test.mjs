@@ -94,5 +94,6 @@ test('REV40G-BLK-01: a tela informa a troca de cliente e percebe a recusa do ser
   assert.equal(clientWasRefused([{ id: 't', client: RESERVED, processId: 'p-dona' }], sent), true);
   assert.equal(clientWasRefused([{ ...sent, title: 'Outro' }], sent), false);
   assert.equal(clientWasRefused([{ id: 't', client: 'cliente-reservado', processId: 'p-1' }], { id: 't', client: RESERVED, contactId: '' }), false);
-  for (const nothing of [[[], sent], [null, sent], [[{ id: 't' }], null]]) assert.equal(clientWasRefused(...nothing), false);
+  assert.equal(clientWasRefused([], sent), true, 'registro descartado inteiro também é recusa (REV40I-OBS-02)');
+  for (const nothing of [[[], { client: RESERVED }], [[{ id: 't' }], null]]) assert.equal(clientWasRefused(...nothing), false);
 });

@@ -9,7 +9,7 @@ import {
   isoDate,
   uid
 } from './core/store.js?v=3.6.1-r40j.1';
-import { REFUSED_CLIENT_MESSAGE, applyClientReconciliation, clientWasRefused, linkOwnPublication, markNewClient, markTypedClient } from './core/client-reconciliation.js?v=3.6.1-r40i.5';
+import { applyClientReconciliation, linkOwnPublication, markNewClient, markTypedClient, refusalNotice } from './core/client-reconciliation.js?v=3.6.1-r40j.2';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.6.1-r40i.3';
 import { clearCompletionNotifications, getCompletionNotifications, markCompletionNotificationsRead, refreshCompletionNotifications } from './core/notification-inbox.js?v=3.5.0';
@@ -66,7 +66,7 @@ import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r40j.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r40j.1';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
-import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40j.1';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40j.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40j.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
@@ -2850,18 +2850,18 @@ function getAssistantContextSearchComponent() {
         throw persistenceError;
       }
       const submittedSection = this.modalMode?.defaults?._section;
-      this.closeModal();
+      const notice = refusalNotice(Store, clientCollection, sentRecord);
+      // Registro descartado: o formulário continua aberto, porque só nele está o que a pessoa digitou.
+      if (notice?.saved !== false) this.closeModal();
       if (submittedMode === 'configuration' && configurationChangeRefused(Store)) {
         this.renderAll();
         this.toast(getConfigurationFeature().refusedMessage(submittedSection), 'warning');
         return;
       }
-      if (clientCollection && Store.lastFlush?.discardedCollections?.includes?.(clientCollection)) {
-        this.renderAll();
-        if (clientWasRefused(Store.state[clientCollection], sentRecord)) {
-          this.toast(REFUSED_CLIENT_MESSAGE, 'warning');
-          return;
-        }
+      if (Store.lastFlush?.discardedCollections?.length) this.renderAll();
+      if (notice) {
+        this.toast(notice.message, 'warning');
+        return;
       }
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {

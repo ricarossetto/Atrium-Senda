@@ -51,13 +51,35 @@ export function linkOwnPublication(record, processes) {
 
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
 
-/** O servidor devolveu o cliente, o vínculo ou o número do processo que esta tela acabou de enviar? `records` já é a versão gravada. */
+export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
+
+/** O registro que esta tela enviou não está mais nela? `records` já é a versão gravada. */
+export function recordWasDiscarded(records, sent) {
+  return Boolean(sent?.id) && !(Array.isArray(records) ? records : []).some(item => item?.id === sent.id);
+}
+
+/**
+ * O servidor devolveu o cliente, o vínculo ou o número do processo que esta tela acabou de enviar, ou descartou o
+ * registro inteiro? `records` já é a versão gravada.
+ */
 export function clientWasRefused(records, sent) {
   if (!sent?.id) return false;
-  const saved = (Array.isArray(records) ? records : []).find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent));
+  if (recordWasDiscarded(records, sent)) return true;
+  const saved = records.find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent));
   return Boolean(saved) && (normalizedName(saved.client) !== normalizedName(sent.client)
     || ['contactId', 'clientContactId', 'processId'].some(field => Boolean(sent[field]) && String(saved[field] || '') !== String(sent[field]))
     || ['process', 'processNumber'].some(field => Boolean(normalizeProcessNumber(sent[field])) && normalizeProcessNumber(saved[field]) !== normalizeProcessNumber(sent[field])));
+}
+
+/**
+ * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
+ * falso, o registro não existe em nenhum outro lugar: o formulário precisa continuar aberto.
+ */
+export function refusalNotice(store, collection, sent) {
+  if (!collection || !store.lastFlush?.discardedCollections?.includes?.(collection)) return null;
+  const records = store.state[collection];
+  if (recordWasDiscarded(records, sent)) return { saved: false, message: DISCARDED_RECORD_MESSAGE };
+  return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
 }
 
 /**
