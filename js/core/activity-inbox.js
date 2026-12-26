@@ -1,4 +1,4 @@
-import { linkedProcessFinder } from './office-scope.js?v=3.6.1-r40h.1';
+import { linkedProcessFinder } from './office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations, publicationsInRecentScope } from './publication-scope.js?v=3.5.0';
 const DAY_MS = 86_400_000;
 const TERMINAL_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada', 'descartada']);

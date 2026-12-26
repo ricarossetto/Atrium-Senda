@@ -1,5 +1,5 @@
 import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
-import { collectionKey, linkedProcessFinder } from './office-scope.js?v=3.6.1-r40h.1';
+import { collectionKey, linkedProcessFinder, recordKey } from './office-scope.js?v=3.6.1-r40i.3';
 import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
@@ -573,10 +573,11 @@ export const Store = {
       return null;
     }
     if (!Array.isArray(base)) return null;
-    const known = new Map(base.map(item => [String(item?.id || ''), JSON.stringify(item)]));
+    // O mesmo `id` pode estar no escritório e no particular: cada publicação é comparada com a do próprio acervo.
+    const known = new Set(base.map(item => `${recordKey(item)}|${JSON.stringify(item)}`));
     // Registro sem identificador não pode ser reconhecido pelo servidor.
     if (this.state.intimations.some(item => !item?.id)) return null;
-    return this.state.intimations.filter(item => known.get(String(item.id)) !== JSON.stringify(item));
+    return this.state.intimations.filter(item => !known.has(`${recordKey(item)}|${JSON.stringify(item)}`));
   },
   async performFlush() {
     if (this.canonicalRefreshPending) {

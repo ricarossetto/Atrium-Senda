@@ -1,7 +1,7 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40i.3';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40h.1';
+import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
 import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r35b.1';
@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
+import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 

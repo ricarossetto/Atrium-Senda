@@ -23,6 +23,14 @@ export function collectionKey(record) {
 }
 
 /**
+ * Identidade de um registro no acervo inteiro. Dados antigos podem ter o mesmo `id` no registro do escritório e no de
+ * uma pessoa: procurar só pelo `id` troca um pelo outro.
+ */
+export function recordKey(record) {
+  return `${collectionKey(record)}|${String(record?.id ?? '').trim()}`;
+}
+
+/**
  * Processos e contatos que o formulário de um registro oferece. O registro já gravado só recebe os do próprio
  * acervo ou do escritório: escolher um particular esconderia da equipe o que é dela.
  */

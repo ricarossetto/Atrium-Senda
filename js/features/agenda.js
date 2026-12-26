@@ -1,5 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
-import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40h.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40i.3';
+import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,

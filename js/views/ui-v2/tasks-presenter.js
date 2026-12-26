@@ -1,6 +1,6 @@
 // Lucian UX/UI Prompt #440 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#440
 import { iconSvg } from './icons.js?v=3.5.0';
-import { findLinkedProcess, linkedProcessFinder } from '../../core/office-scope.js?v=3.6.1-r40h.1';
+import { findLinkedProcess, linkedProcessFinder } from '../../core/office-scope.js?v=3.6.1-r40i.3';
 import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
 
 export const KANBAN_COLUMN_LIMIT = 200;

@@ -40,7 +40,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 
 ### Tamanho da gravação feita pela tela
 
-- `POST /api/state` aceita 16 MB por envio (`MAX_CLIENT_STATE_BYTES`). `documents` e `communications` nunca viajam. As publicações também não: a tela envia em `changedIntimations` só as que criou ou alterou, e o servidor recompõe a lista a partir do acervo, com a mesma visibilidade da leitura. Publicação ausente nunca é apagada.
+- `POST /api/state` aceita 16 MB por envio (`MAX_CLIENT_STATE_BYTES`). `documents` e `communications` nunca viajam. As publicações também não: a tela envia em `changedIntimations` só as que criou ou alterou, e o servidor recompõe a lista a partir do acervo, com a mesma visibilidade da leitura. Com o mesmo `id` no escritório e no particular, cada alteração vale para a publicação do próprio acervo (`recordKey`), dos dois lados. Publicação ausente nunca é apagada.
 - A lista completa em `state.intimations` continua aceita (primeira gravação e clientes antigos), mas não junto com `changedIntimations` (`400`).
 - A comparação usa a última versão lida ou gravada pela tela (`intimationsBaseline`), que não avança quando a tela só adota a revisão do servidor.
 - A partir de 80% do limite, a resposta traz `sizeWarning` e a tela avisa uma vez por sessão. Acima, `413`: a tela mantém as alterações e diz que não foram salvas.
