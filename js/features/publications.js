@@ -28,7 +28,7 @@ import { officeOabKeys, officeSideLawyers } from '../core/publication-parties.js
 import { createInvolvementIndex, renderOfficeInvolved, publicationInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40h.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
+import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableChoices, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
 import { recordInvolvesMember } from '../core/office-involvement.js?v=3.6.1-r40h.1';
 
 // A nova tentativa do mesmo envio, depois de uma queda de rede, não manda outro e-mail.
@@ -1521,7 +1521,8 @@ const setBriefTaskBlocked = value => {
 
     openWorkActionModal(item, type) {
       if (!item?.id || !['appointment', 'deadline', 'note', 'link'].includes(type)) return false;
-      const processes = (store.state.processes || []).slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || ''), 'pt-BR'));
+      // Só os do acervo da publicação ou do escritório: o particular não pode ser vinculado à do escritório.
+      const processes = reachableChoices(store.state.processes, item).sort((a, b) => String(a.number || '').localeCompare(String(b.number || ''), 'pt-BR'));
       const currentProcess = findLinkedProcess(store.state.processes, item);
       const processField = {
         name: 'processId',
