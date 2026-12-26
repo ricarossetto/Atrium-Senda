@@ -1,6 +1,6 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
 import { buildClientContext } from '../core/client-context.js?v=3.6.1-r41b.1';
-import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, namesSharingDocument, namesWithManyDocuments, normalizeContactDocument as normalizeDocument, pickKeeperIndex, sharedDocumentNotice } from '../core/contact-identity.js?v=3.6.1-r41c.1';
+import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, namesSharingDocument, namesWithManyDocuments, normalizeContactDocument as normalizeDocument, pickKeeperIndex, sharedDocumentNotice } from '../core/contact-identity.js?v=3.6.1-r41d.1';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { installPanelSizeToggleFor, isPanelMaximized, resetPanelSize, setPanelSize, syncPanelSizeControl } from '../components/panel-size.js?v=3.5.0';
@@ -192,7 +192,9 @@ export function createContactsFeature({
       const arriving = new Set(contacts.map(contact => normalizeDocument(contact.document)));
       const registered = (store.state.contacts || []).filter(item => contactScopeKey(item) === 'office');
       const shared = namesSharingDocument([...registered, ...contacts]).filter(({ key }) => arriving.has(key));
-      return shared.length ? sharedDocumentNotice(shared) : '';
+      const [seen, repeated] = [new Set(), new Set()];
+      for (const key of registered.map(item => normalizeDocument(item.document)).filter(Boolean)) (seen.has(key) ? repeated : seen).add(key);
+      return shared.length ? sharedDocumentNotice(shared, repeated) : '';
     },
 
     /** Nomes que o envio traz com mais de um documento. */

@@ -1,15 +1,18 @@
 /**
- * Rodadas 41B e 41C — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
- * REV41B-BLK-01 e REV41B-OBS-01, 03, 04 e 09.
+ * Rodadas 41B a 41D — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
+ * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, e REV41C-OBS-02, 03, 04, 06 e 07.
  * A leitura usa a função do servidor; a gravação usa o importador, o Store e o servidor reais.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import * as XLSX from 'xlsx';
+
 import { createContactsFeature } from '../js/features/contacts.js';
 import { createImporterFeature, decodeCsv, unusedColumnsNotice } from '../js/features/importer.js';
 import { createTasksFeature } from '../js/features/tasks.js';
+import { isFillerDocument, normalizeContactDocument } from '../js/core/contact-identity.js';
 import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { scenario } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
@@ -385,4 +388,169 @@ test('REV41B-OBS-03 e 04: homônimo já cadastrado sem documento não recebe o d
       }
     }
   }, ['gestor']);
+});
+
+const PLAIN = ['Ana Teste', 'Bia Teste', 'Caio Teste', 'Davi Teste'];
+
+test('REV41C-OBS-02: a coluna no plural é quantidade, e não número: só vale com número CNJ', async () => {
+  for (const title of ['Nº de processos', 'Processos', 'Número de processos', 'N° processos', 'Num. Processos', 'Processos nº', 'Qtd. de processos', 'Total de processos', 'Processos judiciais']) {
+    for (const extra of ['', ';Valor', ';Classe']) {
+      const counts = ['3', '3', '1', '0'].map((count, index) => `${PLAIN[index]};5190000000${index};${count}${extra ? ';100' : ''}`);
+      const result = await read(`Nome;Telefone;${title}${extra}`, ...counts);
+      assert.deepEqual([result.processes, result.tasks, result.contacts.map(item => item.name)], [[], [], PLAIN], `${title}${extra}`);
+      assert.ok(result.unusedColumns.includes(title), `${title}: a revisão diz que a coluna não foi usada`);
+    }
+    // Com número CNJ, a coluna é do processo; a quantidade em outra linha continua fora, e é avisada.
+    const mixed = await read(`Cliente;${title}`, `Ana Teste;${CASE_1}`, 'Bia Teste;3', `Caio Teste;${CASE_2.replace(/\D/g, '')}`);
+    assert.deepEqual(mixed.processes.map(item => [item.number, item.client]), [[CASE_1, 'Ana Teste'], [CASE_2.replace(/\D/g, ''), 'Caio Teste']], title);
+    assert.match(mixed.notices.join(' '), new RegExp(`Em parte das linhas, há dados que não serão importados: “${title.replace('.', '\\.')}” \\(1 linha\\)`), title);
+  }
+  // No singular, vale o número próprio do escritório; zero não é número de processo.
+  for (const title of ['Processo', 'Nº do processo', 'Processo(s)']) {
+    const own = await read(`Nome;Telefone;${title}`, 'Ana Teste;11;50001', 'Bia Teste;22;123/2020', 'Caio Teste;33;0', 'Davi Teste;44;000');
+    assert.deepEqual(own.processes.map(item => [item.number, item.client]), [['50001', 'Ana Teste'], ['123/2020', 'Bia Teste']], title);
+  }
+  // A quantidade não esconde a coluna que tem o número.
+  assert.deepEqual((await read('Cliente;Nº de processos;Processo principal', `Ana Teste;3;${CASE_1}`)).processes.map(item => item.number), [CASE_1]);
+  const several = await read('Cliente;Processos', `Ana Teste;${CASE_1} e ${CASE_2}`, `Bia Teste;${CASE_1} (${CASE_1})`);
+  assert.match(several.notices.join(' '), /1 linha tem mais de um número de processo na mesma célula, e só o primeiro será importado/);
+});
+
+test('REV41C-OBS-03: prazo sem tarefa, datas diferentes e linha sem registro são avisados, linha a linha', async () => {
+  const orphan = await read('Tarefa;Processo;Cliente;Prazo', `Ligar;${CASE_1};Ana Teste;2099-01-02`, `;${CASE_2};Bia Teste;2099-01-03`, `;${CASE_2};Bia Teste;`);
+  assert.deepEqual([orphan.tasks.length, orphan.processes.length, orphan.unusedColumns], [1, 3, []]);
+  assert.match(orphan.notices.join('\n'), /^1 linha tem prazo sem o título da tarefa, e esse prazo não será importado\. Informe a tarefa/m);
+  assert.doesNotMatch(orphan.notices.join('\n'), /Em parte das linhas/, 'o mesmo prazo não é avisado duas vezes');
+  assert.match((await read('Tarefa;Cliente;Prazo', 'Ligar;Ana Teste;', ';Ana Teste;2099-01-03', ';Ana Teste;15 dias')).notices.join('\n'), /^2 linhas têm prazo sem o título da tarefa, e esses prazos não/m);
+
+  const dates = await read('Tarefa;Prazo;Vencimento', 'Ligar;;2099-01-05', 'Escrever;2099-01-02;2099-01-03', 'Conferir;2099-01-02;02/01/2099');
+  assert.deepEqual([dates.tasks.map(item => item.deadline), dates.unusedColumns], [['2099-01-05', '2099-01-02', '2099-01-02'], []]);
+  assert.deepEqual(dates.notices, ['1 tarefa tem datas diferentes em mais de uma coluna de prazo, e só uma será importada. Por exemplo, em “Escrever”, vale 02/01/2099, de “Prazo”, e não 03/01/2099, de “Vencimento”. Confira antes de importar.']);
+
+  const nameless = await read('Nome;CPF;Telefone', 'Ana Teste;1;11', ';2;22', ';;33', ';-;');
+  assert.equal(nameless.contacts.length, 1);
+  assert.deepEqual(nameless.notices, ['2 linhas têm dados, mas não geraram nenhum registro, porque falta o nome, o número do processo ou o título da tarefa. Complete a planilha e envie de novo.']);
+  assert.match((await read('Nome;CPF', ';2')).notices.join(' '), /^1 linha tem dados, mas não gerou nenhum registro/, 'com a coluna certa e a célula vazia, o aviso não diz que falta coluna');
+
+  // Qualquer outra coluna aproveitada só em parte das linhas também é avisada; resposta vazia não conta.
+  const phones = await read('Nome;Telefone;Celular;Processo', 'Ana Teste;11;;não possui', 'Bia Teste;22;33;-', `Caio Teste;;44;${CASE_1}`);
+  assert.deepEqual(phones.notices, ['Em parte das linhas, há dados que não serão importados: “Telefone” (1 linha). Confira essas linhas na planilha.']);
+  const same = await read('Nome;CPF;Telefone', 'Ana Teste;000.000.001-91;11', 'Ana Teste;000.000.001-91;22', 'Ana Teste;000.000.001-91;');
+  assert.deepEqual(same.notices, ['1 linha repete o CPF ou CNPJ de outra, com telefone, e-mail ou cidade diferente. Vale o que aparece primeiro na planilha.']);
+  // Planilha comum, sem perda, não ganha aviso.
+  assert.deepEqual((await read('Título da Tarefa;Processo;Cliente;Data Limite', `Ligar;${CASE_1};Ana Teste;2099-01-02`, 'Escrever;;;')).notices, []);
+
+  await scenario(async ({ context, people: members, write }) => {
+    await write({ audit: [] });
+    const { elements, upload } = importerOf(await openTab(members.gestor, context.url), members.gestor);
+    await upload(`Tarefa;Processo;Prazo\nLigar <b>;${CASE_1};2099-01-02\n;${CASE_2};2099-01-03`);
+    assert.match(elements.importerNotices.innerHTML, /1 linha tem prazo sem o título da tarefa/);
+  }, ['gestor']);
+});
+
+test('REV41C-OBS-04: “Dt.” vale como data, e a coluna alternativa é lida quando a principal está vazia', async () => {
+  for (const title of ['Dt. Prazo', 'Dt Vencimento', 'DT_PRAZO', 'Dt. do Vencimento', 'Dt. Limite', 'Dt. Prazo Fatal']) {
+    const { tasks, unusedColumns } = await read(`Tarefa;${title}`, 'Ligar;2099-03-04');
+    assert.deepEqual([tasks[0].deadline, unusedColumns], ['2099-03-04', []], title);
+  }
+  assert.equal((await read('Processo;Cliente;Dt. Distribuição', `${CASE_1};Ana Teste;2020-01-02`)).processes[0].registeredAt, '2020-01-02');
+  assert.equal((await read('Tarefa;Dt. do contrato', 'Ligar;2099-03-04')).tasks[0].deadline, '');
+  for (const header of ['Data Limite;Prazo Fatal', 'Prazo;Prazo', 'Prazo;Prazo Final', 'Prazo Fatal;Prazo', 'Data Limite;Dt. Prazo']) {
+    const { tasks, notices, unusedColumns } = await read(`Tarefa;${header}`, 'Ligar;;2099-03-04', 'Escrever;2099-05-06;');
+    assert.deepEqual([tasks.map(item => item.deadline), notices, unusedColumns], [['2099-03-04', '2099-05-06'], [], []], header);
+  }
+  const phones = await read('Nome;Telefone;Telefone;CPF;CPF do cliente', 'Ana Teste;;11;;1', 'Bia Teste;22;;2;');
+  assert.deepEqual([people(phones), phones.unusedColumns], [[['Ana Teste', '1', '11'], ['Bia Teste', '2', '22']], []]);
+  // Recusados de propósito, e listados na revisão.
+  for (const [title, value] of [['Prazo do contrato', '2099-03-04'], ['Prazo de garantia', '2099-03-04'], ['Vencimento do contrato', '2099-03-04'], ['Tarefa pendente', 'Sim'], ['Processo administrativo', '123/2020']]) {
+    const { tasks, processes, unusedColumns } = await read(`Tarefa;Cliente;${title}`, `Ligar;Ana Teste;${value}`);
+    assert.deepEqual([tasks[0].title, tasks[0].deadline, processes.length, unusedColumns], ['Ligar', '', 0, [title]], title);
+  }
+});
+
+test('REV41C-OBS-06: com o título inteiro preenchido, o título composto menos preciso não passa à frente', async () => {
+  for (const header of [['Prazo', 'Prazo Fatal'], ['Data Limite', 'Prazo Fatal'], ['Cliente', 'Nome do contato principal'], ['Processo', 'Processo judicial nº']]) {
+    for (const reverse of [false, true]) {
+      const cells = /Prazo/.test(header[1]) ? ['2099-01-02', '2099-03-04'] : header[0] === 'Cliente' ? ['Ana Teste', 'Bia Teste'] : [CASE_1, CASE_2];
+      const order = reverse ? [1, 0] : [0, 1];
+      const { tasks: [job] } = await read(`Tarefa;${order.map(index => header[index]).join(';')}`, `Ligar;${order.map(index => cells[index]).join(';')}`);
+      assert.equal([job.deadline, job.client, job.process].find(Boolean), cells[0], `${header} ${reverse}`);
+    }
+  }
+});
+
+test('REV41C-OBS-06: os limites da leitura dos títulos valem, conferidos pelo resultado e não pelo relógio', async () => {
+  // Título composto depois da última coluna de um programa de planilhas não é lido; o título inteiro é.
+  const wide = (position, title) => `Tarefa;${';'.repeat(position - 2)}${title}\nLigar;${';'.repeat(position - 2)}2099-01-02`;
+  const deadlineAt = async (position, title) => (await parseUploadedSpreadsheet({ filename: 'larga.csv', content: wide(position, title) })).tasks[0].deadline;
+  assert.deepEqual(await Promise.all([[16_384, 'Data fatal do prazo'], [16_385, 'Data fatal do prazo'], [16_385, 'Vencimento']].map(args => deadlineAt(...args))), ['2099-01-02', '', '2099-01-02']);
+  // Frase no lugar do título: até 80 caracteres é título.
+  const long = 'Data fatal do prazo'.padEnd(81, ' ').replace(/ {2}/g, ' .');
+  for (const [title, deadline] of [[long.slice(0, 80), '2099-01-02'], [`${long.slice(0, 80)}.`, '']]) {
+    assert.equal((await read(`Tarefa;${title}`, 'Ligar;2099-01-02')).tasks[0].deadline, deadline, String(title.length));
+  }
+  // Numerar títulos repetidos não recomeça a contagem a cada um: 4.000 iguais custariam 8 milhões de consultas.
+  const columns = 4_000;
+  const { has } = Set.prototype;
+  let lookups = 0;
+  let parsed;
+  Set.prototype.has = function counted(value) { lookups += 1; return has.call(this, value); };
+  try {
+    parsed = parseUploadedSpreadsheet({ filename: 'repetida.csv', content: `Nome${';Nota'.repeat(columns)}\nAna Teste${';x'.repeat(columns)}` });
+    parsed = await parsed;
+  } finally {
+    Set.prototype.has = has;
+  }
+  assert.deepEqual([parsed.unusedColumns.length, parsed.unusedColumns.at(-1)], [columns, `Nota (${columns})`]);
+  assert.ok(lookups < columns * 100, `${lookups} consultas`);
+});
+
+test('REV41C-OBS-07: zero numérico no XLSX vale como documento ausente e não reúne pessoas', async () => {
+  const sheet = XLSX.utils.aoa_to_sheet([['Nome', 'CPF', 'Telefone'], ['Ana Teste', 0, 11], ['Bia Teste', 0, 22], ['Caio Teste', 191, 33]]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'Contatos');
+  const { contacts, notices } = await parseUploadedSpreadsheet({ filename: 'zero.xlsx', base64: XLSX.write(book, { type: 'base64', bookType: 'xlsx' }) });
+  assert.deepEqual(people({ contacts }), [['Ana Teste', '', '11'], ['Bia Teste', '', '22'], ['Caio Teste', '191', '33']]);
+  assert.deepEqual(notices, []);
+  for (const value of [0, '0', '000', 11111111111]) assert.deepEqual([isFillerDocument(value), normalizeContactDocument(value)], [true, ''], String(value));
+  for (const value of ['', null, undefined]) assert.deepEqual([isFillerDocument(value), normalizeContactDocument(value)], [false, ''], String(value));
+  assert.equal(normalizeContactDocument(191), '191');
+});
+
+test('REV41C-OBS-06 e 07: o aviso de documento repetido diz o que acontece com o cadastro e não cita contato particular', async () => {
+  await scenario(async ({ context, people: members, read: stored, write, inBothModes }) => {
+    const { associada, gestor } = members;
+    const [CPF, OTHER] = ['000.000.001-91', '000.000.002-72'];
+    const contact = (id, name, document, more) => ({ id, name, document, contactRole: 'cliente', scope: 'office', registeredAt: '2020-01-01', ...more });
+    const privateTo = owner => ({ scope: 'private', privateOwnerUserId: owner.id });
+    const review = async (person, ...files) => {
+      const importer = importerOf(await openTab(person, context.url), person);
+      await importer.upload(...files);
+      return { ...importer, html: importer.elements.importerNotices.innerHTML };
+    };
+    await inBothModes(async mode => {
+      // O particular, da própria pessoa ou de outra, não é citado e não muda; o contato importado é outro.
+      await write({ audit: [], contacts: [contact('meu', 'Particular Dela', CPF, privateTo(associada)), contact('alheio', 'Particular Alheio', OTHER, privateTo(gestor))] });
+      const before = (await stored()).contacts;
+      const own = await review(associada, `Nome;CPF\nZélia Teste;${CPF}\nBia Teste;${OTHER}`);
+      assert.equal(own.html, '', `${mode}: nenhum aviso`);
+      assert.equal(await own.feature.commit(), true);
+      const after = (await stored()).contacts;
+      assert.deepEqual([after.filter(item => item.scope === 'private').map(item => item.name).sort(), after.length], [before.map(item => item.name).sort(), 4], mode);
+
+      // Um cadastro com o documento: continua um só. Dois: continuam os dois, e o mais antigo recebe os dados.
+      await write({ audit: [], contacts: [contact('novo', 'Zélia Teste', CPF, { registeredAt: '2021-01-01' }), contact('antigo', 'Z. Teste', CPF), contact('unico', 'Caio Teste', OTHER)] });
+      const twice = await review(gestor, `Nome;CPF;Telefone\nBia Teste;${CPF};11`);
+      assert.match(twice.html, /Os contatos já cadastrados com o mesmo documento continuam separados, e os dados da planilha entram no mais antigo\./, mode);
+      assert.doesNotMatch(twice.html, /Será mantido um contato/, mode);
+      assert.equal(await twice.feature.commit(), true);
+      assert.deepEqual((await stored()).contacts.map(item => [item.id, item.mobile || '']).sort(), [['antigo', '11'], ['novo', ''], ['unico', '']], mode);
+      const single = await review(gestor, `Nome;CPF\nDavi Teste;${OTHER}`);
+      assert.match(single.html, /Será mantido um contato para cada documento, com o primeiro nome\. Se forem/, mode);
+      const both = await review(gestor, `Nome;CPF\nBia Teste;${CPF}\nDavi Teste;${OTHER}`);
+      assert.match(both.html, /Será mantido um contato para cada documento, com o primeiro nome\. A exceção é 000\.000\.001-91, já em mais de um contato/, mode);
+    });
+  }, ['associada', 'gestor']);
+  // O aviso do arquivo fala só das linhas dele.
+  assert.match((await read('Nome;CPF', 'Zélia Teste;000.000.001-91', 'Bia Teste;00000000191')).notices.join(' '), /As linhas com o mesmo documento serão reunidas em um contato, com o primeiro nome\./);
 });

@@ -19,12 +19,13 @@ export function normalizeContactName(value) {
     .toLowerCase();
 }
 
-const documentCharacters = value => String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+// O zero numérico do XLSX é um valor escrito, e não uma célula vazia.
+const documentCharacters = value => String(value ?? '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 
 /** Texto posto no lugar do documento que falta: "Não informado", "000.000.000-00", "111.111.111-11". Não identifica ninguém. */
 export function isFillerDocument(value) {
   const text = documentCharacters(value).replace(/^(?:cpf|cnpj)+/, '');
-  return /[^\s]/.test(String(value || '')) && (!/\d/.test(text) || /^0+$/.test(text) || /^(\d)\1{7,}$/.test(text));
+  return /[^\s]/.test(String(value ?? '')) && (!/\d/.test(text) || /^0+$/.test(text) || /^(\d)\1{7,}$/.test(text));
 }
 
 /** O documento sem pontuação, para comparar cadastros, ou texto vazio quando ele não identifica ninguém. */
@@ -56,11 +57,24 @@ export function namesWithManyDocuments(records) {
   return new Set([...documentsOf].filter(([, documents]) => documents.size > 1).map(([name]) => name));
 }
 
-/** Aviso da revisão da importação para `namesSharingDocument`. */
-export function sharedDocumentNotice(shared) {
+/**
+ * Aviso da revisão da importação para `namesSharingDocument`. Sem `repeatedKeys`, fala das linhas de um arquivo; com ele,
+ * do que vai acontecer no cadastro, em que alguns documentos (`repeatedKeys`) já estão em mais de um contato.
+ */
+export function sharedDocumentNotice(shared, repeatedKeys = null) {
   const examples = shared.slice(0, 3).map(({ document, names }) => `${document.slice(0, 40)} (${names.slice(0, 3).map(name => `“${name.slice(0, 60)}”`).join(', ')}${names.length > 3 ? ` e mais ${names.length - 3}` : ''})`);
   const rest = shared.length > examples.length ? ` e mais ${shared.length - examples.length}` : '';
-  return `O mesmo CPF ou CNPJ está com nomes diferentes: ${examples.join('; ')}${rest}. Será mantido um contato para cada documento, com o primeiro nome. Se forem pessoas diferentes, corrija o documento antes de importar.`;
+  return `O mesmo CPF ou CNPJ está com nomes diferentes: ${examples.join('; ')}${rest}. ${sharedDocumentOutcome(shared, repeatedKeys)} Se forem pessoas diferentes, corrija o documento antes de importar.`;
+}
+
+function sharedDocumentOutcome(shared, repeatedKeys) {
+  if (!repeatedKeys) return 'As linhas com o mesmo documento serão reunidas em um contato, com o primeiro nome.';
+  const repeated = shared.filter(({ key }) => repeatedKeys.has(key));
+  const single = 'Será mantido um contato para cada documento, com o primeiro nome.';
+  if (!repeated.length) return single;
+  const apart = 'continuam separados, e os dados da planilha entram no mais antigo.';
+  if (repeated.length === shared.length) return `Os contatos já cadastrados com o mesmo documento ${apart}`;
+  return `${single} A exceção é ${repeated.slice(0, 3).map(({ document }) => document.slice(0, 40)).join(', ')}${repeated.length > 3 ? ` e mais ${repeated.length - 3}` : ''}, já em mais de um contato: os cadastros ${apart}`;
 }
 
 function meaningful(value) {
