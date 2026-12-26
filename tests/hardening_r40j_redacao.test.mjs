@@ -36,7 +36,8 @@ test('REV40I-OBS-04: combinações com reticências não mostram a senha, não s
     assert.equal(redact(once), once, JSON.stringify(input));
     if (!input.includes('[')) assert.equal(once.replace(/\[[^\]\n]*removid[ao]\]/g, '').includes(']'), false, JSON.stringify({ input, once }));
   }
-  for (const state of ['errada', 'inválida', 'expirada']) for (const dots of ['...', '..', '…', '... ', '…  ']) for (const name of ['senha', 'senha do PJe', 'token']) {
-    assert.equal(redact(`${name} ${state}${dots}Abc12345`).includes('Abc12345'), false, `${name} ${state}${dots}`);
+  for (const state of ['errada', 'inválida', 'expirada']) for (const dots of ['...', '..', '…', '... ', '…  ']) for (const name of ['senha', 'senha do PJe', 'token']) for (const end of ['', '.', ')', ' no login']) {
+    const once = redact(`${name} ${state}${dots}Abc12345${end}`);
+    assert.equal(once.includes('Abc12345') || once.replaceAll('[removido]', '').includes(']'), false, once);
   }
 });
