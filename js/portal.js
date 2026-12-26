@@ -68,7 +68,7 @@ import { createAuditFeature } from './features/audit.js?v=3.6.1-r40b.4';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40b.4';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.5';
-import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
+import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,
   emptyDashboardWidgetPreferences,
@@ -84,7 +84,7 @@ import { createEmailIntegrationFeature } from './features/email-integration.js?v
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r40b.4';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40b.5';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r40b.2';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';

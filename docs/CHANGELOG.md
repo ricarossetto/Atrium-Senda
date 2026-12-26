@@ -23,7 +23,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Recriar dados derivados**: não descarta mais publicações, processos e contatos coletados que ainda não estavam no acervo; eles são guardados antes. A ação fica registrada na auditoria.
 - **Diagnóstico**: quando o acervo não abre, a tela informa a situação em vez de mostrar contagens zeradas. O tamanho considera o acervo inteiro, com aviso a partir de 80% do limite. A data da última cópia e o provedor de IA passam a ser os reais, e a exportação mostra o erro na própria tela.
 - **Relatório de produtividade em CSV**: abre direto na planilha em português, com `;`, vírgula decimal e datas no horário de Brasília. Informa período, filtros e data de emissão, leva todas as conclusões e segue a ordem da tela.
-- **Exportação da auditoria**: leva todos os eventos guardados no servidor que a pessoa pode ver, com total e período, e não só os que estavam no navegador.
+- **Exportação da auditoria**: leva todos os eventos guardados no servidor que a pessoa pode ver, com total e período, e não só os que estavam no navegador. Cálculos do escritório salvos ou excluídos aparecem com o detalhe para quem pode vê-los.
 - **Redefinição do escritório**: remove também os relatos de erro e se recupera de uma queda no meio da operação.
 - **Notificações**: a conclusão de uma tarefa excluída deixa de mostrar cliente e processo.
 - **Documentos**: em telas de largura média, a lista volta a mostrar o nome dos arquivos; as ações ficam abaixo do texto quando falta espaço, e nomes longos quebram a linha em vez de aparecer cortados.
@@ -32,7 +32,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 - **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
 - **Proteção contra outros sites**: o servidor recusa domínio desconhecido, requisição iniciada por outra página e corpo que não seja JSON, inclusive na tela de cadastro inicial. Quem acessa por um nome próprio na rede deve informá-lo em `ATRIUM_ALLOWED_HOSTS`.
-- **Auditoria**: a trilha não mostra mais aos colegas o número, o cliente ou a tarefa de um registro particular. A ação continua visível; o detalhe, só para quem pode ver o registro. Vale para eventos antigos, busca, assistente e exportação. CPF e CNPJ aparecem mascarados e a troca de uma chave não registra parte dela.
+- **Auditoria**: a trilha não mostra mais aos colegas o número, o cliente ou a tarefa de um registro particular. Isso vale também para o motivo do descarte e para as tarefas criadas a partir de publicação particular de um processo que é também do escritório. Quando não há como confirmar que o detalhe é do escritório, só a ação aparece. Vale para eventos antigos, busca, assistente e exportação. CPF e CNPJ aparecem mascarados e a troca de uma chave não registra parte dela.
 - **Monitoramento particular**: a OAB, o nome e os processos de um termo particular saem das mensagens de sincronização, dos avisos de falha e da situação das fontes que o escritório vê.
 - **Relato de erro**: senhas e chaves em JSON, cabeçalhos de autorização, todos os cookies, CPF sem pontuação e caminhos do Windows com espaço são removidos antes do envio.
 - **Contas**: ativar a verificação em duas etapas troca a sessão; mudar o e-mail cancela links de redefinição pendentes; redefinir a senha libera a conta bloqueada; e o tempo de resposta do login não indica se a conta existe.

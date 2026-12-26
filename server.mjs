@@ -76,7 +76,7 @@ import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_IN
 import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-export-route.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { applyAuditScopes, auditTarget } from './lib/office/audit-scope.mjs';
+import { applyAuditScopes, auditRecords, auditTarget, groupIdsByAuditScope } from './lib/office/audit-scope.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
@@ -3507,7 +3507,8 @@ const reserveFeedbackSlot = session => reserveHourlySlot([
   { windows: feedbackWindows, key: sessionLimitKey(session), limit: 10, message: 'Você enviou muitos feedbacks em sequência. Aguarde alguns minutos antes de enviar outro.' }
 ]);
 
-async function appendServerAudit(action, detail, actor = 'Administrador') {
+/** `records`: registros citados, como `['publication', id]` (`auditRecords`). Sem eles, só as ações do escritório saem com o detalhe à vista. */
+async function appendServerAudit(action, detail, actor = 'Administrador', records = []) {
   try {
     await enqueueAppStateMutation(async () => {
       const envelope = await readAppStateEnvelope();
@@ -3520,7 +3521,8 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
         action,
         detail: String(detail || '').slice(0, 500),
         actor: String(actor || 'Sistema').slice(0, 100),
-        source: 'server'
+        source: 'server',
+        ...auditRecords(...records)
       });
       state.audit = state.audit.slice(0, 1000);
       await saveAppStateDirectUnlocked(state, envelope.revision || null);
@@ -5352,6 +5354,15 @@ function documentActor(session) {
   return String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
 }
 
+/** Boletim com publicações do escritório e particulares: um evento para cada dono, sem citar um no do outro. */
+async function auditPublicationBatch(action, publications, suffix, session) {
+  const ids = publications.map(publication => String(publication.id || publication.externalId || ''));
+  for (const group of groupIdsByAuditScope(await readAppState(), 'publication', ids)) {
+    const references = group.slice(0, 10).map(id => id.slice(0, 80) || 'sem-id').join(', ');
+    await appendServerAudit(action, `${group.length} ${plural(group.length, 'publicação', 'publicações')} [${references}${group.length > 10 ? ', …' : ''}] ${suffix}`, session.displayName || session.username, group.map(id => ['publication', id]));
+  }
+}
+
 function assertDocumentRevision(envelope, revision) {
   if (envelope?.revision && revision !== envelope.revision) {
     throw Object.assign(new Error('Os documentos foram atualizados por outro usuário. Recarregue os dados.'), { statusCode: 409 });
@@ -5382,7 +5393,7 @@ function appendDocumentAudit(state, action, detail, session, target = null) {
     action: String(action).slice(0, 160),
     detail: String(detail || '').slice(0, 500),
     actor: documentActor(session),
-    ...(target?.id ? { documentId: String(target.id) } : {}),
+    ...(target?.id ? { documentId: String(target.id), ...auditRecords(['document', target.id]) } : {}),
     ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
@@ -7867,10 +7878,10 @@ const server = http.createServer(async (req, res) => {
           })
         });
         if (replayed) return json(res, 200, result);
-        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username);
+        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
         return json(res, 200, result);
       } catch (err) {
-        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username);
+        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
         throw err;
       }
     }
@@ -7922,12 +7933,6 @@ const server = http.createServer(async (req, res) => {
           return true;
         });
 
-        const references = canonicalPublications
-          .slice(0, 10)
-          .map(publication => String(publication.id || publication.externalId || 'sem-id').slice(0, 80))
-          .join(', ');
-        const referencesSuffix = canonicalPublications.length > 10 ? ', …' : '';
-        const auditDetail = `${canonicalPublications.length} publicações [${references}${referencesSuffix}] para ${maskedRecipient}`;
         const { value: result, replayed } = await publicationEmailRequests({
           scope: session.workspaceId,
           key: readIdempotencyKey(req),
@@ -7938,21 +7943,13 @@ const server = http.createServer(async (req, res) => {
           })
         });
         if (replayed) return json(res, 200, result);
-        await appendServerAudit('Boletim de publicações enviado por e-mail', auditDetail, session.displayName || session.username);
+        await auditPublicationBatch('Boletim de publicações enviado por e-mail', canonicalPublications, `para ${maskedRecipient}`, session);
         return json(res, 200, result);
       } catch (err) {
         const attemptedCount = publicationIds.length || (Array.isArray(rawPublicationIds) ? rawPublicationIds.length : 0);
-        const resolvedReferences = canonicalPublications
-          .filter(Boolean)
-          .slice(0, 10)
-          .map(publication => String(publication.id || publication.externalId || 'sem-id').slice(0, 80))
-          .join(', ');
-        const referenceDetail = resolvedReferences ? ` [${resolvedReferences}]` : '';
-        await appendServerAudit(
-          'Falha ao enviar boletim de publicações',
-          `${attemptedCount} publicações${referenceDetail} para ${maskedRecipient} — solicitação recusada`,
-          session.displayName || session.username
-        );
+        const resolved = canonicalPublications.filter(Boolean);
+        if (resolved.length) await auditPublicationBatch('Falha ao enviar boletim de publicações', resolved, `para ${maskedRecipient} — solicitação recusada`, session);
+        else await appendServerAudit('Falha ao enviar boletim de publicações', `${attemptedCount} publicações para ${maskedRecipient} — solicitação recusada`, session.displayName || session.username, [['office', 'boletim']]);
         throw err;
       }
     }
@@ -8230,7 +8227,8 @@ const server = http.createServer(async (req, res) => {
           at: nowIso,
           action: 'Tarefa criada a partir de publicação',
           detail: `${task.title} · ${item.process || item.id || publicationId}`.slice(0, 500),
-          actor: actorName
+          actor: actorName,
+          ...auditRecords(['task', task.id], ['publication', item.id || item.externalId])
         });
         state.audit = state.audit.slice(0, 1000);
 
@@ -8470,7 +8468,8 @@ const server = http.createServer(async (req, res) => {
           at: nowIso,
           action: 'Tarefa da sugestão desfeita',
           detail: `${String(task.title || taskId).slice(0, 160)} · ${item.process || item.id || publicationId}`.slice(0, 500),
-          actor: actorName
+          actor: actorName,
+          ...auditRecords(['task', taskId], ['publication', item.id || item.externalId])
         });
         state.audit = state.audit.slice(0, 1000);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
@@ -8904,7 +8903,8 @@ const server = http.createServer(async (req, res) => {
           at: nowIso,
           action: auditLabel,
           detail: String(auditDetail || '').slice(0, 500),
-          actor: String(actorName || 'Sistema').slice(0, 100)
+          actor: String(actorName || 'Sistema').slice(0, 100),
+          ...auditRecords(['publication', item.id || item.externalId])
         });
         state.audit = state.audit.slice(0, 1000);
 
