@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.5.0';
+import { isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40f.1';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 

@@ -9,7 +9,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
-import { officeScopeItems } from '../core/office-scope.js?v=3.5.0';
+import { officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40f.1';
 
 export function createDashboardFeature({
   store = Store,

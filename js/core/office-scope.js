@@ -13,6 +13,15 @@ export function isOfficeScopeItem(item) {
   return String(item.scope || 'office') !== 'private';
 }
 
+/**
+ * Acervo de um registro: o do escritório ou o particular de uma pessoa. O mesmo número de processo pode
+ * estar em mais de um; procurar só pelo número leva o cliente particular de alguém para o escritório.
+ */
+export function collectionKey(record) {
+  if (String(record?.scope || '').toLowerCase() !== 'private') return 'office';
+  return `private:${String(record.privateOwnerUserId || record.ownerUserId || '').trim()}`;
+}
+
 export function officeScopeItems(list) {
   return (Array.isArray(list) ? list : []).filter(isOfficeScopeItem);
 }

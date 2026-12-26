@@ -46,7 +46,7 @@ import {
   resolveStoreConflictKeepLocal,
   resolveStoreConflictUseServer
 } from './views/ui-v2/conflict-resolution.js?v=3.5.1-ui.3';
-import { officeScopeItems } from './core/office-scope.js?v=3.5.0';
+import { officeScopeItems } from './core/office-scope.js?v=3.6.1-r40f.1';
 import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js?v=3.5.0';
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
@@ -67,7 +67,7 @@ import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r40d.1';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40b.4';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.5';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40f.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,
@@ -95,12 +95,12 @@ import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r40b.4';
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r40b.4';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r40e.2';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r40f.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.12.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r40b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40b.4';
-import { createReportsFeature } from './features/reports.js?v=3.6.1-r40b.5';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r40f.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
