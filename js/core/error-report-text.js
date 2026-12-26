@@ -64,13 +64,16 @@ const ANY_WORDS = `(?:[ \\t]{1,5}(?!${STATUS})(?:${NOUN}\\.?|${QUOTED_NOUN})|[ \
 const FREE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])((?:senhas?|passwords?|segredos?|tokens?|chaves?|pin|credencia(?:l|is))${ANY_WORDS}?)([ \\t]{0,5}[:=][ \\t]{0,5}|[ \\t]{1,5}[-\\u2013\\u2014][ \\t]{1,5}|[ \\t]{1,5}(?:é|era|foi|será|são|eram|is|was)[ \\t]{1,5})(["'\`]?)([^\\s"'\`<>]+)`, 'giu');
 // Valor entre aspas com quebra de linha no meio: só quando as aspas fecham logo adiante e o texto segue como o de um campo.
 const CLOSED = '(?=[\\s,;)}\\]]|$)';
+// Aspas angulares e curvas, também as que abrem embaixo: «Abc 123», “Abc 123”, „Abc 123“, ‚Abc 123‘.
+const CURVED = '[\u00ab\u2039][^\u00bb\u203a\\n]{0,300}[\u00bb\u203a]|[\u201c\u201e\u201f][^\u201c\u201d"\\n]{0,300}[\u201c\u201d"]|[\u2018\u201a\u201b][^\u2018\u2019\\n]{0,300}[\u2018\u2019]';
 const SECRET_VALUE = new RegExp(
   `"(?:\\\\[^]|[^"\\\\]){0,300}"${CLOSED}|'(?:\\\\[^]|[^'\\\\]){0,300}'${CLOSED}|\`[^\`]{0,300}\`${CLOSED}|`
   + '\\\\{1,3}"[^\\n]*?(?:\\\\{1,3}"|(?=\\n)|$)'
   + '|"(?:\\\\[^\\n]|[^"\\\\\\n])*(?:"|(?=\\n)|$)'
   + '|\'(?:\\\\[^\\n]|[^\'\\\\\\n])*(?:\'|(?=\\n)|$)'
   + '|`[^`\\n]*(?:`|(?=\\n)|$)'
-  + '|[\u00ab\u2039][^\u00bb\u203a\\n]{0,300}[\u00bb\u203a]'
+  + `|${CURVED}`
+  + '|[\u201c\u201e][^\\n]*'
   + '|\\[[^\\]]*(?:\\]|$)|\\{[^}]*(?:\\}|$)'
   + '|(?:(?:basic|bearer|digest|token|negotiate|apikey)[ \\t]{1,5})?\\S+', 'iy');
 
@@ -78,13 +81,17 @@ const SECRET_VALUE = new RegExp(
 const HARMLESS_VALUE = /(?:true|false|null|undefined)(?=[\s,;)}\]]|$)|(?:basic|bearer|token|negotiate|apikey)[ \t]+\[removido\]/iy;
 
 // Depois de "senha do gov.br:", a situação da senha ou o erro que veio do portal não são a senha.
-// Só palavras usadas em nome de erro: `MinhaSenhaError` é senha, não código.
-const ERROR_WORDS = 'Abort|Access|Aggregate|Allowed|Api|API|Argument|Assertion|Auth|Authentication|Authorization|Axios|Bad|Cancel(?:led)?|Certificate|Client|Closed|Connect(?:ion)?|Constraint|Data|Database|Decode|Decoding|DOM|Encoding|Eval|Exceeded|Execution|Fetch|File|Found|Gateway|HTTPS?|Https?|IO|Illegal|Internal|Interrupted|Invalid|JSON|Json|Key|Limit|Login|Memory|Module|Navigation|Network|Not|Null|Operation|OS|Parser?|Permission|Playwright|Pointer|Protocol|Quota|Range|Read|Reference|Request|Response|Runtime|Security|Server|Service|Session|Socket|SQL|Sql|Sqlite|SSL|State|Storage|Supported|Syntax|System|Target|Timeout|TLS|Transaction|Type|Unavailable|Unexpected|Unknown|URI|Validation|Value|Version|Write';
-const ERROR_NAME = `(?:${ERROR_WORDS}){0,5}(?:Error|Exception)|HTTPS?\\/(?:[1-5]\\d\\d|[0-3](?:\\.\\d)?)`;
+// Só nomes de erro conhecidos: `MinhaSenhaError` e `DataKeyError` podem ser a própria senha.
+const ERROR_WORDS = '(?:Type|Reference|Range|Syntax|URI|Eval|Aggregate|Internal|Abort|Aborted|Timeout|TimedOut|Network|Security|Invalid(?:State|Access|Token|Credentials?|Request|Response|Certificate|Signature|Grant|Session|Argument)|Not(?:Found|Allowed|Supported|Readable|Implemented)|QuotaExceeded|Data(?:Clone|base)?|Constraint|Operation|Encoding|Decoding|Version|TransactionInactive|ReadOnly|Fetch|Assertion|Validation|Authentication|Authorization|Auth|Permission|PermissionDenied|AccessDenied|Unauthorized|Forbidden|Connection(?:Refused|Reset|Aborted|Closed|Timeout)?|Connect|Closed|Cancel(?:led)?|Key|Value|Index|Attribute|Runtime|Import|Module(?:NotFound)?|File(?:NotFound)?|Memory|OutOfMemory|IO|OS|EOF|J(?:SON|son)(?:Decode|Parse|Syntax)?|UnicodeDecode|UnicodeEncode|SSL|TLS|Certificate|H(?:TTPS?|ttps?)(?:Status|Client|Server|Request|Response)?|Request|Response|ReadTimeout|ConnectTimeout|Client|Server|Service|ServiceUnavailable|Bad(?:Request|Gateway|Response)|Gateway|S(?:QL|ql)(?:ite)?|Storage|Session|SessionExpired|Login|Navigation|Playwright|TargetClosed|Protocol|Parser?|Socket(?:Timeout)?|NullPointer|Illegal(?:Argument|State|Access)|ClassCast|ClassNotFound|InterruptedIO|Interrupted|Unexpected(?:Token|Response)?|Unknown(?:Host)?|Execution|System|Api|API|Axios|DOM)?';
+const ERROR_NAME = `${ERROR_WORDS}(?:Error|Exception)|HTTPS?\\/(?:[1-5]\\d\\d|[0-3](?:\\.\\d)?)`;
 const STATE = `(?:n[ãa]o[ \\t]{1,5}(?:confere|(?:informad|cadastrad|configurad|encontrad|reconhecid|definid|aceit)[ao]s?)|(?:inv[áa]lid|incorret|errad|expirad|vencid|bloquead|recusad|rejeitad|negad|revogad|vazi|obrigat[óo]ri|desconhecid)[ao]s?|ausentes?)(?=[.,;:)]?(?:\\s|$))`;
 const STATE_VALUE = new RegExp(STATE, 'iyu');
-// "senha do gov.br: inválida Abc12345": a situação fica e a senha escrita logo depois sai.
-const VALUE_AFTER_STATE = new RegExp(`(?<![\\p{L}\\d_])((?:senhas?|passwords?|segredos?|tokens?|chaves?|pin|credencia(?:l|is))(?:${OWNER}|${KIND}|${MODEL}|[ \\t]{0,5}${NOTE}){0,5}(?:${VERB})?[ \\t]{0,5}(?:[-=]>|\u2192|[:=\\u2013\\u2014-])?[ \\t]{0,5}${STATE}[.,;:]?[ \\t]{1,5}(?:[-\\u2013\\u2014:=][ \\t]{1,5}|(?:é|era|foi|valor)[ \\t]{1,5})?["'\`(\u00ab]?)([^\\s"'\`<>]+)`, 'giu');
+// "senha do gov.br: inválida Abc12345": a situação fica e a senha escrita logo depois sai, também com uma dica no meio
+// ("errada, tente X", "expirada; nova: X", "incorreta → X").
+const HINT = `(?:(?:[ao][ \\t]{1,5})?(?:tent(?:e|ar|ei)|us(?:e|ar|ei)|utiliz(?:e|ar)|digit(?:e|ar|ei)|inform(?:e|ar|ei)|coloque|troque|mude|senha|nov[ao]|corret[ao]|cert[ao]|valor)${END_OF_WORD}(?:[ \\t]{1,5}(?:com|por|para|[ao]|senha|nov[ao]|corret[ao]|cert[ao]|é|era|foi)${END_OF_WORD}){0,4}[ \\t]{0,5}[:=]?|(?:é|era|foi)${END_OF_WORD})[ \\t]{0,5}`;
+const STATED = `(?<![\\p{L}\\d_])((?:senhas?|passwords?|segredos?|tokens?|chaves?|pin|credencia(?:l|is))(?:${OWNER}|${KIND}|${MODEL}|[ \\t]{0,5}${NOTE}){0,5}(?:${VERB})?[ \\t]{0,5}(?:[-=]>|\u2192|[:=\\u2013\\u2014-])?[ \\t]{0,5}${STATE}[.,;:]?[ \\t]{1,5}(?:(?:[-=]>|\u2192)[ \\t]{0,5}|[-\\u2013\\u2014:=][ \\t]{1,5})?(?:${HINT})?`;
+const VALUE_AFTER_STATE = new RegExp(`${STATED}["'\`(\u00ab\u201c\u201e]?)([^\\s"'\`<>]+)`, 'giu');
+const QUOTED_AFTER_STATE = new RegExp(`${STATED})("[^"\\n]{1,300}(?:"|$)|'[^'\\n]{1,300}'|\`[^\`\\n]{1,300}\`|${CURVED})`, 'gimu');
 const ERROR_VALUE = new RegExp(`(?:${ERROR_NAME})(?=[.,;:)]?(?:\\s|$))`, 'y');
 
 function removeValue(value) {
@@ -143,11 +150,33 @@ function redactFreePhrase(match, name, link, quote, value) {
   return `${name}${link}${quote}${REMOVED}${value.slice(core.length)}`;
 }
 
+/** `ERR_AUTH_401` é código de erro, mesmo com número e sublinhado. */
+const ERROR_CODE = /^ERR(?:_[A-Z\d]{1,20}){1,6}$/;
+/** "chave inválida: deadlineMode", "chave não encontrada: node_modules/x": aí a chave é o nome de um campo ou de um arquivo. */
+const FIELD_KEY = /^chaves?[ \t]/i;
+const FIELD_NAME = /^@?[a-z_$][\p{L}_$]*(?:[./:-][\p{L}_$]+)*(?:\[\])?$/u;
+const isFieldKey = (before, core) => FIELD_KEY.test(before) && !/^chaves?[ \t]{1,5}(?:(?:d[aeo]s?|ao|para)[ \t]|\()/i.test(before) && FIELD_NAME.test(core);
+
 /** Depois da situação, "em 26/12/2026", "TRF4/SC" e "TypeError" ficam; número com letra, maiúscula no meio ou sinal, sai. */
+const secretAfterState = core => !core.startsWith('[') && core.length >= 4 && !PLAIN_VALUE.test(core) && !PLAIN_NAME.test(core) && !ERROR_CODE.test(core)
+  && (/\d/.test(core) || /[a-z][A-Z]/.test(core) || /[^\p{L}\d./:-]/u.test(core));
+
 function redactAfterState(match, before, value) {
-  const core = value.replace(/[.,;:!?)\]}\u00bb]+$/, '');
-  if (core.startsWith('[') || core.length < 4 || PLAIN_VALUE.test(core) || PLAIN_NAME.test(core) || !(/\d/.test(core) || /[a-z][A-Z]/.test(core) || /[^\p{L}\d./:-]/u.test(core))) return match;
-  return `${before}${REMOVED}${value.slice(core.length)}`;
+  const core = value.replace(/[.,;:!?)\]}\u00bb\u201c\u201d]+$/, '');
+  return secretAfterState(core) && !isFieldKey(before, core) ? `${before}${REMOVED}${value.slice(core.length)}` : match;
+}
+
+/** Senha de várias palavras entre aspas: sai inteira se alguma tiver forma de credencial. */
+function hasSecretWord(quoted) {
+  const words = quoted.replace(/^\P{L}?|["'`\u00bb\u203a\u201c\u201d\u2018\u2019]$/gu, match => (/\d/.test(match) ? match : '')).split(/[ \t]+/).map(word => word.replace(/^[(]+|[.,;:!?)\]}]+$/g, '')).filter(Boolean);
+  // Em "Abc 123" cada parte é curta: vale a soma delas, se não for frase nem data.
+  return words.some(secretAfterState) || (words.length < 4 && words.join('').length >= 4 && words.some(word => /^\d{2,}$/.test(word)) && !words.some(word => /^(?:em|erro|erros|http|https|c[óo]digo|status|linha|dias?|minutos?|horas?|vezes)$/i.test(word)));
+}
+
+function redactQuotedAfterState(match, before, quoted) {
+  const core = quoted.slice(1, /["'`\u00bb\u203a\u201c\u201d\u2018\u2019]$/.test(quoted) && quoted.length > 1 ? -1 : undefined);
+  if (/^\[removido\]/.test(core) || isFieldKey(before, core) || !hasSecretWord(core)) return match;
+  return `${before}${/^["'`]/.test(quoted) ? removeValue(quoted) : REMOVED}`;
 }
 
 /** `<password>x</password>`, também com a marcação escapada (`&lt;`). */
@@ -194,7 +223,7 @@ function redactSecrets(text) {
     .replace(/\b((?:proxy-)?authorization)[ \t]{0,5}[:=][ \t]{0,5}(basic|bearer|token|negotiate|apikey)[ \t]{1,5}[^\s"'`]+/gi, `$1: $2 ${REMOVED}`)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}:|(?:proxy-)?authorization[ \t]{0,5}[:=])([ \t]{0,5})(?![ \t"'`\\]|(?:(?:basic|bearer|token|negotiate|apikey)[ \t]+)?\[removido\])([^\n]+)/gi, redactHeader)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}=[ \t]{0,5})(?!["'`\\])[^\s;"'`]+(?:;[ \t]{0,5}[^\s;"'`]+)*/gi, `$1${REMOVED}`);
-  const tagged = redactTaggedValues(headers).replace(VALUE_AFTER_STATE, redactAfterState);
+  const tagged = redactTaggedValues(headers).replace(QUOTED_AFTER_STATE, redactQuotedAfterState).replace(VALUE_AFTER_STATE, redactAfterState);
   const isPhraseSecret = (name, value, { start, separator }) => {
     // "senha -> tela de login" é um caminho; com a frase inteira ou com forma de credencial, é a senha.
     if (/->|\u2192/.test(separator) && !/\s/.test(name) && !looksSecret(value)) return false;
