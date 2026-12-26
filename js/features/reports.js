@@ -1,4 +1,4 @@
-import { Store } from '../core/store.js?v=3.6.1-r40i.3';
+import { Store } from '../core/store.js?v=3.6.1-r40i.5';
 import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.6.1-r40b.5';
 import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.6.1-r40b.5';
 import { officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40i.3';

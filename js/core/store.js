@@ -1,6 +1,6 @@
 import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
 import { collectionKey, linkedProcessFinder, recordKey } from './office-scope.js?v=3.6.1-r40i.3';
-import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
+import { rebaseClientState, rebaseEditsAfterSave } from './state-rebase.js?v=3.6.1-r40i.5';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
 /** Quantos eventos de auditoria a tela mantém: o mesmo limite do servidor. */
@@ -629,15 +629,16 @@ export const Store = {
           if (syncResponse.ok) {
             const syncPayload = await syncResponse.json().catch(() => null);
             if (syncPayload?.state && typeof syncPayload.state === 'object' && !Array.isArray(syncPayload.state)) {
-              for (const collection of discardedCollections) {
-                if (collection === 'processesFinance' || collection === 'processes') {
-                  if (Array.isArray(syncPayload.state.processes)) this.state.processes = syncPayload.state.processes;
-                } else if (collection in syncPayload.state) {
-                  this.state[collection] = syncPayload.state[collection];
-                }
-              }
-              if (discardedCollections.some(name => ['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].includes(name)) && Array.isArray(syncPayload.state.processes)) {
-                this.state.processes = syncPayload.state.processes;
+              const adopted = new Set(discardedCollections.map(name => (name === 'processesFinance' ? 'processes' : name)));
+              if (['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].some(name => adopted.has(name))) adopted.add('processes');
+              if (!Array.isArray(syncPayload.state.processes)) adopted.delete('processes');
+              const base = JSON.parse(sent);
+              for (const collection of adopted) {
+                if (!(collection in syncPayload.state)) continue;
+                // O que a pessoa mudou enquanto a gravação corria continua na tela e vai na próxima.
+                this.state[collection] = collection in base
+                  ? rebaseEditsAfterSave({ base: base[collection], mine: this.state[collection], theirs: syncPayload.state[collection] })
+                  : syncPayload.state[collection];
               }
               if (Array.isArray(syncPayload.state.audit)) this.state.audit = syncPayload.state.audit;
               this.revision = syncPayload.revision || this.revision;

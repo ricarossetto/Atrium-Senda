@@ -1,3 +1,5 @@
+import { recordKey } from './office-scope.js?v=3.6.1-r40i.3';
+
 /**
  * Quando o servidor recusa um salvamento porque o estado mudou (por exemplo, a varredura de
  * um tribunal gravou enquanto a tela estava aberta), a alteração local não pode ser perdida:
@@ -58,7 +60,13 @@ const hasIdentity = list => Array.isArray(list)
   && list.every(item => isPlainObject(item) && item.id !== undefined && item.id !== null && item.id !== '');
 
 function rebaseCollection(base, mine, theirs, conflicts, path) {
-  const key = item => String(item.id);
+  // Dados antigos podem ter o mesmo `id` no escritório e no particular: aí cada um é comparado com o do próprio acervo.
+  // Id único vale em qualquer acervo, porque a gravação pode mudar o escopo do registro.
+  const repeated = new Set([base, mine, theirs].flatMap(list => {
+    const seen = new Set();
+    return list.map(item => String(item.id)).filter(id => seen.has(id) || !seen.add(id));
+  }));
+  const key = item => (repeated.has(String(item.id)) ? recordKey(item) : String(item.id));
   const baseById = new Map(base.map(item => [key(item), item]));
   const mineById = new Map(mine.map(item => [key(item), item]));
   const theirIds = new Set(theirs.map(key));
@@ -101,7 +109,16 @@ function rebaseValue(base, mine, theirs, conflicts, path) {
   }
   if (same(base, theirs)) return mine;
   conflicts.push(path);
-  return theirs;
+  return conflicts.keepMine ? mine : theirs;
+}
+
+/**
+ * Depois de uma gravação em que o servidor recusou parte da coleção: `theirs` é a versão gravada, `base` a que foi
+ * enviada e `mine` a da tela agora. O que não mudou desde o envio fica como o servidor devolveu; o que a pessoa editou
+ * nesse meio-tempo continua na tela, e o servidor confere na próxima gravação.
+ */
+export function rebaseEditsAfterSave({ base, mine, theirs }) {
+  return rebaseValue(base, mine, theirs, Object.assign([], { keepMine: true }), '/colecao');
 }
 
 export function rebaseClientState({ base, mine, theirs }) {

@@ -38,6 +38,17 @@ export function markNewClient(records, created, defaults, processes, now = new D
   return markTypedClient(records, { ...created, client: defaults?.client }, now);
 }
 
+/**
+ * Publicação que a pessoa cadastra em um processo que, para ela, só existe como particular: recebe o cliente dele junto
+ * com o vínculo, que a mantém dela mesmo que o escritório venha a ter o processo. Só o cliente ficaria à vista da equipe.
+ */
+export function linkOwnPublication(record, processes) {
+  if (!record || record.processId || isKnownClientName(record.client)) return record;
+  const process = findLinkedProcess(processes, record, { anyCollection: true });
+  if (!process || collectionKey(process) === 'office' || !isKnownClientName(process.client)) return record;
+  return { ...record, processId: process.id, client: process.client, ...(process.contactId ? { contactId: process.contactId } : {}) };
+}
+
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
 
 /** O servidor devolveu o cliente, o vínculo ou o número do processo que esta tela acabou de enviar? `records` já é a versão gravada. */

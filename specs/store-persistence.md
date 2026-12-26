@@ -43,6 +43,7 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - `POST /api/state` aceita 16 MB por envio (`MAX_CLIENT_STATE_BYTES`). `documents` e `communications` nunca viajam. As publicações também não: a tela envia em `changedIntimations` só as que criou ou alterou, e o servidor recompõe a lista a partir do acervo, com a mesma visibilidade da leitura. Com o mesmo `id` no escritório e no particular, cada alteração vale para a publicação do próprio acervo (`recordKey`), dos dois lados. Publicação ausente nunca é apagada.
 - A lista completa em `state.intimations` continua aceita (primeira gravação e clientes antigos), mas não junto com `changedIntimations` (`400`).
 - A comparação usa a última versão lida ou gravada pela tela (`intimationsBaseline`), que não avança quando a tela só adota a revisão do servidor.
+- Quando o servidor recusa parte de uma coleção (`discardedCollections`), a tela adota a versão gravada e reaplica o que a pessoa editou enquanto a gravação corria (`rebaseEditsAfterSave`, `js/core/state-rebase.js`). O servidor confere de novo na gravação seguinte. Limite: um lançamento novo recusado inteiro e editado nesse intervalo não é mantido. Teste: `tests/hardening_r40i_gravacao.test.mjs`.
 - A partir de 80% do limite, a resposta traz `sizeWarning` e a tela avisa uma vez por sessão. Acima, `413`: a tela mantém as alterações e diz que não foram salvas.
 
 ### Dados derivados e diagnóstico
