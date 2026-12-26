@@ -64,7 +64,7 @@ import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40b.1';
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r40b.4';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
-import { createAuditFeature } from './features/audit.js?v=3.6.1-r40b.4';
+import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r40c.2';
 import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40b.4';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40b.5';
@@ -705,14 +705,10 @@ function getAssistantContextSearchComponent() {
       escapeHtml,
       formatDateTime,
       exportJson: (data, filename) => App.exportJson(data, filename),
-      loadLedger: async () => {
-        // O que acabou de ser feito na tela precisa estar no servidor antes de exportar.
-        await Store.flush();
-        const response = await window.AtriumAuth.secureFetch('/api/audit/export', { headers: { Accept: 'application/json' } });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'O servidor não gerou o arquivo.');
-        return data;
-      },
+      loadLedger: createLedgerLoader({
+        flush: () => Store.flush(),
+        fetchLedger: () => window.AtriumAuth.secureFetch('/api/audit/export', { headers: { Accept: 'application/json' } })
+      }),
       getIsoDate: () => isoDate(),
       showToast: (message, type) => App.toast(message, type),
       presentation: getAuditPresenter()

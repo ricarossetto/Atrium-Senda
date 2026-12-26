@@ -171,5 +171,5 @@ test('R40A-P2-04: a tela exporta o que o servidor devolve e informa a falha', as
   assert.equal(exported.length, 1, 'na falha, nenhum arquivo parcial é baixado como se fosse completo');
   assert.deepEqual(toasts.pop(), ['Não foi possível exportar a auditoria. Sem conexão.', 'error']);
   const portal = await readFile(new URL('../js/portal.js', import.meta.url), 'utf8');
-  assert.match(portal, /loadLedger: async \(\) => \{[\s\S]{0,300}\/api\/audit\/export/);
+  assert.match(portal, /loadLedger: createLedgerLoader\(\{[\s\S]{0,300}\/api\/audit\/export/);
 });

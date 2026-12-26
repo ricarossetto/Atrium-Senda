@@ -10,6 +10,21 @@ function auditTotalPages(total, size) {
   return Math.max(1, Math.ceil((Number(total) || 0) / safeSize));
 }
 
+/**
+ * Pede ao servidor o registro completo. O que acabou de ser feito na tela precisa estar gravado
+ * antes: sem essa confirmação o arquivo sairia sem os últimos eventos, então não há arquivo.
+ */
+export function createLedgerLoader({ flush, fetchLedger }) {
+  return async () => {
+    if (await flush() !== true) throw new Error('As últimas alterações desta tela ainda não foram salvas no servidor. Verifique a conexão e tente de novo.');
+    const response = await fetchLedger();
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.message || 'O servidor não gerou o arquivo.');
+    if (!Array.isArray(data?.events) || !Number.isInteger(data.total) || data.events.length !== data.total) throw new Error('O arquivo chegou incompleto. Tente de novo.');
+    return data;
+  };
+}
+
 export function createAuditFeature({
   store = Store,
   documentRef = globalThis.document,
