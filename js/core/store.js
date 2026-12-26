@@ -1,6 +1,6 @@
 import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
 import { collectionKey, linkedProcessFinder, recordKey } from './office-scope.js?v=3.6.1-r40i.3';
-import { rebaseClientState, rebaseEditsAfterSave } from './state-rebase.js?v=3.6.1-r40i.5';
+import { rebaseClientState, rebaseStateAfterSave } from './state-rebase.js?v=3.6.1-r40j.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
 /** Quantos eventos de auditoria a tela mantém: o mesmo limite do servidor. */
@@ -623,37 +623,7 @@ export const Store = {
       const discardedCollections = Array.isArray(payload.discardedCollections)
         ? payload.discardedCollections.filter(name => typeof name === 'string')
         : [];
-      if (discardedCollections.length > 0 && this.state) {
-        try {
-          const syncResponse = await fetchState();
-          if (syncResponse.ok) {
-            const syncPayload = await syncResponse.json().catch(() => null);
-            if (syncPayload?.state && typeof syncPayload.state === 'object' && !Array.isArray(syncPayload.state)) {
-              const adopted = new Set(discardedCollections.map(name => (name === 'processesFinance' ? 'processes' : name)));
-              if (['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].some(name => adopted.has(name))) adopted.add('processes');
-              if (!Array.isArray(syncPayload.state.processes)) adopted.delete('processes');
-              const base = JSON.parse(sent);
-              for (const collection of adopted) {
-                if (!(collection in syncPayload.state)) continue;
-                // O que a pessoa mudou enquanto a gravação corria continua na tela e vai na próxima.
-                this.state[collection] = collection in base
-                  ? rebaseEditsAfterSave({ base: base[collection], mine: this.state[collection], theirs: syncPayload.state[collection] })
-                  : syncPayload.state[collection];
-              }
-              if (Array.isArray(syncPayload.state.audit)) this.state.audit = syncPayload.state.audit;
-              this.revision = syncPayload.revision || this.revision;
-              this.ensureShape();
-              this.persistedFingerprint = null;
-            } else {
-              this.persistedFingerprint = null;
-            }
-          } else {
-            this.persistedFingerprint = null;
-          }
-        } catch {
-          this.persistedFingerprint = null;
-        }
-      }
+      if (discardedCollections.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, discardedCollections);
       return { ok: true, discardedCollections, revision: this.revision };
     } catch (error) {
       const detail = error?.persistenceDetail || persistenceFailureDetail(null, '');
@@ -663,6 +633,45 @@ export const Store = {
         }));
       }
       return { ok: false, discardedCollections: [], reason: 'error' };
+    }
+  },
+  /**
+   * O servidor recusou parte da gravação: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
+   * (`sent`). A revisão lida só é adotada com o estado inteiro reaplicado. Se outra pessoa mudou a mesma informação nesse
+   * intervalo, só as coleções recusadas são trocadas e a revisão continua a desta gravação: a próxima recebe o conflito
+   * e o informa, sem sobrescrever ninguém. Sem leitura utilizável, a tela fica como está e grava de novo na próxima vez.
+   */
+  async adoptStateAfterRefusal(sent, discardedCollections) {
+    this.persistedFingerprint = null;
+    let localState = null;
+    try {
+      const response = await fetchState();
+      const fresh = response.ok ? await response.json() : null;
+      // Sem revisão, a sessão foi encerrada durante a leitura: o estado de quem saiu não volta para a tela.
+      if (!this.revision || !fresh?.state || typeof fresh.state !== 'object' || Array.isArray(fresh.state)) return;
+      const refused = discardedCollections.map(name => (name === 'processesFinance' ? 'processes' : name));
+      if (['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].some(name => refused.includes(name))) refused.push('processes');
+      const delivered = Object.keys(fresh.state);
+      const base = JSON.parse(sent);
+      localState = this.state;
+      this.state = fresh.state;
+      this.ensureShape();
+      const serverFingerprint = this.persistenceFingerprint();
+      const theirs = Object.fromEntries(delivered.map(name => [name, this.state[name]]));
+      const { state, conflicts } = rebaseStateAfterSave({ base, mine: localState, theirs, refused });
+      if (conflicts.length) {
+        const settled = [...refused, 'audit'].filter(name => name in base && name in theirs);
+        this.state = { ...localState, ...Object.fromEntries(settled.map(name => [name, state[name]])) };
+        this.persistedFingerprint = JSON.stringify({ ...base, ...Object.fromEntries(settled.map(name => [name, theirs[name]])) });
+      } else {
+        this.state = state;
+        this.revision = fresh.revision || this.revision;
+        this.persistedFingerprint = serverFingerprint;
+      }
+      this.intimationsBaseline = this.persistedFingerprint;
+    } catch {
+      if (localState) this.state = localState;
+      this.persistedFingerprint = null;
     }
   },
   /**

@@ -126,3 +126,19 @@ export function rebaseClientState({ base, mine, theirs }) {
   const state = rebaseValue(base, mine, theirs, conflicts, '');
   return { state, conflicts };
 }
+
+/**
+ * O mesmo para o estado inteiro. A leitura feita depois da recusa pode trazer o que outra pessoa salvou nesse intervalo,
+ * em qualquer lista, em `settings` ou em `configuration`: trocar só as coleções recusadas deixaria as outras antigas com a
+ * revisão nova, e a gravação seguinte apagaria o trabalho dela. Em `conflicts` vem o que os dois mudaram para valores
+ * diferentes; nas coleções recusadas (`refused`) fica o que a pessoa digitou, porque o servidor confere de novo, e na
+ * auditoria ele só acrescenta. O que a resposta não trouxe fica como está na tela.
+ */
+export function rebaseStateAfterSave({ base, mine, theirs, refused = [] }) {
+  const rechecked = [...new Set([...refused, 'audit'])].filter(name => name in base && name in mine && name in theirs);
+  const merged = rebaseClientState({ base, mine: { ...mine, ...Object.fromEntries(rechecked.map(name => [name, base[name]])) }, theirs });
+  const state = { ...merged.state };
+  for (const name of rechecked) state[name] = rebaseEditsAfterSave({ base: base[name], mine: mine[name], theirs: theirs[name] });
+  for (const name of Object.keys(mine)) if (!(name in theirs)) state[name] = mine[name];
+  return { state, conflicts: merged.conflicts };
+}
