@@ -85,7 +85,13 @@ export function createReportsFeature({
       const container = byId('reportsWorkspace');
       if (!container) return null;
       const report = this.compute();
+      // A tela é refeita a cada filtro ou ordenação; o cursor volta para o mesmo controle.
+      const focused = container.contains?.(documentRef.activeElement) ? documentRef.activeElement.dataset || {} : {};
+      const control = focused.reportSort ? `[data-report-sort="${focused.reportSort}"]`
+        : focused.reportFilter ? `[data-report-filter="${focused.reportFilter}"]`
+          : 'reportExport' in focused ? '[data-report-export]' : '';
       container.innerHTML = renderWorkspace({ report, sort, escapeHtml, formatDate, formatMinutes });
+      if (control) container.querySelector(control)?.focus?.({ preventScroll: true });
       return report;
     },
 
