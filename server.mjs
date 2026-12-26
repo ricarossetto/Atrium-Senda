@@ -5393,10 +5393,13 @@ function documentActor(session) {
   return String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
 }
 
-/** Boletim com publicações do escritório e particulares: um evento para cada dono, sem citar um no do outro. */
-async function auditPublicationBatch(action, publications, suffix, session) {
+/**
+ * Boletim com publicações do escritório e particulares: um evento para cada dono, sem citar um no do outro.
+ * `state` é o acervo lido antes do envio: se ele ficar ilegível depois, o envio concluído não vira erro.
+ */
+async function auditPublicationBatch(action, publications, suffix, session, state) {
   const ids = publications.map(publication => String(publication.id || publication.externalId || ''));
-  for (const group of groupIdsByAuditScope(await readAppState(), 'publication', ids)) {
+  for (const group of groupIdsByAuditScope(state, 'publication', ids)) {
     const references = group.slice(0, 10).map(id => id.slice(0, 80) || 'sem-id').join(', ');
     await appendServerAudit(action, `${group.length} ${plural(group.length, 'publicação', 'publicações')} [${references}${group.length > 10 ? ', …' : ''}] ${suffix}`, session.displayName || session.username, group.map(id => ['publication', id]));
   }
@@ -7935,6 +7938,7 @@ const server = http.createServer(async (req, res) => {
       const maskedRecipient = maskEmail(recipient);
       let publicationIds = [];
       let canonicalPublications = [];
+      let state = {};
 
       try {
         if (!Array.isArray(rawPublicationIds) || rawPublicationIds.length === 0) {
@@ -7948,8 +7952,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         publicationIds = [...new Set(rawPublicationIds.map(id => id.trim()))];
-        const envelope = await readAppStateEnvelope();
-        const state = envelope.state || {};
+        state = (await readAppStateEnvelope()).state || {};
         const intimations = Array.isArray(state.intimations) ? state.intimations : [];
         const publicationsById = new Map();
         intimations.forEach(item => {
@@ -7983,12 +7986,12 @@ const server = http.createServer(async (req, res) => {
           })
         });
         if (replayed) return json(res, 200, result);
-        await auditPublicationBatch('Boletim de publicações enviado por e-mail', canonicalPublications, `para ${maskedRecipient}`, session);
+        await auditPublicationBatch('Boletim de publicações enviado por e-mail', canonicalPublications, `para ${maskedRecipient}`, session, state);
         return json(res, 200, result);
       } catch (err) {
         const attemptedCount = publicationIds.length || (Array.isArray(rawPublicationIds) ? rawPublicationIds.length : 0);
         const resolved = canonicalPublications.filter(Boolean);
-        if (resolved.length) await auditPublicationBatch('Falha ao enviar boletim de publicações', resolved, `para ${maskedRecipient} — solicitação recusada`, session);
+        if (resolved.length) await auditPublicationBatch('Falha ao enviar boletim de publicações', resolved, `para ${maskedRecipient} — solicitação recusada`, session, state);
         else await appendServerAudit('Falha ao enviar boletim de publicações', `${attemptedCount} publicações para ${maskedRecipient} — solicitação recusada`, session.displayName || session.username, [['office', 'boletim']]);
         throw err;
       }

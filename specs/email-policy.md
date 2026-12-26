@@ -91,6 +91,7 @@ Segredos SMTP/Resend não retornam à UI; destinatários e conteúdo são valida
 ## Failure semantics
 
 Falha de transporte não produz sucesso nem alteração automática da publicação; erro sensível é sanitizado e retry usa a outbox sem manter transação aberta durante HTTP.
+- Boletim ou publicação já enviados não viram erro se a auditoria não puder ser gravada, por exemplo com o acervo ilegível logo depois do envio. A resposta continua de sucesso, a mesma chave de repetição não reenvia, e o registro do servidor guarda só o nome da ação, sem destinatário nem conteúdo. Teste: `tests/hardening_r40d_boletim.test.mjs`.
 
 ## Persistence semantics
 
