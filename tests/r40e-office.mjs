@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { applyClientReconciliation } from '../js/core/client-reconciliation.js';
 import { createProcessesFeature } from '../js/features/processes.js';
 import { postJson } from './helpers.mjs';
 import { officeWithMembers, offlineEnv } from './r40b-office.mjs';
@@ -27,14 +28,14 @@ export const datajudRecord = (hours = 5, nome = 'Juntada de petição sintética
 };
 
 /** `djen(respostas)` e `datajud(respostas)` trocam o que as fontes devolvem; `sync(pessoa)` devolve a resposta da rota. */
-export async function officeWithSources(names) {
+export async function officeWithSources(names, { env = {} } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'r40e-fontes-'));
   const files = { djen: path.join(directory, 'djen.json'), datajud: path.join(directory, 'datajud.json') };
   for (const file of Object.values(files)) await writeFile(file, '{}');
   const { context, people } = await officeWithMembers(names, {
     env: offlineEnv({
       NODE_OPTIONS: `--import=${new URL('./r40e-offline.mjs', import.meta.url).href}`, R40D_DJEN_FILE: files.djen, R40E_DATAJUD_FILE: files.datajud,
-      KELLER_SKIP_COLLECTOR_ENV: 'false', COLLECTOR_INGEST_TOKEN: TOKEN, ATRIUM_SENDA_UNLOCK_PRO_DEV: '1'
+      KELLER_SKIP_COLLECTOR_ENV: 'false', COLLECTOR_INGEST_TOKEN: TOKEN, ATRIUM_SENDA_UNLOCK_PRO_DEV: '1', ...env
     })
   });
   const sync = async (person = people.titular) => {
@@ -109,6 +110,7 @@ export async function screenOf(person) {
       if (index >= 0) store.state.tasks[index] = { ...store.state.tasks[index], ...task }; else store.state.tasks.unshift(task);
     }
     for (const process of data.processes || []) feature.upsertExternalProcess(process);
+    applyClientReconciliation(store.state, data.clientLinks || []);
     // A resposta traz a revisão gravada do acervo no campo terminado em `Revision`.
     const saved = Object.entries(data).find(([key, value]) => key.endsWith('Revision') && value);
     if (saved) store.revision = saved[1];

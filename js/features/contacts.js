@@ -1,5 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
-import { buildClientContext } from '../core/client-context.js?v=3.5.0';
+import { buildClientContext } from '../core/client-context.js?v=3.6.1-r40f.2';
 import { contactScopeKey, findStrongDuplicateIndexes, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r27b.2';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';

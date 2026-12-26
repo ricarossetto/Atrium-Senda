@@ -383,6 +383,10 @@ A identidade oficial é o número CNJ normalizado. A regra é **escritório venc
    - A tarefa de um acervo não absorve a de outro (`source-deadline-consolidation.mjs`), e os autos baixados entram no cadastro de quem pediu.
    - Quando o número é particular de mais de uma pessoa, tarefa, compromisso, documento e contato que já declaram dono continuam dele (`applyMonitoringScopes`).
    - Teste: `tests/hardening_r40f_eproc_pje.test.mjs`.
+14. **Cliente sugerido pela IA** (`inferGroundedClientLinks` em `server.mjs`, `lib/contacts/client-links.mjs` e `js/core/client-reconciliation.js`): cada cadastro do número é um caso, com evidência e contatos só do próprio acervo.
+   - O vínculo leva `scope`, `privateOwnerUserId` e `processId`, e só alcança processo, tarefas, compromissos e contatos daquele acervo, no servidor e na tela. Sem acervo declarado, ele é do escritório.
+   - O escritório nunca usa contato de uma pessoa; o particular usa os da pessoa e, na falta, os do escritório. O trecho gravado como evidência precisa estar na evidência do próprio cadastro.
+   - Teste: `tests/hardening_r40f_clientes_ia.test.mjs`.
 
 `captureDecision` tem **seis valores reais** no código (`collector/adapters/djen.mjs`): `skipped_office_owned` (`:242-243,326`), `skipped_private_other_owner` (`:246,329`), `skipped_private_without_owner` (`:241`), `historical` (`:340`), `added` (`:375`) e `updated` (`:388`). A versão anterior desta spec previa quatro valores — `created`, `updated`, `skipped_office_owned` e `promoted_to_office` — dos quais `created` e `promoted_to_office` não existem: a criação é reportada como `added` e a promoção do privado para o escritório é reportada como `added` no escopo do escritório, com o registro privado marcado por `captureSuppressed`/`canonicalProcessId`.
 

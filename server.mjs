@@ -205,7 +205,8 @@ import {
 
 import ExcelJS from 'exceljs';
 import { publicClientAddress } from './lib/http/client-address.mjs';
-import { applyClientLinks } from './lib/contacts/client-links.mjs';
+import { collectionKey } from './js/core/office-scope.js';
+import { applyClientLinks, clientLinkCollection } from './lib/contacts/client-links.mjs';
 import { normalizeBounded } from './lib/bounded-normalize.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -1353,24 +1354,25 @@ function projectRuntimeForSession(runtime, session, state) {
  * autoridade de acesso: o link só é devolvido se o processo correspondente for
  * acessível à sessão (escopo privado sempre; RBAC em `enforced`). O CNJ, o nome do
  * cliente e a evidência de um processo privado/suprimido de outro membro não vazam.
+ * O processo é o do acervo do próprio vínculo: o número também pode ter outro cadastro.
  */
 function projectClientLinksForSession(links, session, appState) {
   const list = Array.isArray(links) ? links : [];
-  if (!session) return list;
+  if (!session || !list.length) return list;
   const teams = security.listTeams(session.workspaceId);
   const accessMode = security.officeProfile(session.workspaceId).accessMode;
-  const processes = Array.isArray(appState?.processes) ? appState.processes : [];
+  const scoped = applyMonitoringScopes({ processes: sanitizeArray(appState?.processes), intimations: sanitizeArray(appState?.intimations), terms: appState?.terms });
+  const processes = scoped.processes;
   const processIndex = buildProcessIndex(processes);
   const termsById = monitoringTermsById(appState?.terms);
   const sessionId = String(session.id || session.userId || session.username || '');
   const digits = value => String(value || '').replace(/\D/g, '');
   return list.filter(link => {
-    const number = String(link?.processNumber || link?.process || '').trim();
-    const process = processIndex.get(number) || processIndex.get(digits(number)) || null;
-    if (!process) return false;
-    if (!privateScopeAllowed(session, process, { termsById, processIndex })) return false;
-    if (accessMode === 'enforced' && !canAccessProcess(session, process, teams)) return false;
-    return true;
+    const number = digits(link?.processNumber || link?.process);
+    return processes.some(process => digits(process.number) === number
+      && collectionKey(process) === collectionKey(link)
+      && privateScopeAllowed(session, process, { termsById, processIndex })
+      && (accessMode !== 'enforced' || canAccessProcess(session, process, teams)));
   });
 }
 
@@ -5269,13 +5271,24 @@ function clientReconciliationCases({ appState = {}, processes = [], intimations 
   const allProcesses = mergeExternalProcesses(processes, stateProcesses);
   const allIntimations = mergeExternalIntimations(intimations, sanitizeArray(appState.intimations));
   const allTasks = mergeBy(tasks, sanitizeArray(appState.tasks));
-  const allContacts = mergeExternalContacts(contacts, sanitizeArray(appState.contacts));
+  const contactsOf = clientContactsByCollection({ appState, contacts });
   const partyName = party => typeof party === 'string' ? party : String(party?.name || '');
-  return allProcesses.filter(process => normalizeProcessNumber(process.number).length === 20 && !isKnownClientName(process.client)).slice(0, 24).map(process => {
+  // O coletado e o já cadastrado podem vir como duas cópias do mesmo cadastro: um caso só, se nenhuma tem cliente.
+  const registrationKey = process => `${collectionKey(process)}|${normalizeProcessNumber(process.number)}`;
+  const linkedKeys = new Set(allProcesses.filter(process => isKnownClientName(process.client)).map(registrationKey));
+  const pending = new Map();
+  for (const process of allProcesses) {
+    const key = registrationKey(process);
+    if (normalizeProcessNumber(process.number).length === 20 && !linkedKeys.has(key) && !pending.has(key)) pending.set(key, process);
+  }
+  return [...pending.values()].slice(0, 24).map(process => {
+    // Um caso por cadastro: a evidência sai só de registros do mesmo acervo, para não levar dado de um a outro.
     const processNumber = normalizeProcessNumber(process.number);
-    const publications = allIntimations.filter(item => normalizeProcessNumber(item.process) === processNumber).slice(0, 4);
-    const linkedTasks = allTasks.filter(item => normalizeProcessNumber(item.process) === processNumber).slice(0, 4);
-    const relatedContacts = allContacts.filter(contact => (contact.relatedProcessNumbers || []).some(number => normalizeProcessNumber(number) === processNumber)).slice(0, 8);
+    const collection = collectionKey(process);
+    const sameCollection = item => normalizeProcessNumber(item.process) === processNumber && collectionKey(item) === collection;
+    const publications = allIntimations.filter(sameCollection).slice(0, 4);
+    const linkedTasks = allTasks.filter(sameCollection).slice(0, 4);
+    const relatedContacts = contactsOf(collection).filter(contact => (contact.relatedProcessNumbers || []).some(number => normalizeProcessNumber(number) === processNumber)).slice(0, 8);
     const publicationParties = publications.flatMap(item => {
       if (Array.isArray(item.parties)) return item.parties.map(partyName);
       if (typeof item.parties === 'string') return item.parties.split(/[;,]/);
@@ -5296,6 +5309,8 @@ function clientReconciliationCases({ appState = {}, processes = [], intimations 
       ...relatedContacts.flatMap(item => [item.name, item.contactRole, item.relationshipProvenance?.reason])
     ].filter(Boolean).map(value => redactSensitive(String(value).slice(0, 400)));
     return {
+      collection,
+      link: { ...clientLinkCollection(process), ...(process.id ? { processId: process.id } : {}) },
       processNumber: process.number,
       opposingParty: process.opposingParty || process.counterpart || '',
       opposingNames,
@@ -5305,6 +5320,26 @@ function clientReconciliationCases({ appState = {}, processes = [], intimations 
       relatedContacts: relatedContacts.map(contact => ({ id: contact.id, name: contact.name, role: contact.contactRole || '' }))
     };
   });
+}
+
+/** Contatos de cada acervo, sem fundir o do escritório com o de mesmo nome que é de uma pessoa. */
+function clientContactsByCollection({ appState = {}, contacts = [] } = {}) {
+  const merged = new Map();
+  return key => {
+    const own = list => sanitizeArray(list).filter(contact => collectionKey(contact) === key);
+    if (!merged.has(key)) merged.set(key, mergeExternalContacts(own(contacts), own(appState.contacts)));
+    return merged.get(key);
+  };
+}
+
+/**
+ * Trecho que fica gravado no processo: o que o modelo citou, se estiver na evidência deste cadastro; senão, a
+ * linha da evidência que traz o cliente. A citação pode ter saído de outro caso da mesma pergunta.
+ */
+function groundedExcerpt(quoted, evidence, normalizedClient) {
+  const cited = normalizedIdentity(quoted);
+  if (cited && normalizedIdentity(evidence).includes(cited)) return String(quoted).slice(0, 280);
+  return String(evidence.split('\n').find(line => normalizedIdentity(line).includes(normalizedClient)) || '').slice(0, 280);
 }
 
 async function inferGroundedClientLinks({ appState = {}, processes = [], intimations = [], tasks = [], contacts = [] } = {}) {
@@ -5317,8 +5352,12 @@ async function inferGroundedClientLinks({ appState = {}, processes = [], intimat
     registration: appState.settings?.lawyerOab
   }].filter(item => item?.name || item?.registration);
   const excludedNames = new Set(monitoredProfessionals.map(item => normalizedIdentity(item.name)).filter(Boolean));
-  const contactsByName = new Map(mergeExternalContacts(contacts, sanitizeArray(appState.contacts))
-    .filter(contact => contact?.name).map(contact => [normalizedIdentity(contact.name), contact]));
+  const contactsOf = clientContactsByCollection({ appState, contacts });
+  const namesByCollection = new Map();
+  const contactByName = (key, name) => {
+    if (!namesByCollection.has(key)) namesByCollection.set(key, new Map(contactsOf(key).filter(contact => contact?.name).map(contact => [normalizedIdentity(contact.name), contact])));
+    return namesByCollection.get(key).get(name);
+  };
   const links = [];
   let model = '';
 
@@ -5347,41 +5386,45 @@ async function inferGroundedClientLinks({ appState = {}, processes = [], intimat
       const response = await callActiveModel(systemInstruction, [{ role: 'user', parts: [{ text: JSON.stringify({ monitoredProfessionals, cases: wrappedCases }) }] }], { operation: 'conciliacao-clientes' });
       model ||= response.model;
       for (const suggestion of parseAiJsonArray(response.text)) {
-        const targetCase = batch.find(item => normalizeProcessNumber(item.processNumber) === normalizeProcessNumber(suggestion?.processNumber));
         const clientName = String(suggestion?.clientName || '').replace(/\s+/g, ' ').trim();
         const normalizedClient = normalizedIdentity(clientName);
         const confidence = Number(suggestion?.confidence);
-        const grounded = normalizedClient && normalizedIdentity(targetCase?.evidence).includes(normalizedClient);
-        // Guarda de adversário cobre todas as partes conhecidas do processo e das
-        // publicações, não apenas um campo único.
-        const isOpponent = normalizedClient && (targetCase?.opposingNames || []).some(name => {
-          const normalized = normalizedIdentity(name);
-          if (!normalized) return false;
-          if (normalized === normalizedClient) return true;
-          return normalized.length >= 8 && (normalized.includes(normalizedClient) || normalizedClient.includes(normalized));
-        });
-        if (!targetCase || !isKnownClientName(clientName) || confidence < 0.9
-          || suggestion?.basis !== 'represented-by-monitored-lawyer' || !grounded || isOpponent || excludedNames.has(normalizedClient)) continue;
-        const contact = contactsByName.get(normalizedClient);
-        // Vínculo durável exige contato oficial com papel 'cliente'.
-        if (!contact || contact.contactRole !== 'cliente') continue;
-        links.push({
-          processNumber: targetCase.processNumber,
-          clientName: contact.name,
-          ...(contact.id ? { contactId: contact.id } : {}),
-          confidence,
-          evidence: String(suggestion.evidence || '').slice(0, 280),
-          method: 'ai-grounded',
-          model: response.model,
-          linkedAt: new Date().toISOString()
-        });
+        if (!isKnownClientName(clientName) || !(confidence >= 0.9) || suggestion?.basis !== 'represented-by-monitored-lawyer' || excludedNames.has(normalizedClient)) continue;
+        // O modelo responde só com o número. Cada cadastro com esse número aceita ou recusa a sugestão pela
+        // evidência e pelos contatos do próprio acervo.
+        for (const targetCase of batch.filter(item => normalizeProcessNumber(item.processNumber) === normalizeProcessNumber(suggestion?.processNumber))) {
+          const grounded = normalizedClient && normalizedIdentity(targetCase.evidence).includes(normalizedClient);
+          // Guarda de adversário cobre todas as partes conhecidas do processo e das
+          // publicações, não apenas um campo único.
+          const isOpponent = targetCase.opposingNames.some(name => {
+            const normalized = normalizedIdentity(name);
+            if (!normalized) return false;
+            if (normalized === normalizedClient) return true;
+            return normalized.length >= 8 && (normalized.includes(normalizedClient) || normalizedClient.includes(normalized));
+          });
+          if (!grounded || isOpponent) continue;
+          const contact = contactByName(targetCase.collection, normalizedClient) || contactByName('office', normalizedClient);
+          // Vínculo durável exige contato oficial com papel 'cliente'.
+          if (!contact || contact.contactRole !== 'cliente') continue;
+          links.push({
+            ...targetCase.link,
+            processNumber: targetCase.processNumber,
+            clientName: contact.name,
+            ...(contact.id ? { contactId: contact.id } : {}),
+            confidence,
+            evidence: groundedExcerpt(suggestion.evidence, targetCase.evidence, normalizedClient),
+            method: 'ai-grounded',
+            model: response.model,
+            linkedAt: new Date().toISOString()
+          });
+        }
       }
     } catch (error) {
       console.warn('[Reconciliação de clientes]:', String(error.message || error).slice(0, 240));
     }
   }
 
-  const uniqueLinks = [...new Map(links.map(link => [normalizeProcessNumber(link.processNumber), link])).values()];
+  const uniqueLinks = [...new Map(links.map(link => [`${collectionKey(link)}|${normalizeProcessNumber(link.processNumber)}`, link])).values()];
   return { links: uniqueLinks, attempted: cases.length, status: uniqueLinks.length ? 'linked' : 'no-grounded-match', model };
 }
 
@@ -9806,13 +9849,14 @@ Diretrizes essenciais:
         // A reconciliação chama o provedor de IA com os casos montados a partir do
         // estado. Projeta a entrada pela autoridade de acesso da sessão: processo
         // privado/inacessível de outro membro nunca vira caso (nem egresso ao provedor).
-        const reconciliationInput = projectStateForSession({
+        // O que acabou de ser coletado ainda pode não ter escopo gravado: ele é resolvido antes de separar os acervos.
+        const reconciliationInput = applyMonitoringScopes(projectStateForSession({
           ...(appState || {}),
           processes: [...(appState?.processes || []), ...(processes || [])],
           intimations: [...(appState?.intimations || []), ...(intimations || [])],
           tasks: [...(appState?.tasks || []), ...(tasks || [])],
           contacts: [...(appState?.contacts || []), ...(contacts || [])]
-        }, syncSession) || {};
+        }, syncSession) || {});
         clientReconciliation = await inferGroundedClientLinks({
           appState: reconciliationInput,
           processes: reconciliationInput.processes || [],
@@ -9834,7 +9878,7 @@ Diretrizes essenciais:
         sources: mergeBy([], sources, 'id'),
         updatedAt: new Date().toISOString()
       };
-      applyClientLinks(updatedRuntime, clientReconciliation.links);
+      applyClientLinks(updatedRuntime, clientReconciliation.links, appState);
       const projectedRuntime = projectRuntimeForSession(updatedRuntime, syncSession, appState || {});
       console.log('\n[Etapa 4/4] Persistindo dados no banco de dados local...');
       updateSyncProgress({
@@ -9988,6 +10032,7 @@ Diretrizes essenciais:
       djenActiveWorkspaces.delete(wsId);
       req.ownsSync = false;
 
+      const clientLinks = projectClientLinksForSession(clientReconciliation.links, syncSession, { ...(appState || {}), processes: [...(appState?.processes || []), ...(updatedRuntime.processes || [])] });
       return json(res, 200, {
         ...projectRuntimeForSession(updatedRuntime, syncSession, appState || {}),
         canonicalRevision: syncCanonicalRevision || undefined,
@@ -10001,11 +10046,11 @@ Diretrizes essenciais:
           scanned: syncTrigger === 'manual',
           ok: inpiSyncResult.ok !== false
         } : { active: false, added: 0, scanned: false, ok: true },
-        clientLinks: projectClientLinksForSession(clientReconciliation.links, syncSession, { ...(appState || {}), processes: [...(appState?.processes || []), ...(updatedRuntime.processes || [])] }),
+        clientLinks,
         clientReconciliation: {
           status: clientReconciliation.status,
           attempted: clientReconciliation.attempted,
-          linked: projectClientLinksForSession(clientReconciliation.links, syncSession, { ...(appState || {}), processes: [...(appState?.processes || []), ...(updatedRuntime.processes || [])] }).length,
+          linked: clientLinks.length,
           model: clientReconciliation.model || ''
         },
         imported: calendarImported + judicialImported

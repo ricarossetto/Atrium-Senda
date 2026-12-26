@@ -1,3 +1,5 @@
+import { collectionKey } from './office-scope.js?v=3.6.1-r40f.1';
+
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
 
@@ -14,7 +16,13 @@ function normalizedName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-export function applyClientReconciliation(state, links = []) {
+/**
+ * Aplica os vínculos entre cliente e processo. O mesmo número pode ter um cadastro do escritório e um
+ * particular por pessoa: o vínculo diz de qual acervo é (`scope` e `privateOwnerUserId`; sem eles, do
+ * escritório) e só alcança processo, tarefas, compromissos e contatos desse acervo. `collectionOf` informa o
+ * acervo de cada registro quando ele ainda não está gravado no próprio registro.
+ */
+export function applyClientReconciliation(state, links = [], { collectionOf = collectionKey } = {}) {
   if (!state || typeof state !== 'object' || !Array.isArray(links)) return { linkedProcesses: 0, updatedRecords: 0 };
   const contacts = Array.isArray(state.contacts) ? state.contacts : [];
   const collections = ['intimations', 'tasks', 'agenda', 'events', 'documents', 'financial'];
@@ -26,32 +34,42 @@ export function applyClientReconciliation(state, links = []) {
     const clientName = String(link?.clientName || '').replace(/\s+/g, ' ').trim();
     const confidence = Number(link?.confidence);
     if (processNumber.length !== 20 || !isKnownClientName(clientName) || !Number.isFinite(confidence) || confidence < MINIMUM_CONFIDENCE) continue;
-    const process = (state.processes || []).find(item => normalizeProcessNumber(item.number) === processNumber);
-    if (!process || isKnownClientName(process.client) || process.contactId) continue;
+    const collection = collectionKey(link);
+    const registered = (state.processes || []).filter(item => normalizeProcessNumber(item.number) === processNumber && collectionOf(item) === collection);
+    const process = registered.find(item => link.processId && String(item.id || '') === String(link.processId)) || registered[0];
+    // O processo pode chegar do servidor já com este vínculo: faltam as tarefas e os demais registros da tela.
+    const alreadyLinked = Boolean(process?.clientLinkProvenance && link.contactId && String(process.contactId || '') === String(link.contactId)
+      && normalizedName(process.client) === normalizedName(clientName));
+    if (!process || (!alreadyLinked && (isKnownClientName(process.client) || process.contactId))) continue;
 
-    const contactById = link.contactId ? contacts.find(item => String(item.id || '') === String(link.contactId)) : null;
-    const contactByName = contacts.find(item => normalizedName(item.name) === normalizedName(clientName));
+    // O particular pode usar um contato do escritório; o escritório nunca usa o de uma pessoa.
+    const reachable = contacts.filter(item => [collection, 'office'].includes(collectionOf(item)))
+      .sort((left, right) => Number(collectionOf(right) === collection) - Number(collectionOf(left) === collection));
+    const contactById = link.contactId ? reachable.find(item => String(item.id || '') === String(link.contactId)) : null;
+    const contactByName = reachable.find(item => normalizedName(item.name) === normalizedName(clientName));
     const contact = contactById || contactByName;
     // Vínculo durável exige contato oficial com papel 'cliente' e nome coincidente;
     // nome sugerido pelo modelo sem contato correspondente não é gravado.
     if (!contact || contact.contactRole !== 'cliente' || normalizedName(contact.name) !== normalizedName(clientName)) continue;
-    process.client = contact.name;
-    if (contact.id) process.contactId = contact.id;
-    process.clientLinkProvenance = {
-      method: link.method || 'ai-grounded',
-      confidence,
-      evidence: String(link.evidence || '').slice(0, 280),
-      model: String(link.model || '').slice(0, 80),
-      linkedAt: link.linkedAt || new Date().toISOString()
-    };
-    linkedProcesses += 1;
-    updatedRecords += 1;
+    if (!alreadyLinked) {
+      process.client = contact.name;
+      if (contact.id) process.contactId = contact.id;
+      process.clientLinkProvenance = {
+        method: link.method || 'ai-grounded',
+        confidence,
+        evidence: String(link.evidence || '').slice(0, 280),
+        model: String(link.model || '').slice(0, 80),
+        linkedAt: link.linkedAt || new Date().toISOString()
+      };
+      linkedProcesses += 1;
+      updatedRecords += 1;
+    }
 
-    for (const collection of collections) {
-      for (const record of Array.isArray(state[collection]) ? state[collection] : []) {
+    for (const name of collections) {
+      for (const record of Array.isArray(state[name]) ? state[name] : []) {
         const sameProcess = normalizeProcessNumber(record.process || record.processNumber || record.number) === processNumber
           || (record.processId && [process.id, process.externalId].filter(Boolean).includes(record.processId));
-        if (!sameProcess) continue;
+        if (!sameProcess || collectionOf(record) !== collection) continue;
         let changed = false;
         if (!isKnownClientName(record.client)) { record.client = process.client; changed = true; }
         if (!record.process) { record.process = process.number; changed = true; }
