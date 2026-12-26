@@ -22,6 +22,17 @@ export function collectionKey(record) {
   return `private:${String(record.privateOwnerUserId || record.ownerUserId || '').trim()}`;
 }
 
+/**
+ * Processos e contatos que o formulário de um registro oferece. O registro já gravado só recebe os do próprio
+ * acervo ou do escritório: escolher um particular esconderia da equipe o que é dela.
+ */
+export function reachableChoices(records, defaults) {
+  const items = (Array.isArray(records) ? records : []).filter(Boolean);
+  if (!defaults?.id) return items;
+  const key = collectionKey(defaults);
+  return items.filter(item => reachableFrom(key, item));
+}
+
 const numberKey = value => String(value || '').replace(/\D/g, '') || String(value || '').trim().toLowerCase();
 
 /** Registro que o acervo `key` pode usar: o próprio ou o do escritório, que a equipe já vê. */

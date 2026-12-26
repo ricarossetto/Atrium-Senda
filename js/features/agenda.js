@@ -1,4 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
+import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40h.1';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,
@@ -201,8 +202,8 @@ export function createAgendaFeature({
       const isMaster = Boolean(defaults.recurrence?.seriesId && !defaults.recurrence?.exceptionOf);
       const fields = [
         { name: 'title', label: 'Compromisso', required: true, full: true }, { name: 'date', label: 'Data', type: 'date', required: true }, { name: 'time', label: 'Horário', type: 'time' },
-        { name: 'client', label: 'Cliente / partes', type: 'combobox', identityName: 'contactId', suggestions: (store.state.contacts || []).map(contact => ({ id: contact.id, value: contact.name, label: 'Contato / cliente' })) },
-        { name: 'process', label: 'Processo', type: 'combobox', identityName: 'processId', suggestions: (store.state.processes || []).map(process => ({ id: process.id, value: process.number || process.client || 'Processo sem número', label: process.client || 'Processo' })) }, { name: 'location', label: 'Local' },
+        { name: 'client', label: 'Cliente / partes', type: 'combobox', identityName: 'contactId', suggestions: reachableChoices(store.state.contacts, defaults).map(contact => ({ id: contact.id, value: contact.name, label: 'Contato / cliente' })) },
+        { name: 'process', label: 'Processo', type: 'combobox', identityName: 'processId', suggestions: reachableChoices(store.state.processes, defaults).map(process => ({ id: process.id, value: process.number || process.client || 'Processo sem número', label: process.client || 'Processo' })) }, { name: 'location', label: 'Local' },
         { name: 'source', label: 'Origem', type: 'select', options: [{value:'Interna',label:'Interna'},{value:'Agenda externa',label:'Agenda externa'},{value:'Importação',label:'Importação'},...(defaults.source === 'Agenda pessoal' ? [{value:'Agenda pessoal',label:'Agenda pessoal'}] : [])] },
         { name: 'description', label: 'Observações', type: 'textarea', full: true }
       ];

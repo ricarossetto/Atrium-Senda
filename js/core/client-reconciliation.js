@@ -1,4 +1,4 @@
-import { collectionKey } from './office-scope.js?v=3.6.1-r40g.1';
+import { collectionKey } from './office-scope.js?v=3.6.1-r40h.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
@@ -14,6 +14,27 @@ export function isKnownClientName(value) {
 
 function normalizedName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Avisa o servidor de que uma pessoa trocou o cliente de um registro já gravado. Ele confere e grava a data em
+ * `clientTypedAt`, para a coleta não confundir o nome digitado com um que ela mesma copiou.
+ */
+export function markTypedClient(records, defaults, now = new Date().toISOString()) {
+  const record = defaults?.id ? (Array.isArray(records) ? records : []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;
+  if (!record || !isKnownClientName(record.client) || normalizedName(record.client) === normalizedName(defaults.client)) return false;
+  record.clientTypedAt = now;
+  return true;
+}
+
+export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
+
+/** O servidor devolveu o cliente ou o vínculo que esta tela acabou de enviar? `records` já é a versão gravada. */
+export function clientWasRefused(records, sent) {
+  if (!sent?.id) return false;
+  const saved = (Array.isArray(records) ? records : []).find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent));
+  return Boolean(saved) && (normalizedName(saved.client) !== normalizedName(sent.client)
+    || ['contactId', 'processId'].some(field => Boolean(sent[field]) && String(saved[field] || '') !== String(sent[field])));
 }
 
 /**

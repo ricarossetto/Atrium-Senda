@@ -1,4 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
+import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40h.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 
 export const LEAD_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
@@ -359,7 +360,7 @@ export function createLeadsFeature({
         {
           name: 'client', identityName: 'contactId', type: 'combobox', label: 'Cliente / interessado', required: true, full: true,
           placeholder: 'Busque um contato ou informe um novo interessado',
-          suggestions: getContacts().slice().sort((left, right) => Number(right.contactRole === 'cliente') - Number(left.contactRole === 'cliente') || String(left.name).localeCompare(String(right.name), 'pt-BR')).map(contact => ({
+          suggestions: reachableChoices(getContacts(), defaults).sort((left, right) => Number(right.contactRole === 'cliente') - Number(left.contactRole === 'cliente') || String(left.name).localeCompare(String(right.name), 'pt-BR')).map(contact => ({
             id: contact.id,
             value: contact.name,
             label: [contact.contactRole === 'cliente' ? 'Cliente' : contact.contactRole, contact.mobile || contact.phone, contact.email].filter(Boolean).join(' · ')

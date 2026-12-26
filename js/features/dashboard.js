@@ -1,15 +1,15 @@
-import { Store } from '../core/store.js?v=3.6.1-r40b.4';
+import { Store } from '../core/store.js?v=3.6.1-r40h.1';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
 import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r33b.1';
-import { buildActivityInbox } from '../core/activity-inbox.js?v=3.6.1-r40g.1';
+import { buildActivityInbox } from '../core/activity-inbox.js?v=3.6.1-r40h.1';
 import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r40b.5';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';
 import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-steps.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40g.1';
+import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40h.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
-import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40g.1';
+import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
 
 export function createDashboardFeature({
   store = Store,

@@ -1,4 +1,4 @@
-import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableFrom } from './office-scope.js?v=3.6.1-r40g.1';
+import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableFrom } from './office-scope.js?v=3.6.1-r40h.1';
 import { memberAvatarHtml } from './member-avatar.js?v=3.5.0';
 import { publicationLawyersList } from './publication-lawyers.js?v=3.5.0';
 import { officeSideLawyers } from './publication-parties.js?v=3.5.0';

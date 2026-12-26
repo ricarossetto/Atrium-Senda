@@ -1,21 +1,21 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
 import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
-import { findLinkedProcess } from '../core/office-scope.js?v=3.6.1-r40g.1';
-import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40g.1';
+import { collectionKey, findLinkedProcess, reachableChoices, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
+import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40h.1';
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b6.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r40g.1';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r40h.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { refreshCompletionNotifications } from '../core/notification-inbox.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40g.1';
+import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40h.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 
@@ -2276,7 +2276,7 @@ export function createTasksFeature({
           type: 'combobox',
           identityName: 'processId',
           placeholder: 'Pesquisar número, cliente, ação ou tribunal',
-          suggestions: processes.map(process => ({
+          suggestions: reachableChoices(processes, defaults).map(process => ({
             id: process.id,
             value: process.number || process.protocol || process.client || 'Processo sem número',
             label: [process.client, process.actionType || process.subject, process.court || process.county].filter(Boolean).join(' · ') || 'Processo cadastrado'
@@ -2288,7 +2288,7 @@ export function createTasksFeature({
           type: 'combobox',
           identityName: 'contactId',
           placeholder: 'Pesquisar nome, documento, telefone, e-mail ou cidade',
-          suggestions: contacts.map(contact => ({
+          suggestions: reachableChoices(contacts, defaults).map(contact => ({
             id: contact.id,
             value: contact.name || 'Contato sem nome',
             label: [contact.contactRole === 'cliente' ? 'Cliente' : (contact.contactRole || 'Contato'), contact.document, contact.mobile || contact.phone, contact.email, contact.city].filter(Boolean).join(' · ')
@@ -2332,13 +2332,15 @@ export function createTasksFeature({
       processField?.addEventListener('atrium:combobox-select', event => {
         const process = processes.find(item => String(item.id) === String(event.detail?.identity));
         if (!process) return;
-        const linkedContact = contacts.find(contact => String(contact.id) === String(process.contactId))
-          || contacts.find(contact => String(contact.name || '').trim().toLocaleLowerCase('pt-BR') === String(process.client || '').trim().toLocaleLowerCase('pt-BR'));
+        // O contato vem do acervo do processo escolhido: homônimo do particular não responde pelo escritório.
+        const reachable = contacts.filter(contact => reachableFrom(collectionKey(process), contact));
+        const linkedContact = reachable.find(contact => String(contact.id) === String(process.contactId))
+          || reachable.find(contact => String(contact.name || '').trim().toLocaleLowerCase('pt-BR') === String(process.client || '').trim().toLocaleLowerCase('pt-BR'));
         const clientInput = byId('field-client');
         const clientIdentity = clientInput?.closest('[data-modal-combobox-field]')?.querySelector('[data-combobox-identity]');
         const actionTypeInput = byId('field-actionType');
         if (clientInput) clientInput.value = linkedContact?.name || process.client || '';
-        if (clientIdentity) clientIdentity.value = linkedContact?.id || process.contactId || '';
+        if (clientIdentity) clientIdentity.value = linkedContact?.id || '';
         if (actionTypeInput) actionTypeInput.value = process.actionType || process.subject || '';
       });
 

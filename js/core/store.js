@@ -1,4 +1,5 @@
 import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
+import { collectionKey, linkedProcessFinder } from './office-scope.js?v=3.6.1-r40h.1';
 import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
@@ -429,27 +430,14 @@ export const Store = {
     // Reconciliação e higienização automática de clientes reais nos processos, tarefas e intimações
     const isGenericClient = (c) => !c || /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i.test(String(c).trim());
     const processes = this.state.processes || [];
-    const processById = new Map();
-    const processByCnj = new Map();
-    processes.forEach((proc, index) => {
+    processes.forEach(proc => {
       if (isGenericClient(proc.client)) {
         if (proc.author && !isGenericClient(proc.author)) proc.client = proc.author;
         else if (proc.clientName && !isGenericClient(proc.clientName)) proc.client = proc.clientName;
       }
-      if (proc?.id != null) {
-        const key = String(proc.id);
-        if (!processById.has(key)) processById.set(key, { proc, index });
-      }
-      const cnjDigits = String(proc?.number || '').replace(/\D/g, '');
-      if (cnjDigits && !processByCnj.has(cnjDigits)) processByCnj.set(cnjDigits, { proc, index });
     });
-    const findLinkedProcess = record => {
-      const idMatch = record?.processId ? processById.get(String(record.processId)) : null;
-      const cnjDigits = String(record?.process || record?.processNumber || '').replace(/\D/g, '');
-      const cnjMatch = cnjDigits ? processByCnj.get(cnjDigits) : null;
-      if (idMatch && cnjMatch) return idMatch.index <= cnjMatch.index ? idMatch.proc : cnjMatch.proc;
-      return idMatch?.proc || cnjMatch?.proc || null;
-    };
+    // O que entra aqui é gravado: o registro do escritório nunca recebe cliente nem vínculo do particular de alguém.
+    const findLinkedProcess = linkedProcessFinder(processes);
     (this.state.tasks || []).forEach(task => {
       if (isGenericClient(task.client)) {
         const proc = findLinkedProcess(task);
@@ -759,9 +747,12 @@ export const Store = {
     if (!Array.isArray(this.state[collection])) this.state[collection] = [];
     const extVal = record?.[externalKey];
     const hasExternal = extVal !== undefined && extVal !== null && String(extVal).trim() !== '';
+    const sameKey = item => item?.[externalKey] === extVal;
+    // Dados antigos podem ter o mesmo identificador no escritório e no particular: vale o do mesmo acervo.
     let index = hasExternal
-      ? this.state[collection].findIndex(item => item?.[externalKey] === extVal)
+      ? this.state[collection].findIndex(item => sameKey(item) && collectionKey(item) === collectionKey(record))
       : -1;
+    if (hasExternal && index < 0) index = this.state[collection].findIndex(sameKey);
     if (index < 0 && externalKey !== 'id') {
       const idVal = record?.id;
       const hasId = idVal !== undefined && idVal !== null && String(idVal).trim() !== '';

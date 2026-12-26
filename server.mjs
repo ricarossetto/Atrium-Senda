@@ -85,6 +85,7 @@ import { mergeSuppressions, stampSuppressionScopes, suppressionRules, SUPPRESSIO
 import { rebuildRuntime, removedFromAcervo, storedNow, withoutRemoved } from './lib/runtime-rebuild.mjs';
 import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib/system-diagnostic.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
+import { guardClientWrites } from './lib/office/client-write-guard.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
 import { officialFinder } from './lib/office/same-record.mjs';
@@ -8280,6 +8281,9 @@ const server = http.createServer(async (req, res) => {
           };
         }
 
+        // Quem vê os dois acervos pode informar, na tarefa do escritório, o cliente do próprio particular.
+        const clientGuard = guardClientWrites({ ...state, tasks: [] }, { ...state, tasks: [task] }, session, { collections: ['tasks'] });
+        Object.assign(task, clientGuard.state.tasks[0]);
         state.tasks.unshift(task);
         if (!Array.isArray(item.linkedTaskIds)) item.linkedTaskIds = item.taskId ? [item.taskId] : [];
         if (!item.linkedTaskIds.includes(task.id)) item.linkedTaskIds.push(task.id);
@@ -8356,7 +8360,9 @@ const server = http.createServer(async (req, res) => {
             publication: item,
             intimation: item,
             revision: saved.revision,
-            message: 'Tarefa criada e vinculada à publicação com sucesso.'
+            message: clientGuard.refused.length
+              ? 'Tarefa criada e vinculada à publicação, sem o cliente particular, que não pode entrar em um registro do escritório.'
+              : 'Tarefa criada e vinculada à publicação com sucesso.'
           }
         };
       });

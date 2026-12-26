@@ -1,7 +1,7 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40h.1';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40g.1';
+import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40h.1';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
 import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r35b.1';
@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40g.1';
+import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40h.1';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -37,6 +37,40 @@ function ensureCnjHint(documentRef, field) {
     container.appendChild(hint);
   }
   return hint;
+}
+
+const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
+const isGenericClient = value => !String(value || '').trim() || GENERIC_CLIENT.test(String(value).trim());
+const comparableName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Leva o cliente do processo às tarefas, publicações e compromissos dele no mesmo acervo. O mesmo número pode ser do
+ * escritório e particular de alguém. Fica o cliente que alguém informou no registro: só muda o vazio, o genérico ou o
+ * que repetia o cliente anterior do processo.
+ */
+export function propagateProcessClient(state, process, previousClient = '') {
+  if (!state || isGenericClient(process?.client)) return 0;
+  const collection = collectionKey(process);
+  const contact = process.contactId ? (state.contacts || []).find(item => String(item?.id || '') === String(process.contactId) && reachableFrom(collection, item)) : null;
+  // Processo que ainda aponta para o contato particular de alguém: o cliente dele não é do acervo.
+  if (process.contactId && !contact && (state.contacts || []).some(item => String(item?.id || '') === String(process.contactId))) return 0;
+  const number = String(process.number || process.protocol || '').replace(/\D/g, '');
+  const previous = comparableName(previousClient);
+  let updated = 0;
+  for (const name of ['tasks', 'intimations', 'agenda']) {
+    for (const record of state[name] || []) {
+      if (!record || collectionKey(record) !== collection) continue;
+      const linked = Boolean(record.processId) && record.processId === process.id;
+      if (!linked && !(number && String(record.process || record.processNumber || '').replace(/\D/g, '') === number)) continue;
+      const replace = isGenericClient(record.client) || (previous && comparableName(record.client) === previous);
+      if (replace) record.client = process.client;
+      if (!record.processId) record.processId = process.id;
+      const sameClient = comparableName(record.client) === comparableName(process.client);
+      if (name === 'tasks' && contact && sameClient && !record.contactId) record.contactId = contact.id;
+      updated += 1;
+    }
+  }
+  return updated;
 }
 
 export function createProcessesFeature({
@@ -1874,34 +1908,9 @@ export function createProcessesFeature({
       };
       store.upsert('processes', record);
 
-      // Propaga o cliente real para todas as tarefas, intimações e agenda vinculadas a este processo
-      if (record.client && !/^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i.test(record.client.trim())) {
-        const normProc = (record.number || record.protocol || '').replace(/\D/g, '');
-        (store.state.tasks || []).forEach(task => {
-          const taskNorm = (task.process || task.processNumber || '').replace(/\D/g, '');
-          if (task.processId === record.id || (normProc && taskNorm === normProc)) {
-            task.client = record.client;
-            if (!task.processId) task.processId = record.id;
-            if (record.contactId && !task.contactId) task.contactId = record.contactId;
-          }
-        });
-        (store.state.intimations || []).forEach(item => {
-          const itemNorm = (item.process || item.processNumber || '').replace(/\D/g, '');
-          if (item.processId === record.id || (normProc && itemNorm === normProc)) {
-            item.client = record.client;
-            if (!item.processId) item.processId = record.id;
-          }
-        });
-        (store.state.agenda || []).forEach(evt => {
-          const evtNorm = (evt.process || evt.processNumber || '').replace(/\D/g, '');
-          if (evt.processId === record.id || (normProc && evtNorm === normProc)) {
-            evt.client = record.client;
-            if (!evt.processId) evt.processId = record.id;
-          }
-        });
-      }
+      propagateProcessClient(store.state, record, defaults.client);
 
-      const persistedRecord = store.state.processes.find(item => item.id === record.id) || record;
+      const persistedRecord = store.state.processes.find(item => item.id === record.id && collectionKey(item) === collectionKey(record)) || record;
       delete persistedRecord.accessKey;
       delete persistedRecord.chaveAcesso;
       if (accessKey) processAccessKeys.set(record.id, accessKey);
