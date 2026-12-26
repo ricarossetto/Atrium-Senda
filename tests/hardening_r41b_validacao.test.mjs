@@ -1,5 +1,5 @@
 /**
- * Rodadas 41B a 41D — R41A-P3-06, REV41B-OBS-08 e REV41C-OBS-05: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
+ * Rodadas 41B a 41E — R41A-P3-06, REV41B-OBS-08, REV41C-OBS-05 e REV41D-OBS-04: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
  * que o acervo antigo abra e seja salvo.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
@@ -39,6 +39,27 @@ test('REV41C-OBS-05: escritas comuns de horário são aceitas, e horário imposs
     'das 14h', 'das 14:00', 'às 15h', '14/15', '14h/', '/14h', '14h15h', '14h/15h/16h', '14 horasx', '14 dias', '14x', 'manhã'
   ]) for (const field of ['time', 'endTime']) assert.ok(problem(value, field), `${field}: ${value}`);
   assert.equal(impossibleMomentProblem('agenda', task('a', { time: '14h às 13h' }), { time: '14h às 13h' }), null, 'valor que já estava gravado');
+});
+
+test('REV41D-OBS-04: plantão de até 16 horas, meia-noite escrita como 24h e hora sem unidade em um dos lados são aceitos', () => {
+  const problem = (value, field = 'time') => impossibleMomentProblem('agenda', task('a', { [field]: value }));
+  for (const value of [
+    '18h às 7h', '18h às 9h', '17h às 9h', '18:00-09:00', '19h30 às 7h30',
+    '14 às 15h', 'das 14 às 15h', 'Das 14 às 15h30', '14 a 15h', '14 até 15:00', '14-15h', '14 – 15h', '22 às 2h', '14h às 15', 'das 14h às 15', '14h e 15h', '14 e 15h',
+    '14h 30', '14h 30min', '14 h 30', '14h 30 às 15h 30', '14 horas 30',
+    '22h às 24h', '22:00-24:00', '22h/24h', 'das 22h às 24h00', '22 às 24h', '22h às 24', '22h às 24 horas', '0h às 24h', '22h às 0h'
+  ]) for (const field of ['time', 'endTime']) assert.equal(problem(value, field), null, `${field}: ${value}`);
+  for (const value of [
+    '14h às 13h', '17h às 9h01', '16h às 9h', '14 às 13h', '15h e 14h', '9h às 8h',
+    // 24h não é começo nem horário avulso, e o dia acaba nela.
+    '24h', '24:00', '24h às 2h', '24 às 2h', '24h às 24h', '22h às 24h30', '22h às 24:01', '22h às 25h',
+    // Sem a unidade nos dois lados, com barra ou com "e", o número pode ser data, página ou minuto.
+    '14 às 15', '14-15', '14/15', '14/15h', '14 e 15', '14h e 30', '14h-30', '14h/15', '14 15h', '14às 15h', 'das 14', '14h 5', '14h 60', '14h 15h', '14h 30 45', '30 às 31h', '14 às 25h', '14h às 30'
+  ]) for (const field of ['time', 'endTime']) assert.ok(problem(value, field), `${field}: ${value}`);
+  // Texto longo não deixa a conferência lenta.
+  const started = performance.now();
+  for (const value of [`14h${' '.repeat(200_000)}x`, `${'14h às '.repeat(50_000)}15h`, `14${' '.repeat(200_000)}às 15`]) assert.ok(problem(value));
+  assert.ok(performance.now() - started < 2_000, `${Math.round(performance.now() - started)} ms`);
 });
 
 test('R41A-P3-06: a gravação recusa o valor novo, e o registro antigo abre, é editado e continua sendo salvo', async () => {
