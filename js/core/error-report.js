@@ -7,7 +7,7 @@
  * do servidor.
  */
 
-import { errorReportCodeBasis, errorReportDay, redactErrorReportFields, redactErrorReportText } from './error-report-text.js?v=3.6.1-r40e.1';
+import { errorReportCodeBasis, errorReportDay, redactErrorReportFields, redactErrorReportText } from './error-report-text.js?v=3.6.1-r40e.2';
 
 export { redactErrorReportText };
 

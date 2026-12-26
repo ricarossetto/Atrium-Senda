@@ -23,6 +23,11 @@ const LEAKS = [
   ['senha do certificado digital: somenteletras', 'senha do certificado digital: [removido]'],
   ['senha do cofre judicial A1: somenteletras', 'senha do cofre judicial A1: [removido]'],
   // Variações próximas.
+  [`senha (gov.br): ${SECRET}`, 'senha (gov.br): [removido]'],
+  ['senha (PJe): somenteletras', 'senha (PJe): [removido]'],
+  [`senha do eproc/TJRS: ${SECRET}`, 'senha do eproc/TJRS: [removido]'],
+  [`token do gov.br - ${SECRET}`, 'token do gov.br - [removido]'],
+  [`senha (${SECRET})`, 'senha [removido])'],
   [`senha do pje.jus.br = ${SECRET}`, 'senha do pje.jus.br: [removido]'],
   [`Senha do gov.br é ${SECRET}.`, 'Senha do gov.br é [removido].'],
   [`senha (nova) ${SECRET}`, 'senha (nova) [removido]'],

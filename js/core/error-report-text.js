@@ -43,21 +43,23 @@ function namesSecretFor(name, value) {
 const NAME_AND_SEPARATOR = /([A-Za-z_][\w.-]{0,79})(\\{0,3}["'`]?\]?\s{0,5}(?:=>|[:=])\s{0,5})/g;
 // "senha do usuário:", "senha do certificado A1:", "senha provisória:", "a senha dele é:": o nome é a frase inteira.
 const END_OF_WORD = '(?![\\p{L}\\d_-])';
-// Palavra da frase, com ponto no meio (`gov.br`). A situação da senha ("inválida", "expirada") não é o nome dela.
-const NOUN = '[\\p{L}\\d_-]{1,40}(?:\\.[\\p{L}\\d_-]{1,20}){0,3}';
+// Palavra da frase, com ponto ou barra no meio (`gov.br`, `eproc/TJRS`). A situação da senha ("inválida", "expirada") não é o nome dela.
+const NOUN = '[\\p{L}\\d_-]{1,40}(?:[./][\\p{L}\\d_-]{1,20}){0,3}';
 const STATUS = `(?:(?!(?:advogad|certificad|juizad|associad|delegad|empregad|estad)[ao])\\p{L}{0,30}(?:ad|id)[ao]s?|incorret[ao]s?|errone[ao]|ausente|obrigat[óo]ri[ao]|n[ãa]o|sem|com|em|erros?|falhas?|senha|password|token|segredo|chave|pin)${END_OF_WORD}`;
 const NAMED_PERSON = `(?:dr|dra|sr|sra|prof|profa|des|desa)\\.?[ \\t]{1,5}${NOUN}(?:[ \\t]{1,5}(?!(?:${STATUS}|(?:é|e|era|foi|será|is|was)${END_OF_WORD}))${NOUN}){0,4}`;
 const OWNER = `[ \\t]{1,5}(?:d[aeo]s?|ao|para(?:[ \\t]{1,5}[ao])?)[ \\t]{1,5}(?:${NAMED_PERSON}|${NOUN})`;
 const KINDS = `(?:nov[ao]|atual|antig[ao]|provis[óo]ri[ao]|tempor[áa]ri[ao]|inicial|padr[ãa]o|mestr[ae]|del[ea]s?|judicial|digital|eletr[ôo]nic[ao]|pessoal|principal|administrativ[ao])`;
 const KIND = `(?:[ \\t]{1,5}${KINDS}${END_OF_WORD}|[ \\t]{0,5}\\([ \\t]{0,5}${KINDS}[ \\t]{0,5}\\))`;
+// Anotação entre parênteses antes dos dois-pontos: "senha (gov.br): X". Só letras, porque a própria senha pode vir assim.
+const NOTE = `\\((?![ \\t]{0,5}${STATUS})[\\p{L} .-]{1,40}\\)`;
 const MODEL = '[ \\t]{1,5}\\p{L}{1,3}\\d{1,3}(?![\\p{L}\\d_-])';
 const VERB = '[ \\t]{1,5}(?:é|e|era|foi|será|is|was)(?![\\p{L}\\d_-])';
-const PHRASE_AND_SEPARATOR = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|chave|pin|credencial)(?=[ \\t(])(?:${OWNER}|${KIND}|${MODEL}){0,5}(?:${VERB})?)(\\\\{0,3}["'\`]?[ \\t]{0,5}[:=]\\s{0,5})`, 'giu');
+const PHRASE_AND_SEPARATOR = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|chave|pin|credencial)(?=[ \\t(])(?:${OWNER}|${KIND}|${MODEL}|[ \\t]{0,5}${NOTE}){0,5}(?:${VERB})?)(\\\\{0,3}["'\`]?[ \\t]{0,5}[:=]\\s{0,5})`, 'giu');
 // A mesma frase sem separador: "a senha do usuario e X", "a senha dele é X", "senha provisória X".
-const LOOSE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:${OWNER}){1,4}(?:${KIND}|${MODEL}){0,2}${VERB}|(?:${KIND}){1,2}(?:${VERB})?|${VERB}|[ \\t]{1,5}(?:de acesso|da api|do usuário|incorret[ao]|inválid[ao]|invalid))?[ \\t]{1,5}["'\`]?)([^\\s"'\`<>]+)`, 'giu');
+const LOOSE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:${OWNER}){1,4}(?:${KIND}|${MODEL}){0,2}${VERB}|(?:${KIND}){1,2}(?:${VERB})?|${VERB}|[ \\t]{1,5}(?:de acesso|da api|do usuário|incorret[ao]|inválid[ao]|invalid))?[ \\t]{1,5}["'\`]?)(?!${NOTE}[ \\t]{0,5}[:=])([^\\s"'\`<>]+)`, 'giu');
 // Qualquer outra frase curta com a senha ("senha de quem assina no PJe - X"): só sai o que tem forma de credencial.
 const ANY_WORDS = `(?:[ \\t]{1,5}(?!${STATUS})${NOUN}\\.?|[ \\t]{0,5}\\((?![ \\t]{0,5}${STATUS})[^()\\n]{1,40}\\)){0,12}`;
-const FREE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|pin|credencial)${ANY_WORDS}?)([ \\t]{0,5}[:=][ \\t]{0,5}|[ \\t]{1,5}[-\\u2013\\u2014][ \\t]{1,5}|[ \\t]{1,5}(?:é|era|foi|será|is|was)[ \\t]{1,5})(["'\`]?)([^\\s"'\`<>]+)`, 'giu');
+const FREE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|pin|credencial)${ANY_WORDS}?)([ \\t]{0,5}[:=][ \\t]{0,5}|[ \\t]{1,5}[-\\u2013\\u2014][ \\t]{1,5}|[ \\t]{1,5}(?:é|era|foi|será|is|was)[ \\t]{1,5})(["'\`]?)([^\\s"'\`<>]+)`, 'giu');
 // Valor entre aspas com quebra de linha no meio: só quando as aspas fecham logo adiante e o texto segue como o de um campo.
 const CLOSED = '(?=[\\s,;)}\\]]|$)';
 const SECRET_VALUE = new RegExp(
