@@ -1,5 +1,3 @@
-import { contactScopeKey, namesSharingDocument, namesWithManyDocuments, normalizeContactDocument, sharedDocumentNotice } from '../core/contact-identity.js?v=3.6.1-r41c.1';
-
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const iconSvg = name => `<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-${name}"></use></svg>`;
 
@@ -62,6 +60,9 @@ export function createImporterFeature({
   upsertProcess = () => {},
   upsertContact = () => {},
   upsertTask = () => {},
+  // Conferências de Contatos: o documento que aparece com outro nome e os nomes que o envio traz com mais de um documento.
+  contactDocumentNotice = () => '',
+  contactAmbiguousNames = () => new Set(),
   onRenderAll = () => {},
   onSwitchView = () => {},
   presentation = null
@@ -131,7 +132,7 @@ export function createImporterFeature({
         return null;
       }
       const consolidated = results.length === 1 && parsed.length === 1 ? results[0] : this.consolidate(results);
-      consolidated.notices = [...consolidated.notices, ...this.documentNotices(consolidated.contacts)];
+      consolidated.notices = [...consolidated.notices, contactDocumentNotice(consolidated.contacts)].filter(Boolean);
       importedSpreadsheetData = consolidated;
       importedBatch = results.length === 1 && parsed.length === 1 ? null : results;
       this.renderPreview(consolidated);
@@ -143,14 +144,6 @@ export function createImporterFeature({
         failures ? 'warning' : 'success'
       );
       return consolidated;
-    },
-
-    /** O documento que já está no cadastro, ou em outro arquivo do envio, com outro nome. */
-    documentNotices(contacts) {
-      const arriving = new Set(contacts.map(contact => normalizeContactDocument(contact.document)));
-      const registered = (store?.state?.contacts || []).filter(item => contactScopeKey(item) === 'office');
-      const shared = namesSharingDocument([...registered, ...contacts]).filter(({ key }) => arriving.has(key));
-      return shared.length ? [sharedDocumentNotice(shared)] : [];
     },
 
     async parseFile(file) {
@@ -368,7 +361,7 @@ export function createImporterFeature({
       try {
         const batch = Array.isArray(importedBatch) && importedBatch.length ? importedBatch : null;
         const importedIds = new Set();
-        const ambiguousNames = namesWithManyDocuments((batch || [data]).flatMap(file => file.contacts || []));
+        const ambiguousNames = contactAmbiguousNames((batch || [data]).flatMap(file => file.contacts || []));
         const applied = (batch || [data]).map(file => (file.ok === false
           ? { filename: file.filename, ok: false, error: file.error }
           : this.applyFile(file, importedIds, ambiguousNames)));

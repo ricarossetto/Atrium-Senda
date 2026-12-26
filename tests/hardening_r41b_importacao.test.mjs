@@ -149,7 +149,8 @@ function importerOf(tab, person) {
   const feature = createImporterFeature({
     store: tab.store, documentRef: { getElementById: id => elements[id] || null }, showToast: (message, type) => toasts.push([type || '', message]),
     secureFetch: (route, options) => person.post(route, JSON.parse(options.body)),
-    upsertProcess: record => tab.feature.upsertExternalProcess(record), upsertContact: (record, options) => contacts.upsertExternalContact(record, options), upsertTask: record => tasks.upsertExternalTask(record)
+    upsertProcess: record => tab.feature.upsertExternalProcess(record), upsertContact: (record, options) => contacts.upsertExternalContact(record, options),
+    contactDocumentNotice: list => contacts.importDocumentNotice(list), contactAmbiguousNames: list => contacts.importAmbiguousNames(list), upsertTask: record => tasks.upsertExternalTask(record)
   });
   const file = (content, name = 'planilha.csv') => ({ name, arrayBuffer: async () => new TextEncoder().encode(content).buffer });
   return { feature, elements, toasts, upload: (...contents) => feature.handleUpload(contents.map((content, index) => file(content, `planilha-${index}.csv`))) };

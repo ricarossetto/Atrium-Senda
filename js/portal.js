@@ -66,7 +66,7 @@ import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r41c.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r41c.1';
 import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r41b.1';
-import { createContactsFeature } from './features/contacts.js?v=3.6.1-r41c.1';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r41c.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r41c.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
@@ -85,7 +85,7 @@ import { createExternalCalendarFeature } from './features/external-calendar.js?v
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r41c.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
-import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41c.1';
+import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41c.2';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
@@ -1192,6 +1192,8 @@ function getAssistantContextSearchComponent() {
       upsertProcess: record => getProcessesFeature().upsertExternalProcess(record),
       upsertContact: (record, options) => getContactsFeature().upsertExternalContact(record, options),
       upsertTask: record => getTasksFeature().upsertExternalTask(record),
+      contactDocumentNotice: contacts => getContactsFeature().importDocumentNotice(contacts),
+      contactAmbiguousNames: contacts => getContactsFeature().importAmbiguousNames(contacts),
       onRenderAll: () => App.renderAll(),
       onSwitchView: view => App.switchView(view),
       presentation: importerPresenter

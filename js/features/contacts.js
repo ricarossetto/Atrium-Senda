@@ -1,6 +1,6 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
 import { buildClientContext } from '../core/client-context.js?v=3.6.1-r41b.1';
-import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, normalizeContactDocument as normalizeDocument, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r41c.1';
+import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, namesSharingDocument, namesWithManyDocuments, normalizeContactDocument as normalizeDocument, pickKeeperIndex, sharedDocumentNotice } from '../core/contact-identity.js?v=3.6.1-r41c.1';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { installPanelSizeToggleFor, isPanelMaximized, resetPanelSize, setPanelSize, syncPanelSizeControl } from '../components/panel-size.js?v=3.5.0';
@@ -185,6 +185,19 @@ export function createContactsFeature({
       }
       this.render(byId('contactSearch')?.value || '', { resetPage: true });
       return { ...sort };
+    },
+
+    /** Aviso da revisão da importação: o documento que já está no cadastro, ou em outro arquivo do envio, com outro nome. */
+    importDocumentNotice(contacts) {
+      const arriving = new Set(contacts.map(contact => normalizeDocument(contact.document)));
+      const registered = (store.state.contacts || []).filter(item => contactScopeKey(item) === 'office');
+      const shared = namesSharingDocument([...registered, ...contacts]).filter(({ key }) => arriving.has(key));
+      return shared.length ? sharedDocumentNotice(shared) : '';
+    },
+
+    /** Nomes que o envio traz com mais de um documento. */
+    importAmbiguousNames(contacts) {
+      return namesWithManyDocuments(contacts);
     },
 
     /**
