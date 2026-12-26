@@ -619,6 +619,20 @@ html[data-ui="v2"] .modal footer {
   border-color: var(--v2-color-border-subtle);
 }
 
+/* Aviso do próprio formulário (registro não salvo): fica entre os campos e os botões até a próxima tentativa. */
+html[data-ui="v2"] .modal-form-notice {
+  margin: 0;
+  padding: var(--v2-space-3) var(--v2-space-5);
+  color: var(--v2-color-foreground);
+  background: var(--v2-color-warning-soft);
+  border-top: 1px solid var(--v2-color-warning);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+html[data-ui="v2"] .modal-form-notice:empty { display: none; }
+
 html[data-ui="v2"] .modal :where(.field input, .field select, .field textarea) {
   min-height: 42px;
   color: var(--v2-color-foreground);

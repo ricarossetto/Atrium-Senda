@@ -112,6 +112,33 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     else syncPanelSizeControl(modalPanel());
   }
 
+  /** Aviso fixo do formulário, entre os campos e os botões. A região já existe vazia para o leitor de tela anunciar o texto. */
+  function noticeRegion() {
+    const footer = document.querySelector('#modalForm footer');
+    let region = document.getElementById('modalFormNotice');
+    if (!region && footer) {
+      region = document.createElement('p');
+      region.id = 'modalFormNotice';
+      region.className = 'modal-form-notice';
+      region.setAttribute('role', 'alert');
+      footer.before(region);
+    }
+    return region;
+  }
+
+  function showNotice(message) {
+    const region = noticeRegion();
+    if (!region) return false;
+    region.textContent = String(message || '');
+    region.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  }
+
+  function clearNotice() {
+    const region = document.getElementById('modalFormNotice');
+    if (region) region.textContent = '';
+  }
+
   function open(mode, title, eyebrow, fields, defaults = {}, topHtml = '', trailHtml = '') {
     lastFocusedElement = document.activeElement;
     previousBodyOverflow = document.body.style.overflow;
@@ -170,6 +197,8 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
           ? renderMonitoringSections(mode, fields, renderField)
       : `<div class="form-grid">${fields.map(renderField).join('')}</div>`;
     document.getElementById('modalFields').innerHTML = `${topHtml}${fieldsHtml}${trailHtml}`;
+    noticeRegion();
+    clearNotice();
     installModalComboboxes(document.getElementById('modalFields'));
     onFieldContextOpen?.();
     installFieldContext(document.getElementById('modalFields'), fields, getFieldOptions);
@@ -263,6 +292,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     document.getElementById('appShell')?.removeAttribute('inert');
     onModeChange?.(null);
     document.getElementById('modalForm').reset();
+    clearNotice();
     const footerSubmit = document.querySelector('#modalForm footer .button.gold');
     if (footerSubmit) footerSubmit.hidden = false;
     initialFormSnapshot = '';
@@ -272,7 +302,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     }
   }
 
-  return Object.freeze({ init, open, close, requestClose, hasUnsavedChanges });
+  return Object.freeze({ init, open, close, requestClose, hasUnsavedChanges, showNotice, clearNotice });
 }
 
 export function installModalComboboxes(root) {

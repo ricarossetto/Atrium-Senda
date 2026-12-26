@@ -101,8 +101,8 @@ import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r40b.3';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40j.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r40j.1';
-/** Formulários que gravam cliente e a coleção de cada um. */
-const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes' });
+/** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
+const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes', contact: 'contacts' });
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -2732,6 +2732,7 @@ function getAssistantContextSearchComponent() {
       if (this.modalMode.mode === 'guide') { this.closeModal(); return; }
       if (this.modalSubmitInFlight) return;
       this.modalSubmitInFlight = true;
+      getModalComponent().clearNotice();
       const modalSubmitButton = event.currentTarget.querySelector('button[type="submit"]');
       const modalSubmitLabel = modalSubmitButton?.textContent;
       if (modalSubmitButton) {
@@ -2810,14 +2811,14 @@ function getAssistantContextSearchComponent() {
         savedRecord = savedProcess;
         if (!await getProcessesFeature().persistAccessKey(savedProcess)) return;
       } else if (this.modalMode.mode === 'contact') {
-        getContactsFeature().saveContact(data, this.modalMode.defaults);
+        savedRecord = getContactsFeature().saveContact(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'agenda') {
         savedRecord = getAgendaFeature().saveRecord(data, this.modalMode.defaults);
-      } else if (this.modalMode.mode === 'configuration') {
         if (!savedRecord) {
           this.showFormNotice(getAgendaFeature().refusalMessage());
           return;
         }
+      } else if (this.modalMode.mode === 'configuration') {
         getConfigurationFeature().saveRecord(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'term') {
         if (!getMonitoringFeature().saveTerm(data, this.modalMode.defaults)) return;
@@ -2866,9 +2867,13 @@ function getAssistantContextSearchComponent() {
         this.toast(getConfigurationFeature().refusedMessage(submittedSection), 'warning');
         return;
       }
-      if (Store.lastFlush?.discardedCollections?.length) this.renderAll();
+      if (Store.lastFlush?.discardedCollections?.length || Store.lastFlush?.releasedRecords?.length) this.renderAll();
+      if (notice?.saved === false) {
+        this.showFormNotice(notice.message);
+        return;
+      }
       if (notice) {
-        this.toast(notice.message, 'warning');
+        this.toast(notice.message, notice.released ? 'success' : 'warning');
         return;
       }
       this.toast('Registro salvo com sucesso.', 'success');
@@ -2880,6 +2885,9 @@ function getAssistantContextSearchComponent() {
         if (modalSubmitButton?.isConnected) {
           modalSubmitButton.disabled = false;
           modalSubmitButton.textContent = modalSubmitLabel;
+          // O botão desativado perde o foco; se o formulário continuou aberto, ele volta para onde a pessoa estava.
+          const stillOpen = this.modalMode && !document.getElementById('modalBackdrop')?.classList.contains('hidden');
+          if (stillOpen && (!document.activeElement || document.activeElement === document.body)) modalSubmitButton.focus();
         }
       }
     },

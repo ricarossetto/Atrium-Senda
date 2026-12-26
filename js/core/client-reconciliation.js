@@ -53,6 +53,16 @@ export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o process
 
 export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
 
+/** No cadastro do próprio processo ou contato não há lista de processos para escolher. */
+export const DISCARDED_CADASTRO_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Confira os dados ou fale com quem administra o escritório.';
+
+/** Edição devolvida inteira: não diz qual vínculo foi recusado, porque ele pode ser particular de outra pessoa. */
+export const RESTORED_RECORD_MESSAGE = 'Alteração não salva: seu acesso não permite gravar com os dados informados, e o registro continua como estava. Confira o número do processo ou fale com quem administra o escritório.';
+
+export const RELEASED_RECORD_MESSAGE = 'Registro salvo. Ele não aparece mais para você, porque o acesso depende do responsável ou do processo.';
+
+const listsRecord = (records, collection, sent) => (Array.isArray(records) ? records : []).some(item => item?.collection === collection && String(item.id) === String(sent?.id));
+
 /** O registro que esta tela enviou não está mais nela? `records` já é a versão gravada. */
 export function recordWasDiscarded(records, sent) {
   return Boolean(sent?.id) && !(Array.isArray(records) ? records : []).some(item => item?.id === sent.id);
@@ -73,12 +83,16 @@ export function clientWasRefused(records, sent) {
 
 /**
  * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
- * falso, o registro não existe em nenhum outro lugar: o formulário precisa continuar aberto.
+ * falso, o que a pessoa digitou não existe em nenhum outro lugar: o formulário precisa continuar aberto.
  */
 export function refusalNotice(store, collection, sent) {
-  if (!collection || !store.lastFlush?.discardedCollections?.includes?.(collection)) return null;
+  if (!collection || !sent?.id) return null;
+  const last = store.lastFlush;
   const records = store.state[collection];
-  if (recordWasDiscarded(records, sent)) return { saved: false, message: DISCARDED_RECORD_MESSAGE };
+  if (listsRecord(last?.restoredRecords, collection, sent)) return { saved: false, message: RESTORED_RECORD_MESSAGE };
+  if (listsRecord(last?.releasedRecords, collection, sent) && recordWasDiscarded(records, sent)) return { saved: true, released: true, message: RELEASED_RECORD_MESSAGE };
+  if (!last?.discardedCollections?.includes?.(collection)) return null;
+  if (recordWasDiscarded(records, sent)) return { saved: false, message: ['processes', 'contacts'].includes(collection) ? DISCARDED_CADASTRO_MESSAGE : DISCARDED_RECORD_MESSAGE };
   return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
 }
 

@@ -623,8 +623,12 @@ export const Store = {
       const discardedCollections = Array.isArray(payload.discardedCollections)
         ? payload.discardedCollections.filter(name => typeof name === 'string')
         : [];
-      if (discardedCollections.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, discardedCollections);
-      return { ok: true, discardedCollections, revision: this.revision };
+      // `restoredRecords`: a edição foi recusada e o registro voltou à versão gravada. `releasedRecords`: a edição foi
+      // gravada, mas quem editou deixou de ver o registro (delegou a tarefa, retirou o processo).
+      const [restoredRecords, releasedRecords] = [payload.restoredRecords, payload.releasedRecords].map(list => (Array.isArray(list) ? list.filter(item => item?.collection && item?.id) : []));
+      const changedByServer = [...new Set([...discardedCollections, ...releasedRecords.map(item => String(item.collection))])];
+      if (changedByServer.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, changedByServer);
+      return { ok: true, discardedCollections, restoredRecords, releasedRecords, revision: this.revision };
     } catch (error) {
       const detail = error?.persistenceDetail || persistenceFailureDetail(null, '');
       if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
@@ -636,7 +640,7 @@ export const Store = {
     }
   },
   /**
-   * O servidor recusou parte da gravação: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
+   * O servidor recusou parte da gravação, ou ela tirou da pessoa o acesso a um registro: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
    * (`sent`). A revisão lida só é adotada com o estado inteiro reaplicado. Se outra pessoa mudou a mesma informação nesse
    * intervalo, só as coleções recusadas são trocadas e a revisão continua a desta gravação: a próxima recebe o conflito
    * e o informa, sem sobrescrever ninguém. Sem leitura utilizável, a tela fica como está e grava de novo na próxima vez.
