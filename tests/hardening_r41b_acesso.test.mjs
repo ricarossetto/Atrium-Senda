@@ -1,14 +1,14 @@
 /**
- * Rodadas 41B a 41E — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03, R41A-P2-07, REV41B-BLK-03 e OBS-04,
- * REV41C-OBS-01 e 06, REV41D-OBS-01, 02 e 05: a edição que tira o acesso de quem
+ * Rodadas 41B a 41F — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03, R41A-P2-07, REV41B-BLK-03 e OBS-04,
+ * REV41C-OBS-01 e 06, REV41D-OBS-01, 02 e 05, REV41E-OBS-04: a edição que tira o acesso de quem
  * edita grava o registro em vez de apagá-lo; a recusa devolve a versão gravada e aparece no formulário; e quem
  * cadastra continua vendo o que cadastrou. Store e servidor reais, nos dois modos de acesso.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DISCARDED_CADASTRO_MESSAGE, DISCARDED_RECORD_MESSAGE, RELEASED_RECORD_MESSAGE, RESTORED_RECORD_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
-import { materializeCollection } from '../js/core/recurrence.js';
+import { DISCARDED_CADASTRO_MESSAGE, DISCARDED_RECORD_MESSAGE, DISCARDED_SERIES_MESSAGE, RELEASED_RECORD_MESSAGE, RESTORED_RECORD_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
+import { applyRecurrenceEdit, materializeCollection } from '../js/core/recurrence.js';
 import { createAgendaFeature } from '../js/features/agenda.js';
 import { mergePrivateScopeState, mergeVisibleClientState, restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
 import { submittedSeries, undoIncompleteSplits } from '../lib/office/series-split.mjs';
@@ -368,7 +368,7 @@ test('REV41C-OBS-01: série nova recusada por qualquer motivo desfaz a divisão 
         const tab = await openTab(ana, context.url);
         const notice = await saveOccurrence(tab, '2099-03-09', { title: 'Digitado', ...fields, recurrenceScope: 'following' });
         if (!refused) { assert.equal(notice, null, where); continue; }
-        assert.deepEqual(notice, { saved: false, message: DISCARDED_RECORD_MESSAGE }, where);
+        assert.deepEqual(notice, { saved: false, message: DISCARDED_SERIES_MESSAGE }, where);
         assert.deepEqual(tab.store.lastFlush.restoredRecords.map(item => item.id).sort(), ['serie', 'x1'], where);
         assert.deepEqual((await read()).agenda, before, `${where}: o acervo volta ao que estava gravado`);
         for (const person of [gestor, ana]) assert.deepEqual(await daysSeenBy(person), ['03-02 Reunião', '03-09 Reunião', '03-17 Remarcada'], `${where}: ${person.name}`);
@@ -471,7 +471,7 @@ test('REV41D-OBS-01: se a série antiga não fica encerrada, a divisão é desfe
       typeOccurrence(tab, '2099-03-02', { title: 'Reunião', process: SECRET, processId: '', recurrenceScope: 'series' });
       const next = typeOccurrence(tab, '2099-03-16', { title: 'Seguintes', ...linked, recurrenceScope: 'following' });
       assert.equal(await tab.store.flush(), true);
-      assert.deepEqual(refusalNotice(tab.store, 'agenda', next), { saved: false, message: DISCARDED_RECORD_MESSAGE }, mode);
+      assert.deepEqual(refusalNotice(tab.store, 'agenda', next), { saved: false, message: DISCARDED_SERIES_MESSAGE }, mode);
       assert.equal(JSON.stringify(tab.store.lastFlush).includes(RESERVED), false, mode);
       assert.deepEqual((await read()).agenda, before, `${mode}: o acervo volta ao que estava gravado`);
       for (const person of [gestor, ana]) assert.deepEqual(await daysSeenBy(person), FIVE, `${mode}: ${person.name}`);
@@ -495,6 +495,34 @@ test('REV41D-OBS-01: se a série antiga não fica encerrada, a divisão é desfe
       assert.deepEqual(await daysSeenBy(ana), []);
     });
   }, ['associada', 'socio', 'gestor']);
+});
+
+test('REV41E-OBS-04: se um colega já dividiu a série, vale a divisão dele, e o aviso não culpa a falta de acesso', async () => {
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    const { associada: ana, socio: beatriz, gestor } = people;
+    await inBothModes(async mode => {
+      const linked = { process: MINE, processId: 'p-meu' };
+      await write({ audit: [], processes: [officeCase('p-meu', MINE, ana, { responsibleUserIds: [ana.id, beatriz.id] })], agenda: [mondays('serie', linked)] });
+      const late = await openTab(ana, context.url);
+      // Beatriz grava pela rota: o Store do teste é um só, e a aba de Ana precisa continuar como foi aberta.
+      const answer = await beatriz.save(state => { state.agenda = applyRecurrenceEdit({ items: state.agenda, masterId: 'serie', occurrenceDate: '2099-03-16', scope: 'following', patch: { title: 'De Beatriz' }, createId: () => 'de-beatriz' }).items; });
+      assert.equal(answer.discardedCollections, undefined, mode);
+      const stored = (await read()).agenda;
+      const notice = await saveOccurrence(late, '2099-03-16', { title: 'De Ana', ...linked, recurrenceScope: 'following' });
+      assert.deepEqual(notice, { saved: false, message: DISCARDED_SERIES_MESSAGE }, mode);
+      assert.doesNotMatch(notice.message, /acesso|permite|colega|particular/, mode);
+      assert.deepEqual((await read()).agenda, stored, `${mode}: a divisão de Beatriz continua como estava`);
+      for (const person of [gestor, beatriz, ana]) assert.deepEqual(await daysSeenBy(person), [...FIVE.slice(0, 2), '03-16 De Beatriz', '03-23 De Beatriz', '03-30 De Beatriz'], `${mode}: ${person.name}`);
+      // Com a página atualizada, a mesma mudança é aceita.
+      assert.equal(await saveOccurrence(await openTab(ana, context.url), '2099-03-16', { title: 'De Ana', ...linked, recurrenceScope: 'series' }), null, mode);
+    });
+  }, ['associada', 'socio', 'gestor']);
+  // O motivo certo continua nos outros registros; só a parte de uma série recebe o aviso dela.
+  const notice = (collection, record) => refusalNotice({ state: { [collection]: [] }, lastFlush: { discardedCollections: [collection] } }, collection, { id: 'x', ...record });
+  assert.equal(notice('agenda', { recurrence: { exceptionOf: 'serie', occurrenceDate: '2099-03-16' } }).message, DISCARDED_SERIES_MESSAGE);
+  assert.equal(notice('agenda', { recurrence: { seriesId: 'x', rule: { frequency: 'weekly' } } }).message, DISCARDED_RECORD_MESSAGE);
+  for (const collection of ['agenda', 'tasks', 'leads', 'intimations']) assert.equal(notice(collection, {}).message, DISCARDED_RECORD_MESSAGE, collection);
+  for (const collection of ['contacts', 'processes']) assert.equal(notice(collection, {}).message, DISCARDED_CADASTRO_MESSAGE, collection);
 });
 
 test('REV41D-OBS-01: a conferência distingue a série que continua da que foi encerrada, movida, excluída ou deixou de repetir', () => {

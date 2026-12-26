@@ -53,6 +53,9 @@ export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o process
 
 export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
 
+/** Parte de uma série recorrente: a recusa também acontece quando um colega dividiu ou excluiu a série antes. Não diz qual foi o motivo. */
+export const DISCARDED_SERIES_MESSAGE = 'Alteração não salva: a série mudou ou não aceita estes dados. Atualize a página e confira a série e o processo informado.';
+
 /** No cadastro do próprio processo ou contato não há lista de processos para escolher. */
 export const DISCARDED_CADASTRO_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Confira os dados ou fale com quem administra o escritório.';
 
@@ -81,6 +84,11 @@ export function clientWasRefused(records, sent) {
     || ['process', 'processNumber'].some(field => Boolean(normalizeProcessNumber(sent[field])) && normalizeProcessNumber(saved[field]) !== normalizeProcessNumber(sent[field])));
 }
 
+function discardedMessage(collection, sent) {
+  if (['processes', 'contacts'].includes(collection)) return DISCARDED_CADASTRO_MESSAGE;
+  return sent.recurrence?.splitFrom || sent.recurrence?.exceptionOf ? DISCARDED_SERIES_MESSAGE : DISCARDED_RECORD_MESSAGE;
+}
+
 /**
  * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
  * falso, o que a pessoa digitou não existe em nenhum outro lugar: o formulário precisa continuar aberto.
@@ -92,7 +100,7 @@ export function refusalNotice(store, collection, sent) {
   if (listsRecord(last?.restoredRecords, collection, sent)) return { saved: false, message: RESTORED_RECORD_MESSAGE };
   if (listsRecord(last?.releasedRecords, collection, sent) && recordWasDiscarded(records, sent)) return { saved: true, released: true, message: RELEASED_RECORD_MESSAGE };
   if (!last?.discardedCollections?.includes?.(collection)) return null;
-  if (recordWasDiscarded(records, sent)) return { saved: false, message: ['processes', 'contacts'].includes(collection) ? DISCARDED_CADASTRO_MESSAGE : DISCARDED_RECORD_MESSAGE };
+  if (recordWasDiscarded(records, sent)) return { saved: false, message: discardedMessage(collection, sent) };
   return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
 }
 
