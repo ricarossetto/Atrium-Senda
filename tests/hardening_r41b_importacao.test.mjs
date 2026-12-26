@@ -741,6 +741,7 @@ const OWN_COLUMNS = [
   ['CPF;Autor;CPF do réu;Telefone;Réu', `${ANA_CPF};Ana Teste;${BIA_CPF};5190002;Bia Teste`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
   ['Réu;Autor;CPF do autor;CPF do réu;Telefone', `Bia Teste;Ana Teste;${ANA_CPF};${BIA_CPF};5190002`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
   ['Nome;CPF;Telefone;Cônjuge;Telefone do cônjuge;E-mail', `Ana Teste;${ANA_CPF};5190001;Bia Teste;5190002;bia@example.test`, FULL, ['Cônjuge', 'Telefone do cônjuge', 'E-mail']],
+  ['Cliente;CPF;Banco réu;CNPJ;Telefone', `Ana Teste;${ANA_CPF};Banco Teste;00.000.002/0001-72;5190002`, { document: ANA_CPF }, ['Banco réu', 'CNPJ', 'Telefone']],
   ['Cliente;Réu;CPF do réu;Telefone;E-mail', `Ana Teste;Bia Teste;${BIA_CPF};5190002;bia@example.test`, {}, ['CPF do réu', 'Telefone', 'E-mail']],
   ['Autor;CPF;Réu;Telefone do réu;Telefone', `Ana Teste;${ANA_CPF};Bia Teste;5190002;5190003`, { document: ANA_CPF }, ['Telefone do réu', 'Telefone']],
   // Causa B: dado pessoal entre o nome e o telefone é da mesma pessoa.
@@ -755,6 +756,9 @@ const OWN_COLUMNS = [
   ['Cliente;Telefone;Tribunal;Telefone;E-mail', 'Ana Teste;5190001;Tribunal Teste;5190002;vara@example.test', { mobile: '5190001', city: 'Tribunal Teste' }, ['Telefone (2)', 'E-mail']],
   ['Cliente;Telefone;Comarca;Telefone;CPF', `Ana Teste;5190001;Esteio;5190002;${ANA_CPF}`, { ...FULL, city: 'Esteio' }, ['Telefone (2)']],
   ['Cliente;Telefone;Órgão julgador;Telefone', 'Ana Teste;;Órgão Teste;5190002', { city: 'Órgão Teste' }, ['Telefone (2)']],
+  ['Cliente;Telefone;Juízo;Telefone;E-mail', 'Ana Teste;5190001;Juízo Teste;5190002;vara@example.test', { mobile: '5190001' }, ['Juízo', 'Telefone (2)', 'E-mail']],
+  ...['vara', 'comarca', 'cartório', 'juízo'].map(title => [`Cliente;Telefone da ${title};E-mail da ${title}`, 'Ana Teste;5190002;vara@example.test', {}, [`Telefone da ${title}`, `E-mail da ${title}`]]),
+  ['Cliente;Telefone;Cidade da comarca', 'Ana Teste;5190001;Esteio', { mobile: '5190001', city: 'Esteio' }, []],
   ['Cliente;Telefone;Destinatário;Telefone', 'Ana Teste;;Bia Teste;5190002', {}, ['Destinatário', 'Telefone (2)']],
   // REV41E-OBS-02: quando um dado se repete ao lado de um título incerto, tudo ao lado dele é de outra pessoa.
   ...['Titular', 'Empresa', 'Empregador', 'Locatário', 'Coautor', 'Nome 2'].map(title => [`Cliente;CPF;Telefone;${title};CPF;Telefone;E-mail`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF};5190002;bia@example.test`, FULL, [title, 'CPF (2)', 'Telefone (2)', 'E-mail']]),
