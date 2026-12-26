@@ -492,18 +492,20 @@ function prepararCalculoValido(feature, { confirmarRevisao = true } = {}) {
 
 /* Validação de hipótese usa a rota barata e alimenta blockers. */
 {
-  let rota = null;
+  const rotas = [];
   const { feature } = criarFeature({
     handler: (url) => {
-      rota = url;
+      rotas.push(url);
       return respostaJson({ ok: true, valido: false, status: 'blocked', blockers: ENVELOPE_BLOQUEADO.blockers, warnings: [] });
     }
   });
   feature.lc142Abrir();
   feature.lc142NovaHipotese();
   feature.lc142IrPara('revisao');
+  // Abrir a tela consulta os limites do motor e a série do índice; aqui importa só o que a validação pede.
+  const naAbertura = rotas.length;
   await feature.lc142ValidarHipotese();
-  igual(rota, '/api/calc/previdenciario/lc142/validar-hipotese', 'Validação não usou a rota barata.');
+  igual(rotas.slice(naAbertura).filter(url => url.startsWith('/api/calc/previdenciario/')).join(), '/api/calc/previdenciario/lc142/validar-hipotese', 'Validação não usou a rota barata.');
   igual(feature.lc142State.validacao.valido, false, 'Validação deveria declarar hipótese inválida.');
   igual(feature.lc142State.blockers.length, ENVELOPE_BLOQUEADO.blockers.length, 'Blockers do servidor não alimentaram a revisão.');
 }

@@ -141,6 +141,9 @@ try {
   const ledger = await page.evaluate(async () => (await window.AtriumAuth.secureFetch('/api/audit/export')).json());
   assert.deepEqual({ ...exported.data, exportedAt: null }, { ...ledger, exportedAt: null }, 'O arquivo deve ser o registro que o servidor devolve.');
   assert.ok(Date.parse(exported.data.exportedAt));
+  // Comparar só com a resposta do servidor não acusaria o autor que faltasse nos dois lados.
+  const signedIn = await page.evaluate(() => window.AtriumAuth.currentUser.displayName || window.AtriumAuth.currentUser.username);
+  assert.deepEqual([...new Set(exported.data.events.map(event => event.actor))], [signedIn], 'Todo evento sai com o autor autenticado.');
   assert.equal(exported.data.total, UI_V2_AUDIT_FIXTURE.length, 'Exportação deve usar o registro completo, não o filtro visual.');
   const eventContent = events => events.map(({ id, action, detail }) => ({ id, action, detail })).sort((left, right) => left.id.localeCompare(right.id));
   assert.deepEqual(eventContent(exported.data.events), eventContent(UI_V2_AUDIT_FIXTURE), 'Todos os eventos devem sair com ação e detalhe íntegros.');

@@ -844,6 +844,7 @@ try {
   await page.fill('#field-client', 'Processo Corrigido Sintético');
   await page.click('#modalForm button[type="submit"]');
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  assert.equal(stateWrites, 2, 'O formulário corrigido deve ser enviado uma única vez.');
   await page.unroute('**/api/state', watchState);
 
   await page.evaluate(() => window.Atrium.Store.flush());

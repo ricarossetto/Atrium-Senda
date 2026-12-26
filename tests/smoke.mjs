@@ -77,10 +77,9 @@ try {
     if (backdrop) backdrop.classList.add('hidden');
     window.Atrium.App.renderAll();
   });
-  try {
-    const tourSkip = page.locator('#tourSkipButton');
-    if (await tourSkip.isVisible()) await tourSkip.click();
-  } catch {}
+  // O tour abre depois da carga, em instante que varia: é fechado sempre que aparecer sobre a tela.
+  const tourSkip = page.locator('#tourSkipButton');
+  await page.addLocatorHandler(tourSkip, () => tourSkip.click());
 
   const brandBox = await page.locator('.brand').boundingBox();
   assert(brandBox, 'Identidade visual do JurisFlow ausente.');

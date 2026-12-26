@@ -43,7 +43,7 @@ for (const forbiddenCollection of [
   assert.equal(financialSource.includes(forbiddenCollection), false, 'Financeiro não pode criar coleção: ' + forbiddenCollection + '.');
 }
 assert.match(financialSource, /^import \{ Store \} from '\.\.\/core\/store\.js(\?v=[^']*)?';/);
-assert.equal((financialSource.match(/^import /gm) || []).length, 4, 'Financeiro importa Store oficial, combobox compartilhado, a transição de página e o gráfico — sem transporte paralelo.');
+assert.equal((financialSource.match(/^import /gm) || []).length, 5, 'Financeiro importa Store oficial, combobox compartilhado, a regra do plano, a transição de página e o gráfico — sem transporte paralelo.');
 assert.match(financialSource, /import \{ installModalComboboxes \} from '\.\.\/components\/modal\.js(?:\?v=[^']*)?';/);
 assert.match(portalSource, /import \{ createFinancialFeature \} from '\.\/features\/financial\.js(\?v=[^']*)?';/);
 assert.equal((portalSource.match(/createFinancialFeature\(/g) || []).length, 1, 'Portal deve instanciar Financeiro uma única vez.');

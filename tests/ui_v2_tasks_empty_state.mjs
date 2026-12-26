@@ -45,6 +45,8 @@ for (const direct of ['js/views/ui-v2/icons.js', 'js/core/member-avatar.js', 'js
 for (const module of servedModules) {
   assert.match(module, /^js\/(?:core|views\/ui-v2)\//, `A tela de Tarefas não pode depender de ${module}.`);
   assert.doesNotMatch(module, /^js\/core\/(?:store|api|auth-client)\.js$/, `A tela de Tarefas não pode acessar dados por ${module}.`);
+  // Vale para qualquer módulo, com o nome que tiver: a tela só desenha o que recebe.
+  assert.doesNotMatch(read(module), /\bfetch\s*\(|\bsecureFetch\b|\/api\/|\blocalStorage\b|\bsessionStorage\b|\bXMLHttpRequest\b|\bsendBeacon\b/, `${module} não pode acessar rede nem armazenamento.`);
 }
 
 const assets = new Map([

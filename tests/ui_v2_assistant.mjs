@@ -17,7 +17,8 @@ console.log('  ATRIUM — UI V2 LEGAL AI WORKSPACE');
 console.log('===============================================================\n');
 
 assert.equal((portalSource.match(/createAssistantFeature\s*\(/g) || []).length, 1, 'Deve existir uma única Assistant Feature.');
-assert.doesNotMatch(featureSource, /^\s*import\s/m);
+// O plano decide o que aparece; dados e rede chegam por injeção, e não por importação.
+assert.deepEqual([...featureSource.matchAll(/^\s*import\s[^'"]*['"]([^'"?]+)/gm)].map(([, file]) => file), ['../core/plan-access.js']);
 assert.doesNotMatch(featureSource, /\bfetch\s*\(|\bStore\b|store\.state|localStorage|sessionStorage/);
 assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|secureFetch|chatHistory|isTyping|localStorage|sessionStorage|\/api\/ai\//);
 assert.match(featureSource, /history:\s*chatHistory\.slice\(-12\)/);
