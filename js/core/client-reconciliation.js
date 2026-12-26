@@ -40,12 +40,13 @@ export function markNewClient(records, created, defaults, processes, now = new D
 
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
 
-/** O servidor devolveu o cliente ou o vínculo que esta tela acabou de enviar? `records` já é a versão gravada. */
+/** O servidor devolveu o cliente, o vínculo ou o número do processo que esta tela acabou de enviar? `records` já é a versão gravada. */
 export function clientWasRefused(records, sent) {
   if (!sent?.id) return false;
   const saved = (Array.isArray(records) ? records : []).find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent));
   return Boolean(saved) && (normalizedName(saved.client) !== normalizedName(sent.client)
-    || ['contactId', 'processId'].some(field => Boolean(sent[field]) && String(saved[field] || '') !== String(sent[field])));
+    || ['contactId', 'clientContactId', 'processId'].some(field => Boolean(sent[field]) && String(saved[field] || '') !== String(sent[field]))
+    || ['process', 'processNumber'].some(field => Boolean(normalizeProcessNumber(sent[field])) && normalizeProcessNumber(saved[field]) !== normalizeProcessNumber(sent[field])));
 }
 
 /**
