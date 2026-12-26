@@ -10,7 +10,7 @@ import test from 'node:test';
 import { DISCARDED_CADASTRO_MESSAGE, DISCARDED_RECORD_MESSAGE, RELEASED_RECORD_MESSAGE, RESTORED_RECORD_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
 import { materializeCollection } from '../js/core/recurrence.js';
 import { createAgendaFeature } from '../js/features/agenda.js';
-import { restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
+import { mergeVisibleClientState, restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
 import { submittedSeries, undoIncompleteSplits } from '../lib/office/series-split.mjs';
 import { RESERVED, own, scenario, task } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
@@ -440,6 +440,11 @@ test('REV41C-OBS-06: série recusada não conta como criada no mesmo envio, e a 
       }
     });
   }, ['associada']);
+  // A regra vale já na fusão, sem depender da conferência que desfaz a divisão depois dela.
+  const current = { processes: [officeCase('p-alheio', OTHERS, null)], agenda: [] };
+  const merged = agenda => mergeVisibleClientState(current, { ...current, agenda }, { id: 'u-1', permissions: [] }).agenda.map(item => item.id);
+  assert.deepEqual(merged([weekly('nova', { process: OTHERS, processId: 'p-alheio' }), exceptionOf('x1', 'nova')]), []);
+  assert.deepEqual(merged([exceptionOf('x1', 'nova'), weekly('nova')]).sort(), ['nova', 'x1']);
 });
 
 test('REV41B-OBS-04: lançamento financeiro ligado ao particular de outra pessoa volta à versão gravada, com aviso', async () => {
