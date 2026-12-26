@@ -836,6 +836,10 @@ const REVIEW_41F = [
   ['Cliente;CPF;Telefone;Banco;Agência;Conta;E-mail', `Ana Teste;${ANA_CPF};5190001;x;1;2;ana@example.test`, ALL, ['Banco', 'Agência', 'Conta']],
   ['Telefone;Cliente;Celular;E-mail;Banco;Agência;Conta', '5190003;Ana Teste;5190001;ana@example.test;x;1;2', { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', 'Banco', 'Agência', 'Conta']],
   ['Cliente;Telefone;Banco / Agência;Celular;E-mail', 'Ana Teste;5190003;x;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', 'Banco / Agência']],
+  ...['Agência;Banco', 'Conta;Banco', 'PIX;Banco', 'Banco (código)', 'Banco do cliente', 'Banco do autor', 'Unidade da federação', 'Unidade consumidora', 'RG;Órgão emissor', 'Órgão emissor', 'Órgão expedidor', 'Órgão exp.'].map(middle => [`Cliente;Telefone;${middle};Celular;E-mail`, `Ana Teste;5190003;${middle.replace(/[^;]+/g, 'x')};5190001;ana@example.test`, { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', ...middle.split(';')]]),
+  ['Cliente;Telefone;RG;Banco;Celular;E-mail', 'Ana Teste;5190001;x;Banco Teste;5190002;bia@example.test', { mobile: '5190001' }, ['RG', 'Banco', 'Celular', 'E-mail'], { fora: [['E-mail', 'Banco']] }],
+  // "Órgão" logo depois do RG é o emissor, mesmo sem dizer.
+  ['Cliente;Telefone;RG;Órgão;Celular;E-mail', 'Ana Teste;5190003;x;SSP;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test', city: 'SSP' }, ['Telefone', 'RG']],
   ...['Banco', 'Unidade', 'Setor'].map(title => [`Cliente;CPF;${title};Telefone;E-mail`, `Ana Teste;${ANA_CPF};x;5190001;ana@example.test`, ALL, [title]]),
   ['Razão social;Unidade;CNPJ;Telefone', 'Ana Teste;x;00.000.001/0001-91;5190001', { document: '00.000.001/0001-91', mobile: '5190001' }, ['Unidade']],
   ['Cliente;CPF;Banco;CNPJ do cliente;Telefone', `Ana Teste;;x;${BANK};5190001`, { document: BANK, mobile: '5190001' }, ['Banco']],
