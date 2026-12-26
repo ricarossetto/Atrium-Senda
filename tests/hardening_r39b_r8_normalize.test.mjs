@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../js/core/contact-identity.js';
 import { applyClientLinks } from '../lib/contacts/client-links.mjs';
+import { releaseReservedClients } from '../lib/office/reserved-client.mjs';
 import { NORMALIZE_USE, withoutComments } from './normalize-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -27,6 +28,8 @@ const REVIEWED = {
   // Os nomes chegam limitados por `applyClientLinks`. As outras duas funções não normalizam.
   'js/core/client-reconciliation.js': {
     'lib/contacts/client-links.mjs': ['applyClientReconciliation'],
+    // O nome é comparado por `normalizeContactName`, de `lib/contacts/auto-link.mjs`, que limita os acentos.
+    'lib/office/reserved-client.mjs': ['isKnownClientName'],
     'server.mjs': ['isKnownClientName', 'normalizeProcessNumber']
   },
   // Comparam só documento, escopo e campos preenchidos. `normalizeContactName` fica para a tela e os scripts de terminal.
@@ -124,6 +127,18 @@ test('OBS-04: contato com 20 mil acentos no nome não para o servidor ao vincula
     pickKeeperIndex(contacts, contacts.map((_, index) => index));
   }, 150);
   assert.ok(duplicates < 150, `procurar repetidos levou ${Math.round(duplicates)} ms`);
+});
+
+test('REV40F-BLK-01: contato particular com 20 mil acentos no nome não para o servidor no reparo da coleta', () => {
+  const mine = { scope: 'private', privateOwnerUserId: 'dona' };
+  const contacts = Array.from({ length: 5 }, (_, index) => ({ id: `c${index}`, name: `Cliente ${index}${accents}`, contactRole: 'cliente', relatedProcessNumbers: [number], ...mine }));
+  let state;
+  const ms = fastest(() => {
+    state = { contacts, processes: [{ id: 'p1', number, client: contacts[0].name, contactId: 'c0', scope: 'office' }], tasks: [{ id: 't1', externalId: 'eproc:1', process: number, client: contacts[1].name, scope: 'office' }] };
+    assert.equal(releaseReservedClients(state, [number]), 2);
+  }, 150);
+  assert.ok(ms < 150, `reparar levou ${Math.round(ms)} ms`);
+  assert.deepEqual([state.processes[0].client, state.processes[0].contactId, state.tasks[0].client], ['', '', '']);
 });
 
 test('OBS-04: com nomes comuns, o vínculo pelo servidor é o mesmo do módulo da tela', () => {
