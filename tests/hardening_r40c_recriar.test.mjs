@@ -119,7 +119,7 @@ test('REV40B-OBS-06: acervo danificado com o servidor no ar responde 503 com o m
         const body = JSON.parse(text);
         assert.match(body.message, /^O acervo não pôde ser lido agora\. .*restaure uma cópia de segurança\./, `${kind} ${route}`);
         if (method === 'POST') assert.match(body.message, /Nada foi alterado\.$/);
-        assert.deepEqual(Object.keys(body), ['message']);
+        assert.deepEqual(body, { message: body.message, code: 'STATE_UNREADABLE' });
         assert.ok(!text.includes(context.dataDirectory) && !/SENTINELA|\.mjs|at \w+|Unexpected|JSON|encrypted/.test(text), text);
       }
       const { diagnostic } = await (await context.get('/api/system/diagnostic')).json();
