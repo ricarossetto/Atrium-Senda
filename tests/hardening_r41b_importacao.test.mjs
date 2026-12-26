@@ -1,7 +1,7 @@
 /**
  * Rodadas 41B a 41G — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
  * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, REV41C-OBS-02, 03, 04, 06 e 07, REV41D-BLK-01, REV41D-OBS-03, REV41E-BLK-01,
- * REV41E-OBS-01, 02, 03 e 05 e REV41F-BLK-01.
+ * REV41E-OBS-01, 02, 03 e 05, REV41F-BLK-01 e REV41F-OBS-01 a 05.
  * A leitura usa a função do servidor; a gravação usa o importador, o Store e o servidor reais.
  */
 import assert from 'node:assert/strict';
@@ -760,10 +760,10 @@ const OWN_COLUMNS = [
   ['Cliente;Telefone;Juízo;Telefone;E-mail', 'Ana Teste;5190001;Juízo Teste;5190002;vara@example.test', { mobile: '5190001' }, ['Juízo', 'Telefone (2)', 'E-mail']],
   ...['vara', 'comarca', 'cartório', 'juízo'].map(title => [`Cliente;Telefone da ${title};E-mail da ${title}`, 'Ana Teste;5190002;vara@example.test', {}, [`Telefone da ${title}`, `E-mail da ${title}`]]),
   ['Cliente;Telefone;Cidade da comarca', 'Ana Teste;5190001;Esteio', { mobile: '5190001', city: 'Esteio' }, []],
-  ['Cliente;Telefone;Destinatário;Telefone', 'Ana Teste;;Bia Teste;5190002', {}, ['Destinatário', 'Telefone (2)']],
+  ['Cliente;Telefone;Destinatário;Telefone', 'Ana Teste;;Bia Teste;5190002', {}, ['Destinatário', 'Telefone (2)'], { fora: [['Telefone (2)', 'Destinatário']] }],
   // REV41E-OBS-02: quando um dado se repete ao lado de um título incerto, tudo ao lado dele é de outra pessoa.
-  ...['Titular', 'Empresa', 'Empregador', 'Locatário', 'Coautor', 'Nome 2'].map(title => [`Cliente;CPF;Telefone;${title};CPF;Telefone;E-mail`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF};5190002;bia@example.test`, FULL, [title, 'CPF (2)', 'Telefone (2)', 'E-mail']]),
-  ['Cliente;CPF;Empresa;CNPJ;E-mail', `Ana Teste;${ANA_CPF};Bia Teste;00.000.002/0001-72;bia@example.test`, { document: ANA_CPF }, ['Empresa', 'CNPJ', 'E-mail']],
+  ...['Titular', 'Empresa', 'Empregador', 'Locatário', 'Coautor', 'Nome 2'].map(title => [`Cliente;CPF;Telefone;${title};CPF;Telefone;E-mail`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF};5190002;bia@example.test`, FULL, [title, 'CPF (2)', 'Telefone (2)', 'E-mail'], { fora: [['E-mail', title]] }]),
+  ['Cliente;CPF;Empresa;CNPJ;E-mail', `Ana Teste;${ANA_CPF};Bia Teste;00.000.002/0001-72;bia@example.test`, { document: ANA_CPF }, ['Empresa', 'CNPJ', 'E-mail'], { fora: [['E-mail', 'Empresa']] }],
   ['Cliente;Coautor;WhatsApp do coautor', 'Ana Teste;Bia Teste;5190002', {}, ['Coautor', 'WhatsApp do coautor']],
   // Título que o ATRIUM não conhece: a alternativa fica de fora, com aviso quando o cliente fica sem o dado.
   ...['Cuidador', 'Enteado', 'Neto', 'Curatelado', 'Menor', 'Zelador'].flatMap(title => [
@@ -791,6 +791,7 @@ const OWN_COLUMNS = [
   ...['Vara', 'Processo'].map(title => [`Autor;Réu;${title};CPF;Telefone`, `Ana Teste;Bia Teste;${title === 'Vara' ? '1ª Vara Teste' : CASE_1};${ANA_CPF};5190001`, { ...FULL, city: title === 'Vara' ? '1ª Vara Teste' : '' }, []])
 ];
 const ALL = { ...FULL, email: 'ana@example.test' };
+const BANK = '00.000.002/0001-72';
 /** REV41F-BLK-01: planilhas de uma pessoa só, com tudo preenchido, lidas inteiras. */
 const ONE_PERSON = [
   ...['Empresa', 'Segurado', 'Empregador', 'Beneficiário', 'Usuário', 'Requerente', 'Convênio', 'Turma', 'Loja', 'Filial', 'Seq'].flatMap(title => [
@@ -804,6 +805,71 @@ const ONE_PERSON = [
   // "CPF" e "CPF do cliente" são da mesma pessoa: não provam que a mãe tem dados próprios.
   ['Cliente;CPF;Nome da mãe;CPF do cliente;Telefone', `Ana Teste;;x;${ANA_CPF};5190001`, FULL, ['Nome da mãe']],
   ['Autor;CPF;Responsável;E-mail;Celular do autor;Celular', `Ana Teste;${ANA_CPF};x;ana@example.test;5190001;5190003`, ALL, ['Responsável', 'Celular']]
+];
+/** As observações da revisão da 41F, no formato de `OWN_COLUMNS`. */
+const REVIEW_41F = [
+  // OBS-01: banco, órgão e semelhantes com CNPJ, telefone ou e-mail próprios são outra pessoa.
+  ...['Banco', 'Unidade', 'Fonte pagadora'].flatMap(title => [
+    [`Cliente;CPF;Telefone;${title};CNPJ;Telefone;E-mail`, `Ana Teste;;;Banco Teste;${BANK};5190002;bia@example.test`, {}, [title, 'CNPJ', 'Telefone (2)', 'E-mail'], { fora: [['CNPJ', title], ['Telefone (2)', title], ['E-mail', title]] }],
+    [`Cliente;CPF;Telefone;${title};CNPJ;Telefone;E-mail`, `Ana Teste;${ANA_CPF};5190001;Banco Teste;${BANK};5190002;bia@example.test`, FULL, [title, 'CNPJ', 'Telefone (2)', 'E-mail'], { fora: [['E-mail', title]] }],
+    [`Cliente;Celular;${title};Telefone;E-mail`, 'Ana Teste;5190001;Banco Teste;5190002;bia@example.test', { mobile: '5190001' }, [title, 'Telefone', 'E-mail'], { fora: [['E-mail', title]] }],
+    [`Cliente;CPF;${title};Endereço;CNPJ`, `Ana Teste;;Banco Teste;x;${BANK}`, {}, [title, 'Endereço', 'CNPJ'], { fora: [['CNPJ', title]] }],
+    [`CPF;Cliente;CNPJ;${title}`, `;Ana Teste;${BANK};Banco Teste`, {}, ['CNPJ', title], { fora: [['CNPJ', title]] }]
+  ]),
+  ['Cliente;CPF;Órgão;CNPJ', `Ana Teste;;Órgão Teste;${BANK}`, { city: 'Órgão Teste' }, ['CNPJ'], { fora: [['CNPJ', 'Órgão']] }],
+  ['Cliente;CPF;Órgão;CNPJ;Telefone', `Ana Teste;${ANA_CPF};Órgão Teste;${BANK};5190002`, { document: ANA_CPF, city: 'Órgão Teste' }, ['CNPJ', 'Telefone'], { fora: [['Telefone', 'Órgão']] }],
+  ['Cliente;CPF;Banco;CPF/CNPJ;Telefone', `Ana Teste;${ANA_CPF};Banco Teste;${BANK};5190002`, { document: ANA_CPF }, ['Banco', 'CPF/CNPJ', 'Telefone'], { fora: [['Telefone', 'Banco']] }],
+  ['Cliente;CPF;Banco;Documento;Telefone', `Ana Teste;${ANA_CPF};Banco Teste;${BANK};5190002`, { document: ANA_CPF }, ['Banco', 'Documento', 'Telefone'], { fora: [['Telefone', 'Banco']] }],
+  ['CNPJ;Telefone;Banco;CPF;Celular;Cliente', `${BANK};5190002;Banco Teste;${ANA_CPF};5190001;Ana Teste`, FULL, ['CNPJ', 'Telefone', 'Banco']],
+  ['CPF;Cliente;Telefone;Banco;Telefone;E-mail', `${ANA_CPF};Ana Teste;5190001;Banco Teste;5190002;bia@example.test`, FULL, ['Banco', 'Telefone (2)', 'E-mail'], { fora: [['E-mail', 'Banco']] }],
+  ['Cliente;CPF;Setor;CNPJ;Telefone', `Ana Teste;${ANA_CPF};x;${BANK};5190002`, { document: ANA_CPF }, ['Setor', 'CNPJ', 'Telefone'], { fora: [['Telefone', 'Setor']] }],
+  ['Cliente;CNPJ;Banco;CPF;Telefone', `Ana Teste;;x;${ANA_CPF};5190001`, FULL, ['Banco']],
+  ['Cliente;CPF;Banco;CNPJ do banco;Telefone', `Ana Teste;${ANA_CPF};Banco Teste;${BANK};5190002`, { document: ANA_CPF }, ['Banco', 'CNPJ do banco', 'Telefone'], { fora: [['Telefone', 'Banco']] }],
+  ...['Setor', 'Serviço'].map(title => [`Cliente;Telefone;${title};Telefone;E-mail`, 'Ana Teste;5190001;x;5190002;bia@example.test', { mobile: '5190001' }, [title, 'Telefone (2)', 'E-mail'], { fora: [['E-mail', title]] }]),
+  // O CNPJ que não se repete é lido, com aviso ao lado de quem tem cadastro próprio.
+  ['Cliente;Banco;CNPJ;Telefone', 'Ana Teste;x;00.000.001/0001-91;5190001', { document: '00.000.001/0001-91', mobile: '5190001' }, ['Banco'], { lido: [['CNPJ', 'Banco'], ['Telefone', 'Banco']] }],
+  ['CPF;Cliente;Telefone;Banco;CNPJ;E-mail', `${ANA_CPF};Ana Teste;5190001;Banco Teste;${BANK};bia@example.test`, FULL, ['Banco', 'CNPJ', 'E-mail'], { fora: [['E-mail', 'Banco']] }],
+  ['Cliente;CPF;Unidade;E-mail da unidade;Telefone', `Ana Teste;${ANA_CPF};x;bia@example.test;5190001`, FULL, ['Unidade', 'E-mail da unidade'], { lido: [['Telefone', 'Unidade']] }],
+  // Continuam sendo dado ou anotação do cliente.
+  ['CPF;Cliente;CNPJ;Banco;Agência;Conta', `;Ana Teste;${BANK};x;1;2`, { document: BANK }, ['Banco', 'Agência', 'Conta']],
+  ['Cliente;Cidade;Banco;Cidade;Telefone', 'Ana Teste;Esteio;x;Canoas;5190001', { mobile: '5190001', city: 'Esteio' }, ['Banco', 'Cidade (2)']],
+  ['Cliente;CPF;Telefone;Banco;Agência;Conta;E-mail', `Ana Teste;${ANA_CPF};5190001;x;1;2;ana@example.test`, ALL, ['Banco', 'Agência', 'Conta']],
+  ['Telefone;Cliente;Celular;E-mail;Banco;Agência;Conta', '5190003;Ana Teste;5190001;ana@example.test;x;1;2', { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', 'Banco', 'Agência', 'Conta']],
+  ['Cliente;Telefone;Banco / Agência;Celular;E-mail', 'Ana Teste;5190003;x;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', 'Banco / Agência']],
+  ...['Banco', 'Unidade', 'Setor'].map(title => [`Cliente;CPF;${title};Telefone;E-mail`, `Ana Teste;${ANA_CPF};x;5190001;ana@example.test`, ALL, [title]]),
+  ['Razão social;Unidade;CNPJ;Telefone', 'Ana Teste;x;00.000.001/0001-91;5190001', { document: '00.000.001/0001-91', mobile: '5190001' }, ['Unidade']],
+  ['Cliente;CPF;Banco;CNPJ do cliente;Telefone', `Ana Teste;;x;${BANK};5190001`, { document: BANK, mobile: '5190001' }, ['Banco']],
+  ['Cliente;Telefone;Serviço;Celular;E-mail', 'Ana Teste;5190003;x;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test' }, ['Telefone', 'Serviço']],
+  ['Autor;Telefone;Órgão julgador;Celular;E-mail', 'Ana Teste;5190003;x;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test', city: 'x' }, ['Telefone']],
+  ['Cliente;Telefone;Banco;Réu;Telefone', 'Ana Teste;5190001;x;Bia Teste;5190002', { mobile: '5190001' }, ['Banco', 'Telefone (2)']],
+  ['Cliente;Banco;Telefone;Réu;Telefone', 'Ana Teste;x;5190001;Bia Teste;5190002', { mobile: '5190001' }, ['Banco', 'Telefone (2)']],
+  // OBS-02: outros títulos da parte contrária.
+  ...['Promovido', 'Suplicada', 'Acionado', 'Investigado', 'Interpelada'].map(title => [`Autor;CPF;${title};Telefone;E-mail`, `Ana Teste;${ANA_CPF};Bia Teste;5190002;bia@example.test`, { document: ANA_CPF, mobile: '5190002', email: 'bia@example.test' }, /^(?:Prom|Supl)/.test(title) ? [] : [title], { lido: [['Telefone', title], ['E-mail', title]] }]),
+  // OBS-03: o título diz de quem é o dado.
+  ...['da destinatária', 'do titular', 'do empregador', 'da segurada', 'do locatário', 'do inquilino', 'do proprietário', 'do beneficiário', 'do banco', 'da fonte pagadora', 'titular'].map(owner => [`Cliente;Telefone ${owner};E-mail ${owner}`, 'Ana Teste;5190002;bia@example.test', {}, [`Telefone ${owner}`, `E-mail ${owner}`]]),
+  ...['do cuidador', 'da empresa', 'do requerente', 'da escola', 'do(a) cuidador(a)', 'do trabalho do cuidador'].map(owner => [`Cliente;Telefone ${owner};E-mail ${owner}`, 'Ana Teste;5190002;bia@example.test', { mobile: '5190002', email: 'bia@example.test' }, [], { titulo: [`Telefone ${owner}`, `E-mail ${owner}`] }]),
+  ['Cliente;CPF/CNPJ do cuidador', `Ana Teste;${BIA_CPF}`, { document: BIA_CPF }, [], { titulo: ['CPF/CNPJ do cuidador'] }],
+  ['Autor;Réu;Telefone do cuidador', 'Ana Teste;Bia Teste;5190002', { mobile: '5190002' }, [], { lido: [['Telefone do cuidador', 'Réu']] }],
+  ...['do cliente', 'da residência', 'do trabalho', 'de casa', 'principal', '2', 'do cliente 2', 'residencial'].map(owner => [`Cliente;Telefone ${owner};CPF`, `Ana Teste;5190001;${ANA_CPF}`, FULL, []]),
+  ['Cliente;Telefone do cuidador;Telefone', 'Ana Teste;5190002;5190001', { mobile: '5190001' }, ['Telefone do cuidador']],
+  // OBS-04: abreviações e classificações são dado.
+  ...['End.', 'Compl.', 'Especialidade', 'Aposentado', 'Rede social', 'Endereço'].map(title => [`Cliente;CPF;Telefone;${title};Celular;E-mail`, `Ana Teste;${ANA_CPF};5190003;x;5190001;ana@example.test`, ALL, ['Telefone', title]]),
+  // OBS-05: aviso próprio para título incerto, "Pessoa de contato" como "Contato" e a cidade fora da conta de dados próprios.
+  ...['Empresa', 'Segurado', 'Usuário'].flatMap(title => [
+    [`Cliente;CPF;Telefone;${title};Celular;E-mail`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;5190002;bia@example.test`, FULL, [title, 'Celular', 'E-mail'], { fora: [['E-mail', title]] }],
+    [`Cliente;CPF;Telefone;${title};Telefone`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;5190002`, FULL, [title, 'Telefone (2)']]
+  ]),
+  ...['Pessoa de contato', 'Pessoa para contato', 'Contato'].flatMap(title => [
+    [`Cliente;${title};Telefone`, 'Ana Teste;Bia Teste;5190001', { mobile: '5190001' }, [title], { lido: [['Telefone', title]] }],
+    ...['Cliente', 'Nome'].map(name => [`${name};${title};Telefone do contato`, 'Ana Teste;Bia Teste;5190002', {}, [title, 'Telefone do contato']]),
+    [`Cliente;Telefone;${title};Telefone do contato;E-mail`, 'Ana Teste;5190001;Bia Teste;5190002;bia@example.test', { mobile: '5190001' }, [title, 'Telefone do contato', 'E-mail']],
+    [`Cliente;${title};Telefone do contato;E-mail`, 'Ana Teste;Bia Teste;5190002;ana@example.test', { email: 'ana@example.test' }, [title, 'Telefone do contato'], { lido: [['E-mail', title]] }],
+    [`Cliente;Telefone;${title};Telefone;E-mail`, 'Ana Teste;5190001;Bia Teste;5190002;bia@example.test', { mobile: '5190001' }, [title, 'Telefone (2)', 'E-mail']]
+  ]),
+  ['Autor;Cidade;Réu;RG;Telefone', 'Ana Teste;Esteio;Bia Teste;x;5190001', { mobile: '5190001', city: 'Esteio' }, ['RG'], { lido: [['Telefone', 'Réu']] }],
+  ['Autor;Cidade do autor;Réu;RG;Telefone', 'Ana Teste;Esteio;Bia Teste;x;5190001', { mobile: '5190001', city: 'Esteio' }, ['RG'], { lido: [['Telefone', 'Réu']] }],
+  // Dado pessoal depois de dado do processo não prova que o réu tem dados próprios.
+  ['Autor;CPF;Réu;Processo;RG;Telefone', `Ana Teste;${ANA_CPF};Bia Teste;${CASE_1};x;5190001`, FULL, ['RG']]
 ];
 /** O que os avisos dizem de cada coluna: `lido` como do cliente ou `fora`, e ao lado de quem. */
 function toldAbout(notices) {
@@ -843,6 +909,15 @@ test('REV41F-BLK-01: em planilha de uma pessoa, o título “do cliente” não 
   await checkColumns(ONE_PERSON);
 });
 
+test('REV41F-OBS-01 a 05: instituição com dados próprios, título do dado, abreviações e avisos', async () => {
+  await checkColumns(REVIEW_41F);
+  const [title] = (await read('Cliente;Telefone do cuidador', 'Ana Teste;5190002')).notices;
+  const names = Array.from({ length: 14 }, (_, index) => `Telefone do cuidador ${index + 1}`);
+  const [many] = (await read(`Cliente;${names.join(';')}`, ...names.map((_, index) => `Ana ${index};${names.map((_name, at) => (at === index ? `51900${index}` : '')).join(';')}`))).notices;
+  assert.ok(many.includes('“Telefone do cuidador 12” e mais 2. Se forem dela') && !many.includes('cuidador 13'), many);
+  assert.equal(title, 'Há dados que serão importados como sendo do cliente, mas o título da coluna pode indicar outra pessoa: “Telefone do cuidador”. Se forem dela, retire essas colunas da planilha e envie de novo.');
+});
+
 test('REV41F-BLK-01: planilhas sorteadas de uma pessoa: nada se perde; com o telefone repetido, a perda aparece na revisão', async () => {
   let named = 0;
   for (const sheet of drawOnePerson({ seed: 41, count: 4_000 })) {
@@ -858,8 +933,8 @@ test('REV41F-BLK-01: planilhas sorteadas de uma pessoa: nada se perde; com o tel
 });
 
 test('REV41E-BLK-01: todo título da parte contrária separa os dados dela, vira parte contrária do processo e nunca o cliente', async () => {
-  const defendants = ['Réu', 'Contraparte', 'Contrapartes', 'Polo passivo', 'Nome do polo passivo', 'Réu / Polo passivo', 'Parte passiva', 'Apelado', 'Apelada', 'Recorrido', 'Recorrida(s)', 'Agravado', 'Agravada', 'Reconvindo', 'Reconvinda'];
-  for (const title of [...defendants, 'Executado', 'Demandado', 'Embargada', 'Impetrado', 'Devedor']) {
+  const defendants = ['Réu', 'Contraparte', 'Contrapartes', 'Polo passivo', 'Nome do polo passivo', 'Réu / Polo passivo', 'Parte passiva', 'Apelado', 'Apelada', 'Recorrido', 'Recorrida(s)', 'Agravado', 'Agravada', 'Reconvindo', 'Reconvinda', 'Promovido', 'Promovida', 'Promovidos', 'Suplicado', 'Suplicadas'];
+  for (const title of [...defendants, 'Executado', 'Demandado', 'Embargada', 'Impetrado', 'Devedor', 'Acionado', 'Investigada', 'Interpelado']) {
     const theirs = `Bia Teste;${BIA_CPF};5190002;bia@example.test`;
     for (const own of ['', ANA_CPF]) {
       for (const [header, line] of [
@@ -980,19 +1055,25 @@ test('REV41E-OBS-01 a 03: até o acervo, nos dois modos, com o que foi lido e o 
   }, ['gestor', 'associada', 'socio', 'secretaria']);
 });
 
-test('REV41F-BLK-01: até o acervo, nos dois modos, com a cliente nova ou já cadastrada', async () => {
+test('REV41F-BLK-01 e OBS-01 a 05: até o acervo, nos dois modos, com a cliente nova ou já cadastrada', async () => {
   await scenario(async ({ context, people: members, read: stored, write, inBothModes }) => {
     const send = sender(context, stored);
     const senders = [members.gestor, members.titular, members.associada, members.socio, members.secretaria];
     const oneOf = (table, header, line = '') => table.find(item => item[0] === header && item[1].startsWith(line));
     const blocked = ['Cliente;Empresa;CPF;Telefone;E-mail', 'Cliente;Empresa;CPF do cliente;Telefone;E-mail', 'Nome do cliente;Convênio;CPF;Telefone;E-mail do cliente', 'Autor;Empresa;CPF do autor;Telefone;E-mail;Réu;CPF do réu'].map(header => oneOf(ONE_PERSON, header));
+    const noted = [
+      oneOf(REVIEW_41F, 'Cliente;CPF;Telefone;Banco;CNPJ;Telefone;E-mail', 'Ana Teste;;'), oneOf(REVIEW_41F, 'Cliente;CPF;Telefone;Banco;CNPJ;Telefone;E-mail', `Ana Teste;${ANA_CPF}`),
+      oneOf(REVIEW_41F, 'Cliente;CPF;Órgão;CNPJ'), oneOf(REVIEW_41F, 'Autor;CPF;Promovido;Telefone;E-mail'), oneOf(REVIEW_41F, 'Cliente;Telefone da destinatária;E-mail da destinatária'),
+      oneOf(REVIEW_41F, 'Cliente;Telefone do cuidador;E-mail do cuidador'), oneOf(REVIEW_41F, 'Cliente;CPF;Telefone;End.;Celular;E-mail'), oneOf(REVIEW_41F, 'Cliente;CPF;Telefone;Empresa;Celular;E-mail'), oneOf(REVIEW_41F, 'Cliente;Pessoa de contato;Telefone')
+    ];
     let sent = 0;
     await inBothModes(async mode => {
-      for (const [header, line, expected, unused, told = {}] of blocked) {
+      for (const [header, line, expected, unused, told = {}] of [...blocked, ...noted]) {
         await write({ audit: [] });
         const { notices, contacts } = await send(`${header}\n${line}`, senders[(sent += 1) % senders.length], sent % 2 === 0);
         assert.deepEqual(contacts, [['Ana Teste', ...personal(expected)]], `${mode}: ${header}`);
         for (const column of [...unused, ...Object.values(told).flat(2)]) assert.ok(notices.includes(`“${column}”`), `${mode}: ${header}: ${column}`);
+        if (header.includes(';Promovido;')) assert.deepEqual((await stored()).processes.map(item => [item.client, item.opposingParty]), [['Ana Teste', 'Bia Teste']], mode);
       }
       // Ana já cadastrada só com o CPF: recebe o telefone e o e-mail dela.
       for (const [header, line, expected] of blocked) {
