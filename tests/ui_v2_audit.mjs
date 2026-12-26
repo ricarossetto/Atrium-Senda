@@ -96,9 +96,56 @@ try {
 
   await page.locator('#auditFilters button[data-audit-filter="security"]').click();
   await page.waitForFunction(() => document.querySelectorAll('#auditList tbody tr').length === 1);
-  await page.locator('#btnExportAuditLog').click();
+
+  /* A exportação grava o que está pendente e baixa o registro do servidor. Sem gravação confirmada ou sem
+   * resposta íntegra, não há arquivo e a tela avisa. */
+  const exportRequests = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if ((pathname === '/api/state' && request.method() === 'POST') || pathname === '/api/audit/export') exportRequests.push(`${request.method()} ${pathname}`);
+  });
+  async function clickExport() {
+    exportRequests.length = 0;
+    const toasts = await page.evaluate(() => window.__uiV2AuditToasts.length);
+    await page.locator('#btnExportAuditLog').click();
+    await page.waitForFunction(from => window.__uiV2AuditToasts.slice(from).some(item => /auditoria/i.test(item.message)), toasts);
+    return page.evaluate(from => ({
+      files: window.__uiV2AuditExports.length,
+      toast: window.__uiV2AuditToasts.slice(from).find(item => /auditoria/i.test(item.message))
+    }), toasts);
+  }
+  const failures = [
+    ['/api/state', 'POST', { status: 503, body: { message: 'Falha sintética ao gravar.' } }, /ainda não foram salvas no servidor/, ['POST /api/state']],
+    ['/api/audit/export', 'GET', { status: 500, body: { message: 'Falha sintética ao gerar o arquivo.' } }, /Falha sintética ao gerar o arquivo\./, ['POST /api/state', 'GET /api/audit/export']],
+    ['/api/audit/export', 'GET', { status: 200, body: { total: fixture.length, events: [fixture[0]] } }, /O arquivo chegou incompleto/, ['GET /api/audit/export']]
+  ];
+  for (const [pathname, method, answer, message, requests] of failures) {
+    const fail = route => (route.request().method() === method
+      ? route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) })
+      : route.fallback());
+    await page.route(`**${pathname}`, fail);
+    const { files, toast } = await clickExport();
+    await page.unroute(`**${pathname}`, fail);
+    assert.equal(files, 0, `Falha em ${pathname} não pode gerar arquivo.`);
+    assert.equal(toast.type, 'error');
+    assert.match(toast.message, /^Não foi possível exportar a auditoria\. /);
+    assert.match(toast.message, message);
+    assert.deepEqual(exportRequests, requests, `Pedidos inesperados na falha de ${pathname}.`);
+  }
+
+  const { files, toast } = await clickExport();
+  assert.equal(files, 1, 'Cada exportação concluída gera um único arquivo.');
+  assert.deepEqual(toast, { message: `Auditoria exportada: ${fixture.length} eventos.`, type: 'success' });
+  assert.deepEqual(exportRequests, ['GET /api/audit/export'], 'Sem alteração pendente, a exportação só lê o servidor.');
   const exported = await page.evaluate(() => window.__uiV2AuditExports.at(-1));
-  assert.deepEqual(exported.data, UI_V2_AUDIT_FIXTURE, 'Exportação deve usar o registro completo, não o filtro visual.');
+  const ledger = await page.evaluate(async () => (await window.AtriumAuth.secureFetch('/api/audit/export')).json());
+  assert.deepEqual({ ...exported.data, exportedAt: null }, { ...ledger, exportedAt: null }, 'O arquivo deve ser o registro que o servidor devolve.');
+  assert.ok(Date.parse(exported.data.exportedAt));
+  assert.equal(exported.data.total, UI_V2_AUDIT_FIXTURE.length, 'Exportação deve usar o registro completo, não o filtro visual.');
+  const eventContent = events => events.map(({ id, action, detail }) => ({ id, action, detail })).sort((left, right) => left.id.localeCompare(right.id));
+  assert.deepEqual(eventContent(exported.data.events), eventContent(UI_V2_AUDIT_FIXTURE), 'Todos os eventos devem sair com ação e detalhe íntegros.');
+  const eventTimes = exported.data.events.map(event => Date.parse(event.at));
+  assert.deepEqual(exported.data.period, { from: new Date(Math.min(...eventTimes)).toISOString(), to: new Date(Math.max(...eventTimes)).toISOString() }, 'O período deve cobrir do primeiro ao último evento.');
   assert.match(exported.filename, /^atrium-auditoria-\d{4}-\d{2}-\d{2}\.json$/);
 
   await page.evaluate(() => {
@@ -125,8 +172,13 @@ try {
   });
   assert.equal(evidence.state, initialState, 'Render, busca, filtros, reset, export e troca de modo não podem mutar o Store.');
   assert.deepEqual(evidence.audit, UI_V2_AUDIT_FIXTURE);
-  assert.deepEqual(evidence.ops, [], 'Audit V2 não pode chamar save, flush ou Store.audit.');
-  assert.deepEqual(evidence.mutationRequests, initialMutationRequests, 'Audit V2 não pode adicionar requests de mutação aos requests oficiais de boot.');
+  assert.deepEqual(evidence.ops, Array(4).fill({ type: 'flush' }), 'Audit V2 só pode pedir a gravação pendente ao exportar, uma vez por clique; nunca save ou Store.audit.');
+  assert.deepEqual(evidence.mutationRequests.slice(0, initialMutationRequests.length), initialMutationRequests);
+  assert.deepEqual(
+    evidence.mutationRequests.slice(initialMutationRequests.length).map(({ method, url }) => `${method} ${url}`),
+    ['POST /api/state', 'POST /api/state'],
+    'Audit V2 só pode gravar o que estava pendente: a tentativa recusada e a confirmada.'
+  );
   assert.equal(evidence.intervals, initialIntervals, 'Audit V2 não pode criar timers.');
   assert.deepEqual(evidence.duplicateIds, []);
   assert.deepEqual(pageErrors, []);
@@ -135,4 +187,4 @@ try {
   await session.stop();
 }
 
-console.log('✓ UI V2 Auditoria: fonte única, ordem fixa, filtros, busca, export completo e imutabilidade PASS.');
+console.log('✓ UI V2 Auditoria: fonte única, ordem fixa, filtros, busca, exportação completa do servidor, falhas sem arquivo e imutabilidade PASS.');
