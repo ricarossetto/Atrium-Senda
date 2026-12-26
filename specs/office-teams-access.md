@@ -394,6 +394,10 @@ A identidade oficial é o número CNJ normalizado. A regra é **escritório venc
    - Quem não vê o particular grava sem apagar o do escritório: o identificador da fonte só é comparado dentro do mesmo acervo, e nunca contra registro que já estava no acervo e que a pessoa vê.
    - O registro que a pessoa não vê fica como estava, e reenviá-lo ou plantar outro com o mesmo `id` não tem efeito.
    - Teste: `tests/hardening_r40f_gravacao.test.mjs`.
+16. **Tarefa, prazo e compromisso criados de uma publicação** (`isPublicationRestrictedIn`, `lib/publications/publication-workflow.mjs`): o sigilo vem da própria publicação e dos cadastros do processo no mesmo acervo (`registrationsLinkedTo`), em qualquer ordem da lista.
+   - O cadastro particular sigiloso não esconde a tarefa da publicação do escritório; o particular aberto não abre a da publicação de um processo que o escritório marcou como sigiloso.
+   - Se o número só existe em outro acervo, o sigilo de lá ainda restringe. O cadastro excluído só responde quando não há outro no acervo.
+   - Teste: `tests/hardening_r40g_publicacoes.test.mjs`.
 
 `captureDecision` tem **seis valores reais** no código (`collector/adapters/djen.mjs`): `skipped_office_owned` (`:242-243,326`), `skipped_private_other_owner` (`:246,329`), `skipped_private_without_owner` (`:241`), `historical` (`:340`), `added` (`:375`) e `updated` (`:388`). A versão anterior desta spec previa quatro valores — `created`, `updated`, `skipped_office_owned` e `promoted_to_office` — dos quais `created` e `promoted_to_office` não existem: a criação é reportada como `added` e a promoção do privado para o escritório é reportada como `added` no escopo do escritório, com o registro privado marcado por `captureSuppressed`/`canonicalProcessId`.
 

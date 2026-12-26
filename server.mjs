@@ -150,7 +150,7 @@ import { parseKnownIssuesStats } from './lib/admin/known-issues-stats.mjs';
 import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSummary, callCompatibleProvider } from './lib/ai/providers.mjs';
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
-import { applyPublicationWorkAction, isPublicationRestricted } from './lib/publications/publication-workflow.mjs';
+import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
 import { mergeExternalIntimations } from './lib/publications/intimation-merge.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
@@ -8165,14 +8165,7 @@ const server = http.createServer(async (req, res) => {
               piece: String(aiSuggestionInput.piece || '').slice(0, 120)
             }
           : null;
-        const linkedProcessForTask = (Array.isArray(state.processes) ? state.processes : []).find(proc => {
-          if (!proc) return false;
-          if (item.processId && String(proc.id || '') === String(item.processId)) return true;
-          const itemDigits = String(item.process || item.processNumber || '').replace(/\D/g, '');
-          const procDigits = String(proc.number || '').replace(/\D/g, '');
-          return Boolean(itemDigits && procDigits && itemDigits === procDigits);
-        }) || null;
-        const publicationRestricted = isPublicationRestricted(item, linkedProcessForTask);
+        const publicationRestricted = isPublicationRestrictedIn(state.processes, item);
         const publicationPrivate = item.scope === 'private' || Boolean(item.privateOwnerUserId);
         if (!canSessionAccessPublication(session, state, item)) {
           throw Object.assign(new Error('Publicação não encontrada no acervo.'), { statusCode: 404 });
