@@ -1,6 +1,7 @@
 /**
  * Planilhas sorteadas da rodada 41F: em cada linha há o cliente e outra pessoa, cada um com as suas próprias colunas
- * (REV41E-OBS-05). O sorteio sabe de quem é cada célula, e `checkSheet` compara com o contato lido.
+ * (REV41E-OBS-05). O sorteio sabe de quem é cada célula, e `checkSheet` compara com o contato lido. Da rodada 41G,
+ * `drawOnePerson` sorteia planilhas de uma pessoa só, em que nada pode se perder (REV41F-BLK-01).
  */
 const CLIENT = ['Autor', 'Cliente', 'Nome', 'Nome completo', 'Cliente/Autor', 'Razão social', 'Nome do cliente', 'Autor(es)'];
 export const OTHERS = Object.freeze({
@@ -9,6 +10,11 @@ export const OTHERS = Object.freeze({
   incerta: ['Titular', 'Empresa', 'Empregador', 'Locatário', 'Coautor', 'Nome 2', 'Segurado', 'Vendedor'],
   desconhecida: ['Enteado', 'Neto', 'Cuidador', 'Curatelado', 'Menor', 'Motorista', 'Afilhado', 'Zelador']
 });
+/** Colunas comuns em cadastro de uma pessoa: título incerto, desconhecido, de instituição, abreviado e de dado. */
+const BESIDE_CLIENT = [
+  'Empresa', 'Segurado', 'Empregador', 'Beneficiário', 'Usuário', 'Requerente', 'Convênio', 'Turma', 'Loja', 'Filial', 'Seq', 'Banco', 'Órgão', 'Unidade', 'Fonte pagadora', 'Setor', 'Serviço',
+  'End.', 'Compl.', 'Especialidade', 'Aposentado', 'Rede social', 'Endereço', 'RG', 'Profissão', 'Observações', 'Nome da mãe', 'Responsável', 'Vara', 'Processo'
+];
 const TITLES = { document: ['CPF', 'CNPJ', 'Documento', 'CPF/CNPJ'], mobile: ['Telefone', 'Celular', 'WhatsApp', 'Fone'], email: ['E-mail', 'Email'], city: ['Cidade', 'Município'] };
 const FIELDS = Object.keys(TITLES);
 const ATTRIBUTES = ['RG', 'Endereço', 'Profissão', 'Estado civil', 'Data de nascimento', 'Nacionalidade', 'CEP', 'Bairro'];
@@ -38,6 +44,43 @@ function possessive(title) {
   return ` ${FEMININE.test(title) ? 'da' : 'do'} ${title === 'Réus' ? 'réu' : title.toLowerCase()}`;
 }
 
+/** Títulos repetidos aparecem numerados na revisão. */
+function sheetOf(columns) {
+  const copies = new Map();
+  for (const column of columns) {
+    const copy = (copies.get(column.title) || 0) + 1;
+    copies.set(column.title, copy);
+    column.name = copy > 1 ? `${column.title} (${copy})` : column.title;
+  }
+  return { columns, content: `${columns.map(({ title }) => title).join(';')}\n${columns.map(({ value }) => value).join(';')}` };
+}
+
+/** Uma pessoa por linha, cada dado uma vez, com ou sem "do cliente" no título. `twice` repete o telefone em outra coluna. */
+export function* drawOnePerson({ seed, count, twice = false }) {
+  const random = randomFrom(seed);
+  const pick = list => list[random(list.length)];
+  for (let drawn = 0; drawn < count; drawn += 1) {
+    const name = pick(CLIENT);
+    let serial = 0;
+    const fields = FIELDS.filter(() => random(3) > 0);
+    if (twice) fields.push('mobile');
+    const columns = fields.map(field => {
+      const suffix = random(3) === 0 ? possessive(name) || ' do cliente' : '';
+      return { title: `${suffix ? pick(TITLES[field]).replace('/CNPJ', '') : pick(TITLES[field])}${suffix}`, value: VALUES[field](true, serial += 1), field, own: true };
+    });
+    for (let extra = 1 + random(3); extra > 0; extra -= 1) {
+      const title = pick(BESIDE_CLIENT);
+      if (!columns.some(column => column.title === title)) columns.push({ title, value: title === 'Processo' ? '5001111-12.2099.8.21.0001' : 'x' });
+    }
+    for (let last = columns.length - 1; last > 0; last -= 1) {
+      const other = random(last + 1);
+      [columns[last], columns[other]] = [columns[other], columns[last]];
+    }
+    columns.splice(random(5) === 0 ? random(columns.length + 1) : 0, 0, { title: name, value: 'Ana Teste', own: true });
+    yield sheetOf(columns);
+  }
+}
+
 export function* drawSheets({ seed, count, others }) {
   const random = randomFrom(seed);
   const pick = list => list[random(list.length)];
@@ -64,13 +107,7 @@ export function* drawSheets({ seed, count, others }) {
     const columns = both.flatMap(({ name, data }) => (dataFirst ? [...data, name] : [name, ...data]));
     const extra = some(CASE_DATA, 3).map(title => ({ title, value: title === 'Processo' ? '5001111-12.2099.8.21.0001' : '10' }));
     if (random(2)) columns.push(...extra); else columns.unshift(...extra);
-    const copies = new Map();
-    for (const column of columns) {
-      const copy = (copies.get(column.title) || 0) + 1;
-      copies.set(column.title, copy);
-      column.name = copy > 1 ? `${column.title} (${copy})` : column.title;
-    }
-    yield { columns, content: `${columns.map(({ title }) => title).join(';')}\n${columns.map(({ value }) => value).join(';')}` };
+    yield sheetOf(columns);
   }
 }
 

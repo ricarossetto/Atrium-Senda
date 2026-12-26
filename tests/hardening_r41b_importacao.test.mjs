@@ -1,7 +1,7 @@
 /**
- * Rodadas 41B a 41F — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
- * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, REV41C-OBS-02, 03, 04, 06 e 07, REV41D-BLK-01, REV41D-OBS-03, REV41E-BLK-01 e
- * REV41E-OBS-01, 02, 03 e 05.
+ * Rodadas 41B a 41G — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
+ * REV41B-BLK-01, REV41B-OBS-01, 03, 04 e 09, REV41C-OBS-02, 03, 04, 06 e 07, REV41D-BLK-01, REV41D-OBS-03, REV41E-BLK-01,
+ * REV41E-OBS-01, 02, 03 e 05 e REV41F-BLK-01.
  * A leitura usa a função do servidor; a gravação usa o importador, o Store e o servidor reais.
  */
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ import { isFillerDocument, normalizeContactDocument } from '../js/core/contact-i
 import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { scenario } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
-import { OTHERS, checkSheet, drawSheets } from './r41f-planilhas.mjs';
+import { OTHERS, checkSheet, drawOnePerson, drawSheets } from './r41f-planilhas.mjs';
 
 const CASE_1 = '5001111-12.2099.8.21.0001';
 const CASE_2 = '5002222-12.2099.8.21.0001';
@@ -598,6 +598,7 @@ const TWO_PEOPLE = [
   ['Cliente;CPF;Empresa;CNPJ', 'Ana Teste;;Bia Teste;00.000.002/0001-72', {}, ['Empresa', 'CNPJ']],
   // Título que o ATRIUM não conhece entre dois iguais também pode ser um nome.
   ['Nome;CPF;Motorista;CPF', `Ana Teste;;Bia Teste;${BIA_CPF}`, {}, ['Motorista', 'CPF (2)']],
+  ['Cliente;CPF do cliente;Nome da mãe;CPF;Telefone', `Ana Teste;;Bia Teste;${BIA_CPF};5190002`, {}, ['Nome da mãe', 'CPF', 'Telefone']],
   ['Cliente;Telefone do sócio', 'Ana Teste;5190002', {}, ['Telefone do sócio']],
   ['Cliente;Telefone do contato', 'Ana Teste;5190002', {}, ['Telefone do contato']]
 ];
@@ -789,14 +790,30 @@ const OWN_COLUMNS = [
   ['Nome;Nome da mãe;CPF;Telefone;Cônjuge;CPF', `Ana Teste;Eva Teste;${ANA_CPF};5190001;Bia Teste;${BIA_CPF}`, FULL, ['Nome da mãe', 'Cônjuge', 'CPF (2)']],
   ...['Vara', 'Processo'].map(title => [`Autor;Réu;${title};CPF;Telefone`, `Ana Teste;Bia Teste;${title === 'Vara' ? '1ª Vara Teste' : CASE_1};${ANA_CPF};5190001`, { ...FULL, city: title === 'Vara' ? '1ª Vara Teste' : '' }, []])
 ];
+const ALL = { ...FULL, email: 'ana@example.test' };
+/** REV41F-BLK-01: planilhas de uma pessoa só, com tudo preenchido, lidas inteiras. */
+const ONE_PERSON = [
+  ...['Empresa', 'Segurado', 'Empregador', 'Beneficiário', 'Usuário', 'Requerente', 'Convênio', 'Turma', 'Loja', 'Filial', 'Seq'].flatMap(title => [
+    ['Cliente', 'CPF', 'Telefone', 'E-mail'], ['Cliente', 'CPF do cliente', 'Telefone', 'E-mail'], ['Nome do cliente', 'CPF', 'Telefone', 'E-mail do cliente']
+  ].map(([name, ...data]) => {
+    // Lidos, com aviso para conferir, os que não dizem "do cliente" ao lado de quem costuma ter cadastro próprio.
+    const told = /^(?:Segurado|Empregador|Beneficiário|Requerente)$/.test(title) ? { lido: data.filter(column => !column.endsWith(' do cliente')).map(column => [column, title]) } : {};
+    return [[name, title, ...data].join(';'), `Ana Teste;x;${ANA_CPF};5190001;ana@example.test`, ALL, [title], told];
+  })),
+  ['Autor;Empresa;CPF do autor;Telefone;E-mail;Réu;CPF do réu', `Ana Teste;x;${ANA_CPF};5190001;ana@example.test;Bia Teste;${BIA_CPF}`, ALL, ['Empresa', 'CPF do réu']],
+  // "CPF" e "CPF do cliente" são da mesma pessoa: não provam que a mãe tem dados próprios.
+  ['Cliente;CPF;Nome da mãe;CPF do cliente;Telefone', `Ana Teste;;x;${ANA_CPF};5190001`, FULL, ['Nome da mãe']],
+  ['Autor;CPF;Responsável;E-mail;Celular do autor;Celular', `Ana Teste;${ANA_CPF};x;ana@example.test;5190001;5190003`, ALL, ['Responsável', 'Celular']]
+];
 /** O que os avisos dizem de cada coluna: `lido` como do cliente ou `fora`, e ao lado de quem. */
 function toldAbout(notices) {
   const cited = pattern => notices.filter(notice => pattern.test(notice)).flatMap(notice => [...notice.matchAll(/“([^”]+)”, (?:antes|depois) de “([^”]+)”/g)].map(([, column, title]) => [column, title]));
-  return { lido: cited(/serão importados como sendo do cliente/), fora: cited(/não serão importados, porque vêm ao lado/) };
+  const byTitle = notices.filter(notice => /mas o título da coluna pode indicar outra pessoa/.test(notice)).flatMap(notice => [...notice.matchAll(/“([^”]+)”/g)].map(([, column]) => column));
+  return { lido: cited(/serão importados como sendo do cliente/), fora: cited(/não serão importados, porque vêm ao lado/), ...(byTitle.length ? { titulo: byTitle } : {}) };
 }
 
-test('REV41E-BLK-01 e OBS-01 a 03: cada pessoa com as suas colunas, em CSV e em XLSX: nada de outra entra calado no cadastro do cliente', async () => {
-  for (const [header, line, expected, unused, told = {}] of OWN_COLUMNS) {
+async function checkColumns(table) {
+  for (const [header, line, expected, unused, told = {}] of table) {
     const content = `${header}\n${line}`;
     for (const input of [{ filename: 'a.csv', content }, { filename: 'a.xlsx', base64: xlsxOf(content) }]) {
       const { contacts, unusedColumns, notices } = await parseUploadedSpreadsheet(input);
@@ -805,12 +822,39 @@ test('REV41E-BLK-01 e OBS-01 a 03: cada pessoa com as suas colunas, em CSV e em 
       assert.equal(notices.length, Object.keys(told).length, `${content}: ${notices}`);
     }
   }
+}
+
+test('REV41E-BLK-01 e OBS-01 a 03: cada pessoa com as suas colunas, em CSV e em XLSX: nada de outra entra calado no cadastro do cliente', async () => {
+  await checkColumns(OWN_COLUMNS);
   const text = async (...lines) => (await read(...lines)).notices;
   assert.deepEqual(await text('Cliente;Procurador;CPF', `Ana Teste;Bia Teste;${ANA_CPF}`), ['Há dados ao lado da coluna da parte contrária ou de outra pessoa que serão importados como sendo do cliente: “CPF”, depois de “Procurador”. Se forem da outra pessoa, retire essas colunas da planilha e envie de novo.']);
   assert.deepEqual(await text('Autor;Telefone;Cuidador;Celular', 'Ana Teste;;Bia Teste;5190002'), ['Há dados que não serão importados, porque vêm ao lado de uma coluna que pode ser o nome de outra pessoa: “Celular”, depois de “Cuidador”. Se forem do cliente, ponha essas colunas logo depois do nome dele e envie de novo.']);
-  // O aviso conta as colunas que não couberam nele.
-  const many = Array.from({ length: 15 }, (_, index) => `Telefone${' '.repeat(index)}`.trim());
-  assert.match((await text(`Autor;Cônjuge;CPF;${many.join(';')}`, `Ana Teste;Bia Teste;${ANA_CPF}${';1'.repeat(15)}`)).join(), /“CPF”, depois de “Cônjuge”; “Telefone”, depois de “Cônjuge”\. Se/);
+  // REV41F-OBS-05: o aviso mostra 12 colunas e conta as outras. Cada linha usa uma coluna de telefone diferente.
+  const phones = ['Celular', 'Telefone', 'Telefone WhatsApp', 'Telefone celular', 'Celular WhatsApp', 'WhatsApp', 'Fone', 'Telefones', 'Tel', 'Número do telefone', 'Telefone principal', 'Número do celular', 'Fone WhatsApp', 'Celular principal', 'WhatsApp principal'];
+  const oneEach = own => phones.map((_, index) => `${own} ${index};Bia Teste;${phones.map((_title, at) => (at === index ? `51900${index}` : '')).join(';')}`);
+  for (const [count, rest] of [[15, ' e mais 3'], [13, ' e mais 1'], [12, '']]) {
+    const [notice] = await text(`Autor;Cônjuge;${phones.slice(0, count).join(';')}`, ...oneEach('Ana').slice(0, count));
+    assert.equal(notice.match(/”, depois de “Cônjuge”/g).length, 12, String(count));
+    assert.ok(notice.includes(`“Número do celular”, depois de “Cônjuge”${rest}. Se forem`), notice);
+  }
+});
+
+test('REV41F-BLK-01: em planilha de uma pessoa, o título “do cliente” não tira os outros dados dela', async () => {
+  await checkColumns(ONE_PERSON);
+});
+
+test('REV41F-BLK-01: planilhas sorteadas de uma pessoa: nada se perde; com o telefone repetido, a perda aparece na revisão', async () => {
+  let named = 0;
+  for (const sheet of drawOnePerson({ seed: 41, count: 4_000 })) {
+    const { read: opened, lost } = await checkSheet(parseUploadedSpreadsheet, sheet);
+    assert.deepEqual([opened, lost], [1, []], sheet.content);
+    named += /(?:CPF|CNPJ|Telefone|E-?mail)[^;]* do (?:cliente|autor)/.test(sheet.content);
+  }
+  // Sem títulos "do cliente", o sorteio não alcançaria o defeito.
+  assert.ok(named > 1_000, String(named));
+  for (const sheet of drawOnePerson({ seed: 42, count: 1_500, twice: true })) {
+    assert.deepEqual((await checkSheet(parseUploadedSpreadsheet, sheet)).lost.filter(({ told }) => !told), [], sheet.content);
+  }
 });
 
 test('REV41E-BLK-01: todo título da parte contrária separa os dados dela, vira parte contrária do processo e nunca o cliente', async () => {
@@ -931,6 +975,29 @@ test('REV41E-OBS-01 a 03: até o acervo, nos dois modos, com o que foi lido e o 
         const { notices, contacts } = await send(`${header}\n${line}`, senders[index % senders.length]);
         assert.deepEqual(contacts, [['Ana Teste', ...personal(expected)]], `${mode}: ${header}`);
         for (const column of [...unused, ...Object.values(told).flat(2)]) assert.ok(notices.includes(`“${column}”`), `${mode}: ${header}: ${column}`);
+      }
+    });
+  }, ['gestor', 'associada', 'socio', 'secretaria']);
+});
+
+test('REV41F-BLK-01: até o acervo, nos dois modos, com a cliente nova ou já cadastrada', async () => {
+  await scenario(async ({ context, people: members, read: stored, write, inBothModes }) => {
+    const send = sender(context, stored);
+    const senders = [members.gestor, members.titular, members.associada, members.socio, members.secretaria];
+    const oneOf = (table, header, line = '') => table.find(item => item[0] === header && item[1].startsWith(line));
+    const blocked = ['Cliente;Empresa;CPF;Telefone;E-mail', 'Cliente;Empresa;CPF do cliente;Telefone;E-mail', 'Nome do cliente;Convênio;CPF;Telefone;E-mail do cliente', 'Autor;Empresa;CPF do autor;Telefone;E-mail;Réu;CPF do réu'].map(header => oneOf(ONE_PERSON, header));
+    let sent = 0;
+    await inBothModes(async mode => {
+      for (const [header, line, expected, unused, told = {}] of blocked) {
+        await write({ audit: [] });
+        const { notices, contacts } = await send(`${header}\n${line}`, senders[(sent += 1) % senders.length], sent % 2 === 0);
+        assert.deepEqual(contacts, [['Ana Teste', ...personal(expected)]], `${mode}: ${header}`);
+        for (const column of [...unused, ...Object.values(told).flat(2)]) assert.ok(notices.includes(`“${column}”`), `${mode}: ${header}: ${column}`);
+      }
+      // Ana já cadastrada só com o CPF: recebe o telefone e o e-mail dela.
+      for (const [header, line, expected] of blocked) {
+        await write({ audit: [], contacts: [{ id: 'ana', name: 'Ana Teste', contactRole: 'cliente', scope: 'office', registeredAt: '2020-01-01', document: ANA_CPF }] });
+        assert.deepEqual((await send(`${header}\n${line}`, [members.gestor, members.titular][(sent += 1) % 2])).contacts, [['Ana Teste', ...personal(expected)]], `${mode}: ${header}`);
       }
     });
   }, ['gestor', 'associada', 'socio', 'secretaria']);
