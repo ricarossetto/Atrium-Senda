@@ -262,3 +262,27 @@ test('REV40G-BLK-01: a conferência só barra o particular de quem grava e respe
   assert.deepEqual(guardClientWrites(plain, plain, dona), { state: plain, refused: [] });
   assert.equal(applyMonitoringScopes(guard(state => { Object.assign(state.tasks[0], { client: RESERVED, contactId: 'c-dona' }); }).state).tasks[0].scope, 'office');
 });
+
+test('REV40G-OBS-02: quem tem o particular cadastra o mesmo número para o escritório, e a repetição no mesmo acervo é recusada', async () => {
+  await scenario(async ctx => {
+    const { gestor: dona, estagiario, titular } = ctx.people;
+    const VALID = '5006666-02.2099.8.21.0001';
+    const { process, contact } = particulars(dona.id);
+    await ctx.mutate(state => { Object.assign(state, { terms: [], leads: [], communications: [], processes: [{ ...process, number: VALID }], contacts: [contact], tasks: [], intimations: [], agenda: [] }); });
+    const processes = async person => (await person.state()).state.processes.map(item => [item.scope, item.client]).sort();
+    let tab = await openTab(dona, ctx.context.url);
+    assert.ok(tab.feature.saveProcess({ number: VALID, client: OFFICE_CLIENT }), JSON.stringify(tab.toasts));
+    await tab.flush();
+    for (const person of [estagiario, titular]) assert.deepEqual(await processes(person), [['office', OFFICE_CLIENT]], person.name);
+    assert.deepEqual(await processes(dona), [['office', OFFICE_CLIENT], ['private', RESERVED]]);
+
+    // Outro do escritório com o mesmo número continua recusado, com o cliente do escritório na mensagem.
+    tab = await openTab(dona, ctx.context.url);
+    assert.equal(tab.feature.saveProcess({ number: VALID, client: 'Outro Cliente' }), null);
+    assert.match(tab.toasts.at(-1)[1], new RegExp(`já está cadastrado para ${OFFICE_CLIENT}`));
+    // O número de um processo particular também não se repete no acervo da pessoa.
+    assert.equal(tab.feature.saveProcess({ number: VALID, client: 'Outro Cliente' }, { id: 'p-novo', number: '', ...own(dona.id) }), null);
+    assert.match(tab.toasts.at(-1)[1], new RegExp(`já está cadastrado para ${RESERVED}`));
+    assert.ok(tab.feature.saveProcess({ number: VALID, client: OFFICE_CLIENT }, tab.find('processes', tab.store.state.processes.find(item => item.scope !== 'private').id)), 'editar o próprio cadastro não é repetição');
+  });
+});

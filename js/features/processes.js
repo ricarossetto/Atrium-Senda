@@ -1815,7 +1815,9 @@ export function createProcessesFeature({
           return null;
         }
         if (numberChanged) {
-          const duplicate = (store.state?.processes || []).find(item => item && item.id !== defaults.id && cleanCnj(item.number || item.protocol) === numberDigits);
+          // O mesmo número pode ser do escritório e particular de alguém: só é repetido dentro do mesmo acervo.
+          const collection = collectionKey(defaults);
+          const duplicate = (store.state?.processes || []).find(item => item && item.id !== defaults.id && collectionKey(item) === collection && cleanCnj(item.number || item.protocol) === numberDigits);
           if (duplicate) {
             showToast?.(`Este número CNJ já está cadastrado${duplicate.client ? ` para ${duplicate.client}` : ''}. Abra o processo existente em vez de duplicar.`, 'error');
             return null;
