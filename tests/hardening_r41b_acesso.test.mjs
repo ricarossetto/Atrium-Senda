@@ -1,6 +1,6 @@
 /**
- * Rodadas 41B a 41D — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03, R41A-P2-07, REV41B-BLK-03 e OBS-04,
- * REV41C-OBS-01 e 06: a edição que tira o acesso de quem
+ * Rodadas 41B a 41E — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03, R41A-P2-07, REV41B-BLK-03 e OBS-04,
+ * REV41C-OBS-01 e 06, REV41D-OBS-01, 02 e 05: a edição que tira o acesso de quem
  * edita grava o registro em vez de apagá-lo; a recusa devolve a versão gravada e aparece no formulário; e quem
  * cadastra continua vendo o que cadastrou. Store e servidor reais, nos dois modos de acesso.
  */
@@ -10,7 +10,7 @@ import test from 'node:test';
 import { DISCARDED_CADASTRO_MESSAGE, DISCARDED_RECORD_MESSAGE, RELEASED_RECORD_MESSAGE, RESTORED_RECORD_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
 import { materializeCollection } from '../js/core/recurrence.js';
 import { createAgendaFeature } from '../js/features/agenda.js';
-import { mergeVisibleClientState, restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
+import { mergePrivateScopeState, mergeVisibleClientState, restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
 import { submittedSeries, undoIncompleteSplits } from '../lib/office/series-split.mjs';
 import { RESERVED, own, scenario, task } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
@@ -445,6 +445,170 @@ test('REV41C-OBS-06: série recusada não conta como criada no mesmo envio, e a 
   const merged = agenda => mergeVisibleClientState(current, { ...current, agenda }, { id: 'u-1', permissions: [] }).agenda.map(item => item.id);
   assert.deepEqual(merged([weekly('nova', { process: OTHERS, processId: 'p-alheio' }), exceptionOf('x1', 'nova')]), []);
   assert.deepEqual(merged([exceptionOf('x1', 'nova'), weekly('nova')]).sort(), ['nova', 'x1']);
+});
+
+/** Segundas de março de 2099, sem fim. */
+const mondays = (id, more = {}) => weekly(id, { recurrence: { rule: { frequency: 'weekly', interval: 1 }, seriesId: id, startDate: '2099-03-02' }, ...more });
+const FIVE = ['03-02 Reunião', '03-09 Reunião', '03-16 Reunião', '03-23 Reunião', '03-30 Reunião'];
+/** Preenche o formulário da ocorrência do dia, sem gravar ainda: duas edições podem ir no mesmo envio. */
+function typeOccurrence(tab, date, data) {
+  const open = materializeCollection(tab.store.state.agenda, MARCH).find(item => item.date === date);
+  assert.ok(open, `ocorrência em ${date}`);
+  const saved = agendaOf(tab).saveRecord({ time: '09:00', date, ...data }, open);
+  assert.ok(saved, `edição em ${date}`);
+  return saved;
+}
+
+test('REV41D-OBS-01: se a série antiga não fica encerrada, a divisão é desfeita, e nenhum dia aparece em dobro', async () => {
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    const { associada: ana, socio: beatriz, gestor } = people;
+    await inBothModes(async mode => {
+      const linked = { process: MINE, processId: 'p-meu' };
+      // "Toda a série" com o número de um processo particular alheio e, antes de gravar, "Esta e as seguintes" com o certo.
+      await write({ audit: [], processes: [officeCase('p-meu', MINE, ana), { id: 'p-sigilo', number: SECRET, client: RESERVED, ...own(people.titular.id) }], agenda: [mondays('serie', linked)] });
+      let before = (await read()).agenda;
+      let tab = await openTab(ana, context.url);
+      typeOccurrence(tab, '2099-03-02', { title: 'Reunião', process: SECRET, processId: '', recurrenceScope: 'series' });
+      const next = typeOccurrence(tab, '2099-03-16', { title: 'Seguintes', ...linked, recurrenceScope: 'following' });
+      assert.equal(await tab.store.flush(), true);
+      assert.deepEqual(refusalNotice(tab.store, 'agenda', next), { saved: false, message: DISCARDED_RECORD_MESSAGE }, mode);
+      assert.equal(JSON.stringify(tab.store.lastFlush).includes(RESERVED), false, mode);
+      assert.deepEqual((await read()).agenda, before, `${mode}: o acervo volta ao que estava gravado`);
+      for (const person of [gestor, ana]) assert.deepEqual(await daysSeenBy(person), FIVE, `${mode}: ${person.name}`);
+      assert.equal(splitAudit(await read()), 0, mode);
+      // Repetida com o processo certo, a divisão vale.
+      assert.equal(await saveOccurrence(tab, '2099-03-16', { title: 'Seguintes', ...linked, recurrenceScope: 'following' }), null, mode);
+      assert.deepEqual(await daysSeenBy(gestor), [...FIVE.slice(0, 2), '03-16 Seguintes', '03-23 Seguintes', '03-30 Seguintes'], mode);
+
+      // Ana perde o acesso com a aba aberta e divide a série de Beatriz, retirando o processo.
+      if (mode === 'shadow') return;
+      await write({ audit: [], processes: [officeCase('p-meu', MINE, beatriz, { responsibleUserIds: [beatriz.id, ana.id] })], agenda: [mondays('serie', { ownerUserId: beatriz.id, ...linked })] });
+      tab = await openTab(ana, context.url);
+      const stored = await read();
+      await write({ audit: [], processes: stored.processes.map(item => ({ ...item, responsibleUserIds: [beatriz.id] })), agenda: stored.agenda });
+      before = (await read()).agenda;
+      const late = typeOccurrence(tab, '2099-03-16', { title: 'Seguintes', ...loose, recurrenceScope: 'following' });
+      assert.equal(await tab.store.flush(), true);
+      assert.equal(refusalNotice(tab.store, 'agenda', late)?.saved, false);
+      assert.deepEqual((await read()).agenda, before);
+      for (const person of [gestor, beatriz]) assert.deepEqual(await daysSeenBy(person), FIVE, person.name);
+      assert.deepEqual(await daysSeenBy(ana), []);
+    });
+  }, ['associada', 'socio', 'gestor']);
+});
+
+test('REV41D-OBS-01: a conferência distingue a série que continua da que foi encerrada, movida, excluída ou deixou de repetir', () => {
+  const rule = (more = {}) => ({ frequency: 'weekly', interval: 1, ...more });
+  const series = (id, until, start = '2099-03-02', splitFrom = '') => weekly(id, { date: start, recurrence: { rule: rule(until ? { until } : {}), seriesId: id, startDate: start, ...(splitFrom ? { splitFrom } : {}) } });
+  const run = (official, kept, sent) => {
+    const [current, next] = [{ agenda: official }, { agenda: structuredClone(kept) }];
+    return [undoIncompleteSplits(current, next, submittedSeries({ agenda: sent || kept }, current)), next.agenda.map(item => item.id)];
+  };
+  const tail = series('nova', '', '2099-03-16', 'serie');
+  for (const [label, official, kept, ids] of [
+    ['voltou como estava, sem fim', series('serie'), series('serie'), ['serie']],
+    ['voltou como estava, com fim', series('serie', '2099-04-27'), series('serie', '2099-04-27'), ['serie']],
+    ['ficou sem o fim que tinha', series('serie', '2099-04-27'), series('serie'), ['serie']],
+    ['encerrada', series('serie'), series('serie', '2099-03-15'), ['serie', 'nova']],
+    ['encerrada antes do fim que tinha', series('serie', '2099-04-27'), series('serie', '2099-03-15'), ['serie', 'nova']],
+    ['movida e encerrada no fim que já tinha', series('serie', '2099-03-15'), series('serie', '2099-03-15', '2099-03-03'), ['serie', 'nova']],
+    ['deixou de repetir', series('serie'), { ...series('serie'), recurrence: undefined }, ['serie', 'nova']]
+  ]) assert.deepEqual(run([official], [kept, tail])[1], ids, label);
+  // A série original que a pessoa ou um colega excluiu não impede a continuação.
+  assert.deepEqual(run([series('serie')], [tail]), [[], ['nova']]);
+  assert.deepEqual(run([], [tail]), [[], ['nova']]);
+  // A divisão seguinte, saída da que foi desfeita, também sai; a de outra série fica.
+  const others = [series('outra', '2099-03-08'), series('outra-2', '', '2099-03-09', 'outra')];
+  assert.deepEqual(run([series('serie'), series('outra')], [series('serie'), series('nova', '2099-03-22', '2099-03-16', 'serie'), series('nova-2', '', '2099-03-23', 'nova'), ...others]), [[], ['serie', 'outra', 'outra-2']]);
+});
+
+test('REV41D-OBS-02: com duas edições no mesmo envio, a dona da série continua vendo tudo, e nada muda de dona', async () => {
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    const { associada: ana, socio: beatriz, gestor } = people;
+    await inBothModes(async mode => {
+      for (const [label, steps, expected] of [
+        ['duas divisões', [['2099-03-16', { title: 'Terceira', recurrenceScope: 'following' }], ['2099-03-23', { title: 'Quarta', recurrenceScope: 'following' }]], ['03-16 Terceira', '03-23 Quarta', '03-30 Quarta']],
+        ['três divisões', [['2099-03-16', { title: 'Terceira', recurrenceScope: 'following' }], ['2099-03-23', { title: 'Quarta', recurrenceScope: 'following' }], ['2099-03-30', { title: 'Quinta', recurrenceScope: 'following' }]], ['03-16 Terceira', '03-23 Quarta', '03-30 Quinta']],
+        ['divisão e ocorrência da série nova', [['2099-03-16', { title: 'Terceira', recurrenceScope: 'following' }], ['2099-03-23', { title: 'Só esta', recurrenceScope: 'single' }]], ['03-16 Terceira', '03-23 Só esta', '03-30 Terceira']]
+      ]) {
+        const where = `${mode}: ${label}`;
+        await write({ audit: [], agenda: [mondays('serie', { ownerUserId: beatriz.id, followerUserIds: [ana.id] })] });
+        const tab = await openTab(ana, context.url);
+        const saved = steps.map(([date, data]) => typeOccurrence(tab, date, data));
+        assert.equal(await tab.store.flush(), true, where);
+        for (const record of saved) assert.equal(refusalNotice(tab.store, 'agenda', record), null, where);
+        const days = [...FIVE.slice(0, 2), ...expected];
+        for (const person of [gestor, beatriz, ana]) assert.deepEqual(await daysSeenBy(person), days, `${where}: ${person.name}`);
+        const stored = (await read()).agenda;
+        assert.equal(stored.length, steps.length + 1, where);
+        for (const item of stored) assert.deepEqual([item.ownerUserId, item.followerUserIds], [beatriz.id, [ana.id]], `${where}: ${item.title}`);
+      }
+    });
+  }, ['associada', 'socio', 'gestor']);
+});
+
+/** O que as duas fusões, a de `enforced` e a de `shadow`, gravam quando a pessoa `u-1` envia compromissos novos. */
+const mergedAgenda = (merge, stored, sent, options) => merge({ processes: [], agenda: stored }, { processes: [], agenda: sent }, { id: 'u-1', permissions: [] }, options).agenda;
+const continuation = (id, origin, more = {}) => mondays(id, { recurrence: { ...mondays(id).recurrence, splitFrom: origin }, ...more });
+
+test('REV41D-OBS-02: a origem é seguida até a série gravada, em qualquer ordem, sem laço e sem ficar lenta', () => {
+  const stored = mondays('serie', { ownerUserId: 'u-2', followerUserIds: ['u-1'] });
+  const chain = [continuation('b', 'serie'), continuation('c', 'b'), exceptionOf('x', 'c')];
+  for (const merge of [mergeVisibleClientState, mergePrivateScopeState]) {
+    for (const sent of [chain, [...chain].reverse()]) {
+      assert.deepEqual(mergedAgenda(merge, [stored], [stored, ...sent]).filter(item => item.id !== 'serie').map(item => [item.id, item.ownerUserId, item.followerUserIds]).sort(), ['b', 'c', 'x'].map(id => [id, 'u-2', ['u-1']]), merge.name);
+    }
+    // Duas séries que dizem sair uma da outra não têm origem gravada.
+    const circle = mergedAgenda(merge, [stored], [stored, continuation('b', 'c', { ownerUserId: 'u-2' }), continuation('c', 'b', { ownerUserId: 'u-2' })]);
+    assert.deepEqual(circle.filter(item => item.id !== 'serie').map(item => item.ownerUserId === 'u-2'), [false, false], merge.name);
+  }
+  // Cadeia longa, enviada do fim para o começo: resolver cada uma do zero custaria 200 milhões de passos.
+  const long = Array.from({ length: 20_000 }, (_, index) => continuation(`s${index}`, index ? `s${index - 1}` : 'serie')).reverse();
+  const started = performance.now();
+  assert.equal(mergedAgenda(mergePrivateScopeState, [stored], [stored, ...long]).filter(item => item.ownerUserId === 'u-2').length, long.length + 1);
+  const current = { agenda: [stored] };
+  const next = { agenda: [stored, ...long] };
+  undoIncompleteSplits(current, next, submittedSeries({ agenda: next.agenda }, current));
+  assert.deepEqual(next.agenda.map(item => item.id), ['serie']);
+  assert.ok(performance.now() - started < 5_000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('REV41D-OBS-05: a série nova não herda a dona de série que a pessoa não vê, nem a de série particular', async () => {
+  const hidden = mondays('serie', { ownerUserId: 'u-2', followerUserIds: ['u-3'] });
+  for (const sent of [[continuation('b', 'serie')], [continuation('b', 'serie'), continuation('c', 'b')], [continuation('b', 'serie', { ownerUserId: 'u-2' })]]) {
+    const kept = mergedAgenda(mergeVisibleClientState, [hidden], sent).filter(item => item.id !== 'serie');
+    assert.deepEqual(kept.map(item => [item.ownerUserId, item.followerUserIds]), sent.map(() => ['u-1', undefined]), 'enforced: quem gravou é a dona');
+  }
+  const secret = mondays('serie', { scope: 'private', privateOwnerUserId: 'u-2', ownerUserId: 'u-2', followerUserIds: ['u-3'] });
+  for (const merge of [mergeVisibleClientState, mergePrivateScopeState]) {
+    const kept = mergedAgenda(merge, [secret], [continuation('b', 'serie', { ownerUserId: 'u-2' })]).filter(item => item.id !== 'serie');
+    assert.deepEqual(kept.map(item => [item.id, item.ownerUserId === 'u-2', item.followerUserIds]), [['b', false, undefined]], merge.name);
+  }
+
+  // Pela rota, com o envio forjado: nada aparece na agenda da dona, e a série dela não muda.
+  await scenario(async ({ people, read, write, inBothModes }) => {
+    const { associada: ana, socio: beatriz } = people;
+    await inBothModes(async mode => {
+      for (const [label, access] of [['particular', own(beatriz.id)], ...(mode === 'enforced' ? [['sem acesso', { ownerUserId: beatriz.id }]] : [])]) {
+        await write({ audit: [], agenda: [mondays('serie', access)] });
+        const before = (await read()).agenda;
+        const answer = await ana.save(state => { state.agenda.push(continuation('forjada', 'serie', { title: 'Forjada', ownerUserId: beatriz.id })); });
+        assert.deepEqual((await read()).agenda, before, `${mode}: ${label}`);
+        assert.deepEqual(await daysSeenBy(beatriz), FIVE, `${mode}: ${label}`);
+        assert.deepEqual([answer.discardedCollections, answer.restoredRecords || []], [['agenda'], []], `${mode}: ${label}: a resposta não cita a série`);
+      }
+    });
+  }, ['associada', 'socio']);
+});
+
+test('REV41D-OBS-05: na aba aberta antes da atualização, a série que só mudou de início não conta como encerrada', () => {
+  const series = (id, start, until, splitFrom) => weekly(id, { date: start, recurrence: { rule: { frequency: 'weekly', interval: 1, ...(until ? { until } : {}) }, seriesId: id, startDate: start, ...(splitFrom ? { splitFrom } : {}) } });
+  const [divided, moved] = [series('dividida', '2099-03-02', '2099-04-27'), series('movida', '2099-03-09', '2099-04-27')];
+  const sent = [series('dividida', '2099-03-02', '2099-03-15'), series('movida', '2099-03-02', '2099-04-20'), series('nova', '2099-03-16', '2099-04-27')];
+  const current = { agenda: [divided, moved] };
+  const next = { agenda: sent.filter(item => item.id !== 'nova') };
+  assert.deepEqual(undoIncompleteSplits(current, next, submittedSeries({ agenda: sent }, current)), ['dividida']);
+  assert.deepEqual(next.agenda, [divided, sent[1]]);
 });
 
 test('REV41B-OBS-04: lançamento financeiro ligado ao particular de outra pessoa volta à versão gravada, com aviso', async () => {
