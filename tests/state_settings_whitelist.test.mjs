@@ -3,7 +3,8 @@ import { generateTotp } from '../lib/security.mjs';
 import { startTestServer, postJson } from './helpers.mjs';
 
 // Contrato (fail-closed): em saveClientAppStateUnlocked, usuário não-admin só pode
-// gravar chaves de preferência pessoal de interface listadas na whitelist explícita.
+// gravar chaves de preferência pessoal de interface listadas na whitelist explícita. A lista de
+// processos excluídos tem regra própria, por dono (lib/office/process-suppressions.mjs).
 // Qualquer chave administrativa ou desconhecida é restaurada de current.state.settings.
 const server = await startTestServer();
 try {
@@ -126,7 +127,10 @@ try {
   assert.equal(persisted.dismissedBanner, true, 'dismissedBanner deve ser gravado por não-admin');
   assert.deepEqual(persisted.dashboardWidgets, dashboardWidgets, 'dashboardWidgets deve ser gravado por não-admin');
   assert.deepEqual(persisted.activityInboxAcknowledged, activityInboxAcknowledged, 'activityInboxAcknowledged deve ser gravado por não-admin');
-  assert.deepEqual(persisted.processDiscoverySuppressions, processDiscoverySuppressions, 'processDiscoverySuppressions deve ser gravado por não-admin');
+  // Sem processo do escritório retirado, a exclusão pedida por não-admin fica só para quem pediu (REV40C-OBS-01).
+  assert.deepEqual(persisted.processDiscoverySuppressions, [], 'não-admin não impede a descoberta para o escritório');
+  const own = (await (await fetch(`${server.baseUrl}/api/state`, { headers: memberAuth })).json()).state.settings.processDiscoverySuppressions;
+  assert.deepEqual(own.map(item => [item.cnj, item.scope, item.privateOwnerUserId]), [['00000010020268210001', 'private', member.id]], 'o pedido é gravado como particular de quem o fez');
 
   // Chaves administrativas e desconhecidas NÃO podem ter sido alteradas.
   // calendarUrl / externalCalendarUrl são somente-leitura via POST /api/state (R20A-P1-02):

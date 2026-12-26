@@ -406,7 +406,7 @@ export function createProcessesFeature({
       const incoming = safeExternalRecord(record);
       const identity = processIdentity(incoming);
       if (!identity) return null;
-      if (isProcessSuppressed(store.state, incoming.number)) return null;
+      if (isProcessSuppressed(store.state, incoming)) return null;
       store.state.processes = Array.isArray(store.state.processes) ? store.state.processes : [];
       const index = store.state.processes.findIndex(item => processIdentity(item) === identity);
       const merged = mergeExternalProcess(index >= 0 ? store.state.processes[index] : null, incoming);
@@ -810,6 +810,11 @@ export function createProcessesFeature({
         return false;
       }
       feature.render(byId('processSearch')?.value || '');
+      // O servidor devolve o item que esta pessoa não pode mudar: a tela não anuncia o que não aconteceu.
+      if (processSuppressions(store.state).some(item => normalizeCnj(item?.cnj || item) === cnj)) {
+        showToast?.('A descoberta deste processo para o escritório só pode ser reativada por quem o excluiu ou por quem administra o escritório.', 'error');
+        return false;
+      }
       showToast?.('Descoberta automática reativada para esse processo.', 'success');
       return true;
     },
@@ -2061,9 +2066,12 @@ function cleanAccessKey(value) {
   return String(value || '').trim().slice(0, 500);
 }
 
-function isProcessSuppressed(state, number) {
-  const cnj = normalizeCnj(number);
-  return Boolean(cnj && processSuppressions(state).some(item => normalizeCnj(item?.cnj || item) === cnj));
+/** A exclusão de um processo particular não impede a descoberta do mesmo número para o escritório, nem o contrário. */
+function isProcessSuppressed(state, record) {
+  const cnj = normalizeCnj(record?.number);
+  const scope = record?.scope === 'private' ? 'private' : 'office';
+  return Boolean(cnj && processSuppressions(state).some(item => normalizeCnj(item?.cnj || item) === cnj
+    && (!['private', 'office'].includes(item?.scope) || item.scope === scope)));
 }
 
 function isExternallyDiscoveredProcess(item) {
@@ -2072,13 +2080,17 @@ function isExternallyDiscoveredProcess(item) {
 
 function addProcessSuppression(state, item) {
   const cnj = normalizeCnj(item.number);
-  if (!cnj || isProcessSuppressed(state, cnj)) return;
+  if (!cnj || isProcessSuppressed(state, item)) return;
   state.settings ||= {};
   state.settings.processDiscoverySuppressions = [...processSuppressions(state), {
     cnj,
     deletedAt: new Date().toISOString(),
     source: String(item.source || 'Descoberta judicial').slice(0, 160),
-    reason: 'user-deleted'
+    reason: 'user-deleted',
+    // O servidor confere o escopo pelo processo retirado e grava de quem é o item.
+    ...(item.scope === 'private'
+      ? { scope: 'private', ...(item.privateOwnerUserId ? { privateOwnerUserId: item.privateOwnerUserId } : {}) }
+      : { scope: 'office' })
   }];
 }
 

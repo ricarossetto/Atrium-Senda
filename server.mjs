@@ -77,10 +77,11 @@ import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-exp
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { applyAuditScopes, auditRecords, auditTarget, groupIdsByAuditScope } from './lib/office/audit-scope.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections, suppressionAccess } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
+import { mergeSuppressions, stampSuppressionScopes, suppressionRules, SUPPRESSIONS_KEY } from './lib/office/process-suppressions.mjs';
 import { rebuildRuntime, removedFromAcervo, withoutRemoved } from './lib/runtime-rebuild.mjs';
 import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib/system-diagnostic.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
@@ -1325,6 +1326,8 @@ function projectRuntimeForSession(runtime, session, state) {
     return true;
   };
   const result = { ...runtime, sources: neutralizeSourceDetails(runtime.sources, state) };
+  // A lista de excluídos só vai para quem pode vê-la: quem impede o processo de voltar pela tela é o servidor.
+  if (Array.isArray(runtime.processes)) result.processes = processSuppressionRules(state, runtime.intimations).keep(runtime.processes);
   const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
   const filters = {
     processes: record => canAccessProcess(session, record, teams),
@@ -1335,7 +1338,7 @@ function projectRuntimeForSession(runtime, session, state) {
     documents: record => canAccessDocument(session, record, processIndex, teams, contactIndex)
   };
   for (const [key, predicate] of Object.entries(filters)) {
-    if (Array.isArray(runtime[key])) result[key] = runtime[key].filter(record => keep(record, predicate));
+    if (Array.isArray(result[key])) result[key] = result[key].filter(record => keep(record, predicate));
   }
   if (secretaryRestricted) {
     if (Array.isArray(result.intimations)) result.intimations = [];
@@ -1999,7 +2002,7 @@ async function rebuildWorkspaceRuntime(actor) {
     readRuntime,
     mutateRuntime,
     consolidate: collections => persistExternalCollectionsToCanonical(collections, { trigger: 'manual' }),
-    withoutSuppressed: (processes, state) => withoutSuppressedProcesses(processes, processDiscoverySuppressionSet(state))
+    withoutSuppressed: (processes, state, publications) => processSuppressionRules(state, publications).keep(sanitizeArray(processes))
   }).catch(async error => {
     // Recriação interrompida depois de guardar coletas: o acervo mudou, então a trilha registra.
     if (error.consolidated > 0) {
@@ -2215,8 +2218,10 @@ async function readAppStateEnvelope() {
     const envelope = JSON.parse(await readFile(appStateFile(), 'utf8'));
     const state = applyMonitoringScopes(JSON.parse(security.decrypt(envelope.encrypted)));
     if (state?.sources) state.sources = neutralizeSourceDetails(state.sources, state);
-    if (state) state.audit = applyAuditScopes(state.audit, [state], { members: auditMembers() });
-    return { state, revision: envelope.revision || envelope.updatedAt || null };
+    if (!state) return { state, revision: envelope.revision || envelope.updatedAt || null };
+    const members = auditMembers();
+    state.audit = applyAuditScopes(state.audit, [state], { members });
+    return { state: stampSuppressionScopes(state, { members }), revision: envelope.revision || envelope.updatedAt || null };
   } catch (error) {
     if (existsSync(appStateFile())) {
       // A mensagem técnica pode citar trecho do acervo: só o tipo do erro vai para o registro do servidor.
@@ -2420,8 +2425,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       'guidedTourSeen',
       'a1Choice',
       'kanbanColumns',
-      'dashboardWidgets',
-      'processDiscoverySuppressions'
+      'dashboardWidgets'
     ];
     const canEditAdminSettings = !session || isPrivilegedRole(session.role) || security.hasOfficePermission(session, 'office.manage');
     if (!canEditAdminSettings) {
@@ -2437,6 +2441,24 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       }
       value.settings = baseSettings;
     }
+    // Processos excluídos: cada pessoa só muda os itens que são dela ou que ela administra.
+    const enforcedAccess = Boolean(session) && security.officeProfile(session.workspaceId).accessMode === 'enforced';
+    const suppressionRequest = {
+      current: current.state,
+      nextProcesses: value.processes,
+      submitted: options.submittedSuppressions,
+      user: session,
+      canManage: canEditAdminSettings,
+      access: suppressionAccess(session, enforcedAccess)
+    };
+    let suppressions = session ? mergeSuppressions(suppressionRequest) : { list: value.settings[SUPPRESSIONS_KEY], refused: false };
+    // Processo excluído que ainda não tinha chegado ao acervo: quem diz de quem ele é são os dados derivados.
+    if (suppressions.unresolved) {
+      const derived = projectRuntimeForSession(await readRuntime(), session, current.state || {});
+      suppressions = mergeSuppressions({ ...suppressionRequest, derivedProcesses: derived.processes });
+    }
+    if (suppressions.list?.length || current.state?.settings?.[SUPPRESSIONS_KEY]) value.settings[SUPPRESSIONS_KEY] = suppressions.list;
+    else delete value.settings[SUPPRESSIONS_KEY];
     // Catálogos do escritório (tipos de tarefa, etapas, metas, integrações etc.): cada seção só
     // muda por quem a administra. O que foi barrado volta para a tela pela lista de descartes.
     const secretaryConfiguration = Boolean(session) && isSecretaryWorkspaceRestricted(session);
@@ -2549,7 +2571,8 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     const submittedAudit = (Array.isArray(value?.audit) ? value.audit : [])
       .filter(entry => entry && !mergeAuditIds.has(entry.id))
       .filter(entry => !financeReverted || !FINANCE_AUDIT_NARRATIVE.test(String(entry?.action || '')))
-      .filter(entry => !describesRefusedConfiguration(entry, refusedConfiguration));
+      .filter(entry => !describesRefusedConfiguration(entry, refusedConfiguration))
+      .filter(entry => !suppressions.refused || entry?.action !== 'Descoberta processual reativada');
     const actor = String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
     const completionTransitions = [];
     for (const task of Array.isArray(value.tasks) ? value.tasks : []) {
@@ -2632,8 +2655,9 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       console.warn('[NotificationEngine] Aviso ao processar eventos do cliente:', notifErr.message);
     }
 
-    return refusedConfiguration.length > 0
-      ? { ...saved, discardedCollections: [...(saved?.discardedCollections || []), 'configuration'] }
+    const refusedSections = [...(refusedConfiguration.length > 0 ? ['configuration'] : []), ...(suppressions.refused ? ['settings'] : [])];
+    return refusedSections.length > 0
+      ? { ...saved, discardedCollections: [...(saved?.discardedCollections || []), ...refusedSections] }
       : saved;
 }
 
@@ -4639,7 +4663,9 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
     const current = await readAppStateEnvelope();
     if (!current.state) return { persisted: false, reason: 'NO_STATE' };
     const incomingIntimations = sanitizeArray(collections.intimations).filter(item => !item?.captureSuppressed);
-    const incomingProcesses = sanitizeArray(collections.processes).filter(item => !item?.captureSuppressed);
+    // Processo excluído enquanto a coleta rodava: a lista que vale é a do acervo de agora.
+    const incomingProcesses = processSuppressionRules(current.state, sanitizeArray(collections.intimations))
+      .keep(sanitizeArray(collections.processes).filter(item => !item?.captureSuppressed));
     const incomingContacts = sanitizeArray(collections.contacts);
     const currentIntimations = sanitizeArray(current.state.intimations, 100_000);
     const currentProcesses = sanitizeArray(current.state.processes, 100_000);
@@ -5356,14 +5382,9 @@ async function inferGroundedClientLinks({ appState = {}, processes = [], intimat
   return { links: uniqueLinks, attempted: cases.length, status: uniqueLinks.length ? 'linked' : 'no-grounded-match', model };
 }
 
-function processDiscoverySuppressionSet(state) {
-  return new Set((Array.isArray(state?.settings?.processDiscoverySuppressions) ? state.settings.processDiscoverySuppressions : [])
-    .map(item => String(item?.cnj || item || '').replace(/\D/g, ''))
-    .filter(value => value.length === 20));
-}
-
-function withoutSuppressedProcesses(records, suppressions) {
-  return sanitizeArray(records).filter(item => !suppressions.has(String(item.number || item.processNumber || '').replace(/\D/g, '')));
+/** Regras de supressão do acervo: cada processo excluído só deixa de voltar para o acervo de onde saiu. */
+function processSuppressionRules(state, publications = []) {
+  return suppressionRules(state, { publications, members: auditMembers() });
 }
 
 function documentActor(session) {
@@ -6405,20 +6426,21 @@ async function collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, sy
  */
 async function collectAndPersistDjenTerms({ appState, monitoredTerms, marker, trigger = 'scheduled', reportProgress = false }) {
   const runtime = await readRuntime();
-  const processSuppressions = processDiscoverySuppressionSet(appState);
+  const processSuppressions = processSuppressionRules(appState, runtime.intimations);
   const target = {
     intimations: sanitizeArray(runtime.intimations).filter(item => !item?.captureSuppressed),
     tasks: sanitizeArray(runtime.tasks),
-    processes: mergeExternalProcesses(withoutSuppressedProcesses(appState.processes, processSuppressions), sanitizeArray(runtime.processes)),
+    processes: mergeExternalProcesses(sanitizeArray(appState.processes), processSuppressions.keep(sanitizeArray(runtime.processes))),
     contacts: mergeExternalContacts(sanitizeArray(appState.contacts), sanitizeArray(runtime.contacts)),
     sources: [],
     terms: monitoredTerms
   };
   const counters = await collectDjenForWorkspaceTerms({ target, monitoredTerms, marker, syncTrigger: trigger, reportProgress });
+  target.processes = processSuppressions.keep(target.processes);
   await mutateRuntime(current => ({
     ...current,
     intimations: mergeExternalIntimations(current.intimations, target.intimations),
-    processes: mergeExternalProcesses(withoutSuppressedProcesses(current.processes, processSuppressions), target.processes),
+    processes: mergeExternalProcesses(processSuppressions.keep(sanitizeArray(current.processes)), target.processes),
     contacts: mergeExternalContacts(current.contacts, target.contacts),
     updatedAt: new Date().toISOString()
   }));
@@ -9230,12 +9252,12 @@ Diretrizes essenciais:
       return await workspaceRequestContext.run({ workspaceId: workspace.id }, async () => {
         const incoming = await readJson(req, 5_000_000);
         const appState = await readAppState().catch(() => null);
-        const suppressions = processDiscoverySuppressionSet(appState);
+        const suppressions = processSuppressionRules(appState, sanitizeArray(incoming.intimations));
         const collections = {
           events: sanitizeArray(incoming.events),
           tasks: sanitizeArray(incoming.tasks),
           intimations: sanitizeArray(incoming.intimations),
-          processes: withoutSuppressedProcesses(incoming.processes, suppressions),
+          processes: suppressions.keep(sanitizeArray(incoming.processes)),
           contacts: sanitizeArray(incoming.contacts),
           sources: sanitizeArray(incoming.sources)
         };
@@ -9247,7 +9269,7 @@ Diretrizes essenciais:
           events: mergeBy(runtime.events, collections.events),
           tasks: mergeBy(runtime.tasks, collections.tasks),
           intimations: mergeExternalIntimations(runtime.intimations, collections.intimations),
-          processes: mergeExternalProcesses(withoutSuppressedProcesses(runtime.processes, suppressions), collections.processes),
+          processes: mergeExternalProcesses(suppressions.keep(sanitizeArray(runtime.processes)), collections.processes),
           contacts: mergeExternalContacts(runtime.contacts, collections.contacts),
           sources: mergeBy(runtime.sources, collections.sources, 'id'),
           updatedAt: new Date().toISOString()
@@ -9521,8 +9543,8 @@ Diretrizes essenciais:
           console.warn('[Sync API] Falha na etapa INPI/RPI:', inpiSyncError);
         }
       }
-      const processSuppressions = processDiscoverySuppressionSet(appState);
-      processes = withoutSuppressedProcesses(processes, processSuppressions);
+      const processSuppressions = processSuppressionRules(appState, intimations);
+      processes = processSuppressions.keep(processes);
 
       // 1. Discovery judicial oficial: termos monitorados -> DJEN -> CNJ -> DataJud.
       if (process.env.KELLER_SKIP_COLLECTOR_ENV !== 'true') {
@@ -9530,7 +9552,7 @@ Diretrizes essenciais:
         const target = {
           intimations,
           tasks,
-          processes: mergeExternalProcesses(withoutSuppressedProcesses(appState?.processes, processSuppressions), processes),
+          processes: mergeExternalProcesses(sanitizeArray(appState?.processes), processes),
           contacts: mergeExternalContacts(sanitizeArray(appState?.contacts), contacts),
           sources: [],
           terms: monitoredTerms
@@ -9623,11 +9645,11 @@ Diretrizes essenciais:
           .filter(item => !String(item.id || '').includes('demo'))
           .filter(item => {
             const key = String(item.process || '').replace(/\D/g, '');
-            return key.length === 20 && !knownProcesses.has(key) && !processSuppressions.has(key);
+            return key.length === 20 && !knownProcesses.has(key) && !processSuppressions.blocks(item);
           })
           .map(item => item.process);
 
-        const existingProcesses = withoutSuppressedProcesses(target.processes, processSuppressions)
+        const existingProcesses = processSuppressions.keep(target.processes)
           .filter(item => item.monitoring !== 'inactive' && !String(item.id || '').includes('demo'))
           .sort((a, b) => {
             const timeA = a.collectedAt || a.datajudUpdatedAt || a.lastMovementAt || '1970-01-01';
@@ -9752,7 +9774,7 @@ Diretrizes essenciais:
         });
         intimations = target.intimations;
         tasks = target.tasks;
-        processes = mergeExternalProcesses(processes, withoutSuppressedProcesses(target.processes, processSuppressions));
+        processes = mergeExternalProcesses(processes, processSuppressions.keep(target.processes));
         contacts = mergeExternalContacts(contacts, target.contacts);
         judicialImported = ['intimations', 'tasks', 'processes', 'contacts']
           .reduce((total, key) => total + Math.max(0, target[key].length - initialCounts[key]), 0);
@@ -9826,7 +9848,7 @@ Diretrizes essenciais:
         events: mergeBy(current.events, updatedRuntime.events),
         tasks: mergeBy(current.tasks, updatedRuntime.tasks),
         intimations: mergeExternalIntimations(current.intimations, updatedRuntime.intimations),
-        processes: mergeExternalProcesses(withoutSuppressedProcesses(current.processes, processSuppressions), updatedRuntime.processes),
+        processes: mergeExternalProcesses(processSuppressions.keep(sanitizeArray(current.processes)), updatedRuntime.processes),
         contacts: mergeExternalContacts(current.contacts, updatedRuntime.contacts),
         sources: withoutRetiredSources(mergeBy(current.sources, updatedRuntime.sources, 'id')),
         updatedAt: updatedRuntime.updatedAt
