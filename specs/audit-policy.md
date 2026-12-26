@@ -27,7 +27,7 @@ Manter ledger de ações relevantes com ator autoritativo, minimização de PII 
 - A mesma regra vale para tela, busca, assistente, exportação e `GET /api/admin/audit`.
 - A exportação sai do servidor, em `GET /api/audit/export`, com sessão e a mesma projeção de acesso de `/api/state`: quem não vê a auditoria recebe `403`. O arquivo JSON informa `total`, `period` (`from`/`to`), `exportedAt`, `retentionLimit` e `detailsHidden` (eventos cujo detalhe não foi exibido para esta pessoa), além de `events`. A tela salva o que estiver pendente antes de pedir o arquivo. Se a gravação não for confirmada, se o servidor recusar ou se a resposta vier incompleta, ela mostra o erro e nenhum arquivo é gerado.
 - O servidor guarda até 1.000 eventos. Os registrados pela tela têm uma cota própria, de até 25 por gravação e 300 no total, para que nunca expulsem os registrados pelo servidor; dentro de cada grupo ficam os mais recentes. `retentionLimit` informa o limite total. O navegador mantém até 1.000.
-- CPF e CNPJ são mascarados na gravação, na leitura e na tela (`js/core/tax-id-mask.js`). A auditoria de credencial registra só que a chave foi atualizada ou removida, sem parte dela.
+- CPF e CNPJ são mascarados na gravação, na leitura e na tela (`js/core/tax-id-mask.js`), com pontuação completa ou parcial, com espaços ou só com dígitos. Sequência só de dígitos ou com espaços precisa ter dígitos verificadores válidos, para não esconder protocolo ou valor. A auditoria de credencial registra só que a chave foi atualizada ou removida, sem parte dela.
 
 ## Allowed operations
 

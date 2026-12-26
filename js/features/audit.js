@@ -1,5 +1,5 @@
 import { Store, isoDate } from '../core/store.js?v=3.6.1-r40b.4';
-import { readableAuditDetail } from '../views/ui-v2/audit-presenter.js?v=3.6.1-r40b.1';
+import { readableAuditDetail } from '../views/ui-v2/audit-presenter.js?v=3.6.1-r40c.3';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 
 export const AUDIT_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);

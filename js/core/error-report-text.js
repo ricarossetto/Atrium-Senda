@@ -6,7 +6,7 @@
  * reaplica tudo no recebimento, por isso `redactErrorReportText` precisa dar o
  * mesmo resultado quando recebe um texto já redigido.
  */
-import { isBareCpf } from './tax-id-mask.js?v=3.6.1-r40b.1';
+import { isBareCnpj, isBareCpf, replaceSpacedTaxIds } from './tax-id-mask.js?v=3.6.1-r40c.3';
 
 export const ERROR_REPORT_LIMITS = Object.freeze({ scope: 120, message: 1_200, details: 4_000 });
 const MAX_INPUT = 60_000;
@@ -17,7 +17,8 @@ const REMOVED = '[removido]';
 const SECRET_WORDS = new Set([
   'key', 'keys', 'apikey', 'token', 'tokens', 'secret', 'secrets', 'password', 'passwords', 'passwd', 'pwd', 'passphrase',
   'senha', 'senhas', 'segredo', 'segredos', 'chave', 'chaves', 'cookie', 'cookies', 'credential', 'credentials', 'credencial', 'credenciais',
-  'pass', 'authorization', 'auth', 'bearer', 'jwt', 'otp', 'totp', 'csrf', 'xsrf', 'sid', 'sessionid', 'session'
+  'pass', 'authorization', 'auth', 'bearer', 'jwt', 'otp', 'totp', 'csrf', 'xsrf', 'sid', 'sessionid', 'session',
+  'pin', 'verifier'
 ]);
 
 /** `AUTH_ENCRYPTION_KEY`, `csrfToken`, `x-api-key`, `minhasenha`: o nome é que diz que o valor é secreto. */
@@ -28,8 +29,13 @@ function namesSecret(name) {
 
 // Nome e separador, também em JSON (`"senha": "x"`) e em JSON dentro de texto (`\"senha\":\"x\"`).
 const NAME_AND_SEPARATOR = /([A-Za-z_][\w.-]{0,79})(\\{0,3}["'`]?\]?\s{0,5}(?:=>|[:=])\s{0,5})/g;
+// "senha do usuário:", "chave de acesso do processo =": o nome é a frase inteira.
+const PHRASE_AND_SEPARATOR = /\b((?:senha|password|segredo|token|chave|pin|credencial)(?:[ \t]{1,5}d[aeo]s?[ \t]{1,5}[\p{L}\d_-]{1,40}){1,4})([ \t]{0,5}[:=]\s{0,5})/giu;
+// Valor entre aspas com quebra de linha no meio: só quando as aspas fecham logo adiante e o texto segue como o de um campo.
+const CLOSED = '(?=[\\s,;)}\\]]|$)';
 const SECRET_VALUE = new RegExp(
-  '\\\\{1,3}"[^\\n]*?(?:\\\\{1,3}"|(?=\\n)|$)'
+  `"(?:\\\\[^]|[^"\\\\]){0,300}"${CLOSED}|'(?:\\\\[^]|[^'\\\\]){0,300}'${CLOSED}|\`[^\`]{0,300}\`${CLOSED}|`
+  + '\\\\{1,3}"[^\\n]*?(?:\\\\{1,3}"|(?=\\n)|$)'
   + '|"(?:\\\\[^\\n]|[^"\\\\\\n])*(?:"|(?=\\n)|$)'
   + '|\'(?:\\\\[^\\n]|[^\'\\\\\\n])*(?:\'|(?=\\n)|$)'
   + '|`[^`\\n]*(?:`|(?=\\n)|$)'
@@ -46,13 +52,13 @@ function removeValue(value) {
   return `${quote}${REMOVED}${value.length > quote.length && value.endsWith(quote) ? quote : ''}`;
 }
 
-function redactNamedValues(text) {
+function redactNamedValues(text, pattern, isSecretName) {
   let output = '';
   let copied = 0;
-  NAME_AND_SEPARATOR.lastIndex = 0;
-  for (let match = NAME_AND_SEPARATOR.exec(text); match; match = NAME_AND_SEPARATOR.exec(text)) {
-    if (!namesSecret(match[1])) continue;
-    const start = NAME_AND_SEPARATOR.lastIndex;
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    if (!isSecretName(match[1])) continue;
+    const start = pattern.lastIndex;
     HARMLESS_VALUE.lastIndex = start;
     if (HARMLESS_VALUE.test(text)) continue;
     SECRET_VALUE.lastIndex = start;
@@ -63,7 +69,7 @@ function redactNamedValues(text) {
       ? `${text.slice(copied, start - match[2].length)}: ${REMOVED}`
       : text.slice(copied, start) + removeValue(value);
     copied = start + value.length;
-    NAME_AND_SEPARATOR.lastIndex = copied;
+    pattern.lastIndex = copied;
   }
   return output + text.slice(copied);
 }
@@ -83,6 +89,23 @@ function redactLooseValue(match, name, link, value) {
   return looksSecret ? `${name}${link}${REMOVED}${value.slice(core.length)}` : match;
 }
 
+/** `<password>x</password>`, também com a marcação escapada (`&lt;`). */
+function redactTaggedValues(text) {
+  let output = '';
+  let copied = 0;
+  const opening = /(<|&lt;)([A-Za-z_][\w:.-]{0,79})(?:\s[^<>\n]{0,200})?(?:>|&gt;)/g;
+  for (let match = opening.exec(text); match; match = opening.exec(text)) {
+    if (!namesSecret(match[2])) continue;
+    const start = opening.lastIndex;
+    const size = text.slice(start, start + 2_000).indexOf(`${match[1]}/${match[2]}`);
+    if (size < 1) continue;
+    output += `${text.slice(copied, start)}${REMOVED}`;
+    copied = start + size;
+    opening.lastIndex = copied;
+  }
+  return output + text.slice(copied);
+}
+
 function redactSecrets(text) {
   const headers = text
     .replace(/-----BEGIN [A-Z ]{0,40}KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}KEY-----|$)/g, '[chave privada removida]')
@@ -91,10 +114,13 @@ function redactSecrets(text) {
     .replace(/\b((?:proxy-)?authorization)[ \t]{0,5}[:=][ \t]{0,5}(basic|bearer|token|negotiate|apikey)[ \t]{1,5}[^\s"'`]+/gi, `$1: $2 ${REMOVED}`)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}:|(?:proxy-)?authorization[ \t]{0,5}[:=])([ \t]{0,5})(?![ \t"'`\\]|(?:(?:basic|bearer|token|negotiate|apikey)[ \t]+)?\[removido\])([^\n]+)/gi, redactHeader)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}=[ \t]{0,5})(?!["'`\\])[^\s;"'`]+(?:;[ \t]{0,5}[^\s;"'`]+)*/gi, `$1${REMOVED}`);
-  return redactNamedValues(headers)
+  const named = redactNamedValues(redactNamedValues(redactTaggedValues(headers), PHRASE_AND_SEPARATOR, () => true), NAME_AND_SEPARATOR, namesSecret);
+  return named
+    .replace(/(\bcurl\b[^\n]{0,500}?[ \t](?:-[uU]|--(?:proxy-)?user)[ \t=]{0,5}|[ \t]--(?:proxy-)?user[ \t=]{1,5})(["']?)([^\s:"']{1,200}):(?!\[removido\])((?<=["'][^\s"':]{1,200}:)[^"'\n]+|[^\s"']+)/g, `$1$2$3:${REMOVED}`)
+    .replace(/^([ \t]*(?:senha|password|pin|token|segredo|chave de acesso)(?:[ \t](?:atual|de acesso))?[ \t]*\n\s{0,5})(\S+)(?=[ \t]*(?:\n|$))/gim, (match, label, value) => redactLooseValue(match, label, '', value))
     .replace(/\b(bearer)([ \t]{1,5})(?!\[)([^\s"'`,;)]+)/gi, `$1$2${REMOVED}`)
     .replace(/\b(basic)([ \t]{1,5})(?=[A-Za-z0-9+/_-]*[A-Z\d=])([A-Za-z0-9+/_-]{8,}={0,2})/gi, `$1$2${REMOVED}`)
-    .replace(/\b(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave)((?:[ \t]{1,5}(?:é|e|era|foi|is|was|de acesso|da api|do usuário|atual|incorret[ao]|inválid[ao]|invalid))?[ \t]{1,5}["'`]?)([^\s"'`<>]+)/gi, redactLooseValue)
+    .replace(/\b(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:[ \t]{1,5}d[aeo]s?[ \t]{1,5}[A-Za-zÀ-ÿ\d_-]{1,40}){1,4}(?:[ \t]{1,5}atual)?[ \t]{1,5}(?:é|era|foi|será|is|was)|[ \t]{1,5}(?:é|e|era|foi|is|was|de acesso|da api|do usuário|atual|incorret[ao]|inválid[ao]|invalid))?[ \t]{1,5}["'`]?)([^\s"'`<>]+)/gi, redactLooseValue)
     .replace(/\beyJ[\w-]{5,}(?:\.[\w-]+){1,2}/g, '[JWT removido]')
     .replace(/\b(?:sk|pk|rk|gh[a-z]|xox[a-z]|whsec|re)[-_][A-Za-z0-9_-]{16,}|\bAIza[\w-]{20,}|\bAKIA[A-Z0-9]{12,}/g, '[credencial removida]');
 }
@@ -125,12 +151,13 @@ function redactPath(match, ...rest) {
 /* ---------- Dados pessoais e números de processo ---------- */
 
 function redactPersonalData(text) {
-  return text
+  return replaceSpacedTaxIds(text, () => '[CPF removido]', () => '[CNPJ removido]')
     .replace(/(?<![\w%+-])[A-Za-z0-9._%+-]{1,64}(?:@|%40)[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}\b/g, '[e-mail removido]')
     .replace(/(?<!\d)\d{3}\.?\d{3}\.?\d{3}-\d{2}(?!\d)/g, '[CPF removido]')
     .replace(/(cpf|documento)(\W{0,6})\d{11}(?!\d)/gi, '$1$2[CPF removido]')
     .replace(/(?<!\d)\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}(?!\d)/g, '[CNPJ removido]')
     .replace(/(cnpj|documento)(\W{0,6})\d{14}(?!\d)/gi, '$1$2[CNPJ removido]')
+    .replace(/(?<!\d)\d{14}(?!\d)/g, digits => (isBareCnpj(digits) ? '[CNPJ removido]' : digits))
     .replace(/(?<!\d)\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}(?!\d)/g, '[CNJ removido]')
     .replace(/(?<!\d)\d{20}(?!\d)/g, '[número com 20 dígitos removido]')
     .replace(/(?<!\d)\d{11}(?!\d)/g, digits => (isBareCpf(digits) ? '[CPF removido]' : digits))

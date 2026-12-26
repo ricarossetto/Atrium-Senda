@@ -1,4 +1,4 @@
-import { maskTaxIds } from '../../core/tax-id-mask.js?v=3.6.1-r40b.1';
+import { maskTaxIds } from '../../core/tax-id-mask.js?v=3.6.1-r40c.3';
 import { formatOfficeAuditDetail } from '../../core/office-audit-format.js?v=3.5.0';
 
 // A auditoria é lida por gente: códigos internos de acesso são traduzidos, CPF e CNPJ aparecem mascarados e identificador interno sai do texto.

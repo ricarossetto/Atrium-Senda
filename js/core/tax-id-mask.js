@@ -17,10 +17,38 @@ export function isBareCpf(digits) {
   return /^\d{11}$/.test(digits) && validCpf(digits);
 }
 
+const CNPJ_WEIGHTS = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+
+/** CNPJ sem pontuação, também pelos dígitos verificadores: data com hora (`20261226103000`) tem 14 dígitos. */
+export function isBareCnpj(digits) {
+  if (!/^\d{14}$/.test(digits) || /^(\d)\1{13}$/.test(digits)) return false;
+  return [12, 13].every(size => {
+    let sum = 0;
+    for (let index = 0; index < size; index += 1) sum += Number(digits[index]) * CNPJ_WEIGHTS[index + 13 - size];
+    return (sum % 11 < 2 ? 0 : 11 - (sum % 11)) === Number(digits[size]);
+  });
+}
+
+/** Grupos separados por espaço só contam com os dígitos verificadores certos: pode ser uma lista de números. */
+const SPACED_CPF = /(?<![\d.\-/])\d{3} \d{3} \d{3}[ -]\d{2}(?![\d]|[.\-/]\d)/g;
+const SPACED_CNPJ = /(?<![\d.\-/])\d{2} \d{3} \d{3}[ /]\d{4}[ -]\d{2}(?![\d]|[.\-/]\d)/g;
+
+export function replaceSpacedTaxIds(text, cpf, cnpj) {
+  return text
+    .replace(SPACED_CNPJ, match => { const digits = match.replace(/\D/g, ''); return isBareCnpj(digits) ? cnpj(digits) : match; })
+    .replace(SPACED_CPF, match => { const digits = match.replace(/\D/g, ''); return isBareCpf(digits) ? cpf(digits) : match; });
+}
+
+const maskedCpf = digits => `${digits.slice(0, 3)}.***.***-${digits.slice(9)}`;
+const maskedCnpj = digits => `${digits.slice(0, 2)}.***.***/****-${digits.slice(12)}`;
+
 export function maskTaxIds(value) {
-  return String(value ?? '')
+  return replaceSpacedTaxIds(String(value ?? ''), maskedCpf, maskedCnpj)
     .replace(/(?<![\d.])(\d{3})\.\d{3}\.\d{3}-?(\d{2})(?!\d)/g, '$1.***.***-$2')
-    .replace(/(?<![\d.])(\d{2})\.\d{3}\.\d{3}\/\d{4}-?(\d{2})(?!\d)/g, '$1.***.***/****-$2')
+    .replace(/(?<![\d.\-/])(\d{3})\d{6}-(\d{2})(?![\d]|[.\-/]\d)/g, '$1.***.***-$2')
+    .replace(/(?<![\d.])(\d{2})\.?\d{3}\.?\d{3}\/\d{4}-?(\d{2})(?!\d)/g, '$1.***.***/****-$2')
     .replace(/(cpf\D{0,4})(\d{3})\d{6}(\d{2})(?!\d)/gi, '$1$2.***.***-$3')
-    .replace(/(?<![\d.\-/])\d{11}(?![\d]|[.\-/]\d)/g, digits => (isBareCpf(digits) ? `${digits.slice(0, 3)}.***.***-${digits.slice(9)}` : digits));
+    .replace(/(cnpj\D{0,4})(\d{2})\d{10}(\d{2})(?!\d)/gi, '$1$2.***.***/****-$3')
+    .replace(/(?<![\d.\-/])\d{14}(?![\d]|[.\-/]\d)/g, digits => (isBareCnpj(digits) ? maskedCnpj(digits) : digits))
+    .replace(/(?<![\d.\-/])\d{11}(?![\d]|[.\-/]\d)/g, digits => (isBareCpf(digits) ? maskedCpf(digits) : digits));
 }
