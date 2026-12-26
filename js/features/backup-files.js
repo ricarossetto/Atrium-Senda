@@ -1,4 +1,4 @@
-import { reachServer } from '../core/api.js?v=3.5.0-r39b.1';
+import { reachServer } from '../core/api.js?v=3.6.1-r41b.1';
 import { contar } from '../core/plural.js?v=3.5.0';
 
 /** Cópias guardadas no servidor e arquivos sem registro no acervo, em Configurações. */
