@@ -581,6 +581,11 @@ const TWO_PEOPLE = [
   ['Réu;CPF;Telefone;Autor;CPF;Telefone', `Bia Teste;${BIA_CPF};5190002;Ana Teste;;`, {}, ['CPF', 'Telefone']],
   ['CPF;Réu;CPF;Autor', `${BIA_CPF};Bia Teste;${ANA_CPF};Ana Teste`, { document: ANA_CPF }, ['CPF']],
   ['CPF;Autor;CPF;Réu', `;Ana Teste;${BIA_CPF};Bia Teste`, {}, ['CPF (2)']],
+  ['Documento;Cliente;CPF;Réu', `;Ana Teste;${BIA_CPF};Bia Teste`, {}, ['CPF']],
+  ['CPF;Cliente;CPF;Réu;Observação;Cidade', `;Ana Teste;${BIA_CPF};Bia Teste;;Canoas`, { city: 'Canoas' }, ['CPF (2)']],
+  ['Nome;Telefone;Nome;Celular', 'Ana Teste;;Bia Teste;5190002', {}, ['Nome (2)', 'Celular']],
+  ['Autor;Telefone;Cliente;Celular', 'Ana Teste;;Bia Teste;5190002', {}, ['Cliente', 'Celular']],
+  ['Autor;E-mail do autor;Cônjuge;E-mail;CPF', `Ana Teste;ana@example.test;Bia Teste;bia@example.test;${BIA_CPF}`, { email: 'ana@example.test' }, ['Cônjuge', 'E-mail', 'CPF']],
   ['Autor;CPF;Cliente;CPF', `Ana Teste;;Bia Teste;${BIA_CPF}`, {}, ['Cliente', 'CPF (2)']],
   ['Nome;CPF;Nome;CPF', `Ana Teste;;Bia Teste;${BIA_CPF}`, {}, ['Nome (2)', 'CPF (2)']],
   ['Nome;Telefone 1;Nome 2;Telefone 2', 'Ana Teste;;Bia Teste;5190002', {}, ['Nome 2', 'Telefone 2']],
@@ -699,7 +704,7 @@ test('REV41D-BLK-01: até o acervo, nos dois modos, o cliente nunca recebe dado 
         }
       }
       // Em rodízio: o servidor aceita 20 planilhas por minuto de cada pessoa.
-      const senders = [members.associada, members.socio, members.secretaria];
+      const senders = [members.titular, members.associada, members.socio, members.secretaria];
       for (const [index, [titles, cells, expected, unused]] of TWO_PEOPLE.slice(1).entries()) {
         await write({ audit: [] });
         const notices = await send(asCsv(`${titles}\n${cells}`), senders[index % senders.length]);

@@ -54,7 +54,7 @@ test('REV41D-OBS-04: plantão de até 16 horas, meia-noite escrita como 24h e ho
     // 24h não é começo nem horário avulso, e o dia acaba nela.
     '24h', '24:00', '24h às 2h', '24 às 2h', '24h às 24h', '22h às 24h30', '22h às 24:01', '22h às 25h',
     // Sem a unidade nos dois lados, com barra ou com "e", o número pode ser data, página ou minuto.
-    '14 às 15', '14-15', '14/15', '14/15h', '14 e 15', '14h e 30', '14h-30', '14h/15', '14 15h', '14às 15h', 'das 14', '14h 5', '14h 60', '14h 15h', '14h 30 45', '30 às 31h', '14 às 25h', '14h às 30'
+    '14 às 15', '14-15', '14/15', '14/15h', '14 e 15', '14h e 15', '14h e 30', '14h-30', '14h/15', '14 15h', '14às 15h', 'das 14', '14h 5', '14h 60', '14h 15h', '14h 30 45', '30 às 31h', '14 às 25h', '14h às 30'
   ]) for (const field of ['time', 'endTime']) assert.ok(problem(value, field), `${field}: ${value}`);
   // Texto longo não deixa a conferência lenta.
   const started = performance.now();
