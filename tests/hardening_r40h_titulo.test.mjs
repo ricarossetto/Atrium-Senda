@@ -81,7 +81,7 @@ test('REV40G-OBS-03: a coleta limpa o título do processo reparado, com o client
 });
 
 test('REV40G-OBS-03: título muito longo ou repetitivo não atrasa a coleta', () => {
-  for (const [label, title] of [['quase o nome', 'João da Silva Testes '.repeat(5_000)], ['muitas ocorrências', `${NAME} — `.repeat(5_000)], ['espaços', `João${' '.repeat(50_000)}da`], ['no limite', `${NAME} e `.repeat(45)]]) {
+  for (const [label, title] of [['quase o nome', 'João da Silva Testes '.repeat(5_000)], ['muitas ocorrências', `${NAME} — `.repeat(5_000)], ['espaços', `João${' '.repeat(50_000)}da`], ['acentos em sequência', `Ação de ${NAME} a${'\u0301\u0323'.repeat(20_000)}`], ['no limite', `${NAME} e `.repeat(45)]]) {
     const start = performance.now();
     const result = withoutClientName(title, NAME);
     const ms = performance.now() - start;
