@@ -1,5 +1,5 @@
 /**
- * Rodada 41B — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03 e R41A-P2-07: a edição que tira o acesso de quem
+ * Rodadas 41B e 41C — R41A-P1-01, REV40J-OBS-01, REV40J-OBS-02, R40K-F-03, R41A-P2-07, REV41B-BLK-03 e OBS-04: a edição que tira o acesso de quem
  * edita grava o registro em vez de apagá-lo; a recusa devolve a versão gravada e aparece no formulário; e quem
  * cadastra continua vendo o que cadastrou. Store e servidor reais, nos dois modos de acesso.
  */
@@ -7,6 +7,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { DISCARDED_CADASTRO_MESSAGE, DISCARDED_RECORD_MESSAGE, RELEASED_RECORD_MESSAGE, RESTORED_RECORD_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
+import { materializeCollection } from '../js/core/recurrence.js';
+import { createAgendaFeature } from '../js/features/agenda.js';
+import { restoreRecordsUnseenByClient } from '../lib/office/access-control.mjs';
 import { RESERVED, own, scenario, task } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
 
@@ -206,4 +209,111 @@ test('R41A-P2-07: a edição desfeita em shadow volta com aviso neutro nas quatr
       for (const collection of COLLECTIONS) assert.ok(Array.isArray((await read())[collection]), collection);
     });
   }, ['gestor', 'associada']);
+});
+
+const weekly = (id, more = {}) => ({ id, title: 'Reunião', date: '2099-03-02', time: '09:00', scope: 'office', recurrence: { rule: { frequency: 'weekly', interval: 1, count: 3 }, seriesId: id, startDate: '2099-03-02' }, ...more });
+const exceptionOf = (id, seriesId, more = {}) => ({ id, title: 'Trocada', date: '2099-03-10', time: '15:00', recurrence: { exceptionOf: seriesId, occurrenceDate: '2099-03-09', ...(more.skipped ? { skipped: true } : {}) } });
+const daysSeenBy = async person => materializeCollection((await person.state()).state.agenda, { from: '2099-03-01', to: '2099-03-31' }).map(item => `${item.date.slice(5)} ${item.title}`).sort();
+const WHOLE = ['03-02 Reunião', '03-09 Reunião', '03-16 Reunião'];
+
+test('REV41B-BLK-03: em enforced, quem não alcança a série do escritório não cancela nem altera ocorrência dela', async () => {
+  await scenario(async ({ people, read, write, inBothModes }) => {
+    const { associada, gestor } = people;
+    await inBothModes(async mode => {
+      const enforced = mode === 'enforced';
+      const send = async (agenda, change) => {
+        await write({ audit: [], processes: [officeCase('p-meu', MINE, associada), officeCase('p-alheio', OTHERS, null)], agenda });
+        return associada.save(state => { change(state.agenda); });
+      };
+      const hidden = weekly('serie', { process: OTHERS, processId: 'p-alheio' });
+      for (const [label, exception, inShadow] of [
+        ['cancelar', exceptionOf('x1', 'serie', { skipped: true }), ['03-02 Reunião', '03-16 Reunião']],
+        ['alterar', exceptionOf('x1', 'serie'), ['03-02 Reunião', '03-10 Trocada', '03-16 Reunião']],
+        ['com a dona declarada', { ...exceptionOf('x1', 'serie'), ownerUserId: associada.id }, ['03-02 Reunião', '03-10 Trocada', '03-16 Reunião']],
+        ['ligada ao próprio processo', { ...exceptionOf('x1', 'serie'), process: MINE, processId: 'p-meu' }, ['03-02 Reunião', '03-10 Trocada', '03-16 Reunião']]
+      ]) {
+        const answer = await send([hidden], agenda => { agenda.push(exception); });
+        assert.deepEqual(answer.discardedCollections || [], enforced ? ['agenda'] : [], `${mode}: ${label}`);
+        assert.equal((await read()).agenda.some(item => item.id === 'x1'), !enforced, `${mode}: ${label}`);
+        assert.deepEqual(await daysSeenBy(gestor), enforced ? WHOLE : inShadow, `${mode}: ${label}`);
+      }
+      // Um compromisso próprio também não passa a valer como ocorrência da série alheia, nem a exceção muda de dia.
+      const mine = { id: 'meu', title: 'Meu', date: '2099-03-20', scope: 'office', ownerUserId: associada.id };
+      const mineInSeries = { ...exceptionOf('meu', 'serie'), scope: 'office', ownerUserId: associada.id };
+      for (const [label, start, change] of [
+        ['aponta para a série', mine, { recurrence: { exceptionOf: 'serie', occurrenceDate: '2099-03-09', skipped: true } }],
+        ['muda o dia que substitui', mineInSeries, { recurrence: { exceptionOf: 'serie', occurrenceDate: '2099-03-16', skipped: true } }]
+      ]) {
+        const before = await (async () => { await write({ audit: [], processes: [officeCase('p-alheio', OTHERS, null)], agenda: [hidden, start] }); return daysSeenBy(gestor); })();
+        const answer = await associada.save(state => { Object.assign(state.agenda.find(item => item.id === 'meu'), change); });
+        if (enforced) {
+          assert.deepEqual([answer.discardedCollections, answer.restoredRecords], [['agenda'], [{ collection: 'agenda', id: 'meu' }]], label);
+          assert.deepEqual(await daysSeenBy(gestor), before, label);
+        }
+      }
+      // Série que não existe não recebe ocorrência; a que vem no mesmo envio recebe, em qualquer ordem.
+      const orphan = await send([], agenda => { agenda.push(exceptionOf('x1', 'inexistente')); });
+      assert.deepEqual([orphan.discardedCollections || [], (await read()).agenda.length], enforced ? [['agenda'], 0] : [[], 1], mode);
+      for (const reverse of [false, true]) {
+        const pair = [weekly('nova'), exceptionOf('x1', 'nova')];
+        const together = await send([], agenda => { agenda.push(...(reverse ? pair.reverse() : pair)); });
+        assert.equal(together.discardedCollections, undefined, mode);
+        assert.deepEqual(await daysSeenBy(associada), ['03-02 Reunião', '03-10 Trocada', '03-16 Reunião'], mode);
+      }
+    });
+  });
+});
+
+test('REV41B-BLK-03: quem alcança a série continua editando a ocorrência, as seguintes e a série, com o processo mantido ou retirado', async () => {
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    const { associada, gestor } = people;
+    await inBothModes(async mode => {
+      for (const fields of [{ process: MINE, processId: 'p-meu' }, { process: '', processId: '' }]) {
+        await write({ audit: [], processes: [officeCase('p-meu', MINE, associada)], agenda: [weekly('serie', { process: MINE, processId: 'p-meu' })] });
+        const tab = await openTab(associada, context.url);
+        const agenda = createAgendaFeature({ store: tab.store, documentRef: { getElementById: () => null }, formatDate: String });
+        const open = date => materializeCollection(tab.store.state.agenda, { from: '2099-03-01', to: '2099-03-31' }).find(item => item.date === date);
+        const steps = [
+          [{ title: 'Trocada', date: '2099-03-09', time: '14:00', ...fields, recurrenceScope: 'single' }, '2099-03-09', ['03-02 Reunião', '03-09 Trocada', '03-16 Reunião']],
+          [{ title: 'Seguintes', date: '2099-03-10', time: '10:00', ...fields, recurrenceScope: 'following' }, '2099-03-09', ['03-02 Reunião', '03-10 Seguintes', '03-17 Seguintes']]
+        ];
+        for (const [data, date, expected] of steps) {
+          const saved = agenda.saveRecord(data, open(date));
+          assert.equal(await tab.store.flush(), true);
+          const where = `${mode}, ${data.recurrenceScope}, processo “${fields.process}”`;
+          assert.equal(refusalNotice(tab.store, 'agenda', saved)?.saved ?? true, true, where);
+          assert.deepEqual([await daysSeenBy(gestor), await daysSeenBy(associada)], [expected, expected], where);
+        }
+        assert.equal((await read()).agenda.length, 3, mode);
+      }
+    });
+  });
+});
+
+test('REV41B-OBS-04: lançamento financeiro ligado ao particular de outra pessoa volta à versão gravada, com aviso', async () => {
+  // O financeiro é recurso Pro: sem ele, o servidor devolve as coleções inteiras, e esta regra não seria exercitada.
+  await scenario(async ({ people, read, write, inBothModes }) => {
+    const { financeiro, associada } = people;
+    await inBothModes(async mode => {
+      const entry = { id: 'lancamento', type: 'receita', description: 'Honorários Teste', amount: 100, date: '2099-03-01', status: 'pendente', createdByUserId: financeiro.id };
+      await write({ audit: [], processes: [{ id: 'p-sigilo', number: SECRET, client: RESERVED, ...own(associada.id) }], financialEntries: [entry] });
+      const answer = await financeiro.save(state => { Object.assign(state.financialEntries[0], { amount: 999, processId: 'p-sigilo', process: SECRET }); });
+      const stored = (await read()).financialEntries;
+      assert.deepEqual(stored.map(item => [item.id, item.amount, item.processId ?? null]), [['lancamento', 100, null]], mode);
+      assert.deepEqual([answer.discardedCollections, answer.restoredRecords], [['financialEntries'], [{ collection: 'financialEntries', id: 'lancamento' }]], mode);
+      assert.equal(JSON.stringify(answer).includes(RESERVED), false, mode);
+    });
+    await write({ financialEntries: [] });
+  }, ['financeiro', 'associada'], { env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+});
+
+test('REV41B-OBS-04: o registro que a tela enviou e uma regra retirou volta ao acervo, e só a ausência no envio conta como exclusão', () => {
+  const [sent, absent, unseen] = ['enviado', 'ausente', 'oculto'].map(id => ({ id, scope: 'office' }));
+  const run = submitted => {
+    const next = { tasks: [] };
+    const report = restoreRecordsUnseenByClient({ tasks: [sent, absent, unseen] }, next, { tasks: [sent, absent] }, submitted);
+    return [next.tasks.map(item => item.id), report];
+  };
+  assert.deepEqual(run({ tasks: [{ id: ' enviado ', scope: 'office' }] }), [['enviado', 'oculto'], { restored: [{ collection: 'tasks', count: 2 }], removed: [{ collection: 'tasks', count: 1 }] }]);
+  assert.deepEqual(run(null)[0], ['oculto']);
 });
