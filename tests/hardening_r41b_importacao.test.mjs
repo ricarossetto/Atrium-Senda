@@ -290,6 +290,14 @@ test('REV41B-BLK-01: a coluna mais precisa vale, e a data ou o número de outra 
   assert.equal((await read('Processo;Contato;Cliente/Autor', `${CASE_1};5190000001;Ana Teste`)).processes[0].client, 'Ana Teste');
 });
 
+test('REV41B-BLK-01: conferir as palavras dos títulos não deixa lenta uma planilha com colunas demais', async () => {
+  const columns = 200_000;
+  const started = performance.now();
+  const wide = await parseUploadedSpreadsheet({ filename: 'larga.csv', content: `Cliente/Autor;${Array.from({ length: columns }, (_, index) => `Processo dos autos x${index}`).join(';')}\nPessoa Teste;${'a;'.repeat(columns)}` });
+  assert.equal(wide.contacts[0].name, 'Pessoa Teste');
+  assert.ok(performance.now() - started < 12_000, `${Math.round(performance.now() - started)} ms`);
+});
+
 test('REV41B-BLK-01: a revisão lista as colunas com dados que ficaram de fora, mesmo quando há linha importada', async () => {
   const result = await read('Tarefa;Prazo;Vencimento do contrato;Anotação;Vazia;Telefone;Telefone', 'Ligar;2099-01-02;2098-01-01;Texto;;11;22', 'Escrever;31/02/2099;;;;;');
   assert.deepEqual(result.unusedColumns, ['Vencimento do contrato', 'Anotação', 'Telefone', 'Telefone (2)']);
