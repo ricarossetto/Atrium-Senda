@@ -101,3 +101,14 @@ html[data-ui="v2"] [role="dialog"]:not(#authGate) .v2-button.is-primary:disabled
 @media (max-width: 760px) {
   html[data-ui="v2"] .view.active .calc-select-full select:not([multiple]):not([size]) { height: 100% !important; }
 }
+
+/* Ação destrutiva: uma variante só, com a cor de perigo do tema. A confirmação continua no fluxo de cada tela. */
+html[data-ui="v2"] .button.danger {
+  color: var(--v2-color-foreground);
+  background: var(--v2-color-danger-soft);
+  border-color: var(--v2-color-danger);
+}
+html[data-ui="v2"] .button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--v2-color-danger) 26%, var(--v2-color-danger-soft));
+  border-color: var(--v2-color-danger);
+}

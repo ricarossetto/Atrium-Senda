@@ -290,11 +290,6 @@ html[data-ui="v2"] #financialEntryBackdrop .modal-footer .button {
   justify-content: center;
   padding: 10px 8px;
 }
-html[data-ui="v2"] #financialEntryDelete {
-  color: var(--v2-color-danger, #c66d63);
-  background: transparent;
-  border: 1px solid currentColor;
-}
 @media (max-width: 480px) {
   html[data-ui="v2"] #financialEntryBackdrop .modal-footer { padding: 16px !important; gap: 8px; }
   html[data-ui="v2"] #financialEntryBackdrop .modal-footer .button { font-size: 12px; }

@@ -94,7 +94,7 @@ export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'd
   const typeRows = byType.map(entry => `<li><span>${escape(entry.type, escapeHtml)}</span><strong>${entry.count}</strong></li>`).join('')
     || '';
 
-  const sortHeader = (key, label) => `<th scope="col">${sortButton(sort, key, label, escapeHtml)}</th>`;
+  const sortHeader = (key, label, numeric = true) => `<th scope="col"${numeric ? ' class="reports-number"' : ''}>${sortButton(sort, key, label, escapeHtml)}</th>`;
 
   return `
     <header class="reports-header">
@@ -130,12 +130,16 @@ export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'd
       <div class="reports-table-wrap">
         <table class="reports-table">
           <thead><tr>
-            ${sortHeader('responsible', 'Responsável')}
+            ${sortHeader('responsible', 'Responsável', false)}
             ${sortHeader('completed', 'Concluídas')}
             ${sortHeader('points', 'Pontos')}
-            <th scope="col">Meta</th><th scope="col">Alcance</th>
-            <th scope="col">Tempo médio</th><th scope="col">Atraso médio</th><th scope="col">Tempo apontado</th>
-            <th scope="col">Pendentes</th><th scope="col">Atrasadas</th>
+            <th scope="col" class="reports-number">Meta</th>
+            <th scope="col" class="reports-number">Alcance</th>
+            <th scope="col" class="reports-number">Tempo médio</th>
+            <th scope="col" class="reports-number">Atraso médio</th>
+            <th scope="col" class="reports-number">Tempo apontado</th>
+            <th scope="col" class="reports-number">Pendentes</th>
+            <th scope="col" class="reports-number">Atrasadas</th>
           </tr></thead>
           <tbody>${responsibleRows || '<tr><td colspan="10">Sem movimentação de tarefas neste filtro.</td></tr>'}</tbody>
         </table>
@@ -149,7 +153,7 @@ export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'd
           <thead><tr>
             <th scope="col">Responsável</th><th scope="col">Concluído por</th><th scope="col">Tarefa</th><th scope="col">Tipo</th>
             <th scope="col">Cliente</th><th scope="col">Processo</th><th scope="col">Concluída em</th>
-            <th scope="col">Duração</th><th scope="col">Atraso</th><th scope="col">Pontos</th>
+            <th scope="col" class="reports-number">Duração</th><th scope="col" class="reports-number">Atraso</th><th scope="col" class="reports-number">Pontos</th>
           </tr></thead>
           <tbody>${completionRows || '<tr><td colspan="10">Nenhuma tarefa concluída neste período.</td></tr>'}</tbody>
         </table>

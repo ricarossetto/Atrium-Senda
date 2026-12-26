@@ -325,9 +325,10 @@ html[data-ui="v2"] .config-row-open {
   cursor: pointer;
 }
 
+/* Nomes longos quebram linha em qualquer largura: o nome cortado não identifica o item. */
 html[data-ui="v2"] .config-row-info { min-width: 0; display: grid; gap: 4px; }
-html[data-ui="v2"] .configuration-row .config-row-info strong { overflow: hidden; color: var(--v2-color-foreground); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-html[data-ui="v2"] .configuration-row .config-row-info span { overflow: hidden; color: var(--v2-color-foreground-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui="v2"] .configuration-row .config-row-info strong { color: var(--v2-color-foreground); font-size: 12px; overflow-wrap: anywhere; }
+html[data-ui="v2"] .configuration-row .config-row-info span { color: var(--v2-color-foreground-secondary); font-size: 12px; overflow-wrap: anywhere; }
 html[data-ui="v2"] .configuration-row .config-row-info small { color: var(--v2-color-muted-foreground); font-size: 12px; }
 html[data-ui="v2"] .configuration-row .config-row-info .config-points { color: var(--v2-color-gold); font-weight: 700; }
 html[data-ui="v2"] .configuration-edit-affordance { flex: 0 0 auto; color: var(--v2-color-primary); font-size: 12px; font-weight: 700; }
@@ -570,7 +571,7 @@ html[data-ui="v2"] .diagnostic-v2-list dt { color: var(--v2-color-muted-foregrou
 html[data-ui="v2"] .diagnostic-v2-definition-grid dd { margin: 4px 0 0; color: var(--v2-color-foreground); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 html[data-ui="v2"] .diagnostic-v2-list { display: grid; gap: var(--v2-space-2); margin: var(--v2-space-3) 0 0; }
 html[data-ui="v2"] .diagnostic-v2-list > div { display: flex; justify-content: space-between; gap: var(--v2-space-3); padding-top: var(--v2-space-2); border-top: 1px solid var(--v2-color-border-subtle); }
-html[data-ui="v2"] .diagnostic-v2-list dd { margin: 0; color: var(--v2-color-foreground-secondary); font-size: 12px; text-align: right; }
+html[data-ui="v2"] .diagnostic-v2-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--v2-color-foreground-secondary); font-size: 12px; text-align: right; }
 html[data-ui="v2"] .diagnostic-v2-list code { color: inherit; font-size: 12px; }
 html[data-ui="v2"] .diagnostic-v2-actions { display: grid; grid-template-columns: minmax(180px, .42fr) minmax(0, 1fr); gap: var(--v2-space-5); margin-top: var(--v2-space-4); padding-top: var(--v2-space-4); border-top: 1px solid var(--v2-color-border-subtle); }
 html[data-ui="v2"] .diagnostic-v2-actions p:last-child { margin: var(--v2-space-1-5) 0 0; color: var(--v2-color-muted-foreground); font-size: 12px; }
@@ -1219,6 +1220,7 @@ html[data-ui="v2"] #view-configuration .office-note,
 html[data-ui="v2"] #view-configuration .office-muted { color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.5; }
 html[data-ui="v2"] #view-configuration .office-note { margin: 0; padding-top: var(--v2-space-2); border-top: 1px solid var(--v2-color-border-subtle); }
 html[data-ui="v2"] #view-configuration .office-feedback { min-height: 18px; margin: 0; color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+html[data-ui="v2"] #view-configuration .office-feedback.is-error { color: var(--v2-color-danger); font-weight: 600; }
 /* Ao rolar até a mensagem, ela não fica atrás do topo nem da barra de navegação inferior. */
 html[data-ui="v2"] #view-configuration #officeRoleFeedback { scroll-margin-block: 168px calc(96px + var(--atrium-safe-bottom, 0px)); }
 @media (max-width: 760px) {
@@ -1232,17 +1234,6 @@ html[data-ui="v2"] #view-configuration #officeRoleFeedback { scroll-margin-block
   html[data-ui="v2"] #view-configuration .office-form .button,
   html[data-ui="v2"] #view-configuration .office-team-row .button,
   html[data-ui="v2"] #view-configuration .office-invite-row .button { min-height: 44px; }
-}
-
-@media (max-width: 760px) {
-  /* Nomes longos de tipos de ação precisam quebrar; a linha tem altura para duas linhas. */
-  html[data-ui="v2"] .configuration-row .config-row-info strong,
-  html[data-ui="v2"] .configuration-row .config-row-info span {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
 }
 
 /* Papéis com permissões e carteira por responsável, dentro do painel do escritório. */

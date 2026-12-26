@@ -1499,6 +1499,17 @@ html[data-ui="v2"] :is(.topbar, .brand-wrapper) .ui-tooltip {
   html[data-ui="v2"] .topbar-left { flex: 1 0 100%; min-width: 0; }
   html[data-ui="v2"] .topbar-actions { flex: 1 1 100%; min-width: 0; width: 100%; justify-content: flex-end; }
 }
+/* O campo de busca fica perto do menu lateral, que está uma camada acima do topo. Aqui a lista se
+   prende ao topo inteiro, e não ao campo: abre à direita do menu e nunca passa por baixo dele. */
+@media (min-width: 861px) and (max-width: 1180px) {
+  html[data-ui="v2"] .topbar .global-search-container { position: static; }
+  html[data-ui="v2"] .topbar #globalSearchPalette {
+    top: calc(100% + var(--v2-space-1));
+    right: var(--v2-space-4);
+    left: auto;
+    width: min(520px, calc(100% - 2 * var(--v2-space-4)));
+  }
+}
 /* Quem cede espaço é a busca: atualizar e perfil não podem ser espremidos. */
 @media (min-width: 861px) and (max-width: 1450px) {
   html[data-ui="v2"] .topbar-actions > :not(.global-search-container, .ui-tooltip) { flex: 0 0 auto; }

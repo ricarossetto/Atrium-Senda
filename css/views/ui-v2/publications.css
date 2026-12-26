@@ -1544,12 +1544,6 @@ html[data-ui="v2"] :where(#publicationsEmailModalBackdrop, #publicationEmailBack
   min-height: 44px;
 }
 
-html[data-ui="v2"] #discardPublicationSubmitBtn {
-  color: var(--v2-color-foreground) !important;
-  background: var(--v2-color-danger-soft) !important;
-  border-color: var(--v2-color-danger) !important;
-}
-
 @media (max-width: 1300px) and (min-width: 768px) {
   html[data-ui="v2"] #view-inbox > .section-toolbar { grid-template-columns: 1fr; }
   html[data-ui="v2"] #view-inbox .toolbar-actions { justify-content: space-between; }

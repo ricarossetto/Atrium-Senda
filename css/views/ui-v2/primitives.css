@@ -1165,7 +1165,7 @@ html[data-ui="v2"] .view[aria-busy="true"] > .section-toolbar :is([id$="ResultCo
 }
 /* Estado nao pronto: a toolbar guarda o titulo/contexto, mas nao oferece ações enquanto
    o painel nao pode operar. O espaco visual fica reservado para nao saltar o layout. */
-html[data-ui="v2"] .view[data-state-pending="1"] > .section-toolbar :where(button, a[href], input, select, textarea, [role="button"], [role="tab"]) {
+html[data-ui="v2"] .view[data-state-pending="1"]:not([data-recovery-access]) > .section-toolbar :where(button, a[href], input, select, textarea, [role="button"], [role="tab"]) {
   visibility: hidden;
   pointer-events: none;
 }

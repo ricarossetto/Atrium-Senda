@@ -751,6 +751,8 @@ td small { color: var(--text-secondary); }
 .setup-section-heading h3 { margin: 3px 0 6px; font: 600 24px var(--font-serif); }
 .setup-section-heading p:last-child { max-width: 720px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .setup-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.button.danger { color: var(--text-primary); background: rgba(224,103,103,.16); border-color: rgba(224,103,103,.6); }
+.button.danger:hover:not(:disabled) { background: rgba(224,103,103,.26); }
 .button.danger-outline { color: #efaaaa; background: rgba(224,103,103,.035); border-color: rgba(224,103,103,.28); }
 .button.danger-outline:hover { color: #ffd0d0; background: rgba(224,103,103,.09); border-color: rgba(224,103,103,.5); }
 .setup-form-row { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 11px; align-items: end; }
