@@ -93,7 +93,7 @@ test('R40A-P2-01: rótulos dos termos e limpeza dos detalhes', async () => {
     assert.equal(sharedTermFailure(term, `DJEN respondeu HTTP 400 para OAB 777888/SP, ${CNJ}`), 'monitoramento privado: consulta não concluída');
   }
   assert.equal(sharedTermFailure({ ...byProcess, scope: 'office' }, 'coleta parcial'), `processo ${CNJ}: coleta parcial`);
-  const clean = (detail, terms) => neutralizeSourceDetails([{ id: 'djen', detail }], terms)[0].detail;
+  const clean = (detail, terms) => neutralizeSourceDetails([{ id: 'djen', detail }], { terms })[0].detail;
   assert.equal(clean('OAB/SP 777888: coleta parcial', [{ ...byOab }, { ...byOab, id: 'x', oabUf: 'RS', registration: 'OAB/RS 777888', scope: 'office' }]), 'monitoramento privado: coleta parcial', 'mesmo número em outra UF é outro termo');
   assert.equal(clean(`processo ${CNJ.slice(0, 15)}`, []), 'termo monitorado', 'texto cortado no meio do número');
   assert.equal(clean('processo 1/3 lido', []), 'processo 1/3 lido');

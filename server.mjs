@@ -1324,7 +1324,7 @@ function projectRuntimeForSession(runtime, session, state) {
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
   };
-  const result = { ...runtime, sources: neutralizeSourceDetails(runtime.sources, state?.terms) };
+  const result = { ...runtime, sources: neutralizeSourceDetails(runtime.sources, state) };
   const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
   const filters = {
     processes: record => canAccessProcess(session, record, teams),
@@ -2207,7 +2207,7 @@ async function readAppStateEnvelope() {
     if (!existsSync(appStateFile())) return { state: null, revision: null };
     const envelope = JSON.parse(await readFile(appStateFile(), 'utf8'));
     const state = applyMonitoringScopes(JSON.parse(security.decrypt(envelope.encrypted)));
-    if (state?.sources) state.sources = neutralizeSourceDetails(state.sources, state.terms);
+    if (state?.sources) state.sources = neutralizeSourceDetails(state.sources, state);
     if (state) state.audit = applyAuditScopes(state.audit, [state], { members: auditMembers() });
     return { state, revision: envelope.revision || envelope.updatedAt || null };
   } catch (error) {
