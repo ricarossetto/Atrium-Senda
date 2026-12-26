@@ -6,6 +6,7 @@ import {
 } from '../../lib/core/http-body-limit.mjs';
 import { normalizeBounded } from '../../lib/bounded-normalize.mjs';
 import { applyMonitoringScopes, monitoringTermsById } from '../../lib/office/monitoring-scope.mjs';
+import { pointsToReservedContact, releaseReservedClients } from '../../lib/office/reserved-client.mjs';
 
 const API_BASE = 'https://api-publica.datajud.cnj.jus.br';
 export const OFFICIAL_DEFAULT_KEY = 'cDZHYzlZa0JadVREZDJCendQbXY6SkJlTzNjLV9TRENyQk1RdnFKZGRQdw==';
@@ -414,6 +415,8 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
   const normalizedNumber = formatProcessNumber(record.numeroProcesso || number) || number;
   const terms = uniqueTerms([...(target.terms || []), ...(config.monitoredTerms || []), config.monitoredTerm].filter(Boolean));
   const poles = Array.isArray(record.dadosBasicos?.polo) ? record.dadosBasicos.polo : (Array.isArray(record.polos) ? record.polos : []);
+  // Versões anteriores podiam gravar no registro da equipe o cliente particular de alguém: ele sai antes da coleta.
+  releaseReservedClients(target, [normalizedNumber]);
   const registrations = registrationsOf(normalizedNumber, target, terms, { withParties: poles.length > 0 });
   // Um por número: a contagem é lida por toda a equipe e não pode dizer que há também um cadastro particular.
   return registrations.groups
@@ -582,7 +585,7 @@ function mergeIntoRegistration(record, normalizedNumber, group, registrations, {
       id: `task:${eventId}`, externalId: `task:${eventId}`,
       title: 'Revisar nova movimentação no DataJud',
       description: normalizeText([movementText, processRecord.actionType, subject, court].filter(Boolean).join(' · ')),
-      status: 'triagem', source: portal.name || 'DataJud/CNJ', client: processRecord.client || '', process: normalizedNumber,
+      status: 'triagem', source: portal.name || 'DataJud/CNJ', client: pointsToReservedContact(target, processRecord) ? '' : processRecord.client || '', process: normalizedNumber,
       deadline: '', priority: 'normal',
       responsible: incomingProcess.monitoredTermIds.length === 1
         ? monitoredTerms.find(term => termIdentity(term) === incomingProcess.monitoredTermIds[0])?.shortName
