@@ -130,7 +130,15 @@ export function materializeSeries(master, { exceptions = [], from = null, to = n
   const byDate = new Map((Array.isArray(exceptions) ? exceptions : [])
     .filter(exception => exception?.recurrence?.exceptionOf === master.id)
     .map(exception => [exception.recurrence.occurrenceDate, exception]));
-  return dates
+  // A ocorrência remarcada aparece no dia novo mesmo quando o dia de origem está fora da janela pedida.
+  const [windowStart, windowEnd] = [normalizeDateOnly(from), normalizeDateOnly(to)];
+  const shown = new Set(dates);
+  const movedIn = [...byDate].filter(([date, exception]) => {
+    const moved = normalizeDateOnly(exception?.date);
+    return moved && moved !== date && !shown.has(date) && (!windowStart || moved >= windowStart) && (!windowEnd || moved <= windowEnd)
+      && (windowStart || windowEnd) && expandOccurrences(master.recurrence.rule, { startDate, from: date, to: date }).length > 0;
+  }).map(([date]) => date);
+  return [...dates, ...movedIn]
     .map(date => {
       const exception = byDate.get(date);
       if (exception?.recurrence?.skipped === true) return null;
@@ -150,12 +158,85 @@ export function materializeSeries(master, { exceptions = [], from = null, to = n
     .filter(Boolean);
 }
 
+/** De quem é o compromisso e quem o vê: a exceção é parte da série e nunca fica mais visível do que ela. */
+const INHERITED_ACCESS_FIELDS = ['scope', 'privateOwnerUserId', 'ownerUserId', 'createdByUserId', 'createdBy', 'createdAt'];
+
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
+}
+
+/** Posição da data na série (0 é a primeira), ou -1 quando ela não é uma ocorrência. */
+function occurrenceIndex(rule, startDate, date) {
+  for (let index = 0; index < 5000; index += 1) {
+    const cursor = occurrenceAt(startDate, rule, index);
+    if (cursor === date) return index;
+    if (cursor > date) return -1;
+  }
+  return -1;
+}
+
+const isExceptionOf = (item, masterId) => item?.recurrence?.exceptionOf === masterId;
+
+/**
+ * Leva as exceções da série antiga para a nova pela posição da ocorrência, porque a data de origem muda junto com o
+ * início da série. A ocorrência remarcada continua na data que a pessoa escolheu; a que só mudou de texto acompanha a
+ * série. Devolve os ids alterados, para serem gravados.
+ */
+function moveExceptions(list, { masterId, from, to, seriesId = masterId, onlyFrom = null }) {
+  const [oldRule, newRule] = [normalizeRecurrence(from.rule), normalizeRecurrence(to.rule)];
+  const sameRhythm = oldRule && newRule && oldRule.frequency === newRule.frequency && oldRule.interval === newRule.interval;
+  const offset = onlyFrom ? occurrenceIndex(oldRule, from.startDate, onlyFrom) : 0;
+  const changed = [];
+  list.forEach((entry, position) => {
+    if (!isExceptionOf(entry, masterId)) return;
+    const occurrence = normalizeDateOnly(entry.recurrence.occurrenceDate);
+    if (!occurrence || (onlyFrom && occurrence < onlyFrom)) return;
+    const index = sameRhythm && offset >= 0 ? occurrenceIndex(oldRule, from.startDate, occurrence) : -1;
+    const target = index >= offset && index >= 0 ? occurrenceAt(to.startDate, newRule, index - offset) : occurrence;
+    if (seriesId === masterId && target === occurrence) return;
+    const followsSeries = normalizeDateOnly(entry.date) === occurrence;
+    list[position] = {
+      ...entry,
+      ...(followsSeries ? { date: target } : {}),
+      recurrence: { ...entry.recurrence, exceptionOf: seriesId, occurrenceDate: target }
+    };
+    changed.push(entry.id);
+  });
+  return changed;
+}
+
+/** Desloca o início da série para a data nova. O fim por data acompanha, para nenhuma ocorrência se perder. */
+function shiftSeries(recurrence, startDate, newStart) {
+  const until = normalizeDateOnly(recurrence.rule?.until);
+  return {
+    ...recurrence,
+    rule: until ? { ...recurrence.rule, until: addDays(until, daysBetween(startDate, newStart)) } : { ...recurrence.rule },
+    startDate: newStart
+  };
+}
+
+/**
+ * Edição do próprio compromisso original: a data digitada passa a ser o início da série. Devolve o compromisso e as
+ * exceções que mudaram com ele.
+ */
+export function moveSeriesStart({ items = [], master, date } = {}) {
+  const list = (Array.isArray(items) ? items : []).map(item => ({ ...item }));
+  const newStart = normalizeDateOnly(date);
+  const startDate = normalizeDateOnly(master?.recurrence?.startDate) || normalizeDateOnly(master?.date);
+  if (!isSeriesMaster(master) || !newStart || !startDate) return { master, exceptions: [] };
+  const recurrence = shiftSeries(master.recurrence, startDate, newStart);
+  const changed = moveExceptions(list, { masterId: master.id, from: { rule: master.recurrence.rule, startDate }, to: recurrence });
+  return { master: { ...master, date: newStart, recurrence }, exceptions: list.filter(item => changed.includes(item.id)) };
+}
+
 /**
  * Aplica uma edição de série com escopo:
  * - `single`: grava exceção para a data (patch) ou tombstone quando `remove`;
  * - `following`: encerra o mestre um dia antes e cria novo mestre a partir da data;
  * - `series`: altera o mestre (campos e/ou regra).
- * Retorna a lista de itens já atualizada (sem tocar em coleções externas).
+ * Em `following` e `series`, a data digitada desloca o início da série pela mesma diferença de dias em relação à data
+ * que a ocorrência mostrava. Retorna a lista de itens já atualizada (sem tocar em coleções externas) e, em
+ * `changedIds`, tudo o que precisa ser gravado.
  */
 export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scope, patch = {}, remove = false, newRule = null, createId } = {}) {
   const list = Array.isArray(items) ? items.map(item => ({ ...item })) : [];
@@ -165,11 +246,15 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
     return { ok: false, reason: 'invalid-edit', items: list };
   }
   const nextId = typeof createId === 'function' ? createId : (prefix => `${prefix}-${Date.now().toString(36)}`);
+  // Depois de dividir a série, a exceção conserva o id antigo: quem a identifica é a série e a data de origem.
+  const exceptionIndex = list.findIndex(item => isExceptionOf(item, master.id) && normalizeDateOnly(item.recurrence.occurrenceDate) === date);
   if (scope === 'single') {
-    const exceptionId = occurrenceId(master.id, date);
-    const index = list.findIndex(item => item.id === exceptionId);
+    const existing = exceptionIndex >= 0 ? list[exceptionIndex] : null;
+    const exceptionId = existing?.id || occurrenceId(master.id, date);
+    const inherited = Object.fromEntries(INHERITED_ACCESS_FIELDS.filter(field => master[field] !== undefined).map(field => [field, master[field]]));
     const exception = {
-      ...(index >= 0 ? list[index] : {}),
+      ...inherited,
+      ...(existing || {}),
       ...patch,
       id: exceptionId,
       recurrence: {
@@ -178,13 +263,17 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
         ...(remove ? { skipped: true } : {})
       }
     };
-    if (index >= 0) list[index] = exception;
+    if (existing) list[exceptionIndex] = exception;
     else list.push(exception);
     return { ok: true, items: list, scope, exceptionId, changedIds: [exceptionId] };
   }
+  const { date: typedDate, ...fields } = patch;
+  const shownDate = normalizeDateOnly(list[exceptionIndex]?.date) || date;
+  const shift = normalizeDateOnly(typedDate) ? daysBetween(shownDate, normalizeDateOnly(typedDate)) : 0;
+  const masterStart = normalizeDateOnly(master.recurrence.startDate) || normalizeDateOnly(master.date) || normalizeDateOnly(master.deadline) || date;
   if (scope === 'following') {
     const previousUntil = addDays(date, -1);
-    if (previousUntil < (normalizeDateOnly(master.recurrence.startDate) || date)) {
+    if (previousUntil < masterStart) {
       return { ok: false, reason: 'following-before-start', items: list };
     }
     const masterIndex = list.findIndex(item => item.id === master.id);
@@ -192,10 +281,11 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
       ...master,
       recurrence: { ...master.recurrence, rule: { ...master.recurrence.rule, until: previousUntil, count: undefined } }
     };
-    const masterStart = normalizeDateOnly(master.recurrence.startDate) || date;
+    const splitStart = addDays(date, shift);
     let splitRule = normalizeRecurrence(newRule);
     if (!splitRule) {
-      splitRule = { ...master.recurrence.rule, until: undefined };
+      const until = normalizeDateOnly(master.recurrence.rule?.until);
+      splitRule = { ...master.recurrence.rule, until: until ? addDays(until, shift) : undefined };
       if (master.recurrence.rule?.count) {
         const priorOccurrences = expandOccurrences(master.recurrence.rule, {
           startDate: masterStart,
@@ -209,36 +299,38 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
     const seriesId = nextId('series');
     const splitMaster = {
       ...master,
-      ...patch,
+      ...fields,
       id: seriesId,
       recurrence: {
         rule: splitRule,
         seriesId,
-        startDate: date
+        startDate: splitStart
       },
-      ...(master.date !== undefined ? { date } : {}),
-      ...(master.deadline !== undefined ? { deadline: date } : {})
+      ...(master.date !== undefined ? { date: splitStart } : {}),
+      ...(master.deadline !== undefined ? { deadline: splitStart } : {})
     };
-    for (let i = 0; i < list.length; i += 1) {
-      const entry = list[i];
-      if (entry?.recurrence?.exceptionOf === master.id && normalizeDateOnly(entry.recurrence.occurrenceDate) >= date) {
-        list[i] = {
-          ...entry,
-          recurrence: { ...entry.recurrence, exceptionOf: seriesId }
-        };
-      }
-    }
+    const moved = moveExceptions(list, {
+      masterId: master.id, seriesId, onlyFrom: date,
+      from: { rule: master.recurrence.rule, startDate: masterStart },
+      to: { rule: splitRule, startDate: splitStart }
+    });
     list.push(splitMaster);
-    return { ok: true, items: list, scope, newSeriesId: seriesId, changedIds: [master.id, seriesId] };
+    return { ok: true, items: list, scope, newSeriesId: seriesId, changedIds: [master.id, seriesId, ...moved] };
   }
   const masterIndex = list.findIndex(item => item.id === master.id);
   const rule = normalizeRecurrence(newRule) || master.recurrence.rule;
+  const newStart = addDays(masterStart, shift);
+  const recurrence = shift ? shiftSeries({ ...master.recurrence, rule }, masterStart, newStart) : { ...master.recurrence, rule };
   list[masterIndex] = {
     ...master,
-    ...patch,
-    recurrence: { ...master.recurrence, rule }
+    ...fields,
+    // A data do original é sempre a do início da série, e não a da ocorrência que estava aberta.
+    ...(normalizeDateOnly(typedDate) && master.date !== undefined ? { date: newStart } : {}),
+    ...(shift && master.deadline !== undefined ? { deadline: newStart } : {}),
+    recurrence
   };
-  return { ok: true, items: list, scope, seriesId: master.id, changedIds: [master.id] };
+  const moved = shift ? moveExceptions(list, { masterId: master.id, from: { rule: master.recurrence.rule, startDate: masterStart }, to: recurrence }) : [];
+  return { ok: true, items: list, scope, seriesId: master.id, changedIds: [master.id, ...moved] };
 }
 
 /**

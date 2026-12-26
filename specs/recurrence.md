@@ -10,12 +10,16 @@ Registrar séries recorrentes de compromissos da Agenda com escopo de edição e
 
 - Motor puro: `js/core/recurrence.js` (regras, expansão, materialização, edição por escopo).
 - Consumidor: `js/features/agenda.js` (modal, save, render e mini calendário).
-- Testes: `tests/recurrence.test.mjs`, `tests/agenda_recurrence.test.mjs`, `tests/ui_v2_agenda.mjs`.
+- Testes: `tests/recurrence.test.mjs`, `tests/agenda_recurrence.test.mjs`, `tests/hardening_r41b_recorrencia.test.mjs`, `tests/ui_v2_agenda.mjs`.
 
 ## Invariants
 
 - O registro mestre guarda `recurrence: { rule, seriesId, startDate }`; ocorrências são **virtuais** (`id = seriesId::YYYY-MM-DD`) materializadas na leitura — nunca persistidas em massa.
 - Exceções são itens próprios com `recurrence.exceptionOf` + `occurrenceDate`; cancelamento de uma ocorrência é tombstone `skipped: true`, sem apagar o mestre.
+- **A exceção é de quem é a série**: herda do mestre o acervo, a dona e a autoria. No servidor, exceção sem escopo de uma série particular é gravada e lida como particular da mesma dona, também a que já estava gravada; quem não é a dona não cria exceção nela (`applyMonitoringScopes` e `enforceImmutablePrivateScopes`).
+- A exceção é identificada pela série e pela data de origem, e não pelo `id`: depois de uma divisão, ela conserva o `id` antigo.
+- **Mudança de data**: em `following`, `series` e na edição do compromisso original, a data digitada desloca o início da série pela mesma diferença de dias. O fim por data acompanha, e a quantidade não muda. A ocorrência remarcada fica na data escolhida; a que só mudou de texto acompanha a série.
+- `changedIds` traz tudo o que precisa ser gravado, inclusive as exceções que passaram para a nova série.
 - Editar uma ocorrência exige escopo explícito: `single` (somente a ocorrência), `following` (esta e as seguintes, dividindo a série) ou `series` (toda a série). O formulário só oferece escopo quando a ocorrência pertence a uma série.
 - Cada ocorrência é ancorada na data inicial: mensal no dia 31 usa o último dia disponível do mês e volta ao 31 quando existir; `until` e `count` limitam a expansão, com teto de 60 ocorrências por série.
 - A Agenda marca a ocorrência como "Série recorrente" e não cria prazo, `fatalDeadline`, tarefa ou intimação a partir da recorrência.
@@ -36,8 +40,9 @@ Registrar séries recorrentes de compromissos da Agenda com escopo de edição e
 ## Failure semantics
 
 - Escopo inválido, mestre inexistente ou data inválida: nenhuma alteração é aplicada (`ok: false`).
-- Divisão "esta e as seguintes" na primeira ocorrência é recusada; a alteração deve ser de série inteira.
+- Divisão "esta e as seguintes" na primeira ocorrência é recusada; a alteração deve ser de série inteira. O formulário continua aberto e diz para escolher “Toda a série”.
 - Série inexistente na edição de ocorrência não cria registros.
+- Edição que não gravou nada nunca mostra mensagem de sucesso (`refusalMessage`, `js/features/agenda.js`).
 
 ## Persistence semantics
 

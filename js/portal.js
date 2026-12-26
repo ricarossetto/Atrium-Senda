@@ -2566,6 +2566,10 @@ function getAssistantContextSearchComponent() {
     closeModal() {
       getModalComponent().close();
     },
+    /** O que não foi salvo só existe no formulário: o aviso fica nele até a próxima tentativa, e não em um toast. */
+    showFormNotice(message) {
+      if (!getModalComponent().showNotice(message)) this.toast(message, 'warning');
+    },
     openTaskModal(defaults = {}) {
       return getTasksFeature().openTaskModal(defaults);
     },
@@ -2810,6 +2814,10 @@ function getAssistantContextSearchComponent() {
       } else if (this.modalMode.mode === 'agenda') {
         savedRecord = getAgendaFeature().saveRecord(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'configuration') {
+        if (!savedRecord) {
+          this.showFormNotice(getAgendaFeature().refusalMessage());
+          return;
+        }
         getConfigurationFeature().saveRecord(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'term') {
         if (!getMonitoringFeature().saveTerm(data, this.modalMode.defaults)) return;
