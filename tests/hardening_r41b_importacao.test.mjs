@@ -741,6 +741,8 @@ const OWN_COLUMNS = [
   ['CPF;Autor;CPF do réu;Telefone;Réu', `${ANA_CPF};Ana Teste;${BIA_CPF};5190002;Bia Teste`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
   ['Réu;Autor;CPF do autor;CPF do réu;Telefone', `Bia Teste;Ana Teste;${ANA_CPF};${BIA_CPF};5190002`, { document: ANA_CPF }, ['CPF do réu', 'Telefone']],
   ['Nome;CPF;Telefone;Cônjuge;Telefone do cônjuge;E-mail', `Ana Teste;${ANA_CPF};5190001;Bia Teste;5190002;bia@example.test`, FULL, ['Cônjuge', 'Telefone do cônjuge', 'E-mail']],
+  ['Cliente;Réu;CPF do réu;Telefone;E-mail', `Ana Teste;Bia Teste;${BIA_CPF};5190002;bia@example.test`, {}, ['CPF do réu', 'Telefone', 'E-mail']],
+  ['Autor;CPF;Réu;Telefone do réu;Telefone', `Ana Teste;${ANA_CPF};Bia Teste;5190002;5190003`, { document: ANA_CPF }, ['Telefone do réu', 'Telefone']],
   // Causa B: dado pessoal entre o nome e o telefone é da mesma pessoa.
   ...['RG', 'Endereço', 'Estado civil', 'Profissão', 'Data de nascimento', 'Nome da mãe', 'RG;Endereço;Profissão'].map(middle => [`Autor;CPF;Réu;${middle};Telefone;E-mail`, `Ana Teste;${ANA_CPF};Bia Teste;${middle.replace(/[^;]+/g, 'x')};5190002;bia@example.test`, { document: ANA_CPF }, [...middle.split(';'), 'Telefone', 'E-mail']]),
   // Causa C: outros títulos da parte contrária.
@@ -763,6 +765,10 @@ const OWN_COLUMNS = [
     [`Autor;CPF;Telefone;${title};CNPJ;Celular`, 'Ana Teste;;;Bia Teste;00.000.002/0001-72;5190002', {}, [title, 'CNPJ', 'Celular'], { fora: [['CNPJ', title], ['Celular', title]] }],
     [`Autor;CPF;Telefone;${title};CNPJ;Celular`, `Ana Teste;${ANA_CPF};5190001;Bia Teste;00.000.002/0001-72;5190002`, FULL, [title, 'CNPJ', 'Celular']]
   ]),
+  // O título desconhecido ao lado do cliente, sem outro igual dele, continua sendo só um dado a mais.
+  ['Nome;Turma;CPF;Telefone;Cônjuge;CPF', `Ana Teste;x;${ANA_CPF};5190001;Bia Teste;${BIA_CPF}`, FULL, ['Turma', 'Cônjuge', 'CPF (2)']],
+  ['Turma;CPF;Autor;CPF;Réu;Cidade', `x;${ANA_CPF};Ana Teste;${BIA_CPF};Bia Teste;Esteio`, { document: ANA_CPF, city: 'Esteio' }, ['Turma', 'CPF (2)']],
+  ['Nome;Turma;Telefone;Zelador;Celular', 'Ana Teste;x;5190001;Bia Teste;5190002', { mobile: '5190001' }, ['Turma', 'Zelador', 'Celular']],
   ['Zelador;Telefone;Nome;Telefone', 'Bia Teste;5190002;Ana Teste;5190001', { mobile: '5190001' }, ['Zelador', 'Telefone']],
   ['Cliente;Cuidador;Telefone do cuidador', 'Ana Teste;Bia Teste;5190002', {}, ['Cuidador', 'Telefone do cuidador']],
   // Dado e anotação separam títulos iguais, sem virar outra pessoa.
@@ -818,6 +824,12 @@ test('REV41E-BLK-01: todo título da parte contrária separa os dados dela, vira
         assert.deepEqual(processes.map(item => [item.client, item.opposingParty]), defendants.includes(title) ? [['Ana Teste', 'Bia Teste']] : [], header);
       }
     }
+    // O título do dado também a nomeia, e aí o telefone seguinte é dela.
+    const named = `CPF da ${title.toLowerCase()}`;
+    const block = await read(`Autor;CPF;${title};${named};Telefone`, `Ana Teste;${ANA_CPF};Bia Teste;${BIA_CPF};5190002`);
+    assert.deepEqual([people(block), block.unusedColumns.slice(-2)], [[['Ana Teste', ANA_CPF, '']], [named, 'Telefone']], title);
+    const alone = await read(`Autor;Telefone da ${title.toLowerCase()}`, 'Ana Teste;5190002');
+    assert.deepEqual([people(alone), alone.unusedColumns], [[['Ana Teste', '', '']], [`Telefone da ${title.toLowerCase()}`]], title);
     assert.deepEqual(toldAbout((await read(`Autor;${title};CPF`, `Ana Teste;Bia Teste;${ANA_CPF}`)).notices).lido, [['CPF', title]], title);
   }
   // "Passivo" e "Polo", sozinhos, não são nome de ninguém: não criam processo.
