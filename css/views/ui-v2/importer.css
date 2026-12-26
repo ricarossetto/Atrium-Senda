@@ -434,6 +434,8 @@ html[data-ui="v2"] #view-importer .importer-count span {
   text-transform: uppercase;
 }
 
+html[data-ui="v2"] #view-importer .importer-notices { margin: var(--v2-space-3) 0; }
+
 html[data-ui="v2"] #view-importer .importer-file-list {
   display: grid;
   gap: var(--v2-space-2);

@@ -124,7 +124,7 @@ Pesquise por título, tag ou texto. Abra um prompt para ler seu conteúdo e esco
 
 ## Importação e exportação
 
-O Importador aceita planilhas nos formatos suportados e mostra uma prévia antes da aplicação. Revise mapeamento, erros, conflitos e entidades que serão criadas. Importar exige confirmação; não corrija fixtures ou dados para ocultar inconsistências.
+O Importador aceita planilhas nos formatos suportados e mostra uma prévia antes da aplicação. Revise mapeamento, erros, conflitos e entidades que serão criadas. Importar exige confirmação. A revisão avisa quando faltam colunas ou quando há contatos com o mesmo nome sem CPF ou CNPJ, e o resultado informa o que foi gravado; não corrija fixtures ou dados para ocultar inconsistências.
 
 Exportações administrativas geram arquivos locais. Revise o conteúdo antes de compartilhá-lo, pois pode conter dados pessoais ou processuais.
 

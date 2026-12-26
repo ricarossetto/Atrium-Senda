@@ -7,6 +7,34 @@ const defaultEscapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, chara
 
 const MAX_PREVIEW_ROWS = 200;
 
+/** O Excel em português salva CSV em Windows-1252. O que não é UTF-8 válido é lido assim, para "José" não chegar trocado. */
+export function decodeCsv(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+/**
+ * Separa o que foi enviado (`[{ collection, id }]`) entre o que ficou gravado e o que o servidor recusou. Vale depois
+ * de `store.flush()`: em caso de recusa, o Store já adotou a versão do servidor.
+ */
+export function savedAndRefused(store, records) {
+  const present = new Map();
+  const isStored = ({ collection, id }) => {
+    if (!present.has(collection)) present.set(collection, new Set((store.state?.[collection] || []).map(item => String(item?.id))));
+    return present.get(collection).has(String(id));
+  };
+  const listed = (list, { collection, id }) => (Array.isArray(list) ? list : []).some(item => item?.collection === collection && String(item.id) === String(id));
+  const { restoredRecords, releasedRecords } = store.lastFlush || {};
+  const isSaved = record => !listed(restoredRecords, record) && (isStored(record) || listed(releasedRecords, record));
+  return { saved: records.filter(isSaved), refused: records.filter(record => !isSaved(record)) };
+}
+
+const REFUSED_REASON = 'seu acesso não permite gravar com os dados informados';
+
 export function createImporterFeature({
   store,
   documentRef = globalThis.document,
@@ -103,7 +131,7 @@ export function createImporterFeature({
       try {
         let payload;
         if (String(file.name || '').toLowerCase().endsWith('.csv')) {
-          payload = { filename: file.name, content: await file.text() };
+          payload = { filename: file.name, content: typeof file.arrayBuffer === 'function' ? decodeCsv(new Uint8Array(await file.arrayBuffer())) : await file.text() };
         } else {
           const bytes = new Uint8Array(await file.arrayBuffer());
           let binary = '';
@@ -128,7 +156,8 @@ export function createImporterFeature({
           processes: Array.isArray(result.processes) ? result.processes : [],
           contacts: Array.isArray(result.contacts) ? result.contacts : [],
           tasks: Array.isArray(result.tasks) ? result.tasks : [],
-          preview: Array.isArray(result.preview) ? result.preview : []
+          preview: Array.isArray(result.preview) ? result.preview : [],
+          notices: Array.isArray(result.notices) ? result.notices.map(String) : []
         };
       } catch (error) {
         return {
@@ -159,6 +188,7 @@ export function createImporterFeature({
         contacts: results.flatMap(result => result.contacts),
         tasks: results.flatMap(result => result.tasks),
         preview,
+        notices: results.flatMap(result => (result.notices || []).map(notice => `${result.filename}: ${notice}`)),
         files: results.map(result => ({
           ok: result.ok,
           filename: result.filename,
@@ -193,6 +223,7 @@ export function createImporterFeature({
           fileList.classList.add('hidden');
         }
       }
+      this.renderNotices(data.notices);
       const previewRows = data.preview || [];
       if (!previewRows.length) {
         presentation?.onPreview?.(data);
@@ -212,6 +243,18 @@ export function createImporterFeature({
       return true;
     },
 
+    /** O que a pessoa precisa conferir fica na revisão, e não em uma mensagem que some. */
+    renderNotices(notices, tone = 'warning') {
+      const region = byId('importerNotices');
+      if (!region) return false;
+      const list = (Array.isArray(notices) ? notices : []).filter(Boolean);
+      region.classList.toggle('hidden', !list.length);
+      region.classList.toggle('is-danger', tone === 'danger');
+      region.classList.toggle('is-warning', tone !== 'danger');
+      region.innerHTML = list.map(notice => `<p>${escapeHtml(notice)}</p>`).join('');
+      return true;
+    },
+
     renderOutcomes(outcomes) {
       const fileList = byId('importerFileList');
       if (!fileList) return false;
@@ -224,7 +267,8 @@ export function createImporterFeature({
           `${plural(outcome.contacts, 'contato', 'contatos')}`,
           `${plural(outcome.tasks, 'tarefa', 'tarefas')}`,
           outcome.merged ? `${plural(outcome.merged, 'conciliado', 'conciliados')}` : '',
-          outcome.ignored ? `${plural(outcome.ignored, 'ignorado', 'ignorados')}` : ''
+          outcome.ignored ? `${plural(outcome.ignored, 'ignorado', 'ignorados')}` : '',
+          outcome.refused ? `${plural(outcome.refused, 'não gravado', 'não gravados')}` : ''
         ].filter(Boolean).join(' · ');
         return `<div class="importer-file-item"><strong>${escapeHtml(outcome.filename || 'Arquivo')}</strong><small>${escapeHtml(details)}</small></div>`;
       }).join('');
@@ -233,6 +277,13 @@ export function createImporterFeature({
     },
 
     cancel() {
+      this.reset();
+      showToast('Importação descartada.');
+      return true;
+    },
+
+    /** Limpa a revisão, sem dizer nada: serve ao descarte e à importação concluída. */
+    reset() {
       importedSpreadsheetData = null;
       importedBatch = null;
       byId('importerPreviewCard')?.classList.add('hidden');
@@ -241,35 +292,42 @@ export function createImporterFeature({
         fileList.innerHTML = '';
         fileList.classList.add('hidden');
       }
+      this.renderNotices([]);
       if (byId('importerFileInput')) byId('importerFileInput').value = '';
       presentation?.onCancel?.();
-      showToast('Importação descartada.');
-      return true;
     },
 
-    applyFile(file) {
-      const before = { processes: collectionSize('processes'), contacts: collectionSize('contacts'), tasks: collectionSize('tasks') };
-      let importedProcesses = 0;
-      let importedContacts = 0;
-      let importedTasks = 0;
-      for (const process of file.processes || []) { if (upsertProcess(process)) importedProcesses++; }
-      for (const contact of file.contacts || []) { if (upsertContact(contact)) importedContacts++; }
-      for (const task of file.tasks || []) { if (upsertTask(task)) importedTasks++; }
-      const created = Math.max(0, collectionSize('processes') - before.processes)
-        + Math.max(0, collectionSize('contacts') - before.contacts)
-        + Math.max(0, collectionSize('tasks') - before.tasks);
-      const imported = importedProcesses + importedContacts + importedTasks;
-      const requested = (file.processes || []).length + (file.contacts || []).length + (file.tasks || []).length;
+    /** Aplica o arquivo ao Store e devolve o que foi pedido, um item por registro, para conferir depois da gravação. */
+    applyFile(file, importedIds = new Set()) {
+      const records = [];
+      let requested = 0;
+      for (const [collection, upsert] of [['processes', upsertProcess], ['contacts', upsertContact], ['tasks', upsertTask]]) {
+        const known = new Set((store.state?.[collection] || []).map(item => String(item?.id)));
+        const seen = new Set();
+        for (const item of file[collection] || []) {
+          requested += 1;
+          const result = collection === 'contacts' ? upsert(item, { importedIds }) : upsert(item);
+          if (!result) continue;
+          const id = String(result.id ?? item.id ?? '');
+          if (collection === 'contacts' && id) importedIds.add(id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          records.push({ collection, id, created: !known.has(id) });
+        }
+      }
+      return { filename: file.filename, ok: true, error: '', requested, records };
+    },
+
+    /** Resultado de um arquivo depois da gravação: só conta como importado o que o servidor guardou. */
+    outcomeOf({ filename, error, requested, records }) {
+      const { saved, refused } = savedAndRefused(store, records);
+      const count = collection => saved.filter(record => record.collection === collection).length;
+      const created = saved.filter(record => record.created).length;
       return {
-        filename: file.filename,
-        ok: file.ok !== false,
-        error: file.error || '',
-        processes: importedProcesses,
-        contacts: importedContacts,
-        tasks: importedTasks,
-        created,
-        merged: Math.max(0, imported - created),
-        ignored: Math.max(0, requested - imported)
+        filename, ok: true, error,
+        processes: count('processes'), contacts: count('contacts'), tasks: count('tasks'),
+        created, merged: saved.length - created, refused: refused.length,
+        ignored: Math.max(0, requested - records.length)
       };
     },
 
@@ -283,62 +341,56 @@ export function createImporterFeature({
       const stateSnapshot = JSON.parse(JSON.stringify(store.state));
       try {
         const batch = Array.isArray(importedBatch) && importedBatch.length ? importedBatch : null;
-        let processCount = 0;
-        let contactCount = 0;
-        let taskCount = 0;
-        const outcomes = [];
-        if (batch) {
-          for (const file of batch) {
-            if (file.ok === false) {
-              outcomes.push({ filename: file.filename, ok: false, error: file.error, processes: 0, contacts: 0, tasks: 0, created: 0, merged: 0, ignored: 0 });
-              continue;
-            }
-            const outcome = this.applyFile(file);
-            outcomes.push(outcome);
-            processCount += outcome.processes;
-            contactCount += outcome.contacts;
-            taskCount += outcome.tasks;
-          }
-        } else {
-          for (const process of data.processes || []) {
-            upsertProcess(process);
-            processCount++;
-          }
-          for (const contact of data.contacts || []) {
-            upsertContact(contact);
-            contactCount++;
-          }
-          for (const task of data.tasks || []) {
-            upsertTask(task);
-            taskCount++;
-          }
-        }
-        const failed = outcomes.filter(outcome => !outcome.ok).length;
-        const created = outcomes.reduce((sum, outcome) => sum + outcome.created, 0);
-        const merged = outcomes.reduce((sum, outcome) => sum + outcome.merged, 0);
-        const ignored = outcomes.reduce((sum, outcome) => sum + outcome.ignored, 0);
-        const detail = batch
-          ? `${plural(processCount, 'processo', 'processos')}, ${plural(contactCount, 'contato', 'contatos')} e ${plural(taskCount, 'tarefa', 'tarefas')} importados de ${batch.length} arquivos`
-            + `${failed ? `; ${plural(failed, 'arquivo', 'arquivos')} com falha` : ''}`
-            + `${created || merged || ignored ? ` (${plural(created, 'novo', 'novos')}, ${plural(merged, 'conciliado', 'conciliados')}, ${plural(ignored, 'ignorado', 'ignorados')})` : ''}.`
-          : `${plural(processCount, 'processo', 'processos')}, ${plural(contactCount, 'contato', 'contatos')} e ${plural(taskCount, 'tarefa', 'tarefas')} importados.`;
-        store.audit('Importação de planilha concluída', detail);
+        const importedIds = new Set();
+        const applied = (batch || [data]).map(file => (file.ok === false
+          ? { filename: file.filename, ok: false, error: file.error }
+          : this.applyFile(file, importedIds)));
         store.save();
         if (!await store.flush()) {
           store.state = stateSnapshot;
           showToast('Não foi possível salvar a importação no servidor. Tente novamente.', 'error');
           return false;
         }
-        if (batch && failed) {
-          this.renderOutcomes(outcomes);
-          showToast(`Importação concluída com pendências: ${plural(processCount, 'processo', 'processos')}, ${plural(contactCount, 'contato', 'contatos')} e ${plural(taskCount, 'tarefa', 'tarefas')}; ${plural(failed, 'arquivo', 'arquivos')} com falha.`, 'warning');
+        const outcomes = applied.map(file => (file.ok
+          ? this.outcomeOf(file)
+          : { filename: file.filename, ok: false, error: file.error, processes: 0, contacts: 0, tasks: 0, created: 0, merged: 0, ignored: 0, refused: 0 }));
+        const failed = outcomes.filter(outcome => !outcome.ok).length;
+        const sum = key => outcomes.reduce((total, outcome) => total + outcome[key], 0);
+        // O mesmo registro pode vir em mais de um arquivo: o total conta cada um só uma vez.
+        const everyRecord = [...new Map(applied.flatMap(file => file.records || []).map(record => [`${record.collection}|${record.id}`, record])).values()];
+        const { saved, refused } = savedAndRefused(store, everyRecord);
+        const total = (records, collection) => records.filter(record => record.collection === collection).length;
+        const listOf = records => `${plural(total(records, 'processes'), 'processo', 'processos')}, ${plural(total(records, 'contacts'), 'contato', 'contatos')} e ${plural(total(records, 'tasks'), 'tarefa', 'tarefas')}`;
+        if (refused.length && !saved.length) {
+          // Nada mudou no acervo: a revisão continua aberta, com o motivo, e a auditoria não registra importação.
+          this.renderNotices([`Nada foi importado: ${REFUSED_REASON}. Fale com quem administra o escritório.`], 'danger');
+          showToast('Nada foi importado. Confira o motivo na revisão.', 'error');
+          onRenderAll();
+          return false;
+        }
+        const [created, merged, ignored] = ['created', 'merged', 'ignored'].map(sum);
+        const refusedText = refused.length ? `; ${plural(refused.length, 'registro não gravado', 'registros não gravados')} por falta de acesso` : '';
+        const detail = batch
+          ? `${listOf(saved)} importados de ${batch.length} arquivos`
+            + `${failed ? `; ${plural(failed, 'arquivo', 'arquivos')} com falha` : ''}${refusedText}`
+            + `${created || merged || ignored ? ` (${plural(created, 'novo', 'novos')}, ${plural(merged, 'conciliado', 'conciliados')}, ${plural(ignored, 'ignorado', 'ignorados')})` : ''}.`
+          : `${listOf(saved)} importados${refusedText}.`;
+        // Depois da resposta do servidor, para a auditoria dizer o que ficou gravado, e não o que foi pedido.
+        store.audit('Importação de planilha concluída', detail);
+        await store.flush();
+        if (failed || refused.length) {
+          if (batch) this.renderOutcomes(outcomes);
+          if (refused.length) this.renderNotices([`Não foram gravados: ${listOf(refused)}, porque ${REFUSED_REASON}. Confira o vínculo com o processo ou fale com quem administra o escritório.`]);
+          showToast(`Importação concluída com pendências: ${listOf(saved)}${failed ? `; ${plural(failed, 'arquivo', 'arquivos')} com falha` : ''}${refusedText}.`, 'warning');
         } else {
-          this.cancel();
-          showToast(`Importação concluída: ${plural(processCount, 'processo', 'processos')}, ${plural(contactCount, 'contato', 'contatos')} e ${plural(taskCount, 'tarefa', 'tarefas')} importados!`, 'success');
+          this.reset();
+          showToast(`Importação concluída: ${listOf(saved)} importados!`, 'success');
         }
         onRenderAll();
-        if (!failed && processCount > 0) onSwitchView('processes');
-        else if (!failed && contactCount > 0) onSwitchView('contacts');
+        if (!failed && !refused.length) {
+          if (total(saved, 'processes') > 0) onSwitchView('processes');
+          else if (total(saved, 'contacts') > 0) onSwitchView('contacts');
+        }
         return true;
       } finally {
         isCommitting = false;

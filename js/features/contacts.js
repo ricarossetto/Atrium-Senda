@@ -187,11 +187,15 @@ export function createContactsFeature({
       return { ...sort };
     },
 
-    upsertExternalContact(record) {
+    /**
+     * `importedIds` (planilha): contatos já gravados por esta importação. Nela o nome igual não basta para reunir duas
+     * pessoas: ver `importedContactIndex`.
+     */
+    upsertExternalContact(record, { importedIds = null } = {}) {
       const incoming = safeExternalRecord(record);
       if (!meaningful(incoming.name)) return null;
       store.state.contacts = Array.isArray(store.state.contacts) ? store.state.contacts : [];
-      const index = contactMatchIndex(store.state.contacts, incoming);
+      const index = importedIds ? importedContactIndex(store.state.contacts, incoming, importedIds) : contactMatchIndex(store.state.contacts, incoming);
       if (index < 0) {
         // Colapso de duplicados fortes: 2+ registros com o mesmo documento ou
         // externalId fundem o recebido no mais antigo em vez de gerar outro.
@@ -859,6 +863,26 @@ function contactMatchIndex(records, incoming) {
     return !conflictingExternalId && !conflictingDocument;
   });
   return matches.length === 1 ? matches[0] : -1;
+}
+
+/**
+ * Cadastro que corresponde ao contato da planilha. O documento identifica. Sem ele, o nome só vale quando nenhum dado
+ * diverge e não há dúvida entre dois homônimos: na dúvida, o contato entra separado, para ninguém receber os dados de
+ * outra pessoa.
+ */
+function importedContactIndex(records, incoming, importedIds) {
+  const document = normalizeDocument(incoming.document);
+  const byIdentity = matchingIndexes(records, record => contactScopeKey(record) === contactScopeKey(incoming) && document && normalizeDocument(record.document) === document);
+  if (byIdentity.length) return byIdentity.length === 1 ? byIdentity[0] : -1;
+  const factsOf = record => [normalizeDocument(record.document), String(record.mobile || record.phone || '').replace(/\D/g, ''), String(record.email || '').trim().toLowerCase()];
+  const facts = factsOf(incoming);
+  const name = normalizeIdentity(incoming.name);
+  const sameName = matchingIndexes(records, record => contactScopeKey(record) === contactScopeKey(incoming) && normalizeIdentity(record.name) === name);
+  const identical = sameName.filter(index => factsOf(records[index]).every((value, position) => value === facts[position]));
+  if (identical.length) return importedIds.has(String(records[identical[0]].id)) && document ? -1 : identical[0];
+  const compatible = sameName.filter(index => !importedIds.has(String(records[index].id))
+    && factsOf(records[index]).every((value, position) => !value || !facts[position] || value === facts[position]));
+  return compatible.length === 1 ? compatible[0] : -1;
 }
 
 function matchingIndexes(records, predicate) {

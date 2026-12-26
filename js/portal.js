@@ -85,7 +85,7 @@ import { createExternalCalendarFeature } from './features/external-calendar.js?v
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r40j.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
-import { createImporterFeature } from './features/importer.js?v=3.5.0';
+import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r40j.4';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
@@ -1188,7 +1188,7 @@ function getAssistantContextSearchComponent() {
       escapeHtml,
       showToast: (message, type) => App.toast(message, type),
       upsertProcess: record => getProcessesFeature().upsertExternalProcess(record),
-      upsertContact: record => getContactsFeature().upsertExternalContact(record),
+      upsertContact: (record, options) => getContactsFeature().upsertExternalContact(record, options),
       upsertTask: record => getTasksFeature().upsertExternalTask(record),
       onRenderAll: () => App.renderAll(),
       onSwitchView: view => App.switchView(view),
@@ -3199,13 +3199,13 @@ function getAssistantContextSearchComponent() {
       }
       const snapshot = JSON.parse(JSON.stringify(Store.state));
       try {
-        let imported = 0;
+        const requested = [];
+        const imported = (collection, record) => { if (record?.id) requested.push({ collection, id: String(record.id) }); };
         const defaultTerm = Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular';
         if (Array.isArray(payload)) {
           payload.forEach(record => {
             if (!record?.title && !record?.text) return;
-            Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString() });
-            imported++;
+            imported('intimations', Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString() }));
           });
         } else if (payload && typeof payload === 'object') {
           const hasCollections = ['intimations', 'tasks', 'processes', 'agenda'].some(key => Array.isArray(payload[key]));
@@ -3217,30 +3217,33 @@ function getAssistantContextSearchComponent() {
               getTasksFeature().removeTasksWhere(item => String(item.id || '').includes('demo'));
             }
             (payload.intimations || []).forEach(record => {
-              Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString(), ...record });
-              imported++;
+              imported('intimations', Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString(), ...record }));
             });
             (payload.tasks || []).forEach(record => {
-              getTasksFeature().upsertExternalTask({ id: record.id || uid('task'), title: record.title || 'Tarefa importada', status: record.status || 'triagem', source: record.source || 'Arquivo JSON', priority: record.priority || 'normal', responsible: record.responsible || 'Advogado', createdAt: new Date().toISOString(), ...record });
-              imported++;
+              imported('tasks', getTasksFeature().upsertExternalTask({ id: record.id || uid('task'), title: record.title || 'Tarefa importada', status: record.status || 'triagem', source: record.source || 'Arquivo JSON', priority: record.priority || 'normal', responsible: record.responsible || 'Advogado', createdAt: new Date().toISOString(), ...record }));
             });
             (payload.processes || []).forEach(record => {
-              Store.upsert('processes', { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record }, 'number');
-              imported++;
+              imported('processes', Store.upsert('processes', { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record }, 'number'));
             });
             (payload.agenda || []).forEach(record => {
-              Store.upsert('agenda', { id: record.id || uid('agenda'), title: record.title || 'Compromisso importado', date: record.date || isoDate(), source: record.source || 'Arquivo JSON', createdAt: new Date().toISOString(), ...record });
-              imported++;
+              imported('agenda', Store.upsert('agenda', { id: record.id || uid('agenda'), title: record.title || 'Compromisso importado', date: record.date || isoDate(), source: record.source || 'Arquivo JSON', createdAt: new Date().toISOString(), ...record }));
             });
-            if (imported > 0) Store.state.settings.demoMode = false;
+            if (requested.length > 0) Store.state.settings.demoMode = false;
           } else if (payload.title || payload.text) {
-            Store.upsert('intimations', { id: payload.id || uid('int'), source: payload.source || 'Arquivo JSON', status: payload.status || 'nova', unread: true, title: payload.title || 'Intimação importada', process: payload.process || '', client: payload.client || '', court: payload.court || '', publishedAt: payload.publishedAt || isoDate(), text: payload.text || payload.description || '', term: payload.term || defaultTerm, createdAt: new Date().toISOString(), ...payload });
-            imported++;
+            imported('intimations', Store.upsert('intimations', { id: payload.id || uid('int'), source: payload.source || 'Arquivo JSON', status: payload.status || 'nova', unread: true, title: payload.title || 'Intimação importada', process: payload.process || '', client: payload.client || '', court: payload.court || '', publishedAt: payload.publishedAt || isoDate(), text: payload.text || payload.description || '', term: payload.term || defaultTerm, createdAt: new Date().toISOString(), ...payload }));
           }
         }
-        Store.audit('Arquivo importado', `${plural(imported, 'registro adicionado', 'registros adicionados')}.`);
-        if (!await Store.flush()) throw new Error('Os registros foram lidos, mas não puderam ser persistidos. Tente novamente.');
-        this.renderAll(); this.toast(`${plural(imported, 'registro importado', 'registros importados')}.`, 'success');
+        if (!await Store.flush()) throw new Error('Os registros foram lidos, mas não puderam ser salvos. Tente novamente.');
+        // Um registro repetido no arquivo conta uma vez, e o que o servidor recusou não conta.
+        const records = [...new Map(requested.map(record => [`${record.collection}|${record.id}`, record])).values()];
+        const { saved, refused } = savedAndRefused(Store, records);
+        const refusedText = refused.length ? ` ${plural(refused.length, 'registro não foi gravado', 'registros não foram gravados')}, porque seu acesso não permite.` : '';
+        if (saved.length) {
+          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${refusedText}`);
+          await Store.flush();
+        }
+        this.renderAll();
+        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${refusedText}` : `Nenhum registro importado.${refusedText}`, saved.length && !refused.length ? 'success' : 'warning');
       } catch (error) {
         Store.state = snapshot;
         this.renderAll();
