@@ -205,6 +205,16 @@ function moveExceptions(list, { masterId, from, to, seriesId = masterId, onlyFro
   return changed;
 }
 
+/**
+ * Leva o que a pessoa digitou para a exceção da ocorrência aberta. Vem depois de `moveExceptions`, que decide a data
+ * dela quando nenhuma foi digitada. Devolve os ids alterados.
+ */
+function writeOpenOccurrence(list, exceptionIndex, { fields, date }) {
+  if (exceptionIndex < 0) return [];
+  list[exceptionIndex] = { ...list[exceptionIndex], ...fields, ...(date ? { date } : {}) };
+  return [list[exceptionIndex].id];
+}
+
 /** Desloca o início da série para a data nova. O fim por data acompanha, para nenhuma ocorrência se perder. */
 function shiftSeries(recurrence, startDate, newStart) {
   const until = normalizeDateOnly(recurrence.rule?.until);
@@ -234,8 +244,9 @@ export function moveSeriesStart({ items = [], master, date } = {}) {
  * - `single`: grava exceção para a data (patch) ou tombstone quando `remove`;
  * - `following`: encerra o mestre um dia antes e cria novo mestre a partir da data;
  * - `series`: altera o mestre (campos e/ou regra).
- * Em `following` e `series`, a data digitada desloca o início da série pela mesma diferença de dias em relação à data
- * que a ocorrência mostrava. Retorna a lista de itens já atualizada (sem tocar em coleções externas) e, em
+ * A ocorrência aberta mostra sempre o que a pessoa digitou: se já tinha sido editada sozinha, a exceção dela recebe os
+ * campos novos. As outras exceções conservam os próprios. Em `following` e `series`, a data digitada desloca o início da
+ * série pela mesma diferença de dias em relação à data que a ocorrência mostrava. Retorna a lista de itens já atualizada (sem tocar em coleções externas) e, em
  * `changedIds`, tudo o que precisa ser gravado.
  */
 export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scope, patch = {}, remove = false, newRule = null, createId } = {}) {
@@ -269,7 +280,8 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
   }
   const { date: typedDate, ...fields } = patch;
   const shownDate = normalizeDateOnly(list[exceptionIndex]?.date) || date;
-  const shift = normalizeDateOnly(typedDate) ? daysBetween(shownDate, normalizeDateOnly(typedDate)) : 0;
+  const newDate = normalizeDateOnly(typedDate);
+  const shift = newDate ? daysBetween(shownDate, newDate) : 0;
   const masterStart = normalizeDateOnly(master.recurrence.startDate) || normalizeDateOnly(master.date) || normalizeDateOnly(master.deadline) || date;
   if (scope === 'following') {
     const previousUntil = addDays(date, -1);
@@ -314,8 +326,9 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
       from: { rule: master.recurrence.rule, startDate: masterStart },
       to: { rule: splitRule, startDate: splitStart }
     });
+    const opened = writeOpenOccurrence(list, exceptionIndex, { fields, date: newDate });
     list.push(splitMaster);
-    return { ok: true, items: list, scope, newSeriesId: seriesId, changedIds: [master.id, seriesId, ...moved] };
+    return { ok: true, items: list, scope, newSeriesId: seriesId, changedIds: [...new Set([master.id, seriesId, ...moved, ...opened])] };
   }
   const masterIndex = list.findIndex(item => item.id === master.id);
   const rule = normalizeRecurrence(newRule) || master.recurrence.rule;
@@ -325,12 +338,13 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
     ...master,
     ...fields,
     // A data do original é sempre a do início da série, e não a da ocorrência que estava aberta.
-    ...(normalizeDateOnly(typedDate) && master.date !== undefined ? { date: newStart } : {}),
+    ...(newDate && master.date !== undefined ? { date: newStart } : {}),
     ...(shift && master.deadline !== undefined ? { deadline: newStart } : {}),
     recurrence
   };
   const moved = shift ? moveExceptions(list, { masterId: master.id, from: { rule: master.recurrence.rule, startDate: masterStart }, to: recurrence }) : [];
-  return { ok: true, items: list, scope, seriesId: master.id, changedIds: [master.id, ...moved] };
+  const opened = writeOpenOccurrence(list, exceptionIndex, { fields, date: newDate });
+  return { ok: true, items: list, scope, seriesId: master.id, changedIds: [...new Set([master.id, ...moved, ...opened])] };
 }
 
 /**

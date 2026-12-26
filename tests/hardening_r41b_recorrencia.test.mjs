@@ -1,6 +1,6 @@
 /**
- * Rodada 41B — R41A-P2-01, R41A-P2-05 e R41A-P2-06: a ocorrência editada continua sendo de quem é a série; dividir a
- * série preserva a remarcação futura; a data nova vale; e a edição recusada não é dada como salva. Agenda, Store e
+ * Rodadas 41B e 41C — R41A-P2-01, R41A-P2-05, R41A-P2-06, REV41B-BLK-02, REV41B-OBS-04 a OBS-06: a ocorrência
+ * editada continua sendo de quem é a série; dividir a série preserva a remarcação futura; a data nova vale; e a edição recusada não é dada como salva. Agenda, Store e
  * servidor reais.
  */
 import assert from 'node:assert/strict';
@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { applyRecurrenceEdit, expandOccurrences, materializeCollection } from '../js/core/recurrence.js';
 import { createAgendaFeature } from '../js/features/agenda.js';
+import { enforceImmutablePrivateScopes } from '../lib/office/access-control.mjs';
 import { applyMonitoringScopes } from '../lib/office/monitoring-scope.mjs';
 import { CNJ, RESERVED, own, ownProcess, scenario } from './r40i-office.mjs';
 import { openTab } from './r40h-tab.mjs';
@@ -162,4 +163,91 @@ test('R41A-P2-06: “Esta e as seguintes” na primeira ocorrência não grava e
   const portal = await readFile(new URL('../js/portal.js', import.meta.url), 'utf8');
   const branch = portal.slice(portal.indexOf("this.modalMode.mode === 'agenda'"), portal.indexOf('Registro salvo com sucesso'));
   assert.match(branch, /if \(!savedRecord\) \{\s*this\.showFormNotice\(getAgendaFeature\(\)\.refusalMessage\(\)\);\s*return;\s*\}/);
+});
+
+/** Segundas de março, com a de `date` já editada sozinha: 14:00, título "Exc" e, se pedido, outro dia. */
+function withEdited(date, movedTo = date) {
+  const scene = mondays();
+  scene.agenda.saveRecord({ title: 'Exc', date: movedTo, time: '14:00', location: 'Sala 1', recurrenceScope: 'single' }, occurrence(scene.store, date));
+  return scene;
+}
+const lines = (store, count = 5) => materializeCollection(store.state.agenda, YEAR).sort((a, b) => a.date.localeCompare(b.date)).slice(0, count).map(item => `${item.date.slice(5)} ${item.time} ${item.title}`);
+
+test('REV41B-BLK-02: “Esta e as seguintes” altera a ocorrência aberta que já tinha sido editada, com e sem mudança de data', () => {
+  // [data digitada, o que a agenda mostra a partir da ocorrência aberta]
+  for (const [typed, expected] of [
+    ['2099-03-16', ['03-16 10:00 NOVO', '03-23 10:00 NOVO', '03-30 10:00 NOVO']],
+    ['2099-03-17', ['03-17 10:00 NOVO', '03-24 10:00 NOVO', '03-31 10:00 NOVO']],
+    ['2099-03-13', ['03-13 10:00 NOVO', '03-20 10:00 NOVO', '03-27 10:00 NOVO']]
+  ]) {
+    const { store, agenda } = withEdited('2099-03-16');
+    assert.deepEqual(lines(store, 3), ['03-02 09:00 Reunião', '03-09 09:00 Reunião', '03-16 14:00 Exc']);
+    assert.ok(agenda.saveRecord({ title: 'NOVO', date: typed, time: '10:00', location: '', recurrenceScope: 'following' }, occurrence(store, '2099-03-16')));
+    assert.deepEqual(lines(store), ['03-02 09:00 Reunião', '03-09 09:00 Reunião', ...expected], typed);
+    assert.equal(occurrence(store, typed).location, '', 'campo apagado no formulário');
+    assert.equal(store.state.agenda.filter(item => item.recurrence?.exceptionOf).length, 1, 'a exceção é a mesma');
+  }
+});
+
+test('REV41B-BLK-02: a ocorrência remarcada e aberta fica na data digitada, e as exceções posteriores não mudam', () => {
+  for (const [typed, opened, next] of [['2099-03-18', '03-18', '03-24'], ['2099-03-19', '03-19', '03-24'], ['2099-03-16', '03-16', '03-21']]) {
+    // De segunda 16 para quarta 18, e outra exceção no dia 30.
+    const { store, agenda } = withEdited('2099-03-16', '2099-03-18');
+    agenda.saveRecord({ title: 'Futura', date: '2099-04-01', time: '15:00', recurrenceScope: 'single' }, occurrence(store, '2099-03-30'));
+    agenda.saveRecord({ title: 'NOVO', date: typed, time: '10:00', recurrenceScope: 'following' }, occurrence(store, '2099-03-18'));
+    const all = lines(store, 6);
+    assert.ok(all.includes(`${opened} 10:00 NOVO`), `${typed}: ${all}`);
+    assert.ok(all.includes('04-01 15:00 Futura'), `${typed}: ${all}`);
+    assert.equal(all.some(line => /Exc/.test(line)), false, typed);
+    if (typed === '2099-03-18') assert.deepEqual(all.slice(2, 4), ['03-18 10:00 NOVO', '03-23 10:00 NOVO'], 'sem mudar a data, a série continua às segundas');
+    else assert.ok(all.includes(`${next} 10:00 NOVO`), `${typed}: ${all}`);
+  }
+});
+
+test('REV41B-OBS-06: “Toda a série”, aberta por uma ocorrência já editada, altera também essa ocorrência; outra já editada fica como estava', () => {
+  for (const [typed, expected] of [
+    ['2099-03-16', ['03-02 10:00 NOVO', '03-09 10:00 NOVO', '03-16 10:00 NOVO', '03-23 14:00 Outra', '03-30 10:00 NOVO']],
+    ['2099-03-17', ['03-03 10:00 NOVO', '03-10 10:00 NOVO', '03-17 10:00 NOVO', '03-24 14:00 Outra', '03-31 10:00 NOVO']]
+  ]) {
+    const { store, agenda } = withEdited('2099-03-16');
+    agenda.saveRecord({ title: 'Outra', date: '2099-03-23', time: '14:00', recurrenceScope: 'single' }, occurrence(store, '2099-03-23'));
+    agenda.saveRecord({ title: 'NOVO', date: typed, time: '10:00', recurrenceScope: 'series' }, occurrence(store, '2099-03-16'));
+    assert.deepEqual(lines(store), expected, typed);
+  }
+  // Sem exceção na data aberta, nada além da série é gravado.
+  const { store, master } = mondays();
+  const plain = applyRecurrenceEdit({ items: store.state.agenda, masterId: master.id, occurrenceDate: '2099-03-16', scope: 'series', patch: { title: 'NOVO' } });
+  assert.deepEqual(plain.changedIds, [master.id]);
+});
+
+test('REV41B-OBS-04: o servidor grava a exceção como particular da dona da série e não a aceita de outra pessoa', () => {
+  const series = { id: 'serie', scope: 'private', privateOwnerUserId: 'dona', recurrence: { rule: { frequency: 'weekly', interval: 1 }, seriesId: 'serie', startDate: '2099-03-02' } };
+  const exception = { id: 'exc', title: 'Texto', ownerUserId: 'outra', recurrence: { exceptionOf: 'serie', occurrenceDate: '2099-03-09' } };
+  const stored = user => enforceImmutablePrivateScopes({ agenda: [series] }, { agenda: [structuredClone(series), structuredClone(exception)] }, { user }).agenda.slice(1);
+  const [kept] = stored({ id: 'dona' });
+  assert.deepEqual([kept.scope, kept.privateOwnerUserId, kept.ownerUserId], ['private', 'dona', undefined]);
+  assert.deepEqual([stored({ id: 'gestor' }), stored(null)], [[], []]);
+  // O vínculo particular da série, sem escopo próprio, vale do mesmo modo.
+  const linked = { ...series, scope: 'office', privateOwnerUserId: undefined, process: CNJ };
+  const state = { processes: [ownProcess('dona')], agenda: [linked] };
+  const viaProcess = user => enforceImmutablePrivateScopes(state, { ...state, agenda: [linked, structuredClone(exception)] }, { user }).agenda.slice(1);
+  assert.deepEqual([viaProcess({ id: 'dona' })[0]?.privateOwnerUserId, viaProcess({ id: 'gestor' }).length], ['dona', 0]);
+});
+
+test('REV41B-OBS-05: a exceção antiga de série particular só pela publicação não aparece para a gestão, no estado nem na busca', async () => {
+  await scenario(async ({ context, people, write, inBothModes }) => {
+    const { associada: dona, gestor } = people;
+    const secretText = 'Sigilo Publicação Teste';
+    const master = { id: 'serie', title: 'Reunião reservada', date: '2099-03-02', intimationId: 'pub', recurrence: { rule: { frequency: 'weekly', interval: 1 }, seriesId: 'serie', startDate: '2099-03-02' } };
+    const exception = { id: 'exc', title: secretText, date: '2099-03-09', recurrence: { exceptionOf: 'serie', occurrenceDate: '2099-03-09' } };
+    await inBothModes(async mode => {
+      for (const agenda of [[master, exception], [exception, master]]) {
+        await write({ audit: [], intimations: [{ id: 'pub', source: 'Manual', title: 'Publicação', text: 'Texto sintético', treatmentStatus: 'untreated', ...own(dona.id) }], agenda });
+        assert.equal(JSON.stringify((await gestor.state()).state).includes(secretText), false, mode);
+        assert.equal((await (await gestor.get(`/api/search?q=${encodeURIComponent(secretText)}`)).text()).includes('"exc"'), false, mode);
+        assert.ok((await dona.state()).state.agenda.some(item => item.id === 'exc'), `${mode}: a dona continua vendo`);
+      }
+    });
+    assert.ok(context);
+  });
 });
