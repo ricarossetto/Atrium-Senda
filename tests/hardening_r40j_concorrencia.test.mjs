@@ -75,6 +75,33 @@ test('REV40I-OBS-01: o que o gestor salvou depois da recusa continua, na tela e 
   });
 });
 
+test('REV40I-OBS-01: quem administra também não desfaz as configurações que outro administrador salvou', async () => {
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    const { gestor, titular } = people;
+    await inBothModes(async mode => {
+      const { settings, configuration } = await read();
+      await write({ ...acervo(gestor.id), settings: { ...settings, lawyerPhone: '', lawyerEmail: '' }, configuration: { ...configuration, goals: [{ id: 'g-1', name: 'Meta antiga' }], origins: [] } });
+      const tab = await openTab(gestor, context.url);
+      afterNextSave(async () => {
+        await titular.save(state => {
+          state.settings.lawyerPhone = '(51) 0000-0055';
+          state.configuration.goals = [{ id: 'g-1', name: 'Meta do titular' }, { id: 'g-2', name: 'Meta nova' }];
+        });
+        // No mesmo intervalo, o gestor muda outro campo e outra lista.
+        tab.store.state.settings.lawyerEmail = 'gestor@example.test';
+        tab.store.state.configuration.origins = [{ id: 'o-1', name: 'Origem do gestor' }];
+      });
+      tab.find('tasks', 't-1').contactId = 'c-dona';
+      assert.deepEqual(await save(tab), ['tasks'], mode);
+      tab.find('tasks', 't-2').title = 'Editada pelo gestor';
+      assert.deepEqual(await save(tab), [], mode);
+      const saved = await read();
+      assert.deepEqual([saved.settings.lawyerPhone, saved.settings.lawyerEmail, saved.configuration.goals.map(item => item.name), saved.configuration.origins.map(item => item.name)],
+        ['(51) 0000-0055', 'gestor@example.test', ['Meta do titular', 'Meta nova'], ['Origem do gestor']], mode);
+    });
+  });
+});
+
 test('REV40I-OBS-01: o que a própria dona edita, cria ou exclui durante a gravação recusada também continua', async () => {
   await scenario(async ({ context, people, read, write, inBothModes }) => {
     const { associada: dona, gestor } = people;
