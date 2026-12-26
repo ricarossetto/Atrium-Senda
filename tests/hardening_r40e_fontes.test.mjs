@@ -23,8 +23,8 @@ const CNJ_FORMATS = [
   CNJ.replace('-', '\u2013').slice(0, 10), CNJ.replace('-', '_').slice(0, 15), `processo ${CNJ.replace('-', '_').slice(0, 9)}`
 ];
 const TAGGED_OAB = ['OAB 777 888', 'OAB/SP 777 888', 'OAB nº 777 888', 'OAB 777 888/SP', '777 888/SP', '777 888 - SP', 'SP-777 888', '777888\u2013SP', 'OAB\u2013SP 777888', 'OAB 777\u00a0888'];
-const LOOSE_OAB = ['777 888', 'inscrição 777 888', '777\u00a0888', '12 777 888', '777_888', 'SP 777 888'];
-const leaks = text => /5007777|777[\s._]?888/.test(text);
+const LOOSE_OAB = ['777 888', 'inscrição 777 888', '777\u00a0888', '12 777 888', '777_888', 'SP 777 888', '777-888', '777  888'];
+const leaks = text => /5007777|777[\s._-]{0,3}888/.test(text);
 const clean = (detail, state, id = 'djen-cnj') => neutralizeSourceDetails([{ id, detail }], state)[0].detail;
 
 test('REV40D-OBS-07: CNJ com sublinhado ou traço longo e OAB com espaço saem, em qualquer fonte', () => {
