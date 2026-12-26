@@ -135,6 +135,8 @@ function redactHeader(match, name, separator, value, offset, text) {
 
 /** Sem `:` nem `=`, só sai o que tem forma de credencial: "token expirado" continua legível. */
 function redactLooseValue(match, name, link, value) {
+  // "senha errada...[removido]": a senha já saiu. Só sai de novo se o resto também tiver forma de credencial.
+  if (value.includes(REMOVED)) return looksSecret(value.replaceAll(REMOVED, ' ').replace(/[.,;:!?)\]}\s]+$/, '').trim()) ? `${name}${link}${REMOVED}` : match;
   const core = value.replace(/[.,;:!?)\]}]+$/, '');
   if (/^chaves?$/i.test(name) && /^[ \t]{1,5}(?:inv[áa]lid|incorret)/i.test(link) && isFieldKey(`${name}${link}`, value)) return match;
   return !core.startsWith('[') && looksSecret(core) ? `${name}${link}${REMOVED}${value.slice(core.length)}` : match;
@@ -160,7 +162,8 @@ const ERROR_CODE = /^ERR(?:_[A-Z\d]{1,20}){1,6}$/;
 /** "chave inválida: deadlineMode", "chave não encontrada: node_modules/x": aí a chave é o nome de um campo ou de um arquivo. */
 const FIELD_KEY = /^chaves?[ \t]/i;
 const FIELD_NAME = /^@?[a-z_$][\p{L}_$]*(?:\[\d{0,6}\]|[./:-][\p{L}_$]+)*$/u;
-const ACRONYMS = new Set('api url uri id cpf cnpj cnj oab uf rg cep pis nit json xml html css js csv pdf http https ip dns tls ssl jwt mfa totp otp csrf sql db ui ia pje djen inpi rpi cnis smtp utc iso pix'.split(' '));
+const ACRONYMS = new Set(('api url uri id cpf cnpj cnj oab uf rg cep pis nit json xml html css js csv pdf http https ip dns tls ssl jwt mfa totp otp csrf sql db ui ia pje djen inpi rpi cnis smtp utc iso pix '
+  + 'inss rgps rpps bpc loas fgts ctps cbo cnae ibge trf trt tre tj stf stj tst darf gps irpf iss nf nfe nfse crm crc').split(' '));
 /** "abcDEFghiJKL" não é nome de campo: tem sequência de maiúsculas que não é sigla, palavra sem vogal ou caixa alternada. */
 function looksRandom(name) {
   const parts = name.match(/\p{Lu}+(?!\p{Ll})|\p{Lu}?\p{Ll}+/gu) || [];
