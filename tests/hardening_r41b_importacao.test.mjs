@@ -81,6 +81,14 @@ test('R41A-P2-02: muitos homônimos sem documento não deixam a leitura lenta', 
   assert.ok(performance.now() - started < 8_000, `${Math.round(performance.now() - started)} ms`);
 });
 
+test('R41A-P2-02: nome com milhares de acentos na planilha não para o servidor', async () => {
+  const accents = '\u0301\u0316'.repeat(10_000);
+  const started = performance.now();
+  const { contacts } = await read('Nome;Telefone', ...Array.from({ length: 5 }, (_, index) => `Cliente ${accents};5199999000${index}`));
+  assert.ok(contacts.length >= 1);
+  assert.ok(performance.now() - started < 2_000, `${Math.round(performance.now() - started)} ms`);
+});
+
 test('R41A-P2-03: coluna de nome parecido nunca toma o lugar do nome, do telefone nem do e-mail, em qualquer posição', async () => {
   for (const [column, value] of [
     ['Contato de emergência', 'Mãe da Ana'], ['Tipo de cliente', 'Pessoa física'], ['E-mail do cliente', 'outro@example.test'], ['Número do cliente', '77'], ['Cliente desde', '2020'],
