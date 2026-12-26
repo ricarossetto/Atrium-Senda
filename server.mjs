@@ -82,7 +82,7 @@ import { describesRefusedConfiguration, protectConfiguration } from './lib/offic
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
 import { mergeSuppressions, stampSuppressionScopes, suppressionRules, SUPPRESSIONS_KEY } from './lib/office/process-suppressions.mjs';
-import { rebuildRuntime, removedFromAcervo, withoutRemoved } from './lib/runtime-rebuild.mjs';
+import { rebuildRuntime, removedFromAcervo, storedNow, withoutRemoved } from './lib/runtime-rebuild.mjs';
 import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib/system-diagnostic.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
@@ -2001,7 +2001,7 @@ async function rebuildWorkspaceRuntime(actor) {
     readEnvelope: readAppStateEnvelope,
     readRuntime,
     mutateRuntime,
-    consolidate: collections => persistExternalCollectionsToCanonical(collections, { trigger: 'manual' }),
+    consolidate: collections => persistExternalCollectionsToCanonical(collections, { trigger: 'manual', listStored: true }),
     withoutSuppressed: (processes, state, publications) => processSuppressionRules(state, publications).keep(sanitizeArray(processes))
   }).catch(async error => {
     // Recriação interrompida depois de guardar coletas: o acervo mudou, então a trilha registra.
@@ -2611,7 +2611,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     }
     const removed = removedFromAcervo(current.state, value);
     if (removed.size > 0) {
-      await mutateRuntime(runtime => withoutRemoved(runtime, removed))
+      await mutateRuntime(runtime => withoutRemoved(runtime, removed, current.state))
         .catch(error => console.warn('[ATRIUM Runtime]: registro retirado do acervo continua nos dados derivados:', error?.message || error));
     }
 
@@ -4658,7 +4658,7 @@ function externalCollectionHasChanges(currentList = [], incomingList = []) {
  * POST /api/state, sweep eproc e INPI (elimina a classe de 409 com perda de dados).
  * Sem novidade, não grava nem altera a revisão.
  */
-async function persistExternalCollectionsToCanonical(collections = {}, { trigger = 'state' } = {}) {
+async function persistExternalCollectionsToCanonical(collections = {}, { trigger = 'state', listStored = false } = {}) {
   return enqueueAppStateMutation(async () => {
     const current = await readAppStateEnvelope();
     if (!current.state) return { persisted: false, reason: 'NO_STATE' };
@@ -4681,7 +4681,7 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
     };
     // Gate de custo: sem novidade coletada não há par novo a fundir (o estado oficial já
     // é mantido sem duplicatas vivas). Evita varredura de identidade em sync sem novidade.
-    if (!changed) return { persisted: false, reason: 'NO_CHANGES' };
+    if (!changed) return { persisted: false, reason: 'NO_CHANGES', ...(listStored ? { stored: [] } : {}) };
     const mergeOutcome = mergeDuplicateIntimationsIntoState(next, {
       actor: 'Sincronização',
       nowIso: new Date().toISOString()
@@ -4745,7 +4745,9 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
       persisted: true,
       revision: saved?.revision || null,
       merged: mergeOutcome.merges.length,
-      absorbedKeys: [...absorbedIntimationKeys(mergeOutcome.merges)]
+      absorbedKeys: [...absorbedIntimationKeys(mergeOutcome.merges)],
+      // O que esta gravação acrescentou, contado dentro da fila: nada de outra gravação entra.
+      ...(listStored ? { stored: storedNow({ intimations: incomingIntimations, processes: incomingProcesses, contacts: incomingContacts }, current.state, next) } : {})
     };
   });
 }
