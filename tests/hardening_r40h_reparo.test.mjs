@@ -206,3 +206,33 @@ test('REV40G-BLK-02, por rota: o titular informa o cliente, e nenhuma coleta apa
     await context.end();
   }
 });
+
+test('REV40G-OBS-07: registro ligado só pelo processId, sem número, também perde o cliente particular', async () => {
+  const reserved = { client: RESERVED, contactId: 'c-dona' };
+  const contacts = [{ ...ownContact, name: RESERVED }];
+  const processes = [officeProcess, { ...ownProcess, client: RESERVED }];
+  const linked = {
+    tasks: [{ id: 't-vinculo', title: 'Ligar', processId: 'p-escritorio', ...reserved, scope: 'office' }, { id: 't-particular', title: 'Ligar', processId: 'p-dona', client: RESERVED, scope: 'office' }, { id: 'task:x', externalId: 'task:x', title: 'Conferir', processId: 'p-escritorio', client: RESERVED, scope: 'office' }],
+    agenda: [{ id: 'a-vinculo', title: 'Audiência', processId: 'p-escritorio', ...reserved, scope: 'office' }],
+    documents: [{ id: 'd-processo', name: 'peticao.pdf', ownerType: 'process', ownerId: 'p-escritorio', ...reserved, scope: 'office' }]
+  };
+  for (const name of Object.keys(COLLECTORS)) {
+    for (const order of permutations(processes)) {
+      const state = await collectTimes(name, stateWith({ processes: order, contacts, ...linked }), 2);
+      for (const [collection, items] of Object.entries(linked)) {
+        for (const { id } of items) {
+          const item = viewOf(state, 'titular')[collection].find(record => record.id === id);
+          assert.ok(item, `${name}: a equipe vê ${id}`);
+          assert.deepEqual([item.client, item.contactId || ''], ['', ''], `${name}: ${id}`);
+          if (collection !== 'documents') assert.equal(item.processId, 'p-escritorio', `${name}: ${id}`);
+        }
+      }
+    }
+  }
+  // Só existe o processo particular: o registro continua da pessoa. Sem número e sem vínculo, nada diz de que caso é.
+  const alone = stateWith({ processes: [{ ...ownProcess, client: RESERVED }], contacts, tasks: [linked.tasks[1], { id: 't-avulsa', title: 'Ligar', client: RESERVED, scope: 'office' }] });
+  assert.equal(planReservedClientRelease(alone, [CNJ]).size, 0);
+  // Limite declarado: com o processo e o contato particulares renomeados, nada no acervo liga o nome antigo à pessoa.
+  const renamed = stateWith({ processes: [officeProcess, { ...ownProcess, client: 'Nome Novo' }], contacts: [{ ...ownContact, name: 'Nome Novo' }], tasks: [{ id: 'task:x', externalId: 'task:x', title: 'Conferir', process: CNJ, client: RESERVED, scope: 'office' }] });
+  assert.equal(planReservedClientRelease(renamed, [CNJ]).size, 0);
+});
