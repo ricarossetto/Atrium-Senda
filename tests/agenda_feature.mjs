@@ -42,7 +42,7 @@ for (const [wrapper, target] of wrapperContracts) {
     `App.${wrapper} deve ser somente um wrapper fino.`
   );
 }
-assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*savedRecord = getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda e guardar o registro devolvido.');
+assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*savedRecord = getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*if \(!savedRecord\) \{\s*this\.showFormNotice\(getAgendaFeature\(\)\.refusalMessage\(\)\);\s*return;\s*\}\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda, guardar o registro devolvido e parar quando nada foi gravado.');
 assert.equal((portalSource.match(/createAgendaFeature\(/g) || []).length, 1, 'Deve existir uma única instância oficial da Agenda.');
 assert.equal((featureSource.match(/render\(\)\s*\{/g) || []).length, 1, 'A implementação concreta de render deve existir uma única vez.');
 assert.match(portalSource, /get agendaSelectedDate\(\) \{ return getAgendaFeature\(\)\.selectedDate; \}/);
