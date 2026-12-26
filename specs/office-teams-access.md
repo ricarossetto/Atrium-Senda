@@ -398,6 +398,11 @@ A identidade oficial é o número CNJ normalizado. A regra é **escritório venc
    - O cadastro particular sigiloso não esconde a tarefa da publicação do escritório; o particular aberto não abre a da publicação de um processo que o escritório marcou como sigiloso.
    - Se o número só existe em outro acervo, o sigilo de lá ainda restringe. O cadastro excluído só responde quando não há outro no acervo.
    - Teste: `tests/hardening_r40g_publicacoes.test.mjs`.
+17. **Avisos, boletim e organização automática** (`linkedRegistrations`, `lib/office/process-registrations.mjs`): o registro usa o cadastro do próprio acervo, e a existência de um particular com o mesmo número não cala nem redireciona o aviso do escritório.
+   - Prazo, andamento, audiência e publicação do escritório chegam a quem é do processo do escritório, com o cliente e o sigilo dele. Ficam de fora quando o número só existe como particular, quando o vínculo aponta para o particular de alguém ou quando o processo foi excluído.
+   - A conclusão de tarefa particular avisa só a pessoa dona. Se o número é particular de mais de uma pessoa e a tarefa não diz de quem é, ninguém é avisado.
+   - A tarefa sem responsável recebe o do cadastro do mesmo acervo; a particular pode usar o do escritório, e a do escritório nunca recebe o do particular.
+   - Teste: `tests/hardening_r40g_avisos.test.mjs`.
 
 `captureDecision` tem **seis valores reais** no código (`collector/adapters/djen.mjs`): `skipped_office_owned` (`:242-243,326`), `skipped_private_other_owner` (`:246,329`), `skipped_private_without_owner` (`:241`), `historical` (`:340`), `added` (`:375`) e `updated` (`:388`). A versão anterior desta spec previa quatro valores — `created`, `updated`, `skipped_office_owned` e `promoted_to_office` — dos quais `created` e `promoted_to_office` não existem: a criação é reportada como `added` e a promoção do privado para o escritório é reportada como `added` no escopo do escritório, com o registro privado marcado por `captureSuppressed`/`canonicalProcessId`.
 
