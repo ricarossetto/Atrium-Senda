@@ -1,5 +1,5 @@
 /**
- * Rodadas 41B e 41C — R41A-P3-06 e REV41B-OBS-08: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
+ * Rodadas 41B a 41D — R41A-P3-06, REV41B-OBS-08 e REV41C-OBS-05: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
  * que o acervo antigo abra e seja salvo.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
@@ -25,6 +25,20 @@ test('R41A-P3-06: regra de data e horário por campo', () => {
   assert.equal(impossibleMomentProblem('tasks', task('t', { deadline: 'abc' }), { deadline: 'abc' }), null, 'valor que já estava gravado');
   assert.match(impossibleMomentProblem('tasks', task('t', { deadline: '2099-02-31' })), /^Prazo da tarefa inválido em “Tarefa t”: "2099-02-31"\. Corrija e salve de novo\.$/);
   assert.match(impossibleMomentProblem('agenda', task('a', { date: '31/02/2099' })), /^Data inválida em “Tarefa a”/);
+});
+
+test('REV41C-OBS-05: escritas comuns de horário são aceitas, e horário impossível ou intervalo invertido é recusado', () => {
+  const problem = (value, field = 'time') => impossibleMomentProblem('agenda', task('a', { [field]: value }));
+  for (const value of [
+    '14:00h', '14:00 h', '14hs', '14:30hs', '14 hs', '14h30', '14 horas', '1 hora', '14 hrs', '14h/15h', '14:00/15:00', 'das 14h às 15h', 'Das 14:00 às 15:30', 'de 14h a 15h', '14 horas às 15 horas', '14h às 14h',
+    // O fim no dia seguinte continua valendo, como na sincronização da agenda.
+    '22h às 2h', '22:00-02:00', '19h às 7h'
+  ]) for (const field of ['time', 'endTime']) assert.equal(problem(value, field), null, `${field}: ${value}`);
+  for (const value of [
+    '14h às 13h', '15:00-14:30', 'das 14h às 13h59', '9h às 8h', '24hs', '24 horas', '14:60h', '25:00h', '14h/25h', 'das 14h às 25h', 'das 25h às 14h',
+    'das 14h', 'das 14:00', 'às 15h', '14/15', '14h/', '/14h', '14h15h', '14h/15h/16h', '14 horasx', '14 dias', '14x', 'manhã'
+  ]) for (const field of ['time', 'endTime']) assert.ok(problem(value, field), `${field}: ${value}`);
+  assert.equal(impossibleMomentProblem('agenda', task('a', { time: '14h às 13h' }), { time: '14h às 13h' }), null, 'valor que já estava gravado');
 });
 
 test('R41A-P3-06: a gravação recusa o valor novo, e o registro antigo abre, é editado e continua sendo salvo', async () => {
