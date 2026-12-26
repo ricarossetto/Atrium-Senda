@@ -20,7 +20,7 @@ Delimitar toda integração judicial a consulta, descoberta e importação super
 
 - Autenticar, verificar saúde, descobrir processos, ler movimentos/publicações e desconectar.
 - Upsert seguro preservando dados locais significativos e identidades estáveis; partes estruturadas podem formar contatos oficiais e relações processo-cliente sem sobrescrever curadoria manual.
-- Todo CNJ estruturado do DJEN pode criar um processo-base; o DataJud enriquece esse mesmo registro com tribunal, classe, assunto e movimentos quando localizado.
+- Todo CNJ estruturado do DJEN pode criar um processo-base; o DataJud enriquece esse mesmo registro com tribunal, classe, assunto e movimentos quando localizado. Se o número tiver cadastro no acervo do escritório e no particular de alguém, cada cadastro recebe o andamento, com o cliente, a tarefa e os contatos do próprio acervo (`specs/office-teams-access.md`, invariante 11).
 - Destinatários estruturados do DJEN viram contatos. A classificação automática como cliente exige OAB monitorada associada à comunicação e um único polo destinatário; polos múltiplos permanecem pendentes de confirmação humana.
 - Novo termo por inscrição OAB começa sem UF predefinida e exige seleção explícita da seccional; o sistema não presume RS nem outra unidade federativa.
 - Prazos e intimações lidos do Painel do Advogado preservam a data e o texto reportados pela fonte, o portal e a proveniência da coleta. O prazo declarado pela fonte oficial (eproc/PJe) é aplicado automaticamente como `deadline`/`deadlineSource` do registro e da tarefa derivada; ajustes de contagem (embargos e similares) permanecem humanos e nenhuma inferência de texto cria prazo.

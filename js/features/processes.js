@@ -408,7 +408,10 @@ export function createProcessesFeature({
       if (!identity) return null;
       if (isProcessSuppressed(store.state, incoming)) return null;
       store.state.processes = Array.isArray(store.state.processes) ? store.state.processes : [];
-      const index = store.state.processes.findIndex(item => processIdentity(item) === identity);
+      // O mesmo número pode ter um cadastro do escritório e um particular: cada um recebe só a sua atualização.
+      const sameNumber = store.state.processes.filter(item => processIdentity(item) === identity);
+      const target = sameNumber.find(item => sameCollection(item, incoming)) || (['private', 'office'].includes(incoming.scope) ? null : sameNumber[0]);
+      const index = target ? store.state.processes.indexOf(target) : -1;
       const merged = mergeExternalProcess(index >= 0 ? store.state.processes[index] : null, incoming);
       if (!merged.id) merged.id = incoming.id || uid('proc');
       if (index >= 0) store.state.processes[index] = merged;
@@ -2114,6 +2117,13 @@ function snapshotProcessCollections(state) {
 
 function restoreProcessCollections(state, snapshot) {
   for (const key of PROCESS_ROLLBACK_COLLECTIONS) state[key] = snapshot[key];
+}
+
+/** Mesmo acervo: o do escritório, onde também está o registro sem escopo gravado, ou o particular da mesma pessoa. */
+function sameCollection(left, right) {
+  if ((left?.scope === 'private') !== (right?.scope === 'private')) return false;
+  const [owner, other] = [left, right].map(record => (record?.scope === 'private' ? String(record.privateOwnerUserId || record.ownerUserId || '') : ''));
+  return !owner || !other || owner === other;
 }
 
 export function unlinkProcessReferences(state, item) {
