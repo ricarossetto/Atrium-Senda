@@ -307,7 +307,8 @@ const PUBLIC_ERROR_CODES = new Set([
   'REVISION_CONFLICT',
   'PRINCIPAL_TRANSFER_REQUIRED',
   'MERGE_REFUSED',
-  'CONSOLIDATION_REFUSED'
+  'CONSOLIDATION_REFUSED',
+  'STATE_UNREADABLE'
 ]);
 
 const PUBLIC_ERROR_REASONS = new Set([
@@ -2231,7 +2232,7 @@ async function readAppStateEnvelope() {
     if (existsSync(appStateFile())) {
       // A mensagem técnica pode citar trecho do acervo: só o tipo do erro vai para o registro do servidor.
       console.error('[ATRIUM] O acervo não pôde ser lido:', error?.code || error?.name || 'erro');
-      throw Object.assign(new Error('O acervo não pôde ser lido agora. Confira a chave de criptografia, o disco e as permissões da pasta de dados, ou restaure uma cópia de segurança.', { cause: error }), { statusCode: 503 });
+      throw Object.assign(new Error('O acervo não pôde ser lido agora. Confira a chave de criptografia, o disco e as permissões da pasta de dados, ou restaure uma cópia de segurança.', { cause: error }), { statusCode: 503, code: 'STATE_UNREADABLE' });
     }
     return { state: null, revision: null };
   }
@@ -2394,7 +2395,6 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     }
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
     const previousTaskOf = officialFinder(current.state?.tasks);
-    // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
     const previousEventOf = officialFinder(current.state?.agenda);
     for (const [collection, previousOf] of [['tasks', previousTaskOf], ['agenda', previousEventOf]]) {
       for (const record of Array.isArray(value[collection]) ? value[collection] : []) {
@@ -2404,6 +2404,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         if (problem) throw Object.assign(new Error(problem), { statusCode: 400 });
       }
     }
+    // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
     // Porém, quando um processo ou contato é removido do estado, desvinculamos no servidor
     // os documentos associados para evitar órfãos inacessíveis em modo enforced.
     const nextProcessIds = new Set((Array.isArray(value.processes) ? value.processes : []).map(item => String(item?.id || '')).filter(Boolean));
@@ -2595,6 +2596,8 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       task.completedBy = actor;
       completionTransitions.push(task);
     }
+    // Um horário só para a gravação: a ordem enviada se mantém, com o evento mais novo primeiro.
+    const recordedAt = new Date().toISOString();
     const newEntries = submittedAudit
       .filter(entry => entry && !previousKeys.has(entry.id || `${entry.at || ''}|${entry.action || ''}`))
       .slice(0, 25)
@@ -2602,7 +2605,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         id: typeof entry.id === 'string' && entry.id.length <= 100
           ? entry.id
           : `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
-        at: new Date().toISOString(),
+        at: recordedAt,
         action: String(entry.action || 'Alteração de dados').slice(0, 160),
         detail: String(entry.detail || '').slice(0, 500),
         actor,
@@ -5039,12 +5042,12 @@ function buildCanonicalPublicationTask(input, publicationId, actorName, nowIso) 
     history.push({ at: nowIso, action: `Apontamento de tempo: ${log.minutes} min`, actor: actorName });
   }
 
-  return {
-    id,
-    createdAt: nowIso,
   const momentProblem = impossibleMomentProblem('tasks', { title, fatalDeadline: input.fatalDeadline, deadline: input.deadline, date: input.date, time: input.time });
   if (momentProblem) throw Object.assign(new Error(momentProblem), { statusCode: 400 });
 
+  return {
+    id,
+    createdAt: nowIso,
     updatedAt: nowIso,
     source: publicationTaskText(input.source, 200, 'Origem da tarefa'),
     intimationId: publicationId,
@@ -5253,7 +5256,11 @@ async function assertReauthentication(req, body, session) {
     code: body && body.code
   }, publicClientAddress(req));
   if (!ok) {
-    throw Object.assign(new Error('A ação exige reautenticação: informe a senha e o código de autenticação.'), {
+    // Quem já tentou precisa saber que não conferiu; dizer qual dos dois facilitaria adivinhar.
+    const attempted = Boolean(body?.password || body?.code);
+    throw Object.assign(new Error(attempted
+      ? 'A senha ou o código de autenticação não conferem. Nada foi alterado.'
+      : 'A ação exige reautenticação: informe a senha e o código de autenticação.'), {
       statusCode: 403,
       code: 'REAUTH_REQUIRED',
       reauthRequired: true

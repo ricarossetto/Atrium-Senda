@@ -257,6 +257,18 @@ export function configurationAccess(user) {
   return { canEdit, canAdd: section => canEdit(section) || (!isSecretary && section === 'taskDefinitions') };
 }
 
+/**
+ * Seções que continuam abertas com o acervo bloqueado: sem elas, quem administra não chega ao
+ * diagnóstico nem à restauração. Seguem as mesmas permissões que o servidor confere.
+ */
+export function recoverySections(stateStatus, user) {
+  if (!user || !['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) return [];
+  return [
+    configurationAccess(user).canEdit('diagnostic') ? 'diagnostic' : '',
+    String(user.role || '').trim().toLowerCase() === 'master_admin' ? 'backups' : ''
+  ].filter(Boolean);
+}
+
 export function createConfigurationFeature({
   store,
   documentRef = globalThis.document,
@@ -692,7 +704,7 @@ export function createConfigurationFeature({
         <div class="office-grid">
           <article class="card office-card"><header class="office-card-header"><div><p class="eyebrow">Membros</p><h3>Quem está no escritório</h3></div><span class="status-chip connected">${authUsers.length} pessoas</span></header><div class="office-list">${members || '<div class="empty-detail"><h3>Nenhum membro</h3><p>Adicione a primeira pessoa pelo formulário ao lado.</p></div>'}</div><h4 class="office-subtitle">Novo membro</h4>${newMemberForm}<div id="officeNewMemberFeedback" class="office-feedback" role="status" aria-live="polite">${officeNewMemberFeedback}</div></article>
           <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Equipes</p><h3>Equipes por área</h3></div><span class="status-chip">${officeTeams.length} equipes</span></header>${teamForm}<div class="office-list">${teams}</div></article>
-          <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Papéis</p><h3>Catálogo do escritório</h3></div><span class="status-chip">${officeProfile.accessMode === 'enforced' ? 'Acesso aplicado' : 'Modo preparação'}</span></header><div class="office-role-list">${roleCards}${roleForm}</div><p id="officeRoleFeedback" class="office-feedback" role="status" aria-live="polite"></p>${accessModeControl}${privateMonitoringControl}<p class="office-note">O catálogo orienta ficha e filtro por processo. O escopo privado de OAB é aplicado no monitoramento; desativá-lo impede novas capturas, sem apagar dados existentes.</p></article>
+          <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Papéis</p><h3>Catálogo do escritório</h3></div><span class="status-chip">${officeProfile.accessMode === 'enforced' ? 'Acesso aplicado' : 'Modo preparação'}</span></header><div class="office-role-list">${roleCards}${roleForm}</div><p id="officeRoleFeedback" class="office-feedback" role="alert"></p>${accessModeControl}${privateMonitoringControl}<p class="office-note">O catálogo orienta ficha e filtro por processo. O escopo privado de OAB é aplicado no monitoramento; desativá-lo impede novas capturas, sem apagar dados existentes.</p></article>
           ${portfolioCard}
           ${hygieneCard}
           ${auditCard}
@@ -839,9 +851,11 @@ export function createConfigurationFeature({
       const criticalSelected = permissions => permissions.some(id => officeRoleCatalog.permissions.find(permission => permission.id === id)?.risk === 'critico');
       const confirmCritical = permissions => !criticalSelected(permissions)
         || windowRef.confirm('Este papel dá controle administrativo do escritório. Conceda apenas a quem responde pela operação. Continuar?');
-      const showRoleError = message => {
+      const showRoleError = (message, type) => {
         const feedback = byId('officeRoleFeedback');
         if (!feedback) return;
+        // Desistir da confirmação não é erro: só a recusa e a falha usam a cor de erro.
+        feedback.classList?.toggle('is-error', type === 'error');
         feedback.textContent = message;
         // Com vários papéis na lista, a mensagem nasce abaixo da dobra.
         feedback.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
@@ -986,13 +1000,17 @@ export function createConfigurationFeature({
 
     render(query = '') {
       const config = store.state.configuration || {};
+      const allowed = recoverySections(store.stateStatus, getCurrentUser());
+      const recovery = allowed.length > 0;
+      if (recovery && !allowed.includes(configurationSection)) configurationSection = allowed.at(-1);
+      const sections = recovery ? CONFIGURATION_SECTIONS.filter(([key]) => allowed.includes(key)) : CONFIGURATION_SECTIONS;
       const tabs = byId('configurationTabs');
       if (tabs) {
         const existingButtons = tabs.querySelectorAll?.('button[data-config-section]');
-        if (existingButtons && existingButtons.length === CONFIGURATION_SECTIONS.length) {
+        if (existingButtons && existingButtons.length === sections.length) {
           for (const btn of existingButtons) btn.classList.toggle('active', btn.dataset.configSection === configurationSection);
         } else {
-          tabs.innerHTML = CONFIGURATION_SECTIONS.map(([key, label]) => `<button type="button" class="${configurationSection === key ? 'active' : ''}" data-config-section="${key}">${label}</button>`).join('');
+          tabs.innerHTML = sections.map(([key, label]) => `<button type="button" class="${configurationSection === key ? 'active' : ''}" data-config-section="${key}">${label}</button>`).join('');
         }
       }
       const metrics = byId('configurationMetrics');
@@ -1054,14 +1072,14 @@ export function createConfigurationFeature({
         if (byId('configurationHeading')) byId('configurationHeading').textContent = 'Diagnóstico e Saúde do Sistema';
         if (byId('configurationCount')) byId('configurationCount').textContent = 'Atrium v2.0';
         onRenderDiagnostic();
-        presentation?.sync?.({ section: configurationSection, special: true });
+        presentation?.sync?.({ section: configurationSection, special: true, recovery });
         return;
       }
       if (configurationSection === 'backups') {
         if (byId('configurationHeading')) byId('configurationHeading').textContent = 'Cópias de Segurança e Restauração';
         if (byId('configurationCount')) byId('configurationCount').textContent = 'Protegidas';
         onRenderBackups();
-        presentation?.sync?.({ section: configurationSection, special: true });
+        presentation?.sync?.({ section: configurationSection, special: true, recovery });
         return;
       }
       if (configurationSection === 'registry') {

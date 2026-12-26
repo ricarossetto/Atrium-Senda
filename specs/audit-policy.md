@@ -46,6 +46,8 @@ Manter ledger de ações relevantes com ator autoritativo, minimização de PII 
 
 Entradas imutáveis por ID com `at`, `action`, `detail` e `actor`; os limites de retenção são aplicados pelo servidor ao gravar.
 
+O servidor atribui `actor` e `at` ao evento enviado pela tela: o autor é o da sessão, e todos os eventos da mesma gravação têm o mesmo horário.
+
 ## Security boundary
 
 Detalhes são escapados na UI e minimizados antes da persistência; export respeita o ledger visível/oficial sem executar HTML.
@@ -60,4 +62,4 @@ Audit integra o estado revisionado ou append autoritativo do servidor, conforme 
 
 ## Relevant tests
 
-`tests/hardening_r40d_auditoria.test.mjs`, `tests/hardening_r40c_auditoria.test.mjs`, `tests/hardening_r40c_exportacao.test.mjs`, `tests/hardening_r40b_auditoria.test.mjs`, `tests/audit_feature.mjs`, `tests/ui_v2_audit.mjs`, `tests/ui_v2_audit_accessibility.mjs`, `tests/ui_v2_audit_pagination.mjs`, `tests/contacts_feature.mjs`.
+`tests/hardening_r41b_telas.test.mjs`, `tests/hardening_r40d_auditoria.test.mjs`, `tests/hardening_r40c_auditoria.test.mjs`, `tests/hardening_r40c_exportacao.test.mjs`, `tests/hardening_r40b_auditoria.test.mjs`, `tests/audit_feature.mjs`, `tests/ui_v2_audit.mjs`, `tests/ui_v2_audit_accessibility.mjs`, `tests/ui_v2_audit_pagination.mjs`, `tests/contacts_feature.mjs`.

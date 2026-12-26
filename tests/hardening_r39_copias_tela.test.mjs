@@ -15,10 +15,12 @@ const listing = (files, days = 0, expired = 0) => ({
 function screen({ files = listing([]), orphans = { ok: true, documents: [], totalBytes: 0 }, confirm = true, reply, flush = true } = {}) {
   const context = { requests: [], confirms: [], toasts: [], loads: 0, values: {}, responses: { files, orphans } };
   const region = { innerHTML: '', addEventListener(type, handler) { context.click = handler; }, querySelector: () => null };
+  const status = { textContent: '' };
+  context.status = () => status.textContent;
   const response = (ok, body) => ({ ok, status: body?.status ?? (ok ? 200 : 500), json: async () => body });
   context.panel = createBackupFilesPanel({
     store: { state: { processes: [{ id: 'p:1', number: '<b>1</b>' }], contacts: [{ id: 'c1', name: 'Cliente Teste' }] }, flush: async () => flush, load: async () => { context.loads += 1; } },
-    byId: id => (id === 'backupFilesRegion' ? region : id in context.values ? { value: context.values[id] } : null),
+    byId: id => (id === 'backupFilesRegion' ? region : id === 'backupFilesStatus' ? status : id in context.values ? { value: context.values[id] } : null),
     windowRef: { confirm: message => { context.confirms.push(message); return confirm; } },
     fetchFn: async url => { const body = context.responses[url.endsWith('/files') ? 'files' : 'orphans']; if (body instanceof Error) throw body; return response(body.ok, body); },
     secureFetch: async (url, options) => { context.requests.push({ url, body: JSON.parse(options.body) }); return reply ? reply() : response(true, { ok: true, message: 'Feito.' }); },
@@ -114,7 +116,7 @@ test('arquivo sem registro: recupera direto ou pede o vínculo', async () => {
 
 test('falha ao carregar aparece com a causa e a opção de tentar de novo', async () => {
   for (const [causa, mensagem] of [
-    [new TypeError('Failed to fetch'), /role="alert">Failed to fetch</],
+    [new TypeError('Failed to fetch'), /role="alert">Sem conexão com o ATRIUM\. Confira sua internet e tente de novo\.</],
     [{ ok: false, status: 500, message: 'Não foi possível ler a pasta de cópias.' }, /role="alert">Não foi possível ler a pasta de cópias\.</],
     [{ ok: false, status: 401, message: 'Sua sessão expirou.' }, /role="alert">Sua sessão expirou\.</],
     // Recusa sem explicação do ATRIUM pode ser de um intermediário na rede: continua como falha.
@@ -139,7 +141,8 @@ test('R39F-F-04: quem não tem permissão vê a informação, sem cor de erro e 
   for (const respostas of [{ files, orphans }, { files, orphans: new TypeError('Failed to fetch') }]) {
     const tela = screen(respostas);
     await tela.panel.mount();
-    assert.equal(tela.html(), '<p role="status">Apenas o administrador principal pode ver e excluir &lt;b&gt;cópias&lt;/b&gt; de segurança.</p>');
+    assert.equal(tela.html(), '<p>Apenas o administrador principal pode ver e excluir &lt;b&gt;cópias&lt;/b&gt; de segurança.</p>');
+    assert.match(tela.status(), /^Apenas o administrador principal/, 'o aviso sai pela linha que já estava na tela');
   }
 
   // Quem perde a permissão com a tela aberta deixa de ver a lista.

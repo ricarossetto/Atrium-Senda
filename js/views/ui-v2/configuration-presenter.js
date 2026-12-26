@@ -24,6 +24,7 @@ export function createConfigurationAdminPresenter({
   let initialized = false;
   let lastFocusedElement = null;
   let previousBodyOverflow = '';
+  let recoveryOnly = false;
 
   const byId = id => documentRef?.getElementById(id);
   const isV2 = () => documentRef?.documentElement?.dataset?.ui === 'v2';
@@ -54,11 +55,13 @@ export function createConfigurationAdminPresenter({
       [...navigation.querySelectorAll('button[data-config-section]')]
         .map(button => [button.dataset.configSection, button])
     );
-    navigation.replaceChildren(identityEntry());
+    // Com o acervo bloqueado, só as seções que ajudam na recuperação têm o que mostrar.
+    navigation.replaceChildren(...(recoveryOnly ? [] : [identityEntry()]));
     navigation.setAttribute('role', 'navigation');
     navigation.setAttribute('aria-label', 'Seções administrativas');
 
     for (const group of SECTION_GROUPS) {
+      if (recoveryOnly && !group.keys.some(key => buttons.has(key))) continue;
       const container = documentRef.createElement('div');
       container.className = 'configuration-nav-group';
       const heading = documentRef.createElement('p');
@@ -74,7 +77,7 @@ export function createConfigurationAdminPresenter({
         button.setAttribute('aria-pressed', selected ? 'true' : 'false');
         container.append(button);
       }
-      if (group.label === 'Sistema') {
+      if (group.label === 'Sistema' && !recoveryOnly) {
         const auditButton = documentRef.createElement('button');
         auditButton.type = 'button';
         auditButton.dataset.viewLink = 'audit';
@@ -124,7 +127,8 @@ export function createConfigurationAdminPresenter({
       return true;
     },
 
-    sync({ section = 'taskDefinitions' } = {}) {
+    sync({ section = 'taskDefinitions', recovery = false } = {}) {
+      recoveryOnly = recovery;
       if (!isV2()) return false;
       groupNavigation(section);
       const search = byId('configurationSearch');

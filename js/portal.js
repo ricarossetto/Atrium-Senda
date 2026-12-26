@@ -16,7 +16,7 @@ import { clearCompletionNotifications, getCompletionNotifications, markCompletio
 import { resetOfficeDirectoryCache } from './core/office-directory.js?v=3.5.0';
 import { resetTaskTriageForTests } from './core/task-triage.js?v=3.6.1-r28b.1';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.6.1-r28b.1';
-import { searchContent } from './core/api.js?v=3.5.0-r39b.1';
+import { reachServer, searchContent } from './core/api.js?v=3.5.0-r39b.1';
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r40i.3';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
@@ -65,7 +65,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r40j.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r40j.1';
-import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
+import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r39b.2';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40j.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40j.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
@@ -597,7 +597,9 @@ function getAssistantContextSearchComponent() {
   }
 
   function getSystemStatusComponent() {
-    systemStatusComponent ||= createSystemStatusBar();
+    systemStatusComponent ||= createSystemStatusBar({
+      hasUnsavedChanges: () => Store.stateStatus === 'READY' && Store.persistenceFingerprint() !== Store.persistedFingerprint
+    });
     return systemStatusComponent;
   }
 
@@ -1271,6 +1273,8 @@ function getAssistantContextSearchComponent() {
       withReauth: exec => getReauth().withReauth(exec),
       setTheme: theme => App.setTheme(theme),
       switchView: view => App.switchView(view),
+      getCurrentUser: () => window.AtriumAuth?.currentUser || null,
+      reachServer,
       createBackupFilesPanel
     });
     return systemAdminFeature;
@@ -1809,6 +1813,7 @@ function getAssistantContextSearchComponent() {
         existingShell?.remove();
         section.removeAttribute('aria-busy');
         section.removeAttribute('data-state-pending');
+        section.removeAttribute('data-recovery-access');
         section.querySelectorAll(':scope > [data-loading-hidden="1"]').forEach(child => {
           child.hidden = false;
           child.removeAttribute('data-loading-hidden');
@@ -1832,10 +1837,19 @@ function getAssistantContextSearchComponent() {
         }
       });
       this.syncShellActionLock(true);
+      // Acervo bloqueado: quem administra ainda abre o diagnóstico e a restauração em Configurações.
+      const recovery = recoverySections(Store.stateStatus, window.AtriumAuth?.currentUser);
+      const recoveryAccess = view === 'configuration' && recovery.length > 0;
+      section.toggleAttribute('data-recovery-access', recoveryAccess);
       const keepWhileLoading = child => child.matches?.('.section-toolbar, [data-loading-keep]');
       Array.from(section.children).forEach(child => {
         if (child.classList?.contains('v2-view-loading-shell')) return;
         if (keepWhileLoading(child)) return;
+        if (recoveryAccess && child.matches?.('.config-catalog')) {
+          child.hidden = false;
+          child.removeAttribute('data-loading-hidden');
+          return;
+        }
         if (!child.hidden) {
           child.hidden = true;
           child.setAttribute('data-loading-hidden', '1');
@@ -1849,7 +1863,7 @@ function getAssistantContextSearchComponent() {
         shell.classList.toggle('is-warning', blockedScreen.tone === 'warning');
         shell.dataset.stateStatus = Store.stateStatus;
         shell.setAttribute('role', 'alert');
-        shell.innerHTML = renderBlockedStateScreen(Store.stateStatus);
+        shell.innerHTML = renderBlockedStateScreen(Store.stateStatus, { recovery, inConfiguration: recoveryAccess });
         section.removeAttribute('aria-busy');
       } else {
         shell.classList.remove('is-error', 'is-warning');
@@ -1863,6 +1877,7 @@ function getAssistantContextSearchComponent() {
         if (kept) kept.after(shell);
         else section.prepend(shell);
       }
+      if (recoveryAccess) this.renderConfiguration();
     },
     renderReports() { return getReportsFeature().render(); },
     renderOfficeIdentity() { return getOfficeIdentityFeature().render(); },

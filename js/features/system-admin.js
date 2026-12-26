@@ -29,6 +29,8 @@ const storageNotice = storage => storage.recovery?.message || storage.sizeWarnin
 const aiConfigured = integrations => (integrations.ai || integrations.gemini)?.status === 'configurado';
 const aiLabel = integrations => (aiConfigured(integrations) ? integrations.ai?.provider || 'Configurado' : 'Não configurado');
 
+const BACKUPS_NOT_ALLOWED = 'Só o administrador principal do escritório gera, restaura e exclui cópias de segurança.';
+
 export function createSystemAdminFeature({
   store,
   documentRef = globalThis.document,
@@ -42,10 +44,19 @@ export function createSystemAdminFeature({
   withReauth = exec => exec({}),
   setTheme = () => {},
   switchView = () => {},
+  getCurrentUser = () => null,
+  /** Troca a falha de rede do navegador pela mensagem do ATRIUM. */
+  reachServer = request => request,
   createBackupFilesPanel = () => ({ mount() {}, refresh() {} })
 } = {}) {
   const byId = id => documentRef.getElementById(id);
   const isV2 = () => documentRef.documentElement?.dataset?.ui === 'v2';
+
+  /** O servidor só aceita cópia e restauração do administrador principal: os botões seguem a mesma regra. */
+  const canManageBackups = () => {
+    const user = getCurrentUser();
+    return !user || String(user.role || '').trim().toLowerCase() === 'master_admin';
+  };
 
   const backupFiles = createBackupFilesPanel({ store, byId, windowRef, fetchFn, secureFetch, withReauth, escapeHtml, iconSvg, showToast });
 
@@ -64,7 +75,7 @@ export function createSystemAdminFeature({
       if (!container) return;
       container.innerHTML = '<div class="empty-detail configuration-system-loading" role="status"><span class="auth-spinner"></span><h3>Consultando diagnóstico…</h3><p>Verificando a integridade dos subsistemas.</p></div>';
       try {
-        const response = await fetchFn('/api/system/diagnostic', { credentials: 'same-origin' });
+        const response = await reachServer(fetchFn('/api/system/diagnostic', { credentials: 'same-origin' }));
         const data = await response.json();
         if (!data.ok || !data.diagnostic) throw new Error(data.message || 'Falha ao obter diagnóstico.');
         const diagnostic = data.diagnostic;
@@ -332,13 +343,13 @@ export function createSystemAdminFeature({
               <h4 style="margin: 0; font-size: 1.1rem; color: var(--ivory);">Cópia de Segurança e Restauração (Zero Trust)</h4>
               <p style="margin: 4px 0 0; font-size: 12px; color: var(--muted);">Gere snapshots cifrados dos dados processuais, tarefas e contatos ou restaure de um arquivo.</p>
             </div>
-            <div style="display: flex; gap: 8px;">
+            ${canManageBackups() ? `<div style="display: flex; gap: 8px;">
               <button type="button" class="button gold" id="btnCreateBackupNow">${iconSvg('security')} Gerar Backup Criptografado (.atrium-backup)</button>
               <label class="button ghost" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 6px;">
                 ${iconSvg('upload')} Restaurar do Arquivo
                 <input type="file" id="inputRestoreBackup" accept=".atrium-backup,.json" style="display: none;">
               </label>
-            </div>
+            </div>` : `<p style="margin: 0; font-size: 12px; color: var(--muted);">${BACKUPS_NOT_ALLOWED}</p>`}
           </div>
 
           <div class="card" style="padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-soft);">
@@ -357,17 +368,18 @@ export function createSystemAdminFeature({
     },
 
     backupsV2Html() {
+      const allowed = canManageBackups();
       return `
         <section class="configuration-system-panel backup-v2-panel" aria-labelledby="backupV2Title">
           <header class="configuration-system-header">
             <div>
               <p class="eyebrow">Proteção e recuperação</p>
               <h4 id="backupV2Title">Cópias de segurança do ATRIUM</h4>
-              <p>Baixe uma cópia cifrada ou restaure um arquivo depois de confirmar.</p>
+              <p>${allowed ? 'Baixe uma cópia cifrada ou restaure um arquivo depois de confirmar.' : BACKUPS_NOT_ALLOWED}</p>
             </div>
           </header>
           <div class="backup-v2-grid">
-            <article class="backup-v2-card backup-v2-create">
+            ${allowed ? `<article class="backup-v2-card backup-v2-create">
               <span class="backup-v2-index">01</span>
               <p class="eyebrow">Criar backup</p>
               <h5>Guardar uma cópia protegida</h5>
@@ -381,7 +393,7 @@ export function createSystemAdminFeature({
               <p>A cópia só abre nesta instalação. Para se proteger de perda do computador, guarde também a pasta de dados inteira.</p>
               <label class="button configuration-restore-button" for="inputRestoreBackup">${iconSvg('upload')}Selecionar arquivo para restaurar</label>
               <input type="file" id="inputRestoreBackup" accept=".atrium-backup,.json" class="configuration-restore-input">
-            </article>
+            </article>` : ''}
             <aside class="backup-v2-protections" aria-labelledby="backupProtectionsTitle">
               <p class="eyebrow">Proteções</p>
               <h5 id="backupProtectionsTitle">Integridade antes da restauração</h5>
@@ -392,18 +404,18 @@ export function createSystemAdminFeature({
               </ul>
             </aside>
           </div>
-          <div class="backup-files" id="backupFilesRegion"></div>
+          ${allowed ? '<p class="sr-only" id="backupFilesStatus" role="status"></p><div class="backup-files" id="backupFilesRegion"></div>' : ''}
         </section>`;
     },
 
     async createBackup() {
       try {
         showToast('Gerando cópia de segurança cifrada…', 'info');
-        const response = await withReauth(stepUp => secureFetch('/api/system/backup/create', {
+        const response = await reachServer(withReauth(stepUp => secureFetch('/api/system/backup/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify(stepUp)
-        }));
+        })));
         if (response.reauthCancelled) {
           showToast('Backup cancelado. Nenhuma mudança foi aplicada.', 'warning');
           return null;
@@ -431,7 +443,10 @@ export function createSystemAdminFeature({
         return false;
       }
       try {
-        const backupData = JSON.parse(await file.text());
+        const text = await file.text();
+        let backupData = null;
+        try { backupData = JSON.parse(text); } catch { /* o motivo técnico não ajuda quem escolheu o arquivo */ }
+        if (!backupData || typeof backupData !== 'object') throw new Error('O arquivo está incompleto ou não é uma cópia do ATRIUM.');
         // Formato antigo (versões 3.0.0 a 3.6.0): o servidor só aceita com confirmação explícita.
         const legacyBackup = backupData?.format === 'atrium-encrypted-backup-v1';
         if (legacyBackup && !windowRef.confirm('Este backup está no formato antigo (até a versão 3.6.0) e não comprova de qual escritório veio. Confirma que ele pertence a este escritório?')) {
@@ -439,11 +454,11 @@ export function createSystemAdminFeature({
           return false;
         }
         showToast('Validando integridade e restaurando dados…', 'info');
-        const response = await withReauth(stepUp => secureFetch('/api/system/backup/restore', {
+        const response = await reachServer(withReauth(stepUp => secureFetch('/api/system/backup/restore', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ backupData, ...(legacyBackup ? { allowLegacyBackup: true } : {}), ...stepUp })
-        }));
+        })));
         if (response.reauthCancelled) {
           showToast('Restauração cancelada. Nenhuma mudança foi aplicada.', 'warning');
           return false;

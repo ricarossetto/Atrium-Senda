@@ -1,3 +1,4 @@
+import { reachServer } from '../core/api.js?v=3.5.0-r39b.1';
 import { contar } from '../core/plural.js?v=3.5.0';
 
 /** Cópias guardadas no servidor e arquivos sem registro no acervo, em Configurações. */
@@ -27,17 +28,23 @@ function formatMoment(value) {
 export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secureFetch, withReauth, escapeHtml, iconSvg, showToast }) {
   let files = null;
   let orphans = null;
-  let failure = null;
+  /** Falha de cada leitura: uma não esconde o que a outra já trouxe. */
+  let failures = {};
   let busy = false;
   let choosing = '';
   const expanded = new Set();
 
   const region = () => byId('backupFilesRegion');
+  /** A linha de aviso já está na tela, vazia, antes do texto: leitor de tela não anuncia região criada junto com o conteúdo. */
+  const announce = message => {
+    const status = byId('backupFilesStatus');
+    if (status) status.textContent = message;
+  };
   // Uma alteração por vez: o segundo clique não repete o pedido.
   const disabled = () => (busy ? ' disabled' : '');
 
   async function read(url) {
-    const response = await fetchFn(url, { credentials: 'same-origin' });
+    const response = await reachServer(fetchFn(url, { credentials: 'same-origin' }));
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) {
       throw Object.assign(new Error(data.message || 'Não foi possível carregar as cópias guardadas.'), { denied: response.status === 403 && Boolean(data.message) });
@@ -125,25 +132,41 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
   function render() {
     const target = region();
     if (!target) return;
-    // Sem permissão não há o que tentar de novo: a tela só informa.
-    if (failure?.denied) {
-      target.innerHTML = `<p role="status">${escapeHtml(failure.message)}</p>`;
+    const found = Object.values(failures).filter(Boolean);
+    // Sem permissão não há o que tentar de novo: a tela só informa. As duas leituras têm a mesma
+    // regra de acesso, e a recusa explica a tela melhor do que outra falha.
+    const denied = found.find(failure => failure.denied);
+    if (denied) {
+      target.innerHTML = `<p>${escapeHtml(denied.message)}</p>`;
       return;
     }
-    target.innerHTML = failure
-      ? `<p class="backup-files-error" role="alert">${escapeHtml(failure.message)}</p><button type="button" class="button ghost" data-backup-action="reload">${iconSvg('sync')}Tentar de novo</button>`
-      : files && orphans
-        ? filesHtml() + orphansHtml()
-        : '<p role="status">Carregando as cópias guardadas…</p>';
+    const messages = [...new Set(found.map(failure => failure.message))];
+    const waiting = (!files && !failures.files) || (!orphans && !failures.orphans);
+    target.innerHTML = [
+      files ? filesHtml() : '',
+      orphans ? orphansHtml() : '',
+      ...messages.map(message => `<p class="backup-files-error" role="alert">${escapeHtml(message)}</p>`),
+      messages.length ? `<button type="button" class="button ghost" data-backup-action="reload">${iconSvg('sync')}Tentar de novo</button>` : '',
+      waiting ? `<p>${files ? 'Conferindo os arquivos sem registro…' : 'Carregando as cópias guardadas…'}</p>` : ''
+    ].join('');
   }
 
+  /** Cada leitura aparece assim que chega: a mais lenta não segura a outra. */
   async function load() {
-    const results = await Promise.allSettled([read(FILES_URL), read(ORPHANS_URL)]);
-    const failures = results.filter(({ status }) => status === 'rejected').map(({ reason }) => reason);
-    // As duas leituras têm a mesma regra de acesso: a recusa explica a tela melhor do que outra falha.
-    failure = failures.find(({ denied }) => denied) || failures[0] || null;
-    if (!failure) [files, orphans] = results.map(({ value }) => value);
-    render();
+    failures = {};
+    const show = (name, url, keep) => read(url).then(data => keep(data), cause => {
+      keep(null);
+      failures[name] = cause;
+    }).then(render);
+    await Promise.all([
+      show('files', FILES_URL, data => { files = data; }),
+      show('orphans', ORPHANS_URL, data => { orphans = data; })
+    ]);
+    const denied = Object.values(failures).find(failure => failure.denied);
+    announce(denied ? denied.message : [
+      files ? `${contar(files.files.length, 'cópia guardada', 'cópias guardadas')} no servidor.` : '',
+      orphans?.documents.length ? `${contar(orphans.documents.length, 'arquivo', 'arquivos')} sem registro no acervo.` : ''
+    ].filter(Boolean).join(' '));
   }
 
   /** Envia a alteração e traz de volta o acervo, que muda no servidor junto com ela. */
@@ -153,12 +176,14 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
     render();
     let done = false;
     try {
-      if (await store?.flush?.() === false) throw new Error('As alterações locais ainda não foram salvas. Tente de novo em instantes.');
-      const response = await withReauth(stepUp => secureFetch(url, {
+      // Com o acervo bloqueado, nada desta tela espera gravação.
+      const blocked = ['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(store?.stateStatus);
+      if (!blocked && await store?.flush?.() === false) throw new Error('As alterações locais ainda não foram salvas. Tente de novo em instantes.');
+      const response = await reachServer(withReauth(stepUp => secureFetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ ...body, ...stepUp })
-      }));
+      })));
       if (response.reauthCancelled) {
         showToast('Operação cancelada. Nada foi alterado.', 'warning');
       } else {
@@ -179,7 +204,12 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
   }
 
   const actions = {
-    reload: load,
+    async reload() {
+      failures = {};
+      render();
+      await load();
+      byId('backupFilesTitle')?.focus?.();
+    },
     expand({ group }) {
       expanded.add(group);
       render();
@@ -222,6 +252,7 @@ export function createBackupFilesPanel({ store, byId, windowRef, fetchFn, secure
       const target = region();
       if (!target) return null;
       files = orphans = null;
+      failures = {};
       choosing = '';
       expanded.clear();
       target.addEventListener('click', event => {

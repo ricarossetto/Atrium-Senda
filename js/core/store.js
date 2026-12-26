@@ -213,6 +213,8 @@ export const Store = {
     const previousState = this.state;
     const previousRevision = this.revision;
     const previousStateStatus = this.stateStatus;
+    // Depois de sair da conta ou de uma carga que falhou, o estado na memória é só um molde vazio.
+    const officeOnScreen = Boolean(previousState) && !['LOAD_FAILED', 'RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR', null].includes(previousStateStatus);
     const previousRecoveryDetails = this.recoveryDetails;
     const previousServerMeta = this.serverMeta;
     const previousFingerprint = this.persistedFingerprint;
@@ -249,13 +251,21 @@ export const Store = {
             dataVersion: serverPayload.dataVersion
           };
         }
+      } else if (!guarded && !officeOnScreen && response.status === 503) {
+        // O servidor respondeu que o arquivo do acervo não abre: não é falta de conexão, é recuperação.
+        const failure = await response.json().catch(() => null);
+        if (failure?.code === 'STATE_UNREADABLE') {
+          serverReachable = true;
+          this.revision = null;
+          this.stateStatus = 'RECOVERY_REQUIRED';
+        }
       }
     } catch (e) {
       console.error('Falha ao carregar estado do servidor:', e);
       serverReachable = false;
     }
 
-    if (!serverReachable && previousState) {
+    if (!serverReachable && previousState && previousStateStatus) {
       this.state = previousState;
       this.revision = previousRevision;
       this.stateStatus = previousStateStatus;

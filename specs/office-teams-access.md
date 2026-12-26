@@ -300,6 +300,8 @@ canAccessProcess(user, process):
 - **Processo e registros no mesmo envio.** Os processos e contatos novos aceitos entram na conferência dos registros que vêm com eles, como em uma planilha. Com número repetido, vale o processo que já estava gravado.
 - **Financeiro.** Lançamento que passaria a apontar para o particular de outra pessoa volta à versão gravada, com aviso.
 - **Exclusão e edição ao mesmo tempo.** Se outra pessoa excluiu o registro enquanto ele era editado, a exclusão prevalece, sem aviso a quem editava.
+- **Limite declarado: a orientação do aviso.** O texto da recusa pede para falar com quem administra, e aparece igual para quem administra. Dizer mais a essa pessoa pode revelar que existe um particular de outra, então a redação depende de decisão de produto.
+- **Limite declarado: nome do cliente no título.** Ao retirar do título o nome de um cliente particular, palavras que também são sobrenome contam como título (`lib/office/title-client.mjs`): com a cliente “Ana Lima”, “Ana Lima Moral Garcia” vira “Moral Garcia”. Tirá-las da lista deixaria o nome do particular visível em “Ana Lima dano moral”.
 - **Decisão de produto pendente: quem pode excluir e atribuir.** `tasks.assign` e `processes.archive` estão no catálogo, mas nenhum código os consulta: em `enforced`, quem acessa um registro pode excluí-lo e trocar o responsável. Em `shadow`, não bloquear é a regra. Até haver decisão, nada muda.
 - Testes: `tests/hardening_r41b_acesso.test.mjs`.
 

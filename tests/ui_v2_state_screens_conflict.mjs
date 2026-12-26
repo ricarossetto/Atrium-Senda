@@ -38,7 +38,7 @@ for (const [status, pattern] of Object.entries(expectedScreens)) {
   assert.doesNotMatch(html, /Carregando dados do escritório/, `${status} não pode ficar no skeleton`);
   assert.match(html, /data-retry-state-load/);
 }
-assert.match(portalSource, /const blockedScreen = blockedStateScreen\(Store\.stateStatus\);[\s\S]{0,400}renderBlockedStateScreen\(Store\.stateStatus\)/);
+assert.match(portalSource, /const blockedScreen = blockedStateScreen\(Store\.stateStatus\);[\s\S]{0,400}renderBlockedStateScreen\(Store\.stateStatus[,)]/);
 assert.match(portalSource, /renderAll\(\)\s*\{\s*if \(!this\.isStateReadyForRender\(\)\)\s*\{\s*this\.syncViewLoadingState\(this\.currentView\);\s*return;\s*\}/);
 assert.match(portalSource, /showSkeleton\(shell,\s*\{\s*label:\s*'Carregando dados do escritório…'/);
 

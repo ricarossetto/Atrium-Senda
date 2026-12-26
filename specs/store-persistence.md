@@ -69,7 +69,15 @@ A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cá
 - Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
 - Antes de sobrescrever, a restauração guarda o acervo atual. Se ele abre, vira cópia cifrada em `backups/safety-snapshot-pre-restore-*`. Se não abre (`FUTURE_SCHEMA_ERROR` ou `RECOVERY_REQUIRED`), o arquivo vai como está para `recovery/app-state-pre-restore-*.json`, e a resposta traz `preservedFile`. Se a cópia falhar, a restauração é cancelada com `503` e nada muda.
 - Documentos sem arquivo e arquivos sem documento são conferidos na restauração (`specs/document-management.md`, “Restauração de cópia de segurança”), e o marcador do DJEN recua para a data da cópia (`specs/publication-treatment.md`).
+- Senha ou código que não confere responde `403` com `REAUTH_REQUIRED` e a mensagem “A senha ou o código de autenticação não conferem. Nada foi alterado.”, sem dizer qual dos dois está errado. Sem senha nem código, a mensagem pede os dados.
 - Criação, restauração e exclusão são registradas na auditoria do escritório.
+
+### Acervo que não abre
+
+- Arquivo do acervo ilegível com o servidor ligado: `GET /api/state` responde `503` com o código `STATE_UNREADABLE`. A tela trata a resposta como `RECOVERY_REQUIRED`, igual ao que acontece depois de reiniciar. Se já havia um acervo aberto na aba, ele não é trocado. Outra falha `5xx` ou a falta de conexão continua como falha de carga, com a opção de repetir.
+- Nessa situação, a tela de bloqueio oferece a recuperação a quem pode resolver (`recoverySections`, em `js/features/configuration.js`): o administrador vê o diagnóstico, e o administrador principal vê também as cópias de segurança e a restauração. Nenhuma outra seção nem outra tela abre. O servidor confere a permissão em cada rota, como sempre.
+- Restaurar por essa tela segue o fluxo comum: o arquivo ilegível é guardado em `recovery/` antes da troca.
+- Testes: `tests/hardening_r41b_telas.test.mjs`.
 
 ### Memória e tempo de resposta
 
@@ -83,6 +91,8 @@ O acervo é lido, validado, cifrado e gravado inteiro, no processo que atende as
 - `POST …/files/delete` exclui um item. O identificador é comparado com a lista montada na hora, nunca usado como caminho.
 - `POST …/files/retention` grava o prazo de guarda em `backup-policy.json`: sem prazo (padrão), 30, 90, 180 ou 365 dias. O prazo vale ao salvar, na partida, a cada 12 horas e depois de criar ou restaurar uma cópia. As três cópias mais recentes ficam, qualquer que seja a idade, e os arquivos de `recovery/` só saem por exclusão manual.
 - Quem não é o administrador principal vê na tela só a informação de que não tem acesso (`403`), sem cor de erro e sem “Tentar de novo”. Falha de rede, do servidor ou de sessão continua como erro, com a opção de repetir.
+- Gerar e restaurar cópia aparecem só para o administrador principal, o mesmo perfil que as rotas exigem.
+- A lista e o prazo aparecem à medida que cada leitura chega. O resultado de cada ação sai em uma linha de aviso fixa, lida pelo leitor de tela, e a falta de conexão tem mensagem própria do ATRIUM.
 - Arquivo de prazo ausente ou ilegível vale como guarda sem prazo. Com o acervo em `RECOVERY_REQUIRED` ou `FUTURE_SCHEMA_ERROR`, nada é excluído, e a exclusão manual responde `423`.
 
 ## Security boundary

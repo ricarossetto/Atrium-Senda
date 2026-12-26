@@ -14,7 +14,8 @@ export const SYSTEM_STATUS_STATES = Object.freeze({
 
 export function createSystemStatusBar({
   documentRef = globalThis.document,
-  windowRef = globalThis.window
+  windowRef = globalThis.window,
+  hasUnsavedChanges = () => false
 } = {}) {
   let initialized = false;
   let currentState = 'ready';
@@ -199,9 +200,14 @@ export function createSystemStatusBar({
         }
       }, 2200);
     } else if (['error', 'partial'].includes(currentState) && statusOwner !== 'state-load') {
-      dismissTimer = windowRef?.setTimeout?.(() => {
+      const dismiss = () => {
         if (windowRef?.navigator?.onLine === false) {
           setState('offline');
+          return;
+        }
+        // "Alterações não salvas" só sai quando nada mais espera gravação.
+        if (currentState === 'error' && hasUnsavedChanges()) {
+          dismissTimer = windowRef?.setTimeout?.(dismiss, 8000);
           return;
         }
         if (isMobileViewport()) {
@@ -211,7 +217,8 @@ export function createSystemStatusBar({
         } else {
           setState('ready');
         }
-      }, 8000);
+      };
+      dismissTimer = windowRef?.setTimeout?.(dismiss, 8000);
     }
     return currentState;
   }
