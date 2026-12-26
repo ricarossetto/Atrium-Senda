@@ -989,6 +989,7 @@ test('REV41E-BLK-01: milhares de colunas com o nome de outra pessoa no título n
   for (const [label, header, line, document] of [
     ['CPF do réu', `Autor;Réu;${repeat(10_000, () => 'CPF do réu')};${repeat(10_000, () => 'CPF')}`, `Ana Teste;Bia Teste;${';'.repeat(10_000)}${ANA_CPF}`, ANA_CPF],
     ['títulos desconhecidos', `Nome;CPF;${repeat(16_000, index => (index % 2 ? 'CPF' : `Zelador ${index}`))}`, `Ana Teste;${ANA_CPF}`, ANA_CPF],
+    ...['Banco endereço', 'Banco contrato', 'Banco telefone', 'Unidade obs'].map(title => [title, `Nome;CPF;${repeat(16_000, index => `${title} ${index}`)}`, `Ana Teste;${ANA_CPF}`, ANA_CPF]),
     ['nome no título do dado', `Nome;${repeat(16_000, index => (index % 2 ? `Telefone do zelador${index - 1}` : `Zelador${index}`))}`, 'Ana Teste;Bia Teste;5190002', '']
   ]) {
     const started = performance.now();
