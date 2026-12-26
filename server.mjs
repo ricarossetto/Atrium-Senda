@@ -2454,8 +2454,9 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     let suppressions = session ? mergeSuppressions(suppressionRequest) : { list: value.settings[SUPPRESSIONS_KEY], refused: false };
     // Processo excluído que ainda não tinha chegado ao acervo: quem diz de quem ele é são os dados derivados.
     if (suppressions.unresolved) {
-      const derived = projectRuntimeForSession(await readRuntime(), session, current.state || {});
-      suppressions = mergeSuppressions({ ...suppressionRequest, derivedProcesses: derived.processes });
+      const runtime = await readRuntime();
+      const { processes } = projectRuntimeForSession(runtime, session, current.state || {});
+      suppressions = mergeSuppressions({ ...suppressionRequest, derived: { processes, publications: runtime.intimations } });
     }
     if (suppressions.list?.length || current.state?.settings?.[SUPPRESSIONS_KEY]) value.settings[SUPPRESSIONS_KEY] = suppressions.list;
     else delete value.settings[SUPPRESSIONS_KEY];
