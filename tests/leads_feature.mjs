@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
+import { DISCARDED_RECORD_MESSAGE } from '../js/core/client-reconciliation.js';
 import { createLeadsFeature } from '../js/features/leads.js';
 import { isoDate } from '../js/core/store.js';
 import { postJson, startTestServer } from './helpers.mjs';
@@ -34,7 +35,7 @@ assert.equal(portalSource.includes("Store.upsert('leads', record)"), false, 'Sav
 assert.equal(portalSource.includes("const statusMap = {\n          novo: '<span class=\"lead-status-chip"), false, 'Render oficial não pode permanecer no portal.');
 assert.match(portalSource, /renderLeads\(query = ''\) \{\s*return getLeadsFeature\(\)\.render\(query\);\s*\}/);
 assert.match(portalSource, /openLeadModal\(defaults = \{\}\) \{\s*return getLeadsFeature\(\)\.openLeadModal\(defaults\);\s*\}/);
-assert.match(portalSource, /modalMode\.mode === 'lead'\) \{\s*getLeadsFeature\(\)\.saveLead\(data, this\.modalMode\.defaults\);/);
+assert.match(portalSource, /modalMode\.mode === 'lead'\) \{\s*savedRecord = getLeadsFeature\(\)\.saveLead\(data, this\.modalMode\.defaults\);\s*\}/, 'Dispatcher genérico deve delegar somente o branch de atendimento e guardar o registro devolvido.');
 
 const listenerMap = { newLeadButton: [], leadStatusFilters: [], leadSearch: [] };
 const filterButtons = ['all', 'novo', 'em_analise', 'proposta', 'fechado', 'declinado'].map(value => ({
@@ -341,6 +342,29 @@ try {
   assert.equal(duplicateOpenCount, 1, 'Segundo auth não pode duplicar listener de novo Lead.');
   await page.click('#modalCancel');
 
+  // O retorno de saveLead é o que permite reconhecer a recusa: sem ele, o portal diria que salvou e fecharia o formulário.
+  let refusedWrites = 0;
+  const refuseLeads = async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    refusedWrites += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, discardedCollections: ['leads'] }) });
+  };
+  await page.route('**/api/state', refuseLeads);
+  await page.click('#newLeadButton');
+  await page.fill('#field-client', 'Lead Recusado Sintético');
+  await page.fill('#field-serviceType', 'Serviço Recusado Sintético');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.unroute('**/api/state', refuseLeads);
+  assert.equal(refusedWrites, 1, 'A recusa deve responder a uma única gravação.');
+  assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Atendimento recusado deve manter o formulário aberto.');
+  assert.equal(await page.locator('#field-client').inputValue(), 'Lead Recusado Sintético', 'O que foi digitado deve continuar no formulário.');
+  const leadsNamed = name => page.evaluate(expected => window.Atrium.Store.state.leads.filter(item => item.client === expected).length, name);
+  assert.equal(await leadsNamed('Lead Recusado Sintético'), 0, 'Atendimento recusado não pode aparecer como gravado.');
+  await page.fill('#field-client', 'Lead Corrigido Sintético');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+
   await page.evaluate(() => window.Atrium.Store.flush());
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('#appShell:not(.hidden)').waitFor();
@@ -350,6 +374,8 @@ try {
     contacts: window.Atrium.Store.state.contacts,
     processes: window.Atrium.Store.state.processes
   }), { closedId: createdClosed.id });
+  assert.equal(await leadsNamed('Lead Recusado Sintético'), 0, 'O servidor não pode ter guardado o atendimento recusado.');
+  assert.equal(await leadsNamed('Lead Corrigido Sintético'), 1, 'Depois da recusa, o mesmo formulário deve salvar uma única vez.');
   assert.equal(persisted.closed.estimatedFee, 4321);
   assert.equal(persisted.closed.status, 'fechado');
   assert.equal(persisted.edited.client, 'Caio Proposta Editado');

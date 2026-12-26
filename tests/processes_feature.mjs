@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
+import { DISCARDED_RECORD_MESSAGE } from '../js/core/client-reconciliation.js';
 import { createProcessesFeature } from '../js/features/processes.js';
 import { postJson, startTestServer } from './helpers.mjs';
 
@@ -25,7 +26,16 @@ assert.equal(portalSource.includes("secureFetch('/api/tjrs/consult'"), false, 'T
 assert.equal(portalSource.includes('data-tjrs-consult'), false, 'Markup e listener TJRS concretos não podem permanecer no portal.');
 assert.match(portalSource, /renderProcesses\(query = ''\) \{\s*return getProcessesFeature\(\)\.render\(query\);\s*\}/);
 assert.match(portalSource, /openProcessModal\(defaults = \{\}\) \{\s*return getProcessesFeature\(\)\.openProcessModal\(defaults\);\s*\}/);
-assert.match(portalSource, /modalMode\.mode === 'process'\) \{\s*const savedProcess = getProcessesFeature\(\)\.saveProcess\(data, this\.modalMode\.defaults\);\s*if \(!savedProcess\) return;\s*if \(!await getProcessesFeature\(\)\.persistAccessKey\(savedProcess\)\) return;/);
+// Ordem obrigatória no formulário: salvar, parar se o processo foi rejeitado, guardar o retorno e só então enviar a chave de acesso.
+const processBranch = portalSource.match(/modalMode\.mode === 'process'\) \{([\s\S]*?)\n\s*\} else if \(/)?.[1] || '';
+const processSteps = [
+  /const savedProcess = getProcessesFeature\(\)\.saveProcess\(data, this\.modalMode\.defaults\);/,
+  /if \(!savedProcess\) return;/,
+  /savedRecord = savedProcess;/,
+  /if \(!await getProcessesFeature\(\)\.persistAccessKey\(savedProcess\)\) return;/
+].map(step => processBranch.search(step));
+assert.ok(processSteps.every(position => position >= 0), `Dispatcher genérico deve delegar o branch de processo por inteiro: ${processSteps}.`);
+assert.deepEqual(processSteps, [...processSteps].sort((left, right) => left - right), 'O branch de processo deve manter a ordem salvar, conferir, guardar o retorno e enviar a chave.');
 assert.match(portalSource, /secureFetch: \(\.\.\.args\) => window\.(?:AtriumAuth|KellerAuth)\.secureFetch\(\.\.\.args\)/, 'Wiring deve usar o cliente autenticado oficial ou seu alias de compatibilidade.');
 
 const listenerMap = { newProcessButton: [], processSearch: [] };
@@ -799,12 +809,51 @@ try {
   await page.locator('#processSearch').fill('5000315-77.2026.4.04.0001');
   await page.locator(`#processTableBody [data-process-id="${created.id}"] .fee-chip`, { hasText: '35% êxito' }).waitFor();
 
+  // Processo rejeitado antes de gravar: o formulário continua aberto e nada é enviado ao servidor.
+  await page.evaluate(() => window.Atrium.Store.flush());
+  let refuseWrites = false;
+  let stateWrites = 0;
+  const watchState = async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    stateWrites += 1;
+    if (!refuseWrites) return route.fallback();
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, discardedCollections: ['processes'] }) });
+  };
+  await page.route('**/api/state', watchState);
+  const processesNamed = name => page.evaluate(expected => window.Atrium.Store.state.processes.filter(item => item.client === expected).length, name);
+  await page.click('#newProcessButton');
+  await page.locator('#modalTitle', { hasText: 'Cadastrar processo' }).waitFor();
+  await page.fill('#field-number', '5000316-00.2026.4.04.0001');
+  await page.fill('#field-client', 'Processo Recusado Sintético');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#toastRegion .toast.error', { hasText: 'Dígito verificador' }).waitFor();
+  assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Número inválido deve manter o formulário aberto.');
+  assert.equal(await processesNamed('Processo Recusado Sintético'), 0);
+  assert.equal(stateWrites, 0, 'Processo rejeitado na tela não pode gerar gravação.');
+
+  // Processo recusado pelo servidor: sem o retorno de saveProcess, o portal diria que salvou e fecharia o formulário.
+  refuseWrites = true;
+  await page.fill('#field-number', '5000316-62.2026.4.04.0001');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  refuseWrites = false;
+  assert.equal(stateWrites, 1, 'A recusa deve responder a uma única gravação.');
+  assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Processo recusado deve manter o formulário aberto.');
+  assert.equal(await page.locator('#field-client').inputValue(), 'Processo Recusado Sintético', 'O que foi digitado deve continuar no formulário.');
+  assert.equal(await processesNamed('Processo Recusado Sintético'), 0, 'Processo recusado não pode aparecer como gravado.');
+  await page.fill('#field-client', 'Processo Corrigido Sintético');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  await page.unroute('**/api/state', watchState);
+
   await page.evaluate(() => window.Atrium.Store.flush());
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('#appShell:not(.hidden)').waitFor();
   await page.waitForFunction(() => Boolean(window.Atrium?.Store?.state));
   await page.evaluate(() => window.Atrium.App.switchView('processes'));
   const persisted = await page.evaluate(id => window.Atrium.Store.state.processes.find(item => item.id === id), created.id);
+  assert.equal(await processesNamed('Processo Recusado Sintético'), 0, 'O servidor não pode ter guardado o processo recusado.');
+  assert.equal(await processesNamed('Processo Corrigido Sintético'), 1, 'Depois da recusa, o mesmo formulário deve salvar uma única vez.');
   assert.equal(persisted.stage, 'Etapa editada Fase 9');
   assert.equal(persisted.requisitionAmount, 50000);
   assert.equal(persisted.feeAmount, null);
