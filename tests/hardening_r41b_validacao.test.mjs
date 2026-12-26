@@ -1,5 +1,5 @@
 /**
- * Rodada 41B — R41A-P3-06: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
+ * Rodadas 41B e 41C — R41A-P3-06 e REV41B-OBS-08: o servidor recusa data e horário que não existem em tarefa e compromisso novos, sem impedir
  * que o acervo antigo abra e seja salvo.
  *
  * 100% Node puro, zero Chromium/Playwright, 100% dados sintéticos.
@@ -17,9 +17,9 @@ test('R41A-P3-06: regra de data e horário por campo', () => {
     for (const field of ['fatalDeadline', 'deadline', 'date']) assert.ok(impossibleMomentProblem('tasks', task('t', { [field]: value })), `${field}: ${JSON.stringify(value)}`);
     for (const field of ['date', 'endDate']) assert.ok(impossibleMomentProblem('agenda', task('a', { [field]: value })), `${field}: ${JSON.stringify(value)}`);
   }
-  for (const value of ['99:99', '24:00', '10:60', 'abc', 930]) for (const field of ['time', 'endTime']) assert.ok(impossibleMomentProblem('agenda', task('a', { [field]: value })), `${field}: ${value}`);
+  for (const value of ['99:99', '24:00', '10:60', 'abc', 930, '14h60min', '25h30min', '14:00-25:00', '99:99-15:00', '14:00-', '-15:00', '14:00-15:00-16:00', '14:00min', '14:0015:00']) for (const field of ['time', 'endTime']) assert.ok(impossibleMomentProblem('agenda', task('a', { [field]: value })), `${field}: ${value}`);
   for (const value of ['', null, undefined, '2096-02-29', '2099-02-28T10:00:00-03:00']) assert.equal(impossibleMomentProblem('tasks', task('t', { deadline: value })), null, String(value));
-  for (const value of ['', null, undefined, '00:00', '9:30', '23:59', '10:15:30', '14h', '10h30']) assert.equal(impossibleMomentProblem('agenda', task('a', { time: value })), null, String(value));
+  for (const value of ['', null, undefined, '00:00', '9:30', '23:59', '10:15:30', '14h', '10h30', '14h30min', '9h05m', '14 h', '14:00-15:00', '14:00 – 15:30', '14h às 15h30min', '9:30 até 10:00', '14h-15h']) assert.equal(impossibleMomentProblem('agenda', task('a', { time: value })), null, String(value));
   assert.equal(impossibleMomentProblem('processes', { date: 'abc' }), null, 'outras coleções têm regra própria');
   assert.equal(impossibleMomentProblem('agenda', { externalId: 'fonte:1', time: 'Sessão virtual' }), null, 'evento da fonte externa vem como a fonte escreveu');
   assert.equal(impossibleMomentProblem('tasks', task('t', { deadline: 'abc' }), { deadline: 'abc' }), null, 'valor que já estava gravado');
