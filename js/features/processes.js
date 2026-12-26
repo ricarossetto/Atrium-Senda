@@ -2126,10 +2126,28 @@ function sameCollection(left, right) {
   return !owner || !other || owner === other;
 }
 
+/**
+ * Desfaz os vínculos do processo excluído. O número pode estar também no outro acervo: o vínculo por
+ * identificador diz de qual processo é, e o vínculo só pelo número segue o acervo do registro.
+ */
 export function unlinkProcessReferences(state, item) {
   if (!state || !item) return;
   const number = String(item.number || '').trim();
   const cnj = normalizeCnj(number);
+  const others = (Array.isArray(state.processes) ? state.processes : []).filter(process => process && process.id !== item.id);
+  const otherIds = new Set(others.map(process => String(process.id || '')).filter(Boolean));
+  const homonyms = others.filter(process => (cnj ? normalizeCnj(process.number) === cnj : String(process.number || '').trim() === number));
+  const isPrivate = record => record?.scope === 'private';
+  const belongsToItem = record => {
+    if (sameCollection(record, item)) return true;
+    // Registro ainda sem escopo gravado: na leitura do acervo, o escritório tem preferência.
+    if (isPrivate(item)) return !record.scope && !homonyms.some(process => !isPrivate(process));
+    // Registro particular sobre um processo que só o escritório tem.
+    return isPrivate(record) && !homonyms.some(process => sameCollection(process, record));
+  };
+  // Contato do escritório ligado a vários processos pode citar o número do particular de quem o editou.
+  const contactFollowsItem = contact => belongsToItem(contact)
+    || (isPrivate(item) && !isPrivate(contact) && contact.relatedProcessNumbers.length > 1 && !homonyms.some(process => !isPrivate(process)));
   const nowIso = new Date().toISOString();
   for (const collection of ['tasks', 'intimations', 'documents', 'agenda', 'financialEntries']) {
     if (!Array.isArray(state[collection])) continue;
@@ -2137,7 +2155,10 @@ export function unlinkProcessReferences(state, item) {
       if (!record || typeof record !== 'object') return record;
       const directId = String(record.processId || '') === String(item.id);
       const owner = record.ownerType === 'process' && String(record.ownerId || '') === String(item.id);
-      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj);
+      const linkedElsewhere = !directId && !owner && (otherIds.has(String(record.processId || ''))
+        || (record.ownerType === 'process' && otherIds.has(String(record.ownerId || ''))));
+      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj)
+        && (directId || owner || (!linkedElsewhere && belongsToItem(record)));
       let workActionsChanged = false;
       let nextWorkActions = record.linkedWorkActions;
       if (collection === 'intimations' && Array.isArray(record.linkedWorkActions)) {
@@ -2166,7 +2187,7 @@ export function unlinkProcessReferences(state, item) {
   }
   if (Array.isArray(state.contacts) && (cnj || number)) {
     state.contacts = state.contacts.map(contact => {
-      if (!contact || !Array.isArray(contact.relatedProcessNumbers)) return contact;
+      if (!contact || !Array.isArray(contact.relatedProcessNumbers) || !contactFollowsItem(contact)) return contact;
       const filtered = contact.relatedProcessNumbers.filter(entry => {
         const entryText = String(entry || '').trim();
         if (!entryText) return false;
