@@ -87,6 +87,7 @@ import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
+import { officialFinder } from './lib/office/same-record.mjs';
 import { keepNewestSourceChecks, mergeSourceChecks, withoutRetiredSources } from './lib/office/source-status.mjs';
 import { officeStats, restoreContactFinanceFields, restoreProcessFinanceFields } from './lib/office/office-insights.mjs';
 import { handleProcessAccessRoute, handleProcessAccessRevoke, isProcessAccessRoute, processAccessMatch } from './lib/http/process-access-routes.mjs';
@@ -2390,6 +2391,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       restoreContactFinanceFields(value.contacts, current.state?.contacts);
     }
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
+    const previousTaskOf = officialFinder(current.state?.tasks);
     // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
     // Porém, quando um processo ou contato é removido do estado, desvinculamos no servidor
     // os documentos associados para evitar órfãos inacessíveis em modo enforced.
@@ -2527,15 +2529,12 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
           || isPrivilegedRole(session.role)
           || security.hasOfficePermission(session, 'office.manage')
           || security.hasOfficePermission(session, 'processes.assign');
-        const previousProcessesById = new Map(
-          (Array.isArray(current.state?.processes) ? current.state.processes : [])
-            .map(item => [String(item?.id || ''), item])
-        );
+        const previousProcessOf = officialFinder(current.state?.processes);
         if (Array.isArray(value.processes)) {
           for (const proc of value.processes) {
             if (!proc || typeof proc !== 'object') continue;
             if (!canAssignProcesses) {
-              const previous = previousProcessesById.get(String(proc.id || ''));
+              const previous = previousProcessOf(proc);
               if (previous) {
                 proc.responsibleUserIds = Array.isArray(previous.responsibleUserIds)
                   ? structuredClone(previous.responsibleUserIds)
@@ -2579,7 +2578,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     const actor = String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
     const completionTransitions = [];
     for (const task of Array.isArray(value.tasks) ? value.tasks : []) {
-      const previous = previousTasksById.get(String(task?.id || ''));
+      const previous = previousTaskOf(task);
       if (!previous || String(previous.status || '') === 'concluida' || String(task?.status || '') !== 'concluida') continue;
       if (!task.completedAt || !Number.isFinite(Date.parse(task.completedAt))) task.completedAt = new Date().toISOString();
       task.completedBy = actor;
