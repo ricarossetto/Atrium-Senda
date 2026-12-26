@@ -19,8 +19,48 @@ export function normalizeContactName(value) {
     .toLowerCase();
 }
 
+const documentCharacters = value => String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+
+/** Texto posto no lugar do documento que falta: "Não informado", "000.000.000-00", "111.111.111-11". Não identifica ninguém. */
+export function isFillerDocument(value) {
+  const text = documentCharacters(value).replace(/^(?:cpf|cnpj)+/, '');
+  return /[^\s]/.test(String(value || '')) && (!/\d/.test(text) || /^0+$/.test(text) || /^(\d)\1{7,}$/.test(text));
+}
+
+/** O documento sem pontuação, para comparar cadastros, ou texto vazio quando ele não identifica ninguém. */
 export function normalizeContactDocument(value) {
-  return String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  return isFillerDocument(value) ? '' : documentCharacters(value);
+}
+
+/** Documentos que aparecem com nomes diferentes: `[{ key, document, names }]`, com os nomes na ordem da lista. */
+export function namesSharingDocument(records, nameKey = normalizeContactName) {
+  const byDocument = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const key = normalizeContactDocument(record?.document);
+    const name = key ? nameKey(record?.name) : '';
+    if (!name) continue;
+    if (!byDocument.has(key)) byDocument.set(key, { document: String(record.document).trim(), names: new Map() });
+    const { names } = byDocument.get(key);
+    if (!names.has(name)) names.set(name, String(record.name).trim());
+  }
+  return [...byDocument].filter(([, { names }]) => names.size > 1).map(([key, { document, names }]) => ({ key, document, names: [...names.values()] }));
+}
+
+/** Nomes que aparecem com mais de um documento: neles, o nome não diz quem é a pessoa. */
+export function namesWithManyDocuments(records) {
+  const documentsOf = new Map();
+  for (const record of Array.isArray(records) ? records : []) {
+    const [name, document] = [normalizeContactName(record?.name), normalizeContactDocument(record?.document)];
+    if (name && document) documentsOf.set(name, (documentsOf.get(name) || new Set()).add(document));
+  }
+  return new Set([...documentsOf].filter(([, documents]) => documents.size > 1).map(([name]) => name));
+}
+
+/** Aviso da revisão da importação para `namesSharingDocument`. */
+export function sharedDocumentNotice(shared) {
+  const examples = shared.slice(0, 3).map(({ document, names }) => `${document.slice(0, 40)} (${names.slice(0, 3).map(name => `“${name.slice(0, 60)}”`).join(', ')}${names.length > 3 ? ` e mais ${names.length - 3}` : ''})`);
+  const rest = shared.length > examples.length ? ` e mais ${shared.length - examples.length}` : '';
+  return `O mesmo CPF ou CNPJ está com nomes diferentes: ${examples.join('; ')}${rest}. Será mantido um contato para cada documento, com o primeiro nome. Se forem pessoas diferentes, corrija o documento antes de importar.`;
 }
 
 function meaningful(value) {

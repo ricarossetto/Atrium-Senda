@@ -33,10 +33,11 @@ const REVIEWED = {
     'server.mjs': ['isKnownClientName', 'normalizeProcessNumber']
   },
   // Comparam só documento, escopo e campos preenchidos. `normalizeContactName` fica para a tela e os scripts de terminal.
-  // A planilha usa só a comparação de documento; o nome dela passa por `comparableName`, que limita os acentos.
+  // A planilha usa só a comparação de documento e o aviso sobre ele; o nome dela, também em `namesSharingDocument`, passa
+  // por `comparableName`, que limita os acentos.
   'js/core/contact-identity.js': {
     'collector/adapters/datajud.mjs': ['findStrongDuplicateIndexes', 'pickKeeperIndex'],
-    'lib/spreadsheet-import.mjs': ['normalizeContactDocument']
+    'lib/spreadsheet-import.mjs': ['isFillerDocument', 'namesSharingDocument', 'normalizeContactDocument', 'sharedDocumentNotice']
   },
   // `nameKeys` corta os acentos antes, e `imitatesLatin` só compara palavras já sem acento.
   'js/core/task-model-name.js': { 'lib/tasks/task-catalog-guard.mjs': ['MAX_TASK_MODEL_NAME', 'taskModelNameKey', 'taskModelNameKeys', 'visibleTaskModelName'] }

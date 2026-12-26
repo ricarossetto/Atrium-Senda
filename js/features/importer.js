@@ -1,3 +1,5 @@
+import { contactScopeKey, namesSharingDocument, namesWithManyDocuments, normalizeContactDocument, sharedDocumentNotice } from '../core/contact-identity.js?v=3.6.1-r41c.1';
+
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const iconSvg = name => `<svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-${name}"></use></svg>`;
 
@@ -9,7 +11,9 @@ const MAX_PREVIEW_ROWS = 200;
 
 /** O Excel em português salva CSV em Windows-1252. O que não é UTF-8 válido é lido assim, para "José" não chegar trocado. */
 export function decodeCsv(bytes) {
+  // A marca inicial do UTF-16 diz também a ordem dos bytes.
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -31,6 +35,19 @@ export function savedAndRefused(store, records) {
   const { restoredRecords, releasedRecords } = store.lastFlush || {};
   const isSaved = record => !listed(restoredRecords, record) && (isStored(record) || listed(releasedRecords, record));
   return { saved: records.filter(isSaved), refused: records.filter(record => !isSaved(record)) };
+}
+
+const MAX_LISTED_COLUMNS = 12;
+
+/** Colunas com dados que não vão para nenhum registro. Sem o aviso, um prazo em coluna de título desconhecido sumiria calado. */
+export function unusedColumnsNotice(columns) {
+  const names = (Array.isArray(columns) ? columns : []).map(String).filter(Boolean);
+  if (!names.length) return '';
+  const listed = names.slice(0, MAX_LISTED_COLUMNS).map(name => `“${name}”`).join(', ');
+  const rest = names.length > MAX_LISTED_COLUMNS ? ` e mais ${names.length - MAX_LISTED_COLUMNS}` : '';
+  return names.length === 1
+    ? `A coluna ${listed} tem dados que não serão importados. Se precisar deles, use no título um nome do modelo e envie de novo.`
+    : `${names.length} colunas têm dados que não serão importados: ${listed}${rest}. Se precisar deles, use nos títulos os nomes do modelo e envie de novo.`;
 }
 
 const REFUSED_REASON = 'seu acesso não permite gravar com os dados informados';
@@ -114,6 +131,7 @@ export function createImporterFeature({
         return null;
       }
       const consolidated = results.length === 1 && parsed.length === 1 ? results[0] : this.consolidate(results);
+      consolidated.notices = [...consolidated.notices, ...this.documentNotices(consolidated.contacts)];
       importedSpreadsheetData = consolidated;
       importedBatch = results.length === 1 && parsed.length === 1 ? null : results;
       this.renderPreview(consolidated);
@@ -125,6 +143,14 @@ export function createImporterFeature({
         failures ? 'warning' : 'success'
       );
       return consolidated;
+    },
+
+    /** O documento que já está no cadastro, ou em outro arquivo do envio, com outro nome. */
+    documentNotices(contacts) {
+      const arriving = new Set(contacts.map(contact => normalizeContactDocument(contact.document)));
+      const registered = (store?.state?.contacts || []).filter(item => contactScopeKey(item) === 'office');
+      const shared = namesSharingDocument([...registered, ...contacts]).filter(({ key }) => arriving.has(key));
+      return shared.length ? [sharedDocumentNotice(shared)] : [];
     },
 
     async parseFile(file) {
@@ -157,7 +183,7 @@ export function createImporterFeature({
           contacts: Array.isArray(result.contacts) ? result.contacts : [],
           tasks: Array.isArray(result.tasks) ? result.tasks : [],
           preview: Array.isArray(result.preview) ? result.preview : [],
-          notices: Array.isArray(result.notices) ? result.notices.map(String) : []
+          notices: [...(Array.isArray(result.notices) ? result.notices.map(String) : []), unusedColumnsNotice(result.unusedColumns)].filter(Boolean)
         };
       } catch (error) {
         return {
@@ -298,7 +324,7 @@ export function createImporterFeature({
     },
 
     /** Aplica o arquivo ao Store e devolve o que foi pedido, um item por registro, para conferir depois da gravação. */
-    applyFile(file, importedIds = new Set()) {
+    applyFile(file, importedIds = new Set(), ambiguousNames = new Set()) {
       const records = [];
       let requested = 0;
       for (const [collection, upsert] of [['processes', upsertProcess], ['contacts', upsertContact], ['tasks', upsertTask]]) {
@@ -306,7 +332,7 @@ export function createImporterFeature({
         const seen = new Set();
         for (const item of file[collection] || []) {
           requested += 1;
-          const result = collection === 'contacts' ? upsert(item, { importedIds }) : upsert(item);
+          const result = collection === 'contacts' ? upsert(item, { importedIds, ambiguousNames }) : upsert(item);
           if (!result) continue;
           const id = String(result.id ?? item.id ?? '');
           if (collection === 'contacts' && id) importedIds.add(id);
@@ -342,9 +368,10 @@ export function createImporterFeature({
       try {
         const batch = Array.isArray(importedBatch) && importedBatch.length ? importedBatch : null;
         const importedIds = new Set();
+        const ambiguousNames = namesWithManyDocuments((batch || [data]).flatMap(file => file.contacts || []));
         const applied = (batch || [data]).map(file => (file.ok === false
           ? { filename: file.filename, ok: false, error: file.error }
-          : this.applyFile(file, importedIds)));
+          : this.applyFile(file, importedIds, ambiguousNames)));
         store.save();
         if (!await store.flush()) {
           store.state = stateSnapshot;

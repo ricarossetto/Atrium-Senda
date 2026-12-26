@@ -1,6 +1,6 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41b.1';
 import { buildClientContext } from '../core/client-context.js?v=3.6.1-r41b.1';
-import { contactScopeKey, findStrongDuplicateIndexes, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r27b.2';
+import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, normalizeContactDocument as normalizeDocument, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r41c.1';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { installPanelSizeToggleFor, isPanelMaximized, resetPanelSize, setPanelSize, syncPanelSizeControl } from '../components/panel-size.js?v=3.5.0';
@@ -191,11 +191,11 @@ export function createContactsFeature({
      * `importedIds` (planilha): contatos já gravados por esta importação. Nela o nome igual não basta para reunir duas
      * pessoas: ver `importedContactIndex`.
      */
-    upsertExternalContact(record, { importedIds = null } = {}) {
+    upsertExternalContact(record, { importedIds = null, ambiguousNames = new Set() } = {}) {
       const incoming = safeExternalRecord(record);
       if (!meaningful(incoming.name)) return null;
       store.state.contacts = Array.isArray(store.state.contacts) ? store.state.contacts : [];
-      const index = importedIds ? importedContactIndex(store.state.contacts, incoming, importedIds) : contactMatchIndex(store.state.contacts, incoming);
+      const index = importedIds ? importedContactIndex(store.state.contacts, incoming, importedIds, ambiguousNames) : contactMatchIndex(store.state.contacts, incoming);
       if (index < 0) {
         // Colapso de duplicados fortes: 2+ registros com o mesmo documento ou
         // externalId fundem o recebido no mais antigo em vez de gerar outro.
@@ -809,7 +809,7 @@ function mergeExternalContact(existing, incoming) {
   const merged = { ...current };
   for (const [field, value] of Object.entries(external)) {
     if (!meaningful(value) || ['source', 'relatedProcessNumbers', 'monitoredTermIds', 'contactRole'].includes(field)) continue;
-    if (['datajudAlias', 'collectedAt'].includes(field) || !meaningful(merged[field])) merged[field] = value;
+    if (['datajudAlias', 'collectedAt'].includes(field) || !meaningful(merged[field]) || (field === 'document' && isFillerDocument(merged.document))) merged[field] = value;
   }
   const currentWasExternal = /DataJud/i.test(String(current.source || ''));
   if (meaningful(external.contactRole) && (!meaningful(current.contactRole) || (currentWasExternal && current.contactRole === 'outro'))) {
@@ -868,9 +868,10 @@ function contactMatchIndex(records, incoming) {
 /**
  * Cadastro que corresponde ao contato da planilha. O documento identifica. Sem ele, o nome só vale quando nenhum dado
  * diverge e não há dúvida entre dois homônimos: na dúvida, o contato entra separado, para ninguém receber os dados de
- * outra pessoa.
+ * outra pessoa. O cadastro sem documento só recebe o da planilha quando o telefone ou o e-mail também é o mesmo e ela
+ * não traz outro documento para esse nome (`ambiguousNames`).
  */
-function importedContactIndex(records, incoming, importedIds) {
+function importedContactIndex(records, incoming, importedIds, ambiguousNames) {
   const document = normalizeDocument(incoming.document);
   const byIdentity = matchingIndexes(records, record => contactScopeKey(record) === contactScopeKey(incoming) && document && normalizeDocument(record.document) === document);
   if (byIdentity.length) return byIdentity.length === 1 ? byIdentity[0] : -1;
@@ -880,7 +881,10 @@ function importedContactIndex(records, incoming, importedIds) {
   const sameName = matchingIndexes(records, record => contactScopeKey(record) === contactScopeKey(incoming) && normalizeIdentity(record.name) === name);
   const identical = sameName.filter(index => factsOf(records[index]).every((value, position) => value === facts[position]));
   if (identical.length) return importedIds.has(String(records[identical[0]].id)) && document ? -1 : identical[0];
+  const samePerson = ([storedDocument, ...channels]) => !document || Boolean(storedDocument)
+    || (!ambiguousNames.has(name) && channels.some((value, position) => value && value === facts[position + 1]));
   const compatible = sameName.filter(index => !importedIds.has(String(records[index].id))
+    && samePerson(factsOf(records[index]))
     && factsOf(records[index]).every((value, position) => !value || !facts[position] || value === facts[position]));
   return compatible.length === 1 ? compatible[0] : -1;
 }
@@ -899,10 +903,6 @@ function meaningful(value) {
   if (typeof value === 'string') return value.trim() !== '';
   if (Array.isArray(value)) return value.length > 0;
   return true;
-}
-
-function normalizeDocument(value) {
-  return String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 }
 
 function normalizeIdentity(value) {

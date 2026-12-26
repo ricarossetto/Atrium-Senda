@@ -1,5 +1,6 @@
 /**
- * Rodada 41B — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04 e R41A-P3-01 a 05.
+ * Rodadas 41B e 41C — importação de planilha: R39F-F-06, R39F-F-11, R41A-P2-02, R41A-P2-03, R41A-P2-04, R41A-P3-01 a 05,
+ * REV41B-BLK-01 e REV41B-OBS-01, 03, 04 e 09.
  * A leitura usa a função do servidor; a gravação usa o importador, o Store e o servidor reais.
  */
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { createContactsFeature } from '../js/features/contacts.js';
-import { createImporterFeature, decodeCsv } from '../js/features/importer.js';
+import { createImporterFeature, decodeCsv, unusedColumnsNotice } from '../js/features/importer.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { scenario } from './r40i-office.mjs';
@@ -130,6 +131,8 @@ test('R41A-P3-03: CSV em UTF-8, em Windows-1252 e em UTF-16 chega com os acentos
   assert.equal(decodeCsv(new TextEncoder().encode(`\uFEFF${text}`)), text);
   assert.equal(decodeCsv(cp1252), text);
   assert.equal(decodeCsv(new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]))), text);
+  // REV41B-OBS-09: a mesma codificação com os bytes na ordem inversa.
+  assert.equal(decodeCsv(new Uint8Array(Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, 'utf16le').swap16()]))), text);
 });
 
 function element() {
@@ -235,4 +238,142 @@ test('REV40J-OBS-06: a importação de JSON conta o que ficou gravado, e cancela
   feature.data = { processes: [], contacts: [], tasks: [] };
   feature.cancel();
   assert.deepEqual(toasts, [['', 'Importação descartada.']]);
+});
+
+/** Uma linha lida com a coluna `title` no lugar da coluna `replaces` do modelo, e a coluna ambígua da R41A-P2-03 junto. */
+async function readTitle(replaces, title, value, extra = null, extraFirst = false) {
+  const cells = { Tarefa: 'Ligar', Processo: CASE_1, Cliente: 'Ana Teste', 'Data Limite': '2099-01-02' };
+  delete cells[replaces];
+  const columns = [...Object.entries(cells), [title, value]];
+  if (extra) columns[extraFirst ? 'unshift' : 'push'](extra);
+  const result = await read(columns.map(([name]) => name).join(';'), columns.map(([, cell]) => cell).join(';'));
+  const { tasks: [job], processes: [lawsuit], contacts } = result;
+  return { job, lawsuit, names: contacts.map(item => item.name), unused: result.unusedColumns, notices: result.notices };
+}
+const AMBIGUOUS = [null, ['Contato de emergência', 'Mãe da Ana'], ['Tipo de cliente', 'Pessoa física'], ['E-mail do cliente', 'outro@example.test']];
+
+test('REV41B-BLK-01: os títulos que a versão anterior lia continuam valendo, com e sem coluna de nome parecido', async () => {
+  const expected = { job: 'Ligar', number: CASE_1, client: 'Ana Teste', deadline: '2099-01-02', court: 'eproc' };
+  for (const [replaces, field, value, titles] of [
+    ['Data Limite', 'deadline', '2099-03-04', ['Prazo Fatal', 'Prazo Final', 'Prazo (data)', 'Vencimento em', 'Data/Prazo', 'Prazo para contestar', 'Vencimento do prazo', 'Data do vencimento', 'Prazos']],
+    ['Processo', 'number', CASE_2, ['Processo nº', 'Processo n°', 'Num. Processo', 'Nr. Processo', 'Processo Número', 'Processo Principal', 'Processo de origem', 'CNJ do processo', 'Processo/Autos', 'Autos nº', 'Cód. Processo', 'Dados do processo judicial']],
+    ['Tarefa', 'job', 'Elaborar petição', ['Tarefa/Compromisso', 'Tarefa a fazer', 'Assunto da tarefa', 'Compromisso/Tarefa', 'Tarefa (descrição)', 'Descrição do compromisso']],
+    ['Cliente', 'client', 'Bia Teste', ['Nome Cliente', 'Cliente/Autor', 'Cliente Principal', 'Contato Principal', 'Nome Contato', 'Autor(es)', 'Cliente - Nome', 'Nome ou Razão Social do Cliente', 'Parte Autora/Cliente']],
+    ['', 'court', 'Canoas', ['Vara/Comarca', 'UF/Comarca', 'Comarca/UF', 'Vara e Comarca', 'Órgão/Vara', 'Cidade/Comarca']]
+  ]) {
+    for (const title of titles) {
+      for (const extra of AMBIGUOUS) {
+        for (const extraFirst of [false, true]) {
+          const { job, lawsuit, names, unused } = await readTitle(replaces, title, value, extra, extraFirst);
+          const where = `${title}${extra ? ` com ${extra[0]}` : ''}`;
+          const wanted = { ...expected, [field]: field === 'court' ? `TJRS · ${value}` : value };
+          assert.deepEqual({ job: job?.title, number: lawsuit?.number, client: lawsuit?.client, deadline: job?.deadline, court: lawsuit?.court }, wanted, where);
+          assert.deepEqual([job.process, job.client, names], [wanted.number, wanted.client, [wanted.client]], where);
+          assert.deepEqual(unused, extra && !/E-mail/.test(extra[0]) ? [extra[0]] : [], where);
+        }
+      }
+    }
+  }
+});
+
+test('REV41B-BLK-01: a coluna mais precisa vale, e a data ou o número de outra coisa não entra no lugar', async () => {
+  // "Data" sozinha pode ser a do cadastro: o prazo tem preferência. Prazo que não é data não esconde o que é.
+  for (const [header, cells, deadline] of [
+    ['Data;Prazo Fatal', '2020-01-01;2099-03-04', '2099-03-04'], ['Prazo em dias;Prazo fatal', '15;2099-03-04', '2099-03-04'], ['Prazo;Vencimento', '15 dias;2099-03-04', '2099-03-04'],
+    ['Vencimento do contrato;Prazo final', '2098-01-01;2099-03-04', '2099-03-04'], ['Vencimento do contrato', '2098-01-01', ''], ['Prazo prescricional', '2098-01-01', ''], ['Prazo;Data', '15 dias;2020-01-01', '']
+  ]) assert.equal((await read(`Tarefa;${header}`, `Ligar;${cells}`)).tasks[0].deadline, deadline, header);
+  for (const [header, cells, number] of [
+    ['Processo;Processo de origem', `;${CASE_2}`, ''], ['Processo Principal;Autos', `${CASE_2};${CASE_1}`, CASE_1], ['Observação do processo', `Ver ${CASE_2}`, undefined], ['Processo principal', 'não há', undefined],
+    ['Processo Principal', `${CASE_2} (ABC1)`, CASE_2], ['Processo;CNJ do processo', `Cível;${CASE_2}`, CASE_2]
+  ]) assert.equal((await read(`Cliente;Vara;Classe;${header}`, `Ana Teste;;;${cells}`)).processes[0]?.number, number || undefined, header);
+  // Cliente com telefone na coluna "Contato": o título composto do cliente é o mais preciso.
+  assert.equal((await read('Processo;Contato;Cliente/Autor', `${CASE_1};5190000001;Ana Teste`)).processes[0].client, 'Ana Teste');
+});
+
+test('REV41B-BLK-01: a revisão lista as colunas com dados que ficaram de fora, mesmo quando há linha importada', async () => {
+  const result = await read('Tarefa;Prazo;Vencimento do contrato;Anotação;Vazia;Telefone;Telefone', 'Ligar;2099-01-02;2098-01-01;Texto;;11;22', 'Escrever;31/02/2099;;;;;');
+  assert.deepEqual(result.unusedColumns, ['Vencimento do contrato', 'Anotação', 'Telefone', 'Telefone (2)']);
+  assert.equal(result.tasks.length, 2);
+  assert.match(result.notices.join(' '), /1 tarefa tem na coluna de prazo um texto que não é uma data válida\. Ela será importada sem prazo/);
+  // Contato com duas colunas de mesmo título: a segunda não apaga a primeira.
+  const twice = await read('Nome;Telefone;Telefone', 'Ana Teste;11;');
+  assert.deepEqual([twice.contacts[0].mobile, twice.unusedColumns], ['11', []]);
+  // Coluna reconhecida que não coube em nenhum registro também aparece.
+  assert.deepEqual((await read('Nome;Telefone;Classe;Prazo', 'Ana Teste;11;Cível;2099-01-02')).unusedColumns, ['Classe', 'Prazo']);
+  assert.deepEqual((await read('Foo;Bar', '1;2')).unusedColumns, ['Foo', 'Bar']);
+
+  assert.equal(unusedColumnsNotice([]), '');
+  assert.equal(unusedColumnsNotice(['Prazo X']), 'A coluna “Prazo X” tem dados que não serão importados. Se precisar deles, use no título um nome do modelo e envie de novo.');
+  assert.match(unusedColumnsNotice(Array.from({ length: 14 }, (_, index) => `C${index}`)), /^14 colunas .*“C11” e mais 2\. Se/);
+
+  await scenario(async ({ context, people: members, write }) => {
+    await write({ audit: [] });
+    const { feature, elements, upload } = importerOf(await openTab(members.gestor, context.url), members.gestor);
+    await upload('Tarefa;Prazo;Vencimento do contrato\nLigar;2099-01-02;2098-01-01');
+    assert.match(elements.importerNotices.innerHTML, /A coluna “Vencimento do contrato” tem dados que não serão importados/);
+    assert.equal(elements.importerNotices.classList.contains('hidden'), false);
+    feature.cancel();
+    await upload('Nome;Nota <b>\nAna Teste;x', 'Nome;Telefone\nBia Teste;11');
+    assert.match(elements.importerNotices.innerHTML, /planilha-0\.csv: A coluna “Nota &lt;b&gt;”/);
+    assert.doesNotMatch(elements.importerNotices.innerHTML, /planilha-1/);
+  }, ['gestor']);
+});
+
+test('REV41B-OBS-01: texto no lugar do documento não junta pessoas, e o mesmo documento com nomes diferentes é avisado', async () => {
+  for (const filler of ['Não informado', '000.000.000-00', '00.000.000/0000-00', '111.111.111-11', 'N/A', '-', 'CPF 000.000.000-00', '0']) {
+    const { contacts, notices } = await read('Nome;CPF', `Zélia Teste;${filler}`, `Bia Teste;${filler}`, `Caio Teste;${filler}`);
+    assert.deepEqual([contacts.map(item => [item.name, item.document]), notices], [[['Zélia Teste', ''], ['Bia Teste', ''], ['Caio Teste', '']], []], filler);
+  }
+  const shared = await read('Nome;CPF;Telefone', 'Zélia Teste;000.000.001-91;', 'Bia Teste;00000000191;11', 'ZELIA TESTE;000.000.001-91;');
+  assert.deepEqual(people(shared), [['Zélia Teste', '000.000.001-91', '11']]);
+  assert.match(shared.notices.join(' '), /^O mesmo CPF ou CNPJ está com nomes diferentes: 000\.000\.001-91 \(“Zélia Teste”, “Bia Teste”\)\. .*Se forem pessoas diferentes, corrija o documento/);
+  assert.deepEqual((await read('Nome;CPF', 'Zélia Teste;000.000.001-91', 'ZELIA  TESTE;00000000191')).notices, []);
+
+  await scenario(async ({ context, people: members, read: stored, write }) => {
+    const zelia = document => ({ id: 'zelia', name: 'Zélia Teste', document, contactRole: 'cliente', scope: 'office' });
+    for (const [document, content, names, notice] of [
+      ['Não informado', 'Nome;CPF\nBia Teste;Não informado', ['Bia Teste', 'Zélia Teste'], /CPF” tem dados que não serão importados/],
+      ['000.000.000-00', 'Nome;CPF\nBia Teste;000.000.000-00', ['Bia Teste', 'Zélia Teste'], /CPF” tem dados/],
+      ['000.000.001-91', 'Nome;CPF\nBia Teste;00000000191', ['Zélia Teste'], /nomes diferentes: 000\.000\.001-91 \(“Zélia Teste”, “Bia Teste”\)/],
+      ['000.000.002-72', 'Nome;CPF\nBia Teste;00000000191', ['Bia Teste', 'Zélia Teste'], /^$/]
+    ]) {
+      await write({ audit: [], contacts: [zelia(document)] });
+      const { feature, elements, upload } = importerOf(await openTab(members.gestor, context.url), members.gestor);
+      await upload(content);
+      assert.match(elements.importerNotices.innerHTML, notice, document);
+      assert.equal(await feature.commit(), true);
+      assert.deepEqual((await stored()).contacts.map(item => item.name).sort(), names, document);
+    }
+    // Em dois arquivos do mesmo envio, também.
+    await write({ audit: [] });
+    const { elements, upload } = importerOf(await openTab(members.gestor, context.url), members.gestor);
+    await upload('Nome;CPF\nZélia Teste;00000000191', 'Nome;CPF\nBia Teste;00000000191');
+    assert.match(elements.importerNotices.innerHTML, /nomes diferentes/);
+  }, ['gestor']);
+});
+
+test('REV41B-OBS-03 e 04: homônimo já cadastrado sem documento não recebe o de outra pessoa, e a linha sem documento não se junta à que tem', async () => {
+  await scenario(async ({ context, people: members, read: stored, write }) => {
+    const jose = more => ({ id: 'jose', name: 'José Teste', contactRole: 'cliente', scope: 'office', ...more });
+    for (const [label, registered, lines, expected] of [
+      ['só o nome em comum', [jose()], ['José Teste;1;', 'José Teste;2;'], ['', '1', '2']],
+      ['só o nome em comum, uma linha', [jose()], ['José Teste;1;11'], ['', '1']],
+      ['mesmo telefone, dois documentos', [jose({ mobile: '11' })], ['José Teste;1;11', 'José Teste;2;11'], ['', '1', '2']],
+      ['mesmo telefone, um documento', [jose({ mobile: '11' })], ['José Teste;1;11'], ['1']],
+      ['documento de preenchimento e mesmo telefone', [jose({ mobile: '11', document: 'Não informado' })], ['José Teste;1;11'], ['1']],
+      ['com documento e sem, nesta ordem', [], ['José Teste;1;', 'José Teste;;'], ['', '1']],
+      ['sem documento e com, nesta ordem', [], ['José Teste;;', 'José Teste;1;'], ['', '1']],
+      ['com documento e sem, mesmo telefone', [], ['José Teste;1;11', 'José Teste;;11'], ['', '1']]
+    ]) {
+      await write({ audit: [], contacts: registered });
+      const tab = await openTab(members.gestor, context.url);
+      for (const pass of ['primeira', 'repetida']) {
+        const { feature, elements, upload } = importerOf(tab, members.gestor);
+        await upload(['Nome;CPF;Telefone', ...lines].join('\n'));
+        if (/e sem|e com/.test(label)) assert.match(elements.importerNotices.innerHTML, /1 nome aparece em mais de um contato.*importados separados/, label);
+        assert.equal(await feature.commit(), true, label);
+        assert.deepEqual((await stored()).contacts.map(item => item.document || '').sort(), expected, `${label}, ${pass}`);
+      }
+    }
+  }, ['gestor']);
 });
