@@ -158,6 +158,7 @@ import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-norm
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
 import { absorbedIntimationKeys, selectNewPublicationEvents } from './lib/publications/intimation-merge-engine.mjs';
+import { impossibleMomentProblem } from './lib/state-record-rules.mjs';
 import { sanitizeRecord, sanitizeArray } from './lib/state-sanitize.mjs';
 import {
   intimationReferenceKeys,
@@ -2394,6 +2395,15 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     const previousTasksById = new Map((current.state?.tasks || []).map(task => [String(task?.id || ''), task]));
     const previousTaskOf = officialFinder(current.state?.tasks);
     // Metadata e naming documentais são server-authoritative e só mudam pelas rotas dedicadas.
+    const previousEventOf = officialFinder(current.state?.agenda);
+    for (const [collection, previousOf] of [['tasks', previousTaskOf], ['agenda', previousEventOf]]) {
+      for (const record of Array.isArray(value[collection]) ? value[collection] : []) {
+        // A ocorrência avulsa herda os dados da série, inclusive os antigos.
+        const seriesId = record?.recurrence?.exceptionOf;
+        const problem = impossibleMomentProblem(collection, record, previousOf(record), seriesId ? previousOf({ ...record, id: seriesId }) : null);
+        if (problem) throw Object.assign(new Error(problem), { statusCode: 400 });
+      }
+    }
     // Porém, quando um processo ou contato é removido do estado, desvinculamos no servidor
     // os documentos associados para evitar órfãos inacessíveis em modo enforced.
     const nextProcessIds = new Set((Array.isArray(value.processes) ? value.processes : []).map(item => String(item?.id || '')).filter(Boolean));
@@ -5032,6 +5042,9 @@ function buildCanonicalPublicationTask(input, publicationId, actorName, nowIso) 
   return {
     id,
     createdAt: nowIso,
+  const momentProblem = impossibleMomentProblem('tasks', { title, fatalDeadline: input.fatalDeadline, deadline: input.deadline, date: input.date, time: input.time });
+  if (momentProblem) throw Object.assign(new Error(momentProblem), { statusCode: 400 });
+
     updatedAt: nowIso,
     source: publicationTaskText(input.source, 200, 'Origem da tarefa'),
     intimationId: publicationId,
