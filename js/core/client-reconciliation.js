@@ -1,4 +1,4 @@
-import { collectionKey } from './office-scope.js?v=3.6.1-r40h.1';
+import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40h.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
@@ -25,6 +25,17 @@ export function markTypedClient(records, defaults, now = new Date().toISOString(
   if (!record || !isKnownClientName(record.client) || normalizedName(record.client) === normalizedName(defaults.client)) return false;
   record.clientTypedAt = now;
   return true;
+}
+
+/**
+ * O mesmo para o registro criado agora: vale o cliente que a pessoa informou, e não o que o formulário já trazia nem o
+ * que veio do processo escolhido.
+ */
+export function markNewClient(records, created, defaults, processes, now = new Date().toISOString()) {
+  if (!created?.id || defaults?.id) return false;
+  const process = findLinkedProcess(processes, created);
+  if (process && normalizedName(process.client) === normalizedName(created.client)) return false;
+  return markTypedClient(records, { ...created, client: defaults?.client }, now);
 }
 
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';

@@ -125,9 +125,13 @@ test('REV40G-BLK-02: a contaminação de verdade continua saindo, também com ho
         const team = JSON.stringify({ ...viewOf(state, 'titular'), contacts: [] });
         assert.equal(team.includes(RESERVED), false, `${name}: ${contacts.map(item => item.id)}`);
         assert.equal(viewOf(state, 'dona').processes.find(item => item.id === 'p-dona').client, RESERVED);
-        // Sem o vínculo no processo, o nome que a coleta antiga copiou sai do que ela criou e a tarefa da pessoa fica.
-        const loose = await collectTimes(name, stateWith({ processes: processes.map(item => (item === process ? officeProcess : item)), contacts, intimations: [collected], tasks: [collectedTask, copied] }));
-        assert.deepEqual(['djen:1', 'task:pje-panel:antiga', typedTask.id].map(id => [...loose.intimations, ...loose.tasks].find(item => item.id === id).client), ['', '', RESERVED], name);
+        // Sem o vínculo no processo, o nome que a tela antiga copiou sai do que a coleta criou. A tarefa da pessoa o perde
+        // junto com a publicação (R40H-OBS-01) e fica com ele quando nenhuma publicação mostra que houve cópia.
+        const office = processes.map(item => (item === process ? officeProcess : item));
+        const loose = await collectTimes(name, stateWith({ processes: office, contacts, intimations: [collected], tasks: [collectedTask, copied] }));
+        assert.deepEqual(['djen:1', 'task:pje-panel:antiga', typedTask.id].map(id => [...loose.intimations, ...loose.tasks].find(item => item.id === id).client), ['', '', ''], name);
+        const alone = await collectTimes(name, stateWith({ processes: office, contacts, tasks: [collectedTask, copied] }));
+        assert.deepEqual(['task:pje-panel:antiga', typedTask.id].map(id => alone.tasks.find(item => item.id === id).client), ['', RESERVED], name);
       }
     }
   }
