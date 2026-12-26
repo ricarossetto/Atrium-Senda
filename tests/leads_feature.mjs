@@ -354,7 +354,7 @@ try {
   await page.fill('#field-client', 'Lead Recusado Sintético');
   await page.fill('#field-serviceType', 'Serviço Recusado Sintético');
   await page.click('#modalForm button[type="submit"]');
-  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.locator('#modalFormNotice', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
   await page.unroute('**/api/state', refuseLeads);
   const correctedWrites = [];
   const countWrites = request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/state') correctedWrites.push(request.url()); };
