@@ -81,7 +81,7 @@ import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
 import { officeDefaultData } from './lib/office/office-defaults.mjs';
 import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
-import { rebuildRuntime } from './lib/runtime-rebuild.mjs';
+import { rebuildRuntime, removedFromAcervo, withoutRemoved } from './lib/runtime-rebuild.mjs';
 import { acervoDiagnostic, aiProviderDiagnostic, backupsDiagnostic } from './lib/system-diagnostic.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, neutralizeSourceDetails, ownerMatchesUser, privateOwnerForRecord, sharedTermFailure, sharedTermLabel } from './lib/office/monitoring-scope.mjs';
@@ -1993,13 +1993,20 @@ async function saveRuntimeUnlocked(payload) {
 }
 
 /** Recria os dados derivados a partir do acervo, sem perder coleta que ainda não chegou a ele. */
-async function rebuildWorkspaceRuntime() {
+async function rebuildWorkspaceRuntime(actor) {
   const { consolidated, kept } = await rebuildRuntime({
     readEnvelope: readAppStateEnvelope,
     readRuntime,
     mutateRuntime,
     consolidate: collections => persistExternalCollectionsToCanonical(collections, { trigger: 'manual' }),
     withoutSuppressed: (processes, state) => withoutSuppressedProcesses(processes, processDiscoverySuppressionSet(state))
+  }).catch(async error => {
+    // Recriação interrompida depois de guardar coletas: o acervo mudou, então a trilha registra.
+    if (error.consolidated > 0) {
+      await appendServerAudit('Dados derivados recriados em parte', `Recriação interrompida. ${error.consolidated} ${plural(error.consolidated, 'registro coletado foi guardado', 'registros coletados foram guardados')} no acervo.`, actor)
+        .catch(auditError => console.warn('[ATRIUM Runtime]: recriação interrompida sem registro na auditoria:', auditError?.message || auditError));
+    }
+    throw error;
   });
   const message = kept
     ? `Ainda não há acervo gravado neste escritório. ${kept} ${plural(kept, 'registro coletado foi mantido', 'registros coletados foram mantidos')} nos dados derivados.`
@@ -2211,7 +2218,11 @@ async function readAppStateEnvelope() {
     if (state) state.audit = applyAuditScopes(state.audit, [state], { members: auditMembers() });
     return { state, revision: envelope.revision || envelope.updatedAt || null };
   } catch (error) {
-    if (existsSync(appStateFile())) throw new Error('O estado criptografado não pôde ser aberto.', { cause: error });
+    if (existsSync(appStateFile())) {
+      // A mensagem técnica pode citar trecho do acervo: só o tipo do erro vai para o registro do servidor.
+      console.error('[ATRIUM] O acervo não pôde ser lido:', error?.code || error?.name || 'erro');
+      throw Object.assign(new Error('O acervo não pôde ser lido agora. Confira a chave de criptografia, o disco e as permissões da pasta de dados, ou restaure uma cópia de segurança.', { cause: error }), { statusCode: 503 });
+    }
     return { state: null, revision: null };
   }
 }
@@ -2574,6 +2585,11 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     } catch (error) {
       if (error instanceof CorruptedStateError) error.statusCode = 400;
       throw error;
+    }
+    const removed = removedFromAcervo(current.state, value);
+    if (removed.size > 0) {
+      await mutateRuntime(runtime => withoutRemoved(runtime, removed))
+        .catch(error => console.warn('[ATRIUM Runtime]: registro retirado do acervo continua nos dados derivados:', error?.message || error));
     }
 
     // Despacho de eventos de notificação pós-commit
@@ -7770,7 +7786,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/system/rebuild-runtime') {
       const session = assertAdmin(req, true, 'Apenas administradores podem recriar os dados derivados.');
-      const result = await rebuildWorkspaceRuntime();
+      const result = await rebuildWorkspaceRuntime(session.username);
       await appendServerAudit('Dados derivados recriados', result.message, session.username);
       return json(res, 200, { ok: true, ...result });
     }
