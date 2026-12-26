@@ -1,4 +1,4 @@
-import { Store, uid } from '../core/store.js?v=3.6.1-r41b.1';
+import { Store, uid } from '../core/store.js?v=3.6.1-r41c.1';
 import { describeLinkSafety } from '../core/link-safety.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 

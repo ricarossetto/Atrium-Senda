@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
 import { buildClientContext } from '../core/client-context.js?v=3.6.1-r41b.1';
 import { contactScopeKey, findStrongDuplicateIndexes, isFillerDocument, normalizeContactDocument as normalizeDocument, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r41c.1';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';

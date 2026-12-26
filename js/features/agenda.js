@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41b.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
 import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import {
   RECURRENCE_FREQUENCIES,
@@ -7,7 +7,7 @@ import {
   materializeCollection,
   moveSeriesStart,
   parseOccurrenceId
-} from '../core/recurrence.js?v=3.6.1-r41b.1';
+} from '../core/recurrence.js?v=3.6.1-r41c.1';
 import { createAgendaPresenter } from '../views/ui-v2/agenda-presenter.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
