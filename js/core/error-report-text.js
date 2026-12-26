@@ -6,7 +6,7 @@
  * reaplica tudo no recebimento, por isso `redactErrorReportText` precisa dar o
  * mesmo resultado quando recebe um texto já redigido.
  */
-import { isBareCnpj, isBareCpf, replaceSpacedTaxIds } from './tax-id-mask.js?v=3.6.1-r40c.3';
+import { isBareCnpj, isBareCpf, replaceSpacedTaxIds } from './tax-id-mask.js?v=3.6.1-r40d.1';
 
 export const ERROR_REPORT_LIMITS = Object.freeze({ scope: 120, message: 1_200, details: 4_000 });
 const MAX_INPUT = 60_000;
@@ -21,16 +21,34 @@ const SECRET_WORDS = new Set([
   'pin', 'verifier'
 ]);
 
+const wordsOf = name => name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/);
+
+/** Forma de credencial: número, maiúscula no meio ou sinal entre letras. "inválida" e "nome" não têm. */
+const looksSecret = value => value.length >= 4 && (/\d/.test(value) || /[^\s][._~+/=-][^\s]/.test(value) || /[a-z][A-Z]/.test(value));
+
 /** `AUTH_ENCRYPTION_KEY`, `csrfToken`, `x-api-key`, `minhasenha`: o nome é que diz que o valor é secreto. */
 function namesSecret(name) {
-  const words = name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/);
+  const words = wordsOf(name);
   return words.some(word => SECRET_WORDS.has(word)) || /(?:token|secret|senha|passw(?:or)?d|cookie|credential|[a-z]key$)/.test(name.toLowerCase());
+}
+
+/** `verifier: ok` é situação de uma verificação; `code_verifier` e o que tem forma de credencial são segredo. */
+function namesSecretFor(name, value) {
+  const words = wordsOf(name);
+  if (words.at(-1) !== 'verifier' || words.at(-2) === 'code' || words.slice(0, -1).some(word => SECRET_WORDS.has(word))) return namesSecret(name);
+  return looksSecret(value.replace(/^\\{0,3}["'`]|\\{0,3}["'`]?[.,;)}\]]*$/g, ''));
 }
 
 // Nome e separador, também em JSON (`"senha": "x"`) e em JSON dentro de texto (`\"senha\":\"x\"`).
 const NAME_AND_SEPARATOR = /([A-Za-z_][\w.-]{0,79})(\\{0,3}["'`]?\]?\s{0,5}(?:=>|[:=])\s{0,5})/g;
-// "senha do usuário:", "chave de acesso do processo =": o nome é a frase inteira.
-const PHRASE_AND_SEPARATOR = /\b((?:senha|password|segredo|token|chave|pin|credencial)(?:[ \t]{1,5}d[aeo]s?[ \t]{1,5}[\p{L}\d_-]{1,40}){1,4})([ \t]{0,5}[:=]\s{0,5})/giu;
+// "senha do usuário:", "senha do certificado A1:", "senha provisória:", "a senha dele é:": o nome é a frase inteira.
+const OWNER = '[ \\t]{1,5}(?:d[aeo]s?|ao|para[ \\t]{1,5}[ao])[ \\t]{1,5}[\\p{L}\\d_-]{1,40}';
+const KIND = '[ \\t]{1,5}(?:nov[ao]|atual|antig[ao]|provis[óo]ri[ao]|tempor[áa]ri[ao]|inicial|padr[ãa]o|mestr[ae]|del[ea]s?)(?![\\p{L}\\d_-])';
+const MODEL = '[ \\t]{1,5}\\p{L}{1,3}\\d{1,3}(?![\\p{L}\\d_-])';
+const VERB = '[ \\t]{1,5}(?:é|e|era|foi|será|is|was)(?![\\p{L}\\d_-])';
+const PHRASE_AND_SEPARATOR = new RegExp(`(?<![\\p{L}\\d_])((?:senha|password|segredo|token|chave|pin|credencial)(?=[ \\t])(?:${OWNER}|${KIND}|${MODEL}){0,5}(?:${VERB})?)(\\\\{0,3}["'\`]?[ \\t]{0,5}[:=]\\s{0,5})`, 'giu');
+// A mesma frase sem separador: "a senha do usuario e X", "a senha dele é X", "senha provisória X".
+const LOOSE_PHRASE = new RegExp(`(?<![\\p{L}\\d_])(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:${OWNER}){1,4}(?:${KIND}|${MODEL}){0,2}${VERB}|(?:${KIND}){1,2}(?:${VERB})?|${VERB}|[ \\t]{1,5}(?:de acesso|da api|do usuário|incorret[ao]|inválid[ao]|invalid))?[ \\t]{1,5}["'\`]?)([^\\s"'\`<>]+)`, 'giu');
 // Valor entre aspas com quebra de linha no meio: só quando as aspas fecham logo adiante e o texto segue como o de um campo.
 const CLOSED = '(?=[\\s,;)}\\]]|$)';
 const SECRET_VALUE = new RegExp(
@@ -57,13 +75,12 @@ function redactNamedValues(text, pattern, isSecretName) {
   let copied = 0;
   pattern.lastIndex = 0;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
-    if (!isSecretName(match[1])) continue;
     const start = pattern.lastIndex;
     HARMLESS_VALUE.lastIndex = start;
     if (HARMLESS_VALUE.test(text)) continue;
     SECRET_VALUE.lastIndex = start;
     const value = SECRET_VALUE.exec(text)?.[0];
-    if (!value) continue;
+    if (!value || !isSecretName(match[1], value)) continue;
     const plain = /^\s*[:=]\s*$/.test(match[2]) && !/^\\{0,3}["'`]/.test(value);
     output += plain
       ? `${text.slice(copied, start - match[2].length)}: ${REMOVED}`
@@ -84,9 +101,7 @@ function redactHeader(match, name, separator, value, offset, text) {
 /** Sem `:` nem `=`, só sai o que tem forma de credencial: "token expirado" continua legível. */
 function redactLooseValue(match, name, link, value) {
   const core = value.replace(/[.,;:!?)\]}]+$/, '');
-  const looksSecret = core.length >= 4 && !/^\[/.test(core)
-    && (/\d/.test(core) || /[^\s][._~+/=-][^\s]/.test(core) || /[a-z][A-Z]/.test(core));
-  return looksSecret ? `${name}${link}${REMOVED}${value.slice(core.length)}` : match;
+  return !core.startsWith('[') && looksSecret(core) ? `${name}${link}${REMOVED}${value.slice(core.length)}` : match;
 }
 
 /** `<password>x</password>`, também com a marcação escapada (`&lt;`). */
@@ -99,6 +114,8 @@ function redactTaggedValues(text) {
     const start = opening.lastIndex;
     const size = text.slice(start, start + 2_000).indexOf(`${match[1]}/${match[2]}`);
     if (size < 1) continue;
+    // `<key>nome</key>` é o campo de um arquivo de configuração; `<key>S3gr3do</key>` pode ser a chave.
+    if (/^keys?$/i.test(match[2]) && !looksSecret(text.slice(start, start + size).trim())) continue;
     output += `${text.slice(copied, start)}${REMOVED}`;
     copied = start + size;
     opening.lastIndex = copied;
@@ -106,21 +123,38 @@ function redactTaggedValues(text) {
   return output + text.slice(copied);
 }
 
+/** `<input type="password" value="x">` e campo de senha pelo nome, com aspas de qualquer tipo ou sem elas. */
+function redactInputValue(match) {
+  const secret = /[\s"']type\s{0,5}=\s{0,5}(?:["']|&quot;|&#39;)?password\b/i.test(match)
+    || [...match.matchAll(/\s(?:name|id)\s{0,5}=\s{0,5}(?:["']|&quot;|&#39;)?([\w.-]{1,80})/gi)].some(([, name]) => namesSecret(name));
+  if (!secret) return match;
+  return match.replace(/(\s(?:default)?value\s{0,5}=\s{0,5})(?:(")[^"]*(?:"|$)|(')[^']*(?:'|$)|(&quot;|&#39;)[^]*?(?:\4|$)|[^\s>"']+)/gi,
+    (found, name, double, single, escaped) => { const quote = double || single || escaped || '"'; return found === `${name}${quote}${quote}` ? found : `${name}${quote}${REMOVED}${quote}`; });
+}
+
+/** `git --user nome:grupo` e `docker run --user 1000:1000` não levam senha; o `curl` na mesma linha leva. */
+function redactCommandLogin(match, command, quote, user, password, offset, text) {
+  const line = text.slice(text.lastIndexOf('\n', offset) + 1, offset);
+  if (!/\bcurl\b/.test(command + line) && /\b(?:git|docker|podman|nerdctl|kubectl|chown|systemd-run)\b/.test(line.slice(-500))) return match;
+  return `${command}${quote}${user}:${REMOVED}`;
+}
+
 function redactSecrets(text) {
   const headers = text
+    .replace(/(?:<|&lt;)input(?=\s)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|(?!&gt;)[^<>"'])*/gi, redactInputValue)
     .replace(/-----BEGIN [A-Z ]{0,40}KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}KEY-----|$)/g, '[chave privada removida]')
     .replace(/\botpauth:\/\/[^\s"'`<>]+/gi, '[otpauth removido]')
     .replace(/(:\/\/)[^\s/@:"']{0,200}:[^\s/@"']{1,200}@/g, '$1[credencial removida]@')
     .replace(/\b((?:proxy-)?authorization)[ \t]{0,5}[:=][ \t]{0,5}(basic|bearer|token|negotiate|apikey)[ \t]{1,5}[^\s"'`]+/gi, `$1: $2 ${REMOVED}`)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}:|(?:proxy-)?authorization[ \t]{0,5}[:=])([ \t]{0,5})(?![ \t"'`\\]|(?:(?:basic|bearer|token|negotiate|apikey)[ \t]+)?\[removido\])([^\n]+)/gi, redactHeader)
     .replace(/\b((?:set-)?cookie2?[ \t]{0,5}=[ \t]{0,5})(?!["'`\\])[^\s;"'`]+(?:;[ \t]{0,5}[^\s;"'`]+)*/gi, `$1${REMOVED}`);
-  const named = redactNamedValues(redactNamedValues(redactTaggedValues(headers), PHRASE_AND_SEPARATOR, () => true), NAME_AND_SEPARATOR, namesSecret);
+  const named = redactNamedValues(redactNamedValues(redactTaggedValues(headers), PHRASE_AND_SEPARATOR, () => true), NAME_AND_SEPARATOR, namesSecretFor);
   return named
-    .replace(/(\bcurl\b[^\n]{0,500}?[ \t](?:-[uU]|--(?:proxy-)?user)[ \t=]{0,5}|[ \t]--(?:proxy-)?user[ \t=]{1,5})(["']?)([^\s:"']{1,200}):(?!\[removido\])((?<=["'][^\s"':]{1,200}:)[^"'\n]+|[^\s"']+)/g, `$1$2$3:${REMOVED}`)
+    .replace(/(\bcurl\b[^\n]{0,500}?[ \t](?:-[uU]|--(?:proxy-)?user)[ \t=]{0,5}|[ \t]--(?:proxy-)?user[ \t=]{1,5})(["']?)([^\s:"']{1,200}):(?!\[removido\])((?<=["'][^\s"':]{1,200}:)[^"'\n]+|[^\s"']+)/g, redactCommandLogin)
     .replace(/^([ \t]*(?:senha|password|pin|token|segredo|chave de acesso)(?:[ \t](?:atual|de acesso))?[ \t]*\n\s{0,5})(\S+)(?=[ \t]*(?:\n|$))/gim, (match, label, value) => redactLooseValue(match, label, '', value))
     .replace(/\b(bearer)([ \t]{1,5})(?!\[)([^\s"'`,;)]+)/gi, `$1$2${REMOVED}`)
     .replace(/\b(basic)([ \t]{1,5})(?=[A-Za-z0-9+/_-]*[A-Z\d=])([A-Za-z0-9+/_-]{8,}={0,2})/gi, `$1$2${REMOVED}`)
-    .replace(/\b(token|senha|password|passwd|secret|segredo|cookie|api[ _-]?key|chave|pin)((?:(?:[ \t]{1,5}d[aeo]s?[ \t]{1,5}[A-Za-zÀ-ÿ\d_-]{1,40}){1,4}(?:[ \t]{1,5}atual)?[ \t]{1,5}(?:é|era|foi|será|is|was)|[ \t]{1,5}(?:é|e|era|foi|is|was|de acesso|da api|do usuário|atual|incorret[ao]|inválid[ao]|invalid))?[ \t]{1,5}["'`]?)([^\s"'`<>]+)/gi, redactLooseValue)
+    .replace(LOOSE_PHRASE, redactLooseValue)
     .replace(/\beyJ[\w-]{5,}(?:\.[\w-]+){1,2}/g, '[JWT removido]')
     .replace(/\b(?:sk|pk|rk|gh[a-z]|xox[a-z]|whsec|re)[-_][A-Za-z0-9_-]{16,}|\bAIza[\w-]{20,}|\bAKIA[A-Z0-9]{12,}/g, '[credencial removida]');
 }

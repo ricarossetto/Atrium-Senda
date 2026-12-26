@@ -29,9 +29,13 @@ export function isBareCnpj(digits) {
   });
 }
 
-/** Grupos separados por espaço só contam com os dígitos verificadores certos: pode ser uma lista de números. */
-const SPACED_CPF = /(?<![\d.\-/])\d{3} \d{3} \d{3}[ -]\d{2}(?![\d]|[.\-/]\d)/g;
-const SPACED_CNPJ = /(?<![\d.\-/])\d{2} \d{3} \d{3}[ /]\d{4}[ -]\d{2}(?![\d]|[.\-/]\d)/g;
+/**
+ * Grupos separados por espaço (também tabulação e espaço não separável), traço, ponto ou barra, ou com
+ * separador só em parte deles. Só contam com os dígitos verificadores certos: pode ser uma lista de números.
+ */
+const GAP = '[^\\S\\n\\r]{0,3}[.\\-/\\u2010-\\u2015]?[^\\S\\n\\r]{0,3}';
+const SPACED_CPF = new RegExp(`(?<![\\d.\\-/])\\d{3}${GAP}\\d{3}${GAP}\\d{3}${GAP}\\d{2}(?![\\d]|[.\\-/]\\d)`, 'g');
+const SPACED_CNPJ = new RegExp(`(?<![\\d.\\-/])\\d{2}${GAP}\\d{3}${GAP}\\d{3}${GAP}\\d{4}${GAP}\\d{2}(?![\\d]|[.\\-/]\\d)`, 'g');
 
 export function replaceSpacedTaxIds(text, cpf, cnpj) {
   return text
