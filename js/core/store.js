@@ -201,6 +201,9 @@ export const Store = {
   recoveryDetails: null,
   serverMeta: null,
   saveTimer: null,
+  /** Quantas vezes algo pediu gravação, e a última resposta de `hasUnsavedChanges` para esse ponto. */
+  changeCount: 0,
+  unsavedCheck: null,
   flushPromise: Promise.resolve(),
   lastFlush: null,
   lastRebaseFailure: null,
@@ -468,6 +471,7 @@ export const Store = {
     });
   },
   save() {
+    this.changeCount += 1;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -500,6 +504,18 @@ export const Store = {
     if (!this.state || typeof this.state !== 'object') return null;
     const { documents, communications, ...clientState } = this.state;
     return JSON.stringify(clientState);
+  },
+  /**
+   * Há alteração à espera de gravação? A comparação serializa o acervo inteiro, e a barra de estado pergunta a cada 8 s
+   * enquanto houver falha: sem mudança desde a última conferência, vale a resposta dela.
+   */
+  hasUnsavedChanges() {
+    if (this.stateStatus !== 'READY') return false;
+    const last = this.unsavedCheck;
+    if (last && last.state === this.state && last.changes === this.changeCount && last.persisted === this.persistedFingerprint) return last.unsaved;
+    const unsaved = this.persistenceFingerprint() !== this.persistedFingerprint;
+    this.unsavedCheck = { state: this.state, changes: this.changeCount, persisted: this.persistedFingerprint, unsaved };
+    return unsaved;
   },
   async canonicalMutation(operation, { canApply = () => true } = {}) {
     if (this.canonicalRefreshPending || await this.flush() !== true) return { ok: false, reason: 'flush' };
@@ -548,6 +564,7 @@ export const Store = {
   },
   async flushRequest() {
     const result = await this.performFlush();
+    this.unsavedCheck = null;
     this.lastFlush = result;
     return result.ok;
   },
@@ -755,6 +772,7 @@ export const Store = {
     this.recoveryDetails = null;
     this.serverMeta = null;
     this.persistedFingerprint = null;
+    this.unsavedCheck = null;
     this.lastFlush = null;
     this.lastRebaseFailure = null;
     this.canonicalRefreshPending = false;

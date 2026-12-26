@@ -598,7 +598,7 @@ function getAssistantContextSearchComponent() {
 
   function getSystemStatusComponent() {
     systemStatusComponent ||= createSystemStatusBar({
-      hasUnsavedChanges: () => Store.stateStatus === 'READY' && Store.persistenceFingerprint() !== Store.persistedFingerprint
+      hasUnsavedChanges: () => Store.hasUnsavedChanges()
     });
     return systemStatusComponent;
   }

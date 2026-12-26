@@ -234,8 +234,11 @@ test('R39F-F-12: arquivo estragado recebe mensagem em português e não chega ao
 // Servidor: confirmação de senha e auditoria
 // ============================================================================
 
+/** Relógio do servidor em que cada leitura da hora avança 1 ms: dois eventos só têm o mesmo horário se ele for lido uma vez. */
+const TICKING_CLOCK = `--import=data:text/javascript,${encodeURIComponent('const Real=Date;let last=0;const now=()=>(last=Math.max(Real.now(),last+1));globalThis.Date=class extends Real{constructor(...args){super(...(args.length?args:[now()]))}static now(){return now()}};')}`;
+
 test('R39F-F-13 e R40K-F-09: senha errada é dita sem apontar qual dado, e os eventos de uma gravação têm o mesmo horário', async () => {
-  const context = await office();
+  const context = await office({ env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} ${TICKING_CLOCK}`.trim() } });
   try {
     const attempt = async body => (await context.post('/api/system/backup/create', body)).json();
     const [none, password, code] = [await attempt({}), await attempt({ password: 'Senha-Errada-2026!' }), await attempt({ password: PASSWORD, code: '000000' })];
@@ -287,6 +290,47 @@ test('R39F-F-14: "Alterações não salvas" fica na tela enquanto houver o que g
   pending = false;
   timers.pop()[0]();
   assert.ok(element('systemStatusBar').classes.has('is-transient-hidden'));
+});
+
+test('REV41B-OBS-10: com a gravação falhando, o acervo só é comparado de novo quando algo muda', async () => {
+  let status = 503;
+  const reply = (code, body) => ({ ok: code === 200, status: code, json: async () => body });
+  const loaded = { stateStatus: 'READY', revision: 'r1', state: { processes: [{ id: 'p' }], settings: {} } };
+  globalThis.KellerAuth = { currentUser: master, secureFetch: async (route, options = {}) => (options.method === 'POST' ? reply(status, { ok: status === 200, revision: 'r2' }) : reply(200, structuredClone(loaded))) };
+  globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+  const original = Store.persistenceFingerprint;
+  let comparisons = 0;
+  try {
+    Store.clearSession();
+    assert.equal(Store.hasUnsavedChanges(), false, 'sem acervo aberto, nada espera gravação');
+    await Store.load();
+    await Store.flush();
+    Store.persistenceFingerprint = function counted() { comparisons += 1; return original.call(this); };
+    const ask = times => { comparisons = 0; return [...new Set(Array.from({ length: times }, () => Store.hasUnsavedChanges()))]; };
+    Store.upsert('contacts', { id: 'c', name: 'Contato Teste' });
+    assert.equal(await Store.flush(), false);
+    assert.deepEqual([ask(20), comparisons], [[true], 1]);
+    // Mudança nova: compara mais uma vez.
+    Store.upsert('contacts', { id: 'c', name: 'Contato Alterado' });
+    assert.deepEqual([ask(20), comparisons], [[true], 1]);
+    // A tela desfez a alteração, trocando o estado pela cópia: não há mais o que gravar.
+    const pending = Store.state;
+    Store.state = JSON.parse(Store.persistedFingerprint);
+    assert.deepEqual([ask(20), comparisons], [[false], 1]);
+    // Gravou: a resposta muda sem esperar outra alteração.
+    Store.state = pending;
+    assert.deepEqual(ask(1), [true]);
+    status = 200;
+    assert.equal(await Store.flush(), true);
+    assert.deepEqual(ask(5), [false]);
+  } finally {
+    Store.persistenceFingerprint = original;
+    Store.clearSession();
+    assert.equal(Store.unsavedCheck, null, 'a sessão encerrada não deixa o acervo na memória');
+    delete globalThis.KellerAuth;
+  }
+  const portal = await readFile(new URL('../js/portal.js', import.meta.url), 'utf8');
+  assert.match(portal, /hasUnsavedChanges: \(\) => Store\.hasUnsavedChanges\(\)/);
 });
 
 // ============================================================================
