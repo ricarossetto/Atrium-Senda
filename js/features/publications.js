@@ -25,10 +25,11 @@ import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r38b10.5'
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { publicationLawyersList } from '../core/publication-lawyers.js?v=3.5.0';
 import { officeOabKeys, officeSideLawyers } from '../core/publication-parties.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, publicationInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
+import { createInvolvementIndex, renderOfficeInvolved, publicationInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40g.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { recordInvolvesMember } from '../core/office-involvement.js?v=3.5.0';
+import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40g.1';
+import { recordInvolvesMember } from '../core/office-involvement.js?v=3.6.1-r40g.1';
 
 // A nova tentativa do mesmo envio, depois de uma queda de rede, não manda outro e-mail.
 const emailAttempt = createAttemptKey();
@@ -750,13 +751,11 @@ const setBriefTaskBlocked = value => {
       });
     },
 
-    intimationParties(item, processByNumber = null) {
+    intimationParties(item, findProcess = null) {
       if (isMergedIntimation(item)) return '';
       const direct = String(item.client || '').trim();
       if (direct && !/^(?:cliente|partes?) (?:não|nao) identificad/i.test(direct)) return direct;
-      const process = processByNumber instanceof Map
-        ? processByNumber.get(item.process)
-        : store.state.processes.find(record => record.number === item.process);
+      const process = findProcess ? findProcess(item) : findLinkedProcess(store.state.processes, item);
       return [process?.client, process?.opposingParty]
         .map(value => String(value || '').trim())
         .filter(Boolean)
@@ -799,14 +798,11 @@ const setBriefTaskBlocked = value => {
       const directory = getOfficeDirectory();
       const users = directory.users.length ? directory.users : (store.state.users || []);
       const processes = store.state.processes || [];
-      const processByNumber = new Map();
-      for (const proc of processes) {
-        if (proc?.number && !processByNumber.has(proc.number)) processByNumber.set(proc.number, proc);
-      }
+      const findProcess = linkedProcessFinder(processes);
       const involvementIndex = createInvolvementIndex({ processes, users, teams: directory.teams });
       const involvedFor = item => {
         const people = publicationInvolvedPeople(item, { users, processes, lawyers: publicationLawyersFor(item), index: involvementIndex });
-        const team = teamForTask({ process: item.process }, directory.teams, processes, involvementIndex) || teamForPeople(directory.teams, people);
+        const team = teamForTask(item, directory.teams, processes, involvementIndex) || teamForPeople(directory.teams, people);
         return renderOfficeInvolved({ people, team, escapeHtml, iconSvg });
       };
       const signature = [inboxFilter, inboxSort, inboxCutoff, byId('inboxSearch')?.value || ''].join('|');
@@ -854,7 +850,7 @@ const setBriefTaskBlocked = value => {
         list.innerHTML = items.length ? `${visibleItems.map(item => renderPublicationRow({
           item,
           act: classifyIntimationAct(item.text, item.title, item.type),
-          parties: this.intimationParties(item, processByNumber),
+          parties: this.intimationParties(item, findProcess),
           selected: selectedIntimation === item.id,
           aiClassifier: this.aiClassifierBadgeState(String(item.id)),
           involved: involvedFor(item),
@@ -869,7 +865,7 @@ const setBriefTaskBlocked = value => {
         const urgentBadge = urgent ? '<span class="badge-urgent">URGENTE</span>' : '';
         const importantBadge = item.important ? '<span class="badge-important">IMPORTANTE</span>' : '';
         const untreated = (item.treatmentStatus || 'untreated') === 'untreated';
-        const parties = this.intimationParties(item, processByNumber);
+        const parties = this.intimationParties(item, findProcess);
         return `
         <button class="inbox-row ${selectedIntimation === item.id ? 'active' : ''} ${urgent ? 'is-urgent' : ''} ${item.important ? 'is-important' : ''} ${untreated ? 'row-untreated' : ''}" data-intimation-id="${escapeHtml(item.id)}" aria-label="Publicação ${escapeHtml(item.title)}">
           <span class="inbox-primary">
@@ -1125,7 +1121,7 @@ const setBriefTaskBlocked = value => {
       if (isV2()) {
         const linkedTaskIds = Array.isArray(item.linkedTaskIds) ? item.linkedTaskIds : (item.taskId ? [item.taskId] : []);
         const linkedTasks = (store.state.tasks || []).filter(task => task && task.active !== false && !task.absorbedInto && (linkedTaskIds.includes(task.id) || taskLinksToIntimation(task, item.id)));
-        const linkedProcess = resolvePublicationProcess(store.state, item);
+        const linkedProcess = findLinkedProcess(store.state.processes, item, { anyCollection: true });
         const linkedContact = resolvePublicationContact(store.state, item);
         const linkedWorkActions = (Array.isArray(item.linkedWorkActions) ? item.linkedWorkActions : []).map(relation => ({
           ...relation,
@@ -1526,7 +1522,7 @@ const setBriefTaskBlocked = value => {
     openWorkActionModal(item, type) {
       if (!item?.id || !['appointment', 'deadline', 'note', 'link'].includes(type)) return false;
       const processes = (store.state.processes || []).slice().sort((a, b) => String(a.number || '').localeCompare(String(b.number || ''), 'pt-BR'));
-      const currentProcess = resolvePublicationProcess(store.state, item);
+      const currentProcess = findLinkedProcess(store.state.processes, item);
       const processField = {
         name: 'processId',
         label: type === 'link' ? 'Processo oficial para vincular' : 'Processo relacionado',
@@ -3215,13 +3211,6 @@ function defaultEscapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[character]);
 }
 
-function resolvePublicationProcess(state, item) {
-  const direct = (state.processes || []).find(process => String(process.id) === String(item.processId || ''));
-  if (direct) return direct;
-  const cnj = String(item.process || '').replace(/\D/g, '');
-  return cnj ? (state.processes || []).find(process => String(process.number || '').replace(/\D/g, '') === cnj) || null : null;
-}
-
 function normalizedContactName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -3239,12 +3228,14 @@ function uniqueContactByName(contacts, value) {
 }
 
 function resolvePublicationContact(state, item) {
-  const contacts = Array.isArray(state.contacts) ? state.contacts : [];
+  const allContacts = Array.isArray(state.contacts) ? state.contacts : [];
   const directId = item.contactId || item.clientContactId;
-  const direct = contacts.find(contact => String(contact.id) === String(directId || ''));
+  const direct = allContacts.find(contact => String(contact.id) === String(directId || ''));
   if (direct) return direct;
 
-  const process = resolvePublicationProcess(state, item);
+  // Fora do vínculo direto, só contato do mesmo acervo ou do escritório.
+  const contacts = allContacts.filter(contact => reachableFrom(collectionKey(item), contact));
+  const process = findLinkedProcess(state.processes, item);
   if (process && meaningfulProcessClient(process.client)) {
     const clientName = String(process.client).trim();
     return uniqueContactByName(contacts, clientName) || { id: '', name: clientName };

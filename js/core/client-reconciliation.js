@@ -1,4 +1,4 @@
-import { collectionKey } from './office-scope.js?v=3.6.1-r40f.1';
+import { collectionKey } from './office-scope.js?v=3.6.1-r40g.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;

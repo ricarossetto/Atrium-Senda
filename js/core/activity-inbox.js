@@ -1,3 +1,4 @@
+import { linkedProcessFinder } from './office-scope.js?v=3.6.1-r40g.1';
 import { activeIntimations, publicationsInRecentScope } from './publication-scope.js?v=3.5.0';
 const DAY_MS = 86_400_000;
 const TERMINAL_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada', 'descartada']);
@@ -9,13 +10,13 @@ export function buildActivityInbox(state = {}, { now = new Date(), maxItems = 80
   const today = startOfDay(now);
   const horizon = today + (7 * DAY_MS);
   const processById = new Map((state.processes || []).map(item => [String(item?.id || ''), item]));
-  const processByNumber = new Map((state.processes || []).map(item => [digits(item?.number), item]).filter(([key]) => key));
+  const linkedProcess = linkedProcessFinder(state.processes);
   const acknowledgements = state.settings?.activityInboxAcknowledged || {};
   const items = [];
 
   for (const publication of activeIntimations(publicationsInRecentScope(state.intimations, { now }))) {
     if (!publication?.id || isTreatedPublication(publication)) continue;
-    const process = linkedProcess(publication, processById, processByNumber);
+    const process = linkedProcess(publication);
     const unread = publication.unread !== false;
     items.push(activity({
       key: `publication:${publication.id}`, type: 'publication', priority: unread ? 2 : 1,
@@ -31,7 +32,7 @@ export function buildActivityInbox(state = {}, { now = new Date(), maxItems = 80
     if (!task?.id || task.active === false || task.absorbedInto || TERMINAL_STATUSES.has(normalized(task.status))) continue;
     const due = parseDate(task.fatalDeadline || task.deadline);
     if (!due || due > horizon) continue;
-    const process = linkedProcess(task, processById, processByNumber);
+    const process = linkedProcess(task);
     const overdue = due < today;
     items.push(activity({
       key: `task:${task.id}`, type: overdue ? 'overdue-task' : 'upcoming-task', priority: overdue ? 3 : 2,
@@ -47,7 +48,7 @@ export function buildActivityInbox(state = {}, { now = new Date(), maxItems = 80
     if (!appointment?.id || TERMINAL_STATUSES.has(normalized(appointment.status))) continue;
     const date = parseDate(appointment.date || appointment.startAt);
     if (!date || date < today || date > horizon) continue;
-    const process = linkedProcess(appointment, processById, processByNumber);
+    const process = linkedProcess(appointment);
     items.push(activity({
       key: `agenda:${appointment.id}`, type: 'appointment', priority: 1, title: 'Compromisso nos próximos 7 dias',
       context: join(appointment.title, appointment.process || process?.number, appointment.client || process?.client),
@@ -71,7 +72,7 @@ export function buildActivityInbox(state = {}, { now = new Date(), maxItems = 80
 
   for (const suggestion of reconciliationSuggestions(state)) {
     if (!suggestion?.id || ['dismissed', 'accepted'].includes(suggestion.status)) continue;
-    const process = processById.get(String(suggestion.processId || '')) || processByNumber.get(digits(suggestion.processNumber));
+    const process = linkedProcess(suggestion);
     if (!process?.id) continue;
     items.push(activity({
       key: `reconciliation:${suggestion.id}`, type: 'reconciliation', priority: 1,
@@ -135,10 +136,6 @@ export function acknowledgeActivity(state, item) {
 function activity(value) {
   return Object.freeze({ ...value, origin: value.origin || 'ATRIUM', context: value.context || 'Sem contexto adicional', date: value.date || '', acknowledgeable: Boolean(value.acknowledgeable), signature: String(value.signature || '') });
 }
-function linkedProcess(record, byId, byNumber) {
-  if (record?.processId && byId.has(String(record.processId))) return byId.get(String(record.processId));
-  return byNumber.get(digits(record?.process)) || null;
-}
 function isTreatedPublication(item) { return ['treated', 'tratada', 'discarded', 'descartada'].includes(normalized(item?.treatmentStatus)); }
 function needsDocumentReview(item) {
   const classification = normalized(item.metadata?.classificationStatus || item.classificationStatus || item.reviewStatus);
@@ -156,7 +153,6 @@ function confidenceLabel(value) {
   return Number.isFinite(number) ? `Confiança informada: ${Math.round(number * 100)}%` : '';
 }
 function normalized(value) { return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(); }
-function digits(value) { return String(value || '').replace(/\D/g, ''); }
 function join(...values) { return [...new Set(values.map(value => String(value || '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' · '); }
 function startOfDay(value) {
   const date = value instanceof Date ? new Date(value) : new Date(value);

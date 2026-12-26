@@ -1,7 +1,7 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40b.4';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
+import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40g.1';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
 import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r35b.1';
@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40f.1';
+import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40g.1';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -479,7 +479,7 @@ export function createProcessesFeature({
 
         const nbChip = item.nb ? `<span class="nb-chip" title="Número do Benefício INSS">NB ${escapeHtml(item.nb)}</span>` : '';
         const riskChip = item.risk ? `<span class="risk-chip ${item.risk === 'remoto' ? 'remoto' : item.risk === 'possivel' ? 'possivel' : 'provavel'}" title="Probabilidade de Êxito">${item.risk === 'remoto' ? 'Risco Alto' : item.risk === 'possivel' ? 'Risco Médio' : 'Êxito Provável'}</span>` : '';
-        const tjrsButton = canConsultTjrs(item) ? `<button type="button" class="btn-tjrs-consult" data-tjrs-consult="${escapeHtml(item.number)}" title="Atualizar o processo com os dados disponíveis no TJRS">${iconSvg('court')}Atualizar TJRS</button>` : '';
+        const tjrsButton = canConsultTjrs(item) ? `<button type="button" class="btn-tjrs-consult" data-tjrs-consult="${escapeHtml(item.number)}" data-tjrs-process-id="${escapeHtml(item.id)}" title="Atualizar o processo com os dados disponíveis no TJRS">${iconSvg('court')}Atualizar TJRS</button>` : '';
 
         const clientPosition = item.clientPosition ? `<small style="color:var(--gold-soft);">${escapeHtml(item.clientPosition)}</small> ` : '';
         const opposingParty = item.opposingParty ? `<small> vs ${escapeHtml(item.opposingParty)}</small>` : '';
@@ -825,7 +825,8 @@ export function createProcessesFeature({
     async consultTjrs(button, fallbackItem = null) {
       const processNumber = button?.dataset?.tjrsConsult || fallbackItem?.number;
       const cleanTarget = normalizeCnj(processNumber);
-      const process = fallbackItem || store.state.processes.find(item => item.number === processNumber || (cleanTarget && normalizeCnj(item.number) === cleanTarget));
+      const process = fallbackItem || store.state.processes.find(item => String(item.id) === button?.dataset?.tjrsProcessId)
+        || findLinkedProcess(store.state.processes, { process: cleanTarget || processNumber }, { anyCollection: true });
       if (!process?.id) {
         showToast?.('Processo local não encontrado para atualização.', 'error');
         return false;
@@ -1048,7 +1049,7 @@ export function createProcessesFeature({
         if (Array.isArray(result.processes)) {
           store.state.processes = result.processes;
         } else if (result.process?.id) {
-          const idx = store.state.processes.findIndex(p => p.id === result.process.id || p.number === result.process.number);
+          const idx = store.state.processes.findIndex(p => collectionKey(p) === collectionKey(result.process) && (p.id === result.process.id || p.number === result.process.number));
           if (idx >= 0) {
             store.state.processes[idx] = { ...store.state.processes[idx], ...result.process };
           }

@@ -3,18 +3,19 @@ import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
-import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
+import { findLinkedProcess } from '../core/office-scope.js?v=3.6.1-r40g.1';
+import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40g.1';
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b6.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r40g.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { refreshCompletionNotifications } from '../core/notification-inbox.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
+import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40g.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 
@@ -1334,10 +1335,8 @@ export function createTasksFeature({
         if (processButton) {
           event.stopPropagation();
           const raw = processButton.dataset.dashboardProcessOpen;
-          const rawDigits = String(raw || '').replace(/\D/g, '');
-          const proc = (store.state.processes || []).find(item =>
-            item.number === raw || (rawDigits && String(item.number || '').replace(/\D/g, '') === rawDigits)
-          );
+          const task = (store.state.tasks || []).find(item => String(item.id) === String(processButton.dataset.processTaskId));
+          const proc = findLinkedProcess(store.state.processes, { ...task, process: raw }, { anyCollection: true });
           if (proc) onOpenProcess?.(proc);
           return;
         }
@@ -2185,13 +2184,7 @@ export function createTasksFeature({
       const cleanTitle = decodeHtmlEntities(defaults.title || '');
       const hasPublicationContext = Boolean(defaults.intimationId || defaults.sourceIntimationId || /djen|datajud|publica/i.test(String(defaults.source || '')));
 
-      const rawProcessNumber = String(defaults.process || defaults.processNumber || '').trim();
-      const cleanProcessDigits = rawProcessNumber.replace(/\D/g, '');
-      const linkedProcess = processes.find(p =>
-        (defaults.processId && String(p.id) === String(defaults.processId)) ||
-        (rawProcessNumber && String(p.number || p.protocol || '').trim() === rawProcessNumber) ||
-        (cleanProcessDigits && String(p.number || '').replace(/\D/g, '') === cleanProcessDigits)
-      );
+      const linkedProcess = findLinkedProcess(processes, defaults, { anyCollection: true });
 
       let completionBarHtml = '';
       if (defaults.id) {

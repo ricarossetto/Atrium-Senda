@@ -1,3 +1,4 @@
+import { collectionKey, findLinkedProcess, linkedProcessFinder, reachableFrom } from './office-scope.js?v=3.6.1-r40g.1';
 import { memberAvatarHtml } from './member-avatar.js?v=3.5.0';
 import { publicationLawyersList } from './publication-lawyers.js?v=3.5.0';
 import { officeSideLawyers } from './publication-parties.js?v=3.5.0';
@@ -13,23 +14,7 @@ export function firstName(value) {
 const digitsOf = value => String(value || '').replace(/\D/g, '');
 
 export function createInvolvementIndex({ processes = [], intimations = [], users = [], teams = [] } = {}) {
-  const processByKey = new Map();
-  const processByDigits = new Map();
-  const pubProcessByDigits = new Map();
-  const processList = Array.isArray(processes) ? processes : [];
-  for (let i = 0; i < processList.length; i++) {
-    const process = processList[i];
-    if (!process) continue;
-    const entry = { item: process, pos: i };
-    const id = String(process.id || process.externalId || '').trim();
-    const num = String(process.number || process.processNumber || '').trim();
-    const numDigits = digitsOf(num);
-    if (id && !processByKey.has(id)) processByKey.set(id, entry);
-    if (num && !processByKey.has(num)) processByKey.set(num, entry);
-    if (numDigits && !processByDigits.has(numDigits)) processByDigits.set(numDigits, entry);
-    const pubDigits = digitsOf(process.number || process.externalId);
-    if (pubDigits && !pubProcessByDigits.has(pubDigits)) pubProcessByDigits.set(pubDigits, process);
-  }
+  const findProcess = linkedProcessFinder(processes);
 
   const intimationById = new Map();
   const intimationsByProcessDigits = new Map();
@@ -85,9 +70,7 @@ export function createInvolvementIndex({ processes = [], intimations = [], users
   }
 
   return {
-    processByKey,
-    processByDigits,
-    pubProcessByDigits,
+    findProcess,
     intimationById,
     intimationsByProcessDigits,
     userById,
@@ -139,21 +122,15 @@ export function peopleFromResponsibleText(value, users = [], userByName = null) 
 
 const GENERIC_RESPONSIBLE = /^(?:advogad[ao]|respons[aá]vel|n[aã]o atribu[ií]do|sem respons[aá]vel|equipe|—|-)$/i;
 
+function linkedProcess(record, processes, index) {
+  const options = { anyCollection: true };
+  return index ? index.findProcess(record, options) : findLinkedProcess(processes, record, options);
+}
+
 export function processForTask(task, processes = [], index = null) {
-  const taskProcess = String(task?.processId || task?.process || task?.processNumber || '').trim();
-  if (!taskProcess) return null;
-  if (index) {
-    const byKey = index.processByKey.get(taskProcess);
-    const taskDigits = digitsOf(taskProcess);
-    const byDigits = taskDigits ? index.processByDigits.get(taskDigits) : null;
-    if (byKey && byDigits) return byKey.pos <= byDigits.pos ? byKey.item : byDigits.item;
-    return byKey?.item || byDigits?.item || null;
-  }
-  return (Array.isArray(processes) ? processes : []).find(process => {
-    const id = String(process?.id || process?.externalId || '').trim();
-    const number = String(process?.number || process?.processNumber || '').trim();
-    return id === taskProcess || number === taskProcess || (digitsOf(number) && digitsOf(number) === digitsOf(taskProcess));
-  }) || null;
+  // O vínculo de dados antigos pode trazer o número, e o campo do número pode trazer o id.
+  const number = task?.process || task?.processNumber || task?.processId;
+  return linkedProcess({ ...task, processId: task?.processId || number, process: number }, processes, index);
 }
 
 export function teamForTask(task, teams = [], processes = [], index = null) {
@@ -196,13 +173,14 @@ export function taskInvolvedPeople(task, users = [], processes = [], intimations
     const fromPublication = publicationInvolvedPeople(intimation, { users, processes, lawyers: sideLawyers, index });
     if (fromPublication.length) return fromPublication;
   }
+  const collection = collectionKey(task);
   const taskProcessDigits = String(task?.process || task?.processNumber || '').replace(/\D/g, '');
   if (taskProcessDigits) {
     const sibling = index
-      ? (index.intimationsByProcessDigits.get(taskProcessDigits) || []).find(item => String(item?.id || '') !== intimationId && publicationLawyersList(item).length)
+      ? (index.intimationsByProcessDigits.get(taskProcessDigits) || []).find(item => reachableFrom(collection, item) && String(item?.id || '') !== intimationId && publicationLawyersList(item).length)
       : (Array.isArray(intimations) ? intimations : [])
           .filter(item => String(item?.process || item?.processNumber || '').replace(/\D/g, '') === taskProcessDigits)
-          .filter(item => String(item?.id || '') !== intimationId)
+          .filter(item => reachableFrom(collection, item) && String(item?.id || '') !== intimationId)
           .sort((left, right) => String(right?.publishedAt || right?.disponibilizadoEm || '').localeCompare(String(left?.publishedAt || left?.disponibilizadoEm || '')))
           .find(item => publicationLawyersList(item).length);
     if (sibling) {
@@ -216,10 +194,7 @@ export function taskInvolvedPeople(task, users = [], processes = [], intimations
 }
 
 export function publicationInvolvedPeople(item, { users = [], processes = [], lawyers = [], index = null } = {}) {
-  const itemDigits = digitsOf(item?.process);
-  const linked = index
-    ? (itemDigits ? (index.pubProcessByDigits.get(itemDigits) || null) : null)
-    : (Array.isArray(processes) ? processes : []).find(process => digitsOf(process?.number || process?.externalId) && digitsOf(process?.number || process?.externalId) === itemDigits);
+  const linked = linkedProcess(item, processes, index);
   const fromProcess = involvedPeopleFromIds(linked?.responsibleUserIds, users, index?.userById || null);
   if (fromProcess.length) return fromProcess;
   const fromProcessText = peopleFromResponsibleText(linked?.responsible, users, index?.userByName || null);

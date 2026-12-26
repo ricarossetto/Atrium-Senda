@@ -1,5 +1,6 @@
 // Lucian UX/UI Prompt #440 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#440
 import { iconSvg } from './icons.js?v=3.5.0';
+import { findLinkedProcess, linkedProcessFinder } from '../../core/office-scope.js?v=3.6.1-r40g.1';
 import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
 
 export const KANBAN_COLUMN_LIMIT = 200;
@@ -12,21 +13,10 @@ export function safeColumnColor(value, fallback = '#c9a84c') {
 }
 
 // Índice por render para resolver vínculos sem varredura por cartão.
-// Mesma semântica dos finds originais (first-match; String() em ids de
-// processo/contato, === estrito em intimação). Reconstruído a cada render:
+// Processo pelo vínculo e pelo acervo da tarefa; contato e intimação pelo
+// primeiro id igual (String() em contato, === estrito em intimação). Reconstruído a cada render:
 // as coleções são mutadas in place, então cache entre renders é proibido.
 export function buildTaskLinkLookup(processes = [], contacts = [], intimations = []) {
-  const procById = new Map();
-  const procByNumber = new Map();
-  for (const process of processes || []) {
-    if (!process) continue;
-    const id = String(process.id || '');
-    if (id && !procById.has(id)) procById.set(id, process);
-    const externalId = String(process.externalId || '');
-    if (externalId && !procById.has(externalId)) procById.set(externalId, process);
-    const number = String(process.number || '').replace(/\D/g, '');
-    if (number && !procByNumber.has(number)) procByNumber.set(number, process);
-  }
   const contactById = new Map();
   for (const contact of contacts || []) {
     if (!contact) continue;
@@ -38,7 +28,7 @@ export function buildTaskLinkLookup(processes = [], contacts = [], intimations =
     if (intimation?.id === undefined || intimation?.id === null || intimation?.id === '') continue;
     if (!intimationById.has(intimation.id)) intimationById.set(intimation.id, intimation);
   }
-  return { procById, procByNumber, contactById, intimationById };
+  return { findProcess: linkedProcessFinder(processes), contactById, intimationById };
 }
 
 export function resolveTaskClient(task, processes = [], contacts = [], intimations = [], lookup = null) {
@@ -46,25 +36,13 @@ export function resolveTaskClient(task, processes = [], contacts = [], intimatio
 
   if (task.client && !isGeneric(task.client)) return String(task.client).trim();
 
-  const taskCnjNorm = String(task.process || task.processNumber || '').replace(/\D/g, '');
-  const taskProcId = String(task.processId || '').trim();
-
-  const findProcessById = id => lookup ? lookup.procById.get(id) || null
-    : (processes || []).find(p => String(p.id) === id || String(p.externalId) === id) || null;
-  const findProcessByNumber = digits => lookup ? lookup.procByNumber.get(digits) || null
-    : (processes || []).find(p => String(p.number || '').replace(/\D/g, '') === digits) || null;
   const findContactById = id => lookup ? lookup.contactById.get(String(id)) || null
     : (contacts || []).find(c => String(c.id) === String(id)) || null;
   const findIntimationById = id => lookup ? lookup.intimationById.get(id) || null
     : (Array.isArray(intimations) && intimations.length ? intimations.find(i => i.id === id) || null : null);
 
-  let proc = null;
-  if (taskProcId) {
-    proc = findProcessById(taskProcId);
-  }
-  if (!proc && taskCnjNorm) {
-    proc = findProcessByNumber(taskCnjNorm);
-  }
+  // O cliente do cadastro particular não aparece como se fosse o da tarefa do escritório.
+  const proc = lookup ? lookup.findProcess(task) : findLinkedProcess(processes, task);
 
   if (proc) {
     if (proc.client && !isGeneric(proc.client)) return String(proc.client).trim();
@@ -528,7 +506,7 @@ export function renderTaskListRow({
           <strong>${escapeHtml(clientResolved || 'Cliente não vinculado')}</strong>
         </span>
         ${task.process ? `
-          <button type="button" class="task-context-badge process" data-dashboard-process-open="${escapeHtml(task.process)}" title="Acessar processo" aria-label="Abrir processo ${escapeHtml(task.process)}">
+          <button type="button" class="task-context-badge process" data-dashboard-process-open="${escapeHtml(task.process)}" data-process-task-id="${escapeHtml(task.id)}" title="Acessar processo" aria-label="Abrir processo ${escapeHtml(task.process)}">
             ${iconSvg('processes')}
             <b>${escapeHtml(task.process)}</b>
           </button>

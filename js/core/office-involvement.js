@@ -1,3 +1,4 @@
+import { findLinkedProcess } from './office-scope.js?v=3.6.1-r40g.1';
 import { memberKeys, normalizeMemberKey } from './task-assignees.js?v=3.5.0';
 
 function text(value) {
@@ -18,16 +19,7 @@ function grantExpiryMs(value) {
 }
 
 export function findProcessForRecord(record, processes) {
-  const list = Array.isArray(processes) ? processes : [];
-  if (!record || !list.length) return null;
-  const processId = text(record.processId);
-  if (processId) {
-    const byId = list.find(process => String(process?.id || '') === processId);
-    if (byId) return byId;
-  }
-  const clean = digits(record.process || record.processNumber);
-  if (!clean) return null;
-  return list.find(process => digits(process?.number || process?.protocol) === clean) || null;
+  return findLinkedProcess(processes, record, { anyCollection: true });
 }
 
 export function userInvolvedInProcess(process, me, teams = []) {
