@@ -1,7 +1,7 @@
 /**
  * Recorrência de compromissos e tarefas (séries com escopo de edição).
  *
- * Modelo: o registro mestre guarda `recurrence: { rule, seriesId, startDate }`;
+ * Modelo: o registro mestre guarda `recurrence: { rule, seriesId, startDate }` (e `splitFrom`, quando nasceu de uma divisão);
  * ocorrências são **virtuais** (materializadas na leitura por
  * `materializeSeries`) e exceções ficam persistidas como itens próprios com
  * `recurrence.exceptionOf` + `occurrenceDate` (inclusive tombstone `skipped`).
@@ -316,7 +316,9 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
       recurrence: {
         rule: splitRule,
         seriesId,
-        startDate: splitStart
+        startDate: splitStart,
+        // O servidor usa a origem para desfazer a divisão inteira se recusar a série nova.
+        splitFrom: master.id
       },
       ...(master.date !== undefined ? { date: splitStart } : {}),
       ...(master.deadline !== undefined ? { deadline: splitStart } : {})
