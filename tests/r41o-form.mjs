@@ -21,6 +21,8 @@ class Field {
   addEventListener(type, listener) { this.listeners.push([type, listener]); }
   /** O campo da tela, onde o módulo põe o aviso que muda com o que a pessoa faz. */
   closest() { return { querySelector: () => this.hint || null, appendChild: hint => { this.hint = hint; } }; }
+  /** O módulo avisa os ouvintes quando ele mesmo troca o valor. */
+  dispatchEvent({ type }) { this.emit(type); }
   emit(...types) { for (const [type, listener] of this.listeners) if (types.includes(type)) listener({ currentTarget: this }); }
 }
 

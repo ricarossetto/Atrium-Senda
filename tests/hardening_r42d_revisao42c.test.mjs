@@ -274,6 +274,15 @@ test('REV42C-OBS-04: repetir uma consulta parcial do TJRS não apaga andamento g
     shifted = sync(shifted, [movement({ sequenceNumber })]);
     assert.deepEqual(stored(shifted), [`|1||d2`, `|${sequenceNumber}||`].sort(), `sequência ${sequenceNumber}`);
   }
+  // Sem identidade igual, a impressão digital da fonte escolhe o par, e depois a sequência.
+  const prints = sync(BASE, [movement(print('a')), movement(print('b'))]);
+  assert.deepEqual(stored(sync(prints, [movement({ sequenceNumber: 9, ...print('b') })])), ['|9|b|', '||a|']);
+  const numbered = sync(BASE, [movement({ sequenceNumber: 1, ...print('a') }), movement({ sequenceNumber: 2, ...print('b') })]);
+  assert.deepEqual(stored(sync(numbered, [movement({ sequenceNumber: 2 })])), ['|1|a|', '|2||']);
+  // Um para um: de dois andamentos que chegam sem número, só um pode ser o que já estava gravado com ele.
+  for (const more of [[documents('d1'), documents('d2')], [{ sequenceNumber: 1 }, { sequenceNumber: 2 }]]) {
+    assert.equal(sync(sync(BASE, [movement({ eventNumber: 5 })]), more.map(item => movement(item))).movements.length, 2, JSON.stringify(more));
+  }
   // Um documento novo não toma o lugar de quem está na mesma consulta.
   const added = sync(sync(BASE, [movement({ sequenceNumber: 1 }), movement(documents('d2'))]), [movement(documents('d9')), movement({ sequenceNumber: 5 })]);
   assert.deepEqual(stored(added), ['|5||', '|||d2', '|||d9'].sort());
