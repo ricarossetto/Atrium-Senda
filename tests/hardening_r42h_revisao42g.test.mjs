@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { expectedFees } from '../js/core/plan-access.js';
-import { generate, withForm } from './r42e-fees.mjs';
+import { editEntry } from './r42a-financial.mjs';
+import { generate, hint, launch, withForm } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
 const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
@@ -68,4 +69,101 @@ test('REV42G-OBS-01: seguir o conselho no formulário grava só o tipo', async (
       assert.deepEqual([contract(saved).notice, /\[/.test(clause(saved))], ['', false]);
     }
   });
+});
+
+const NOT_APPLIED = 'Não se aplica a este tipo de lançamento.';
+const FROM_PROCESS = 'Valem os honorários já informados no processo. Para mudar, abra o processo.';
+const BLANK = 'Deixe em branco se não houver percentual.';
+const NO_CHARGE = 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.';
+const ONLY = { fixo: 'O processo guarda um valor fixo só: para manter o atual, não salve este lançamento.', mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.', rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.' };
+const installment = amount => [{ id: 'i1', amount, status: 'pendente', dueDate: '2099-07-01' }];
+
+test('REV42G-OBS-02: fixo sobre fixo e mensal sobre mensal dizem o valor que trocam', async () => {
+  const PARCELS = 'O previsto continua sendo a soma das parcelas.';
+  for (const [type, field, other, what] of [['fixo', 'feeAmount', 'feeMonthly', 'o valor fixo'], ['mensal', 'feeMonthly', 'feeAmount', 'a mensalidade']]) {
+    const process = { ...BASE, feeType: type, [field]: 1200 };
+    const replaced = (from, to, middle = '') => `${NOT_APPLIED} Este lançamento substitui ${what} de ${from} por ${to}. ${middle}${ONLY[type]}`;
+    for (const [current, typed, text, written] of [
+      [process, '500', replaced('1200.00', '500.00'), 500],
+      [process, '1500', replaced('1200.00', '1500.00'), 1500],
+      [process, '0', replaced('1200.00', '0.00'), 0],
+      [process, '1200.01', replaced('1200.00', '1200.01'), 1200.01],
+      // O que está gravado no outro campo não conta neste tipo, e nada muda nele.
+      [{ ...process, [other]: 800 }, '500', replaced('1200.00', '500.00'), 500],
+      [{ ...process, ...REQUEST, feePercentage: 30 }, '500', replaced('1200.00', '500.00'), 500],
+      [{ ...process, feeInstallments: installment(500) }, '700', replaced('1200.00', '700.00', `${PARCELS} `), 700],
+      // O mesmo valor, escrito de outro jeito ou gravado com mais casas, não troca nada.
+      [process, '1200', NOT_APPLIED, 1200],
+      [process, '1200.00', NOT_APPLIED, 1200],
+      [{ ...process, [field]: '1200.00' }, '1200', NOT_APPLIED, 1200],
+      [{ ...process, [field]: 33.36333 }, '33.36', NOT_APPLIED, 33.36],
+      // Sem valor antes, ou com ele em zero, nada se perde.
+      [{ ...process, [field]: null }, '500', NOT_APPLIED, 500],
+      [{ ...process, [field]: 0, [other]: 800 }, '500', NOT_APPLIED, 500]
+    ]) {
+      const label = JSON.stringify([type, current.feeAmount ?? null, current.feeMonthly ?? null, typed]);
+      const entry = launch(current, type, typed);
+      assert.equal(hint(entry), text, label);
+      const saved = await entry.send();
+      assert.deepEqual([saved.feeType, saved[field], saved[other], saved.feePercentage], [type, written, current[other], current.feePercentage], `${label}: só este campo é gravado`);
+    }
+    // O tipo ainda sem valor próprio conta o que houver nos outros campos, e isso deixa de contar.
+    const borrowed = launch({ ...process, [field]: null, [other]: 800 }, type, '500');
+    assert.equal(hint(borrowed), `${NOT_APPLIED} Com este lançamento, ${type === 'fixo' ? 'a mensalidade' : 'o valor fixo'} de 800.00 deixa de contar. Para manter os dois, edite o processo.`);
+    assert.equal(expectedFees(await borrowed.send()), 500);
+    assert.equal(hint(launch({ ...REQUEST, feeType: type, feePercentage: 30 }, type, '500')), `${NOT_APPLIED} Com este lançamento, o êxito de 3000.00 deixa de contar. Para manter os dois, edite o processo.`);
+    // Sem valor digitado, ou com um que não seria gravado, não há o que comparar.
+    for (const typed of ['', ' ', '-5', 'x']) assert.equal(hint(launch(process, type, typed)), NOT_APPLIED, JSON.stringify([type, typed]));
+    // Editar o próprio lançamento é mudar o que está à vista.
+    const editing = launch(process, type, '');
+    editing.feature.editRecord({ processId: 'p1', kind: 'honorarios' });
+    editing.type({ finGrossInput: '500' });
+    assert.equal(hint(editing), NOT_APPLIED);
+    assert.equal((await editEntry(process, 'honorarios', { grossAmount: '500' }))[field], 500);
+  }
+});
+
+test('REV42G-OBS-02: requisição sobre requisição diz o valor que troca', async () => {
+  const success = { feeType: 'exito', feePercentage: 30 };
+  const replaced = (before, from, to, middle = '') => `${before} Este lançamento substitui o valor da requisição de ${from} por ${to}. ${middle}${ONLY.rpv}`;
+  for (const [process, typed, text, [before, after]] of [
+    // O caso da revisão: o previsto caía de 3.000 para 150 em silêncio.
+    [{ ...REQUEST, ...success }, '500', replaced(FROM_PROCESS, '10000.00', '500.00'), [3000, 150]],
+    [{ ...REQUEST, ...success }, '20000', replaced(FROM_PROCESS, '10000.00', '20000.00'), [3000, 6000]],
+    [{ ...REQUEST, ...success }, '0', replaced(FROM_PROCESS, '10000.00', '0.00'), [3000, 0]],
+    // Valor só no campo antigo, honorário que não depende da requisição, sem honorários e com parcelas.
+    [{ ...REQUEST, ...success, requisitionAmount: null, rpvAmount: 12000 }, '500', replaced(FROM_PROCESS, '12000.00', '500.00'), [3600, 150]],
+    [{ ...REQUEST, feeType: 'fixo', feeAmount: 1200 }, '500', replaced(FROM_PROCESS, '10000.00', '500.00'), [1200, 1200]],
+    [REQUEST, '500', replaced(BLANK, '10000.00', '500.00'), [0, 0]],
+    [{ ...REQUEST, feeType: 'fixo', feeAmount: 0 }, '500', replaced(NO_CHARGE, '10000.00', '500.00'), [0, 0]],
+    [{ ...REQUEST, ...success, feeInstallments: installment(500) }, '700', replaced(FROM_PROCESS, '10000.00', '700.00', 'O previsto continua sendo a soma das parcelas. '), [3000, 210]],
+    // Registro antigo: o valor à vista deixa de valer, e o aviso repete que ele pode ser o da causa.
+    [{ ...OLD, ...success }, '10000', replaced(FROM_PROCESS, '45000.00, que pode ser o da causa,', '10000.00'), [13500, 3000]],
+    // Nada se perde: o mesmo valor, a primeira requisição, a que não tinha valor e o valor da causa, que não é requisição.
+    [{ ...REQUEST, ...success }, '10000.00', FROM_PROCESS, [3000, 3000]],
+    [{ ...REQUEST, ...success, requisitionAmount: null, rpvAmount: 12000 }, '12000', FROM_PROCESS, [3600, 3600]],
+    [{ ...OLD, ...success }, '45000', FROM_PROCESS, [13500, 13500]],
+    [{ ...BASE, ...success }, '500', FROM_PROCESS, [0, 150]],
+    [{ ...BASE, ...success, economicValue: 45000 }, '500', FROM_PROCESS, [0, 150]],
+    [{ ...REQUEST, ...success, requisitionAmount: null }, '500', FROM_PROCESS, [0, 150]],
+    [{ ...REQUEST, ...success, requisitionAmount: 0 }, '500', FROM_PROCESS, [0, 150]],
+    [{ ...OLD, ...success, economicValueIsCaseValue: true }, '500', FROM_PROCESS, [0, 150]]
+  ]) {
+    const label = JSON.stringify([process.requisitionAmount ?? null, process.rpvAmount ?? null, process.economicValue ?? null, typed]);
+    const entry = launch(process, 'rpv', typed);
+    assert.equal(hint(entry), text, label);
+    const saved = await entry.send();
+    assert.deepEqual([saved.requisitionAmount, saved.rpvAmount, saved.economicValue, saved.feeAmount, saved.feePercentage], [Number(typed), process.rpvAmount, process.economicValue, process.feeAmount, process.feePercentage], `${label}: só o valor da requisição é gravado`);
+    assert.deepEqual([expectedFees(process), expectedFees(saved)], [before, after], `${label}: honorários previstos`);
+  }
+  // O percentual digitado em processo sem honorários continua valendo, e o aviso fica.
+  const typed = launch(REQUEST, 'rpv', '500', '30');
+  assert.equal(hint(typed), replaced(BLANK, '10000.00', '500.00'));
+  assert.equal((await typed.send()).feePercentage, 30);
+  for (const gross of ['', '-5', 'x']) assert.equal(hint(launch({ ...REQUEST, ...success }, 'rpv', gross)), FROM_PROCESS, JSON.stringify(gross));
+  // Editar a requisição é mudar o valor que está à vista.
+  const editing = launch({ ...REQUEST, ...success }, 'rpv', '');
+  editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
+  editing.type({ finGrossInput: '500' });
+  assert.equal(hint(editing), BLANK, 'na edição, o percentual da requisição pode ser mudado');
 });

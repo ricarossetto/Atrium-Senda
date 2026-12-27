@@ -846,12 +846,13 @@ export function createFinancialFeature({
       else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
       const hint = byId('finFeePctHint');
       const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: field.value }, formatCurrency);
-      if (hint) hint.textContent = !applies ? ['Não se aplica a este tipo de lançamento.', replacement].filter(Boolean).join(' ')
+      const message = !applies ? 'Não se aplica a este tipo de lançamento.'
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
-        : entryType === 'exito' ? editingEntry ? '' : [successBaseHint(owner, formatCurrency), replacement].filter(Boolean).join(' ')
+        : entryType === 'exito' ? editingEntry ? '' : successBaseHint(owner, formatCurrency)
         : !hasNoFees(owner) && hasNoCharge(owner) ? 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.'
         : 'Deixe em branco se não houver percentual.';
+      if (hint) hint.textContent = [message, replacement].filter(Boolean).join(' ');
     },
 
     async handleEntrySubmit(event) {
@@ -1045,18 +1046,28 @@ function successBaseHint(owner, formatCurrency) {
 }
 
 const FEE_TYPE_NAMES = Object.freeze({ exito: 'Êxito', fixo: 'Fixo', mensal: 'Mensal' });
+/** O processo guarda um valor de cada: quem lança outro do mesmo tipo o substitui. */
+const ONLY_ONE = Object.freeze({
+  exito: 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.',
+  fixo: 'O processo guarda um valor fixo só: para manter o atual, não salve este lançamento.',
+  mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.',
+  rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.'
+});
+const PARCELS_PREVAIL = 'O previsto continua sendo a soma das parcelas.';
+const hasParcels = process => Array.isArray(process?.feeInstallments) && process.feeInstallments.length > 0;
 
 /**
  * O lançamento de honorários grava um campo e muda o tipo do processo. Se isso troca um valor que ele já tinha, ou faz algum
- * deixar de contar no previsto, a pessoa precisa saber antes de salvar. O de êxito troca também o percentual; por isso, avisa
- * até em processo que já é de êxito, quando o que está digitado muda o valor ou o percentual gravado. `typed` é o que está
- * nos campos; o percentual fica vazio nos outros tipos.
+ * deixar de contar no previsto, a pessoa precisa saber antes de salvar. Em processo que já é do mesmo tipo, avisa quando o que
+ * está digitado muda o valor gravado ou, no êxito, também o percentual. `typed` é o que está nos campos; o percentual fica
+ * vazio nos outros tipos, e valor que não seria gravado conta como não digitado.
  */
 function replacementHint(owner, entryType, typed, formatCurrency) {
   const written = FEE_FIELD[entryType];
-  const [gross, percentage] = [typed.gross, typed.percentage].map(value => String(value ?? '').trim());
+  const [gross, percentage] = [Number(typed.gross) >= 0 ? typed.gross : '', typed.percentage].map(value => String(value ?? '').trim());
+  if (entryType === 'rpv') return requisitionReplacementHint(owner, gross, formatCurrency);
   const again = owner?.feeType === entryType;
-  if (!owner || !written || (again && (entryType !== 'exito' || !gross || !percentage))) return '';
+  if (!owner || !written || (again && (!gross || (entryType === 'exito' && !percentage)))) return '';
   const counts = field => finiteAmount(owner[field]) > 0 && expectedFees({ ...owner, [field]: Number(owner[field]) + 1 }) !== expectedFees(owner);
   const success = percentageCounts(owner) ? successFees(owner) : 0;
   // Em processo de êxito com requisição, conta o percentual sobre ela. O valor gravado costuma ser uma cópia dele; se foi
@@ -1065,22 +1076,35 @@ function replacementHint(owner, entryType, typed, formatCurrency) {
   const copy = stored && roundCents(finiteAmount(owner.feeAmount)) === success;
   const names = { feeAmount: owner.feeType !== 'exito' ? 'o valor fixo' : stored && !copy ? 'o êxito gravado' : 'o êxito', feeMonthly: 'a mensalidade' };
   const named = field => `${names[field]} de ${formatCurrency(finiteAmount(owner[field]))}`;
-  const kept = again ? roundCents(finiteAmount(owner.feeAmount)) === successAmount(owner, finiteAmount(gross), percentage) : copy && written === 'feeAmount';
-  const replaced = finiteAmount(owner[written]) > 0 && !kept ? named(written) : '';
+  const saved = entryType === 'exito' ? successAmount(owner, finiteAmount(gross), percentage) : roundCents(gross);
+  const kept = again ? roundCents(finiteAmount(owner[written])) === saved : copy && written === 'feeAmount';
+  const replaced = finiteAmount(owner[written]) > 0 && !kept ? `${named(written)}${again && entryType !== 'exito' ? ` por ${formatCurrency(saved)}` : ''}` : '';
   const rate = finiteAmount(owner.feePercentage) > 0 && percentage && !sameValue(owner.feePercentage, percentage)
     ? `troca o percentual de ${percent(owner.feePercentage)} por ${percent(percentage)}` : '';
   const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
   if (success && entryType !== 'exito') dropped.push(`${replaced && stored && written === 'feeAmount' ? 'o êxito calculado' : 'o êxito'} de ${formatCurrency(success)}`);
   if (!replaced && !rate && !dropped.length) return '';
-  const parcels = Array.isArray(owner.feeInstallments) && owner.feeInstallments.length > 0;
+  const parcels = hasParcels(owner);
   const changes = [replaced && `substitui ${replaced}`, rate, !again && `muda o tipo para ${FEE_TYPE_NAMES[entryType]}`].filter(Boolean);
   const said = [changes.slice(0, -1).join(', '), changes.at(-1)].filter(Boolean).join(' e ');
   const lost = dropped.length ? `${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : '';
   return [
     said ? `Este lançamento ${said}${lost && `, e ${lost}`}.` : `Com este lançamento, ${lost}.`,
-    parcels ? 'O previsto continua sendo a soma das parcelas.' : '',
-    again && !lost ? 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.'
+    parcels ? PARCELS_PREVAIL : '',
+    again && !lost ? ONLY_ONE[entryType]
       : rate ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
+  ].filter(Boolean).join(' ');
+}
+
+/** O mesmo aviso para a requisição: o processo guarda o valor de uma só, e outro lançamento o troca, com o êxito calculado sobre ele. */
+function requisitionReplacementHint(owner, gross, formatCurrency) {
+  const current = roundCents(finiteAmount(requisitionGross(owner)));
+  if (!current || !gross || current === roundCents(gross)) return '';
+  const doubt = requisitionValueUnconfirmed(owner) ? ', que pode ser o da causa,' : '';
+  return [
+    `Este lançamento substitui o valor da requisição de ${formatCurrency(current)}${doubt} por ${formatCurrency(roundCents(gross))}.`,
+    hasParcels(owner) ? PARCELS_PREVAIL : '',
+    ONLY_ONE.rpv
   ].filter(Boolean).join(' ');
 }
 

@@ -9,7 +9,9 @@
  * 42E, a soma da parte fixa com o êxito em destaque no formulário e no gerador de documentos, e o aviso do lançamento que
  * muda o tipo (REV42D-OBS-01 a OBS-04). Da 42F, o aviso da soma no contrato, a requisição que só tem o campo antigo e o
  * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Da 42G, o contrato completo para quem segue o aviso
- * (REV42F-OBS-01), e o êxito lançado em processo que já é de êxito. Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
+ * (REV42F-OBS-01), e o êxito lançado em processo que já é de êxito. Da 42H, o mesmo conselho sem apagar o valor
+ * (REV42G-OBS-01) e o aviso de fixo, mensalidade e requisição sobre outro igual (REV42G-OBS-02). Com
+ * `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -605,9 +607,11 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
   const unvalued = { ...doubled, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: 'fixo', feePercentage: 0, feeAmount: null };
   /** Requisição que só tem o valor no campo antigo. */
   const legacy = { ...doubled, id: 'p5', number: '5005555-66.2099.8.21.0001', client: 'Eva Teste', requisitionAmount: null, rpvAmount: 12000 };
+  const fixed = { ...FIXED, id: 'p6', number: '5006666-02.2099.8.21.0001', client: 'Fabi Teste', feeType: 'fixo', feeAmount: 1200, feeStatus: 'em_dia' };
+  const monthly = { ...FIXED, id: 'p7', number: '5007777-21.2099.8.21.0001', client: 'Gil Teste', feeType: 'mensal', feeAmount: null, feeMonthly: 800 };
   await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
     for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
-      await write({ processes: [doubled, waiting, both, unvalued, legacy] });
+      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly] });
       const label = `${width}px ${theme}`;
       await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
         const shot = async (name, focus) => {
@@ -756,8 +760,30 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.locator('#financialEntryForm button[type="submit"]').click();
         await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
         await page.evaluate(() => window.Atrium.Store.flush());
+        // Requisição, mensalidade e fixo sobre outro do mesmo tipo: o aviso diz o valor que sai e o que entra, e some com o mesmo valor.
+        for (const [id, type, current, expected] of [
+          ['p1', 'rpv', '10850', /^Valem os honorários .* Este lançamento substitui o valor da requisição de R\$ 10\.850,00 por R\$ 500,00\. O processo guarda uma requisição só: para manter a atual, não salve este lançamento\.$/],
+          ['p7', 'mensal', '800', /^Não se aplica .* Este lançamento substitui a mensalidade de R\$ 800,00 por R\$ 500,00\. O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento\.$/],
+          ['p6', 'fixo', '1200', /^Não se aplica .* Este lançamento substitui o valor fixo de R\$ 1\.200,00 por R\$ 500,00\. O processo guarda um valor fixo só: para manter o atual, não salve este lançamento\.$/]
+        ]) {
+          await page.locator('#newFinancialEntryButton').click();
+          await chooseLink(page, id);
+          await page.selectOption('#finTypeSelect', type);
+          await page.fill('#finGrossInput', current);
+          assert.doesNotMatch(await page.locator('#finFeePctHint').textContent(), /substitui/, `${label}: ${type} com o mesmo valor`);
+          await page.fill('#finGrossInput', '500');
+          const same = await notice('#finFeePctHint');
+          assert.match(same.text, expected, label);
+          assert.equal(same.fits, true, `${label}: o aviso de ${type} sobre ${type} inteiro na tela`);
+          await shot(`${type}-em-${type}`, '#finFeePctHint');
+          // Só o último é salvo.
+          if (type !== 'fixo') await page.locator('#financialEntryCancel').click();
+        }
+        await page.locator('#financialEntryForm button[type="submit"]').click();
+        await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
+        await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });
