@@ -163,6 +163,8 @@ test('REV41O-OBS-03: sem percentual informado, nenhuma tela supõe um', async ()
   assert.deepEqual(everyScreen({ ...request, feePercentage: 30 }), all('3000.00'));
   assert.deepEqual([financialView([{ ...request, feeAmount: 700 }]), ...everyScreen({ ...request, feeAmount: 700 })],
     [{ count: '1 requisição', expected: '700.00', rows: ['RPV / Alvará | 10000.00 | Aguardando Depósito'] }, ...all('700.00')], 'honorários informados em valor');
+  const monthly = { ...request, feeType: 'mensal', feeMonthly: 800 };
+  assert.deepEqual([financialView([monthly]).rows, ...everyScreen(monthly)], [['RPV / Alvará | 10000.00 | Aguardando Depósito'], ...all('800.00')], 'honorário mensal informado');
 });
 
 test('REV41O-OBS-03: o percentual confirmado ao lançar a requisição é gravado, e a lista repete a prévia', async () => {

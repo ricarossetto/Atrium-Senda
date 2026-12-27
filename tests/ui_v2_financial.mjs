@@ -22,7 +22,7 @@ assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|\bsave\s*\(|\bflush
 assert.match(featureSource, /const gross = finiteAmount\(requisitionGross\(proc\)\)/);
 assert.doesNotMatch(featureSource, /economicValue/);
 assert.doesNotMatch(featureSource, /feePercentage \?\? 30/, 'Nenhum percentual é suposto.');
-assert.match(featureSource, /hasFeeAmount \? roundCents\(finiteAmount\(proc\.feeAmount\)\) : roundCents\(gross \* feePct \/ 100\)/);
+assert.match(featureSource, /hasFeeAmount \? roundCents\(finiteAmount\(proc\.feeAmount\)\)\s+: roundCents\(hasFeePercentage \? gross \* feePct \/ 100 : finiteAmount\(proc\.feeMonthly\)\)/);
 assert.match(featureSource, /Math\.max\(0, roundCents\(gross - feeAmount\)\)/);
 assert.match(featureSource, /if \(submittingEntry\) return/);
 assert.match(featureSource, /store\.state = stateBeforeSubmit/);

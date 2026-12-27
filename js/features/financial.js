@@ -356,12 +356,13 @@ export function createFinancialFeature({
         if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(requisitionGross(proc));
-          // Sem percentual informado, os honorários previstos são zero: nenhuma tela supõe um percentual.
+          // Sem percentual informado, vale o honorário mensal, se houver, ou zero: nenhuma tela supõe um percentual.
           const hasFeePercentage = proc.feePercentage !== '' && proc.feePercentage !== null && proc.feePercentage !== undefined;
           const feePct = hasFeePercentage ? finiteAmount(proc.feePercentage) : 0;
           const requisitionLabel = hasFeePercentage ? `RPV / Alvará (${feePct}%)` : 'RPV / Alvará';
           const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
-          const feeAmount = hasFeeAmount ? roundCents(finiteAmount(proc.feeAmount)) : roundCents(gross * feePct / 100);
+          const feeAmount = hasFeeAmount ? roundCents(finiteAmount(proc.feeAmount))
+            : roundCents(hasFeePercentage ? gross * feePct / 100 : finiteAmount(proc.feeMonthly));
           const netClient = Math.max(0, roundCents(gross - feeAmount));
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
           const statusInfo = FINANCIAL_STATUS_MAP[rawRequisitionStatus] || {
