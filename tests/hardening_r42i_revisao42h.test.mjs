@@ -14,7 +14,7 @@ import { openTab } from './r40h-tab.mjs';
 import { scenario } from './r40i-office.mjs';
 import { financialView } from './r41o-form.mjs';
 import { editEntry } from './r42a-financial.mjs';
-import { hint, launch } from './r42e-fees.mjs';
+import { documentGenerator, hint, launch } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
 const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
@@ -297,4 +297,31 @@ test('REV42H-OBS-04: o painel do processo e a meta em Configurações mostram os
   feature.section = 'goals';
   const goal = financialGoal => />(\d+ fechamentos[^<]*)</.exec(feature.row({ group: 'Equipe Teste', monthlyClosings: 4, financialGoal }, 0))?.[1];
   assert.deepEqual([50000.5, 50000, '1200.1', 0, null].map(goal), ['4 fechamentos · R$ 50.000,50', '4 fechamentos · R$ 50.000,00', '4 fechamentos · R$ 1.200,10', '4 fechamentos', '4 fechamentos']);
+});
+
+test('REV42H-OBS-05: o recibo e o contrato dão o mesmo conselho, e seguir qualquer um deles completa os dois', () => {
+  const [TYPE, AMOUNT] = ['mude o tipo do processo para Êxito.', 'apague esse valor no processo.'];
+  const both = process => {
+    const generator = documentGenerator(process);
+    const [receipt, contract] = ['prestacao_contas_rpv', 'contrato_honorarios'].map(type => generator.choose(type));
+    return { receipt, contract, fee: /^2\. .*?\.{2,} (.*)$/m.exec(receipt.text)[1], clause: /pagará ao CONTRATADO:\n(.*)/.exec(contract.text)[1] };
+  };
+  const mixed = { ...REQUEST, feeType: 'misto', feePercentage: 30, feeAmount: 3000, requisitionAmount: 10850 };
+  for (const [process, advice, sum, fee, clause] of [
+    // O caso da revisão: quem seguia só o recibo ficava com "R$ [VALOR DOS HONORÁRIOS]" no contrato, sem aviso.
+    [mixed, TYPE, 'R$ 6.255,00 são R$ 3.000,00 + 30% de R$ 10.850,00', 'R$ 3.255,00 (30%)', /^Honorários contratuais de 30% \(quota litis\)/],
+    [{ ...mixed, feeMonthly: 0 }, TYPE, 'R$ 6.255,00 são R$ 3.000,00 + 30% de R$ 10.850,00', 'R$ 3.255,00 (30%)', /^Honorários contratuais de 30% \(quota litis\)/],
+    // Com mensalidade, o processo continua misto nos dois documentos.
+    [{ ...mixed, feeMonthly: 800 }, AMOUNT, 'R$ 7.055,00 são R$ 3.000,00 + R$ 800,00 de mensalidade + 30% de R$ 10.850,00', 'R$ 4.055,00 (R$ 800,00 de mensalidade + 30%)', /^Honorários mistos no valor mensal de R\$ 800,00, acrescidos de 30%/]
+  ]) {
+    const label = JSON.stringify(process.feeMonthly ?? null);
+    const before = both(process);
+    assert.equal(before.receipt.notice, `Confira os honorários antes de emitir: ${sum}. Se R$ 3.000,00 for o próprio êxito, ele está somado duas vezes: ${advice}`, label);
+    assert.ok(before.contract.notice.endsWith(`ele está somado duas vezes: ${advice}`), `${label}: ${before.contract.notice}`);
+    const after = both({ ...process, ...(advice === TYPE ? { feeType: 'exito' } : { feeAmount: null }) });
+    assert.equal(after.fee, fee, label);
+    assert.match(after.clause, clause, label);
+    assert.doesNotMatch(`${after.fee} ${after.clause}`, /\[/, `${label}: sem lacuna`);
+    assert.deepEqual([after.receipt.notice, after.contract.notice], ['', ''], label);
+  }
 });

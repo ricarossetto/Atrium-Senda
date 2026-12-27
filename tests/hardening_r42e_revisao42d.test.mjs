@@ -47,10 +47,10 @@ test('REV42D-OBS-01: a troca para misto mostra quanto o previsto passa a ser, no
       const again = processForm(await tab(), read).open('p1');
       assert.deepEqual(again.shown('feeAmount'), ['3000', `O previsto é ${totalText}: R$ 3.000,00 + 30% de ${grossText}.`], 'o aviso não some depois de salvar');
       assert.deepEqual(receipt(saved), [grossText, `${totalText} (R$ 3.000,00 + 30%)`, net]);
-      assert.equal(generate(saved).notice, `Confira os honorários antes de emitir: ${totalText} são R$ 3.000,00 + 30% de ${grossText}. Se R$ 3.000,00 for o próprio êxito, ele está somado duas vezes: apague esse valor no processo.`);
+      assert.equal(generate(saved).notice, `Confira os honorários antes de emitir: ${totalText} são R$ 3.000,00 + 30% de ${grossText}. Se R$ 3.000,00 for o próprio êxito, ele está somado duas vezes: mude o tipo do processo para Êxito.`);
 
       // Seguir o aviso corrige tudo.
-      const fixed = await again.set({ feeAmount: '' }).save();
+      const fixed = await again.set({ feeType: 'exito' }).save();
       const share = (Number(gross) * 0.3).toFixed(2);
       assert.equal(expected(fixed), share);
       assert.match(receipt(fixed)[1], /^R\$ 3\.\d{3},00 \(30%\)$/);

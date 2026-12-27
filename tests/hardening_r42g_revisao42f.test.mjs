@@ -43,10 +43,10 @@ test('REV42F-OBS-01: quem segue o conselho do contrato fica com a cláusula comp
     assert.equal(clause(followed), after, label);
     assert.equal(contract(followed).notice, '', label);
   }
-  // No recibo, apagar o valor basta: o conselho não muda.
+  // O recibo dá o mesmo conselho desde a 42I, e segui-lo completa os dois documentos.
   const receipt = generate(mixed).notice;
-  assert.ok(receipt.endsWith(`somado duas vezes: ${ONLY_AMOUNT}`), receipt);
-  assert.match(generate({ ...mixed, feeAmount: null }).text, /R\$ 3\.000,00 \(30%\)\n.*R\$ 7\.000,00/);
+  assert.ok(receipt.endsWith(`somado duas vezes: ${ONLY_TYPE}`), receipt);
+  assert.match(generate({ ...mixed, feeType: 'exito' }).text, /R\$ 3\.000,00 \(30%\)\n.*R\$ 7\.000,00/);
 });
 
 test('REV42F-OBS-02: o lançamento mensal cita a mensalidade que apaga, mesmo quando o êxito gravado é cópia do calculado', async () => {

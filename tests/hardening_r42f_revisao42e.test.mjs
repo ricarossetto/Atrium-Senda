@@ -24,12 +24,12 @@ const expected = process => financialView([process]).expected;
 
 const contract = process => generate(process, 'contrato_honorarios');
 const clause = process => /pagará ao CONTRATADO:\n(.*)/.exec(contract(process).text)[1];
-const DOUBLED = value => `Se ${value} for o próprio êxito, ele está somado duas vezes: apague esse valor no processo.`;
+const DOUBLED = value => `Se ${value} for o próprio êxito, ele está somado duas vezes: mude o tipo do processo para Êxito.`;
 
 test('REV42E-OBS-01: o contrato do misto também pede para conferir se a parte fixa não é o próprio êxito', () => {
   const mixed = { ...REQUEST, ...MIXED, feePercentage: 30, feeAmount: 3000, requisitionAmount: 10850 };
   assert.equal(clause(mixed), 'Honorários mistos no valor fixo de R$ 3.000,00, acrescidos de 30% sobre o êxito econômico auferido.');
-  assert.equal(contract(mixed).notice, `Confira os honorários antes de emitir: o contrato soma R$ 3.000,00 + 30% sobre o êxito. ${DOUBLED('R$ 3.000,00').replace('apague esse valor no processo', 'mude o tipo do processo para Êxito')}`);
+  assert.equal(contract(mixed).notice, `Confira os honorários antes de emitir: o contrato soma R$ 3.000,00 + 30% sobre o êxito. ${DOUBLED('R$ 3.000,00')}`);
   assert.doesNotMatch(contract(mixed).text, /Confira os honorários/, 'o aviso fica fora do que o cliente assina');
 
   // A cláusula soma as partes mesmo sem requisição, com parcelas ou honorário quitado, em que o recibo não mostra a soma.

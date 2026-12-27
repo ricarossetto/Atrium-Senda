@@ -58,7 +58,7 @@ test('REV42G-OBS-01: quem segue o conselho do contrato não perde o êxito previ
     assert.equal(clause(followed), text, label);
     assert.equal(contract(followed).notice, '', label);
   }
-  // O recibo só soma as partes quando há requisição: apagar o valor não perde nada.
+  // O recibo só soma as partes quando há requisição, e o conselho dele também não perde o êxito.
   const summed = { ...mixed, ...request };
   assert.equal(expectedFees(follow(summed, generate(summed).notice)), 3000);
 });

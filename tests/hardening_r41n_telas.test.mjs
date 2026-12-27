@@ -680,7 +680,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         assert.match(text, /R\$ 10\.850,00\n.*R\$ 6\.255,00 \(R\$ 3\.000,00 \+ 30%\)\n.*R\$ 4\.595,00/, label);
         assert.doesNotMatch(text, /Confira os honorários/, label);
         const check = await notice('#docGenNotice');
-        assert.match(check.text, /^Confira os honorários antes de emitir: .* ele está somado duas vezes: apague esse valor no processo\.$/, label);
+        assert.match(check.text, /^Confira os honorários antes de emitir: .* ele está somado duas vezes: mude o tipo do processo para Êxito\.$/, label);
         highlighted(check, 'o aviso do recibo');
         const area = await page.locator('#docGenPreviewText').evaluate(element => [element.getBoundingClientRect().top - document.getElementById('docGenNotice').getBoundingClientRect().bottom, element.getBoundingClientRect().height]);
         assert.ok(area[0] >= 0 && area[1] >= 250, `${label}: o texto continua legível abaixo do aviso (${area})`);

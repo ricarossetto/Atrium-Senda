@@ -59,8 +59,13 @@ function contractFeeType(process) {
   return FEE_TYPE_ALIASES[type] || type;
 }
 
-/** O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio. */
-const doubleCountNotice = (sum, fixed, advice = 'apague esse valor no processo') => `Confira os honorários antes de emitir: ${sum}. Se ${reais(fixed)} for o próprio êxito, ele está somado duas vezes: ${advice}.`;
+/**
+ * O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio.
+ * O conselho é o mesmo nos dois documentos, para que seguir um não estrague o outro. Sem mensalidade, o honorário é só de
+ * êxito, e basta dizer isso no tipo: o valor fica, porque, sem requisição, é o único registro do êxito em reais, e apagá-lo
+ * deixaria a cláusula do contrato incompleta. Com mensalidade, o processo continua misto, e é o valor que precisa sair.
+ */
+const doubleCountNotice = (process, sum) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(process.feeAmount)} for o próprio êxito, ele está somado duas vezes: ${Number(process.feeMonthly) > 0 ? 'apague esse valor no processo' : 'mude o tipo do processo para Êxito'}.`;
 
 /**
  * Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta.
@@ -81,14 +86,11 @@ function contractFees(process) {
   if (type === 'fixo') return only(`Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`);
   if (type === 'mensal') return only(`Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`);
   if (type === 'horas') return only('Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.');
-  // Sem mensalidade, o honorário é só de êxito, e basta dizer isso no tipo: o valor fica, porque, sem requisição, é o único
-  // registro do êxito em reais. Com mensalidade, o processo continua misto, e é o valor que precisa sair.
-  const advice = Number(process?.feeMonthly) > 0 ? undefined : 'mude o tipo do processo para Êxito';
   const parts = hasMonthly ? (hasAmount ? `valor fixo de ${amount} e mensal de ${monthly}` : `valor mensal de ${monthly}`) : `valor fixo de ${amount}`;
   return {
     clause: `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`,
     notice: Number(process?.feeAmount) > 0 && Number(process?.feePercentage) > 0
-      ? doubleCountNotice(`o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`, process.feeAmount, advice) : ''
+      ? doubleCountNotice(process, `o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`) : ''
   };
 }
 
@@ -133,7 +135,7 @@ function rpvAccountability(process) {
     gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
     fee: known ? `${reais(fee)}${detail}` : label && rate ? `[${percent(rate)} de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
     net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]',
-    notice: parts.length && Number(process.feeAmount) > 0 ? doubleCountNotice(`${reais(fee)} são ${parts.join(' + ')}`, process.feeAmount) : ''
+    notice: parts.length && Number(process.feeAmount) > 0 ? doubleCountNotice(process, `${reais(fee)} são ${parts.join(' + ')}`) : ''
   };
 }
 
