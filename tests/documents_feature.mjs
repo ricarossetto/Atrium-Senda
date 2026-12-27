@@ -37,10 +37,10 @@ const EXPECTED_ALIASES = {
 const EXPECTED_HASHES = {
   procuracao: '857de933d244b4ff2ff22901353544a700be9eb7fd955a5ee6433a315b102d54',
   procuracao_prev: '9a6e0f6ce1b175713e3bd8e4b8d0c9e5dbdd2f810fa02dfbe80139c1bbaa2535',
-  contrato_honorarios: '93b3aab15930ab40155a6e7c5b8de6a031cfe9dc3ac6316ab0e1984d56481b27',
+  contrato_honorarios: 'f1843ba3453ba79246d3c3648c006a40a753464e56fa205d0d80cc6398e29775',
   declaracao_hipo: '06c4776e701d8008a8cfd5bdda6da542b5fd8f0039a6d6782d269cc7a9c153d2',
   quesitos_prev: '9cb3ab6ec4ae49a9dd59a81c397b8837de70764ea6d5cbbdeddb381c0a5493d1',
-  prestacao_contas_rpv: '219227bc10944497398c96d3512d8748d016565b9b737039f024b51401359840',
+  prestacao_contas_rpv: '24d8b46608bd695b31fac38daf1df91ad05fd3cab716eb842810d34bf1614d88',
   requerimento_inss: '87fde334d0d983aa2528aff056a0d8bb7f3b8ed24bdeac6edc4670aa60a4c6df',
   termo_renuncia: '4de7d113a7fddae7ec059dfa4c868c010f008d5d13d7eb31d846a48810154e98',
   substabelecimento: 'cbd690debf0a75fd52a8f99b3b21a18daa920ec510793f4fca8fac8e8c27a03f'
