@@ -145,10 +145,11 @@ test('rpvAmount → requisitionAmount', () => {
   assert.equal(proc1.requisitionAmount, 15000);
 });
 
-test('economicValue → requisitionAmount fallback', () => {
+test('economicValue guarda o valor da causa e não vira requisição', () => {
   const result = runStateMigrations(structuredClone(legacyV1), '2.0.0-test');
   const proc2 = result.state.processes.find(p => p.id === 'proc-2');
-  assert.equal(proc2.requisitionAmount, 30000);
+  assert.equal(proc2.requisitionAmount, null);
+  assert.equal(proc2.economicValue, 30000);
 });
 
 test('feeStatus pago → repassado', () => {
