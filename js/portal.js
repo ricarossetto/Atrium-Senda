@@ -3190,9 +3190,9 @@ function getAssistantContextSearchComponent() {
         return true;
       } catch (error) {
         const rawMsg = error?.message || '';
-        const isNetworkError = /failed to fetch|networkerror|load failed|econnrefused/i.test(rawMsg);
+        const isNetworkError = rawMsg === CONNECTION_FAILURE_MESSAGE || /failed to fetch|networkerror|load failed|econnrefused/i.test(rawMsg);
         const message = isNetworkError
-          ? 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.'
+          ? CONNECTION_FAILURE_MESSAGE
           : (rawMsg || 'Não foi possível sincronizar.');
         const isConflict = Store.lastFlush?.reason === 'conflict' || Boolean(Store.canonicalRefreshPending);
         if (/sessão|autent/i.test(message)) {
