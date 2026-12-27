@@ -399,7 +399,7 @@ try {
   assert.match(financialCases.zeroPercentContract.preview, /Honorários contratuais de 0%/);
   assert.doesNotMatch(financialCases.zeroPercentContract.preview, /Honorários contratuais de 30%/);
   assert.match(financialCases.zeroPercentRpv.preview, /HONORÁRIOS ADVOCATÍCIOS CONTRATUAIS \(0%\)/);
-  assert.match(financialCases.zeroPercentRpv.preview, /\[0% de Honorários\]/);
+  assert.match(financialCases.zeroPercentRpv.preview, /R\$ 0,00 \(0%\)/);
   assert.match(financialCases.zeroFixed.preview, /Honorários fixos no valor de R\$ 0/);
   assert.equal(financialCases.invalidFee.opened, false);
   assert.equal(financialCases.invalidFee.preview, '');
