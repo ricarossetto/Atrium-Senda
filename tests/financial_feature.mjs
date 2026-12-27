@@ -423,6 +423,7 @@ try {
   }
   assert.equal(submittedState.processes['target-rpv'].requisitionAmount, 1000);
   assert.equal(submittedState.processes['target-rpv'].requisitionStatus, 'requisitado');
+  assert.equal(submittedState.processes['target-rpv'].feePercentage, 10, 'O percentual confirmado no lançamento é gravado: antes a lista supunha 30%.');
   assert.equal(submittedState.processes['target-rpv'].feeType, undefined, 'RPV não pode sobrescrever contrato de honorários.');
   assert.equal(submittedState.processes['target-exito'].feeType, 'exito');
   assert.equal(submittedState.processes['target-exito'].feePercentage, 20);
@@ -450,10 +451,10 @@ try {
   const saveRequests = observedRequests.slice(requestsBeforeSaves);
   assert.ok(saveRequests.length >= 1, 'Save deve usar a persistência normal do Store.');
   assert.equal(saveRequests.every(request => new URL(request.url).pathname === '/api/state'), true, 'Save financeiro só pode usar /api/state.');
-  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a010.600,00');
+  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a010.400,00');
   assert.equal(await page.locator('#finMetricRpvCount').textContent(), '2 requisições');
   assert.equal(await page.locator('#finMetricExpenses').textContent(), 'R$\u00a05.000,00');
-  assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a010.800,00', 'Dashboard deve ler os campos oficiais sem rótulos de UI persistidos.');
+  assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a010.900,00', 'Dashboard deve ler os campos oficiais sem rótulos de UI persistidos.');
   assert.equal(await page.locator('#toastRegion .toast.success').last().textContent(), 'Lançamento financeiro salvo com sucesso!');
 
   await page.evaluate(() => window.Atrium.App.switchView('processes'));

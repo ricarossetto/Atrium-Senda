@@ -253,7 +253,7 @@ test('REV41O-OBS-01 a OBS-03: requisição sem valor ou sem percentual mostra ze
         assert.match(await rowOf('Davi Teste'), /20%.*5\.000,00.*1\.000,00/i, `${label}: a lista repete a prévia`);
         assert.equal(await total(), 'R$\u00a02.200,00', label);
         await screenshot(page, `r42a-financeiro-${who}-${width}`);
-        await page.locator('[data-financial-record="p3"]').first().scrollIntoViewIfNeeded();
+        await page.locator('[data-financial-record="p3"]:visible').first().scrollIntoViewIfNeeded();
         await screenshot(page, `r42a-financeiro-lista-${who}-${width}`);
 
         await show(page, 'dashboard');
