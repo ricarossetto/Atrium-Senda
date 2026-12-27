@@ -815,8 +815,8 @@ export function createFinancialFeature({
       // A prévia aplica o lançamento a uma cópia do processo e usa a mesma conta da lista.
       const draft = { ...owner };
       if (!isDetailEntry) applyFeeEntry(draft, { type: entryType, status: statusSelect?.value, gross, percentage: feePct >= 0 ? feePct : null }, editingEntry);
-      // Êxito em requisição de valor não confirmado: aqui, ela fica sem valor, e vale o que será gravado.
-      const fee = isDetailEntry ? 0 : expectedFees(entryType === 'exito' && requisitionValueUnconfirmed(draft) ? { ...draft, economicValue: null } : draft);
+      // Êxito em requisição de valor não confirmado: o previsto ainda usa o valor à vista, e a prévia mostra o que será gravado.
+      const fee = isDetailEntry ? 0 : entryType === 'exito' && requisitionValueUnconfirmed(draft) ? finiteAmount(draft.feeAmount) : expectedFees(draft);
       // Com requisição, o bruto é o dela: em êxito, a base digitada não entra na conta.
       const base = isDetailEntry || isFeeValue ? gross : feeBase(draft, gross);
       const net = Math.max(0, roundCents(base - fee));
