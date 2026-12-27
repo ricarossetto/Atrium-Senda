@@ -12,6 +12,7 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
+import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance } from '../core/plan-access.js?v=3.6.1-r41j.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 export const PROCESS_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
@@ -76,6 +77,7 @@ export function propagateProcessClient(state, process, previousClient = '') {
 export function createProcessesFeature({
   store = Store,
   documentRef = globalThis.document,
+  windowRef = globalThis.window,
   normalizeText,
   escapeHtml,
   formatDate,
@@ -113,6 +115,22 @@ export function createProcessesFeature({
   const processAccessKeys = new Map();
   // Chaves legadas já migradas ao cofre nesta sessão; evita POST repetido.
   const migratedAccessKeyProcesses = new Set();
+  /**
+   * Honorários e requisições que o servidor não gravaria não são pedidos: o motivo ocupa o lugar deles. Valor já
+   * cadastrado continua à vista, só para consulta.
+   */
+  const withFinanceAccess = (fields, defaults) => {
+    const reason = financeBlockReason(windowRef);
+    if (!reason) return fields;
+    const readable = hasProcessFinance(defaults);
+    const isFinance = field => PROCESS_FINANCE_FORM_FIELDS.includes(field.name);
+    const first = fields.findIndex(isFinance);
+    const notice = { name: 'financeNotice', type: 'notice', full: true, label: readable ? `${reason} Os valores já cadastrados aparecem só para consulta.` : reason };
+    return fields.flatMap((field, index) => [
+      ...(index === first ? [notice] : []),
+      ...(isFinance(field) ? (readable ? [{ ...field, disabled: true }] : []) : [field])
+    ]);
+  };
   let currentPage = 1;
   let pageSize = PROCESS_DEFAULT_PAGE_SIZE;
   let lastFilteredTotal = 0;
@@ -1617,7 +1635,7 @@ export function createProcessesFeature({
         </div>
       </section>`;
 
-      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', [
+      const fields = [
         { name: 'number', label: 'Número CNJ', full: true, placeholder: '0000000-00.0000.8.21.0000' },
         { name: 'oldNumber', label: 'Número antigo / físico', placeholder: 'Ex: 029/1.12.0001234-5' },
         { name: 'originNumbers', label: 'Números anteriores / origem', full: true, placeholder: 'CNJ anterior separado por ponto e vírgula' },
@@ -1657,7 +1675,8 @@ export function createProcessesFeature({
         { name: 'secrecy', label: 'Visibilidade', type: 'select', options: [{value:'false',label:'Consulta pública'},{value:'true',label:'Segredo de justiça'}] },
         { name: 'monitoring', label: 'Monitoramento', type: 'select', options: [{value:'active',label:'Monitorando'},{value:'attention',label:'Precisa de atenção'}] },
         { name: 'notes', label: 'Anotações gerais', type: 'textarea', full: true }
-      ], {
+      ];
+      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', withFinanceAccess(fields, defaults), {
         secrecy: false,
         monitoring: 'active',
         feeStatus: 'em_dia',
@@ -1908,6 +1927,14 @@ export function createProcessesFeature({
         responsibleUserIds,
         updatedAt: new Date().toISOString()
       };
+      // Campo que o formulário não pediu continua como está no acervo, sem virar uma alteração que o servidor recusaria.
+      if (financeWriteBlock(windowRef)) {
+        const stored = editing ? (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;
+        for (const field of PROCESS_FINANCE_FORM_FIELDS) {
+          if (stored?.[field] === undefined) delete record[field];
+          else record[field] = stored[field];
+        }
+      }
       store.upsert('processes', record);
 
       propagateProcessClient(store.state, record, defaults.client);

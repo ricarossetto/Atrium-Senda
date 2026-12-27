@@ -1,4 +1,5 @@
 import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40i.3';
+import { processFinanceWasRefused } from './plan-access.js?v=3.6.1-r41j.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
@@ -51,6 +52,8 @@ export function linkOwnPublication(record, processes) {
 
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
 
+export const REFUSED_FINANCE_MESSAGE = 'Processo salvo sem os honorários e a requisição: o servidor não aceitou esses dados. Eles não foram gravados.';
+
 export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
 
 /** Parte de uma série recorrente: a recusa também acontece quando um colega dividiu ou excluiu a série antes. Não diz qual foi o motivo. */
@@ -101,7 +104,9 @@ export function refusalNotice(store, collection, sent) {
   if (listsRecord(last?.releasedRecords, collection, sent) && recordWasDiscarded(records, sent)) return { saved: true, released: true, message: RELEASED_RECORD_MESSAGE };
   if (!last?.discardedCollections?.includes?.(collection)) return null;
   if (recordWasDiscarded(records, sent)) return { saved: false, message: discardedMessage(collection, sent) };
-  return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
+  const saved = collection === 'processes' ? records.find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent)) : null;
+  const refused = [clientWasRefused(records, sent) ? REFUSED_CLIENT_MESSAGE : '', processFinanceWasRefused(saved, sent) ? REFUSED_FINANCE_MESSAGE : ''].filter(Boolean);
+  return refused.length ? { saved: true, message: refused.join(' ') } : null;
 }
 
 /**

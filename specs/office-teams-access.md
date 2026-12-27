@@ -621,6 +621,7 @@ Passam a CURRENT os itens abaixo, que as tabelas anteriores desta spec ainda lis
 - `409 LAST_MANAGER` e `409 REVISION_CONFLICT` têm código formal.
 - `officeStats` no `GET /api/state`: contadores calculados no servidor sobre o estado projetado. O painel ainda usa os seus próprios contadores.
 - Campos financeiros do processo não gravam sem `finance.write`.
+- **O formulário de processo não pede o que não será gravado.** `publicWorkspace` informa `financeIncluded`, que segue a edição em execução, e não o plano anotado no cadastro do escritório. Sem o Financeiro na edição, ou sem `finance.write` e `office.manage`, o motivo ocupa o lugar de honorários e requisições; valor já cadastrado aparece só para consulta (`financeWriteBlock`, `js/core/plan-access.js`). A revisão da planilha diz quantos processos têm honorários que não serão gravados. Se uma tela antiga ainda enviar esses campos, o servidor os devolve como estavam e a tela avisa que o processo foi salvo sem eles. Testes: `tests/hardening_r41j_revisao41i.test.mjs`.
 
 Continua FUTURE: tela de permissões finas (B-3), tela da carteira do sócio (E-2) e `409 PROCESS_UNASSIGNED`.
 

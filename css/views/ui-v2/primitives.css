@@ -633,6 +633,20 @@ html[data-ui="v2"] .modal-form-notice {
 
 html[data-ui="v2"] .modal-form-notice:empty { display: none; }
 
+html[data-ui="v2"] .modal .field :is(input, select, textarea):disabled { opacity: .72; cursor: not-allowed; }
+
+/* Explicação que ocupa o lugar de campos que esta pessoa não pode preencher. */
+html[data-ui="v2"] .field-notice {
+  margin: 0;
+  padding: var(--v2-space-3) var(--v2-space-4);
+  color: var(--v2-color-foreground-secondary);
+  background: var(--v2-color-surface-secondary);
+  border: 1px solid var(--v2-color-border-subtle);
+  border-radius: var(--v2-radius-md);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 html[data-ui="v2"] .modal :where(.field input, .field select, .field textarea) {
   min-height: 42px;
   color: var(--v2-color-foreground);

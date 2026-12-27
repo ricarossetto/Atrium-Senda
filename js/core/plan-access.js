@@ -30,3 +30,51 @@ export function isProFeatureIncluded(domain = 'ai', windowRef = globalThis.windo
   if (isSendaBasicWorkspace(windowRef)) return false;
   return true;
 }
+
+/** Campos do formulário de processo que só o financeiro grava. O servidor protege estes e outros (`PROCESS_FINANCE_FIELDS`). */
+export const PROCESS_FINANCE_FORM_FIELDS = Object.freeze([
+  'feeType', 'feePercentage', 'feeAmount', 'feeMonthly', 'feeStatus', 'feeNotes',
+  'requisitionType', 'requisitionAmount', 'requisitionBank', 'requisitionStatus'
+]);
+
+const filled = value => value !== undefined && value !== null && value !== '';
+
+/** Situação sozinha não é dado: o formulário já nasce com uma. */
+export function hasProcessFinance(process) {
+  return PROCESS_FINANCE_FORM_FIELDS.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
+}
+
+/**
+ * Por que o servidor não gravaria honorários e requisições nesta sessão: `plan` (a edição não inclui o financeiro),
+ * `permission` (o perfil não grava) ou vazio. Espelha `canWriteFinancial`; quem decide continua sendo o servidor.
+ */
+export function financeWriteBlock(windowRef = globalThis.window) {
+  const auth = windowRef?.AtriumAuth || windowRef?.KellerAuth;
+  const included = auth?.currentWorkspace?.financeIncluded;
+  if (typeof included === 'boolean' ? !included : isSendaBasicWorkspace(windowRef)) return 'plan';
+  const permissions = auth?.currentUser?.permissions;
+  return Array.isArray(permissions) && !permissions.includes('finance.write') && !permissions.includes('office.manage') ? 'permission' : '';
+}
+
+const FINANCE_BLOCK_REASON = Object.freeze({
+  plan: 'Honorários e requisições fazem parte do Financeiro, que não está incluído nesta edição do ATRIUM.',
+  permission: 'Seu perfil não grava honorários nem requisições. Se precisar, peça esse acesso a quem administra o escritório.'
+});
+
+/** Explicação que ocupa o lugar dos campos no formulário e na revisão da planilha. */
+export function financeBlockReason(windowRef = globalThis.window) {
+  return FINANCE_BLOCK_REASON[financeWriteBlock(windowRef)] || '';
+}
+
+/** Lançamento que o servidor recusou no próprio Financeiro. */
+export function financeEntryRefusal(action, windowRef = globalThis.window) {
+  return financeWriteBlock(windowRef) === 'plan'
+    ? `Não foi possível ${action} o lançamento: o Financeiro não está incluído nesta edição do ATRIUM.`
+    : `Você não tem permissão para ${action} lançamentos financeiros. Peça esse acesso a quem administra o escritório.`;
+}
+
+/** O servidor devolveu os dados financeiros que esta tela enviou? Vazio e ausente são a mesma coisa; situação sozinha não conta. */
+export function processFinanceWasRefused(saved, sent) {
+  if (!saved || !hasProcessFinance(sent)) return false;
+  return PROCESS_FINANCE_FORM_FIELDS.some(field => filled(sent[field]) && String(sent[field]) !== String(saved[field] ?? ''));
+}
