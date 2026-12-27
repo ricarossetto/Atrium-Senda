@@ -404,6 +404,17 @@ html[data-ui="v2"] .doc-export-menu .doc-export-item .atrium-icon {
   height: 18px;
   color: var(--v2-color-muted-foreground);
 }
+html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice {
+  flex: 0 0 auto;
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: var(--v2-space-3) var(--v2-space-4);
+  box-sizing: border-box;
+  color: var(--v2-color-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice[hidden] { display: none; }
 html[data-ui="v2"] .doc-preview-label {
   position: absolute;
   width: 1px;
