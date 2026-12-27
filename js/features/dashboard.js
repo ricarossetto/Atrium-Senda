@@ -8,6 +8,7 @@ import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
+import { requisitionGross } from '../core/plan-access.js?v=3.6.1-r41n.1';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
@@ -616,7 +617,7 @@ export function createDashboardFeature({
           if (process.feeMonthly) feesPending += Number(process.feeMonthly);
         } else if (process.feePercentage) {
           const feePercentage = Number(process.feePercentage);
-          const baseValue = Number(process.requisitionAmount ?? process.rpvAmount ?? process.economicValue ?? 0);
+          const baseValue = Number(requisitionGross(process));
           if (baseValue > 0) feesPending += baseValue * feePercentage / 100;
           else if (process.feeAmount) feesPending += Number(process.feeAmount);
         } else if (process.feeAmount) {

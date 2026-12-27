@@ -4,7 +4,7 @@ import { describeCnj } from '../../core/cnj.js?v=3.5.0';
 import { safeImageSource } from '../../core/link-safety.js?v=3.5.0';
 import { sanitizeRichHtml } from '../../core/html-safety.js?v=3.6.1-r35b.1';
 import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
-import { requisitionStatusOf } from '../../core/plan-access.js?v=3.6.1-r41n.1';
+import { requisitionGross, requisitionStatusOf } from '../../core/plan-access.js?v=3.6.1-r41n.1';
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -937,7 +937,7 @@ function contractedFee(item) {
   if (item.feeType === 'misto') return financialNumber(item.feeAmount) + financialNumber(item.feeMonthly);
   if (item.feeAmount !== '' && item.feeAmount !== null && item.feeAmount !== undefined) return financialNumber(item.feeAmount);
   if (item.feeMonthly !== '' && item.feeMonthly !== null && item.feeMonthly !== undefined) return financialNumber(item.feeMonthly);
-  const base = financialNumber(item.requisitionAmount ?? item.rpvAmount ?? item.economicValue);
+  const base = financialNumber(requisitionGross(item));
   const percentage = financialNumber(item.feePercentage);
   return base * percentage / 100;
 }
