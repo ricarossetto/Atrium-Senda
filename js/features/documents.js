@@ -82,9 +82,11 @@ function contractFeeClause(process) {
 /**
  * O cliente pode já ter pago estes honorários fora da requisição: estão quitados, têm recebimento ou parcelas, ou são
  * mensalidade em dia. O sistema não sabe se o pagamento saiu da própria requisição, e o recibo não pode descontar de novo.
+ * Honorário zero não tem o que descontar duas vezes, salvo se houver parcelas com valor: em todas as telas, elas prevalecem.
  */
 function mayBePaidApart(process) {
   const list = field => (Array.isArray(process?.[field]) ? process[field] : []);
+  if (!expectedFees(process)) return list('feeInstallments').some(installment => Number(installment?.amount) > 0);
   const monthly = Number(process?.feeMonthly);
   const countsMonthly = monthly > 0 && expectedFees({ ...process, feeMonthly: monthly + 1 }) !== expectedFees(process);
   return !isUnsettledFee(process?.feeStatus)
@@ -108,7 +110,7 @@ function rpvAccountability(process) {
   return {
     label,
     gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
-    fee: known && !(label && !fee) ? `${reais(fee)}${label}` : label ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
+    fee: known ? `${reais(fee)}${label}` : label ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
     net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]'
   };
 }
