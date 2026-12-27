@@ -863,9 +863,16 @@ export function createFinancialFeature({
       // Na edição, o que sai está à vista no próprio campo, menos o valor gravado que a requisição faz deixar de contar.
       const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value, status: byId('finStatusSelect')?.value }, formatCurrency);
       const text = [replacement, entryType === 'rpv' ? requisitionPrevailsHint(owner, draft, formatCurrency) : ''].filter(Boolean).join(' ');
-      // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
-      if (notice.textContent !== text) notice.textContent = text;
       notice.hidden = !text;
+      // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
+      if (notice.textContent === text) return;
+      notice.textContent = text;
+      if (!text) return;
+      // O formulário rola só o necessário para mostrar o aviso que nasce abaixo da dobra. O campo em uso vem por último,
+      // porque tem prioridade: no celular, o aviso cresce a partir do pé e não pode encobri-lo.
+      const area = notice.closest?.('.financial-entry-grid')?.getBoundingClientRect();
+      if (area && notice.getBoundingClientRect().bottom > area.bottom) notice.scrollIntoView({ block: 'nearest' });
+      documentRef.activeElement?.closest?.('#financialEntryForm label')?.scrollIntoView?.({ block: 'nearest' });
     },
 
     async handleEntrySubmit(event) {

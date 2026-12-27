@@ -273,7 +273,7 @@ html[data-ui="v2"] #financialEntryBackdrop input:disabled { color: var(--v2-colo
 html[data-ui="v2"] #financialEntryBackdrop input:disabled::placeholder { color: transparent; }
 html[data-ui="v2"] #financialEntryBackdrop #finFeePctHint { color: var(--v2-color-muted-foreground); font-size: 12px; line-height: 1.4; }
 html[data-ui="v2"] #financialEntryBackdrop #finFeePctHint:empty { display: none; }
-html[data-ui="v2"] #financialEntryBackdrop .financial-entry-notice { margin: 0 0 var(--v2-space-5); padding: var(--v2-space-3) var(--v2-space-4); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+html[data-ui="v2"] #financialEntryBackdrop .financial-entry-notice { grid-column: 1 / -1; margin: 0; scroll-margin-bottom: var(--v2-space-4); padding: var(--v2-space-3) var(--v2-space-4); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 html[data-ui="v2"] #financialEntryBackdrop .financial-entry-notice[hidden] { display: none; }
 html[data-ui="v2"] #financialEntryBackdrop .financial-gross-confirm { grid-column: 1 / -1; flex-direction: row; align-items: center; min-height: 44px; cursor: pointer; }
 html[data-ui="v2"] #financialEntryBackdrop .financial-gross-confirm > span { font-weight: 500 !important; line-height: 1.4; }
@@ -366,6 +366,7 @@ html[data-ui="v2"] #financialEntryBackdrop .modal-footer .button {
     position: sticky;
     bottom: calc(var(--v2-space-4) * -1);
     z-index: 2;
+    gap: var(--v2-space-2);
     margin: 0 calc(var(--v2-space-4) * -1);
     padding: var(--v2-space-2) var(--v2-space-4) var(--v2-space-4);
     background: var(--v2-color-surface-elevated);
@@ -381,8 +382,16 @@ html[data-ui="v2"] #financialEntryBackdrop .modal-footer .button {
   html[data-ui="v2"] #financialEntryBackdrop .financial-entry-section.is-preview > h4 { display: none; }
   /* O campo em foco rola para cima da prévia fixa, sem ficar coberto. */
   html[data-ui="v2"] #financialEntryBackdrop .financial-entry-grid { scroll-padding-bottom: 120px; }
+  /* O aviso do que o lançamento troca sobe junto com a prévia: sem isso, ficaria atrás dela, e só quem rolasse o veria. */
+  html[data-ui="v2"] #financialEntryBackdrop .financial-entry-grid:has(.financial-entry-notice:not([hidden])) { scroll-padding-bottom: 300px; }
   html[data-ui="v2"] #financialEntryBackdrop .modal-footer .button,
   html[data-ui="v2"] #financialEntryBackdrop .icon-button { min-width: 44px; min-height: 44px; }
+}
+
+/* Tela baixa: com o aviso, a prévia volta ao fluxo, para os campos não ficarem sem espaço. */
+@media (max-width: 768px) and (max-height: 599px) {
+  html[data-ui="v2"] #financialEntryBackdrop .financial-entry-section.is-preview:has(.financial-entry-notice:not([hidden])) { position: static; }
+  html[data-ui="v2"] #financialEntryBackdrop .financial-entry-grid:has(.financial-entry-notice:not([hidden])) { scroll-padding-bottom: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

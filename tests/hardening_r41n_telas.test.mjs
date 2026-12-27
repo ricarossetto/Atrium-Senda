@@ -650,6 +650,14 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           assert.equal(border, '1px', `${label}: ${where}`);
           assert.notEqual(background, 'rgba(0, 0, 0, 0)', `${label}: ${where} tem fundo próprio`);
         };
+        /** O aviso e o campo em uso, sem que a pessoa role a tela: nada os encobre, nem um ao outro. */
+        const atOnce = () => page.evaluate(() => {
+          const area = document.querySelector('#financialEntryBackdrop .financial-entry-grid').getBoundingClientRect();
+          return [document.getElementById('finEntryNotice'), document.activeElement].map(element => {
+            const box = element.getBoundingClientRect();
+            return box.top >= area.top - 1 && box.bottom <= area.bottom + 1 && [box.top + 14, box.bottom - 14].every(y => element.contains(document.elementFromPoint(box.left + 16, y)));
+          });
+        });
         const NOTICE = '[data-mixed-fees]';
 
         // Êxito sobre base estimada que vira misto: a consequência aparece em destaque antes de salvar.
@@ -762,9 +770,8 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         highlighted(again, 'o aviso do êxito sobre êxito');
         assert.deepEqual(await page.evaluate(() => [
           document.getElementById('finEntryNotice').getAttribute('role'),
-          Math.round(document.querySelector('.financial-entry-summary').getBoundingClientRect().top) >= Math.round(document.getElementById('finEntryNotice').getBoundingClientRect().bottom),
-          getComputedStyle(document.getElementById('finEntryNotice')).position
-        ]), ['status', true, 'static'], `${label}: anunciado, junto da prévia e fora da faixa presa ao pé no celular`);
+          Math.round(document.querySelector('.financial-entry-summary').getBoundingClientRect().top) >= Math.round(document.getElementById('finEntryNotice').getBoundingClientRect().bottom)
+        ]), ['status', true], `${label}: anunciado e logo acima dos números da prévia`);
         await shot('exito-em-exito', '#finEntryNotice');
         await page.locator('#financialEntryForm button[type="submit"]').click();
         await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
@@ -781,6 +788,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           await page.fill('#finGrossInput', current);
           assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: ${type} com o mesmo valor`);
           await page.fill('#finGrossInput', '500');
+          assert.deepEqual(await atOnce(), [true, true], `${label}: sem rolar a tela, o aviso de ${type} e o campo em uso estão à vista`);
           const same = await notice('#finEntryNotice');
           assert.match(same.text, expected, label);
           highlighted(same, `o aviso de ${type} sobre ${type}`);
