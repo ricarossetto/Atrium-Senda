@@ -1,4 +1,4 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41l.1';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
@@ -12,7 +12,7 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance } from '../core/plan-access.js?v=3.6.1-r41k.1';
+import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance } from '../core/plan-access.js?v=3.6.1-r41l.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
