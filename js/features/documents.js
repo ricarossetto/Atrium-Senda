@@ -50,6 +50,56 @@ export const DOCUMENT_CATALOG = Object.freeze([
   })
 ]);
 
+const FEE_TYPE_ALIASES = Object.freeze({ 'quota litis': 'exito', êxito: 'exito' });
+const CONTRACT_FEE_TYPES = Object.freeze(['exito', 'fixo', 'misto', 'mensal', 'horas']);
+const isInformed = value => String(value ?? '').trim() !== '';
+const reais = value => `R$ ${Number(value).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function contractFeeType(process) {
+  const type = String(process?.feeType ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+  return FEE_TYPE_ALIASES[type] || type;
+}
+
+/** Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta. */
+function contractFeeClause(process) {
+  const hasPercentage = isInformed(process?.feePercentage);
+  const hasAmount = isInformed(process?.feeAmount);
+  const hasMonthly = isInformed(process?.feeMonthly);
+  const percentage = `${hasPercentage ? process.feePercentage : '[PERCENTUAL]'}%`;
+  const amount = hasAmount ? reais(process.feeAmount) : 'R$ [VALOR DOS HONORÁRIOS]';
+  const monthly = hasMonthly ? reais(process.feeMonthly) : 'R$ [VALOR MENSAL]';
+  // Processo sem tipo de honorários: a cláusula segue os valores que ele tem.
+  const type = contractFeeType(process)
+    || (hasPercentage ? (hasAmount || hasMonthly ? 'misto' : 'exito') : hasAmount ? 'fixo' : hasMonthly ? 'mensal' : 'exito');
+  if (type === 'exito') return `Honorários contratuais de ${percentage} (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`;
+  if (type === 'fixo') return `Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`;
+  if (type === 'mensal') return `Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`;
+  if (type === 'horas') return 'Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.';
+  const parts = hasMonthly ? (hasAmount ? `valor fixo de ${amount} e mensal de ${monthly}` : `valor mensal de ${monthly}`) : `valor fixo de ${amount}`;
+  return `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`;
+}
+
+/**
+ * Valores da prestação de contas, pela mesma conta dos honorários previstos. O cliente assina o recibo: valor que ninguém
+ * informou fica como lacuna, e o valor da causa nunca entra como valor levantado.
+ */
+function rpvAccountability(process) {
+  const requisition = { ...process, economicValue: null };
+  const gross = Math.max(0, Number(requisitionGross(requisition)) || 0);
+  const fee = expectedFees(requisition);
+  const rate = isInformed(process?.feePercentage) ? Number(process.feePercentage) : null;
+  const onGross = rate !== null && percentageCounts(requisition);
+  // O percentual só acompanha o valor quando ele, sozinho, o explica.
+  const label = onGross && fee === successFees(requisition) ? ` (${rate}%)` : '';
+  const known = !hasNoFees(requisition) && !(onGross && rate > 0 && !gross);
+  return {
+    label,
+    gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
+    fee: known && !(label && !fee) ? `${reais(fee)}${label}` : label ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
+    net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]'
+  };
+}
+
 export const DOCUMENT_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const DOCUMENT_DEFAULT_PAGE_SIZE = 25;
 
@@ -143,17 +193,6 @@ CPF: ${doc}`;
     const name = contact?.name || '[NOME DO CLIENTE/CONTRATANTE]';
     const doc = contact?.document || '[CPF/CNPJ]';
     const address = [contact?.address, contact?.district, contact?.city, contact?.state].filter(Boolean).join(', ') || '[ENDEREÇO DO CONTRATANTE]';
-    const feeAliases = { 'quota litis': 'exito', êxito: 'exito', exito: 'exito', fixo: 'fixo', misto: 'misto' };
-    const rawFeeType = String(process?.feeType || 'exito').trim().toLowerCase();
-    const feeType = feeAliases[rawFeeType] || rawFeeType;
-    const feePct = process?.feePercentage ?? '30';
-    const hasFeeFixed = process?.feeAmount !== '' && process?.feeAmount !== null && process?.feeAmount !== undefined;
-    const feeFixed = hasFeeFixed ? `R$ ${process.feeAmount}` : 'a combinar';
-    const feeDetails = feeType === 'exito'
-      ? `Honorários contratuais de ${feePct}% (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`
-      : feeType === 'fixo'
-      ? `Honorários fixos no valor de ${feeFixed}, a serem adimplidos conforme cronograma acordado.`
-      : `Honorários mistos no valor fixo de ${feeFixed} acrescidos de ${feePct}% sobre o êxito econômico auferido.`;
 
     return `CONTRATO DE PRESTAÇÃO DE SERVIÇOS ADVOCATÍCIOS E HONORÁRIOS
 
@@ -170,7 +209,7 @@ O CONTRATADO prestará assistência jurídica e patrocínio dos interesses do CO
 
 CLÁUSULA SEGUNDA - DOS HONORÁRIOS
 Pelos serviços profissionais prestados, o CONTRATANTE pagará ao CONTRATADO:
-${feeDetails}
+${contractFeeClause(process)}
 
 Parágrafo Único: Os honorários de sucumbência eventualmente arbitrados por juízo pertencem integralmente e com exclusividade ao CONTRATADO, sem qualquer compensação com os honorários contratuais, na forma do Art. 23 da Lei nº 8.906/94 (Estatuto da Advocacia).
 
@@ -344,14 +383,7 @@ ${id.lawyerOab} - ${id.officeName}`;
     const procNumber = process?.number || '[NÚMERO DO PROCESSO]';
     const nb = process?.nb ? ` (NB nº ${process.nb})` : '';
 
-    const grossAmount = Number(process?.requisitionAmount ?? 0);
-    const feePct = Number(process?.feePercentage ?? 30);
-    const contractualFee = grossAmount > 0 ? (grossAmount * (feePct / 100)) : 0;
-    const netAmount = grossAmount > 0 ? (grossAmount - contractualFee) : 0;
-
-    const formattedGross = grossAmount > 0 ? `R$ ${grossAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'R$ [VALOR BRUTO]';
-    const formattedFee = contractualFee > 0 ? `R$ ${contractualFee.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${feePct}%)` : `[${feePct}% de Honorários]`;
-    const formattedNet = netAmount > 0 ? `R$ ${netAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'R$ [VALOR LÍQUIDO]';
+    const values = rpvAccountability(process);
 
     return `TERMO DE PRESTAÇÃO DE CONTAS E RECIBO DE REPASSE (RPV / ALVARÁ JUDICIAL)
 
@@ -363,12 +395,12 @@ Processo nº: ${procNumber}${nb}
 Juízo / Tribunal: ${process?.court || 'Justiça Federal / Estadual'}
 
 DISCRIMINAÇÃO DOS VALORES RECEBIDOS E REPASSADOS:
-1. VALOR BRUTO LEVANTADO (RPV / Alvará): ................... ${formattedGross}
-2. (-) HONORÁRIOS ADVOCATÍCIOS CONTRATUAIS (${feePct}%): .. ${formattedFee}
-3. (=) VALOR LÍQUIDO REPASSADO AO CLIENTE: ................ ${formattedNet}
+1. VALOR BRUTO LEVANTADO (RPV / Alvará): ................... ${values.gross}
+2. (-) HONORÁRIOS ADVOCATÍCIOS CONTRATUAIS${values.label}: .. ${values.fee}
+3. (=) VALOR LÍQUIDO REPASSADO AO CLIENTE: ................ ${values.net}
 
 DECLARAÇÃO DE QUITAÇÃO:
-Pelo presente instrumento, o(a) CLIENTE declara que recebeu do escritório ${id.officeName}, por intermédio de seu(sua) procurador(a) ${id.lawyerName} (${id.lawyerOab}), a exata quantia líquida de ${formattedNet}, referente ao pagamento integral do crédito judicial oriundo do processo supramencionado.
+Pelo presente instrumento, o(a) CLIENTE declara que recebeu do escritório ${id.officeName}, por intermédio de seu(sua) procurador(a) ${id.lawyerName} (${id.lawyerOab}), a exata quantia líquida de ${values.net}, referente ao pagamento integral do crédito judicial oriundo do processo supramencionado.
 
 Com o recebimento do referido valor, o(a) CLIENTE confere a mais ampla, geral, rasa e irrevogável QUITAÇÃO quanto aos valores decorrentes da presente ação judicial, nada mais tendo a reclamar a qualquer título, no presente ou no futuro.
 
@@ -1327,9 +1359,7 @@ ${id.lawyerOab} - ${id.officeName}`;
       const process = store.state.processes.find(item => item.id === processId);
 
       if (type === 'contrato_honorarios' && process?.feeType) {
-        const normalizedFeeType = normalizeText(String(process.feeType)).replace(/\s+/g, ' ');
-        const knownFeeTypes = new Set(['exito', 'êxito', 'quota litis', 'fixo', 'misto']);
-        if (!knownFeeTypes.has(normalizedFeeType)) {
+        if (!CONTRACT_FEE_TYPES.includes(contractFeeType(process))) {
           const previewArea = byId('docGenPreviewText');
           if (previewArea) previewArea.value = '';
           showToast('O tipo de honorários do processo não é válido. Revise os dados antes de gerar o contrato.', 'error');
@@ -1388,4 +1418,5 @@ ${id.lawyerOab} - ${id.officeName}`;
 }
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
+import { expectedFees, hasNoFees, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42a.2';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
