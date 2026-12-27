@@ -109,23 +109,22 @@ test('REV41O-OBS-01: a requisição antiga, só com o valor no campo antigo, con
 test('REV41O-OBS-02: mudar o valor com situação não quitada é cobrar de novo, no formulário e no Financeiro', async () => {
   const paid = { ...BASE, requisitionStatus: 'repassado' };
   const charged = { count: '0 requisições', expected: '1200.00', rows: ['fixo | 1200.00 | A Faturar'] };
-  for (const feeStatus of ['em_dia', 'aguardando_exito', 'pendente']) {
-    // O processo antigo da revisão, sem honorários, e o que já tinha um valor nessa mesma situação.
-    for (const process of [{ ...paid, feeStatus }, { ...paid, feeType: 'fixo', feeAmount: 500, feeStatus }]) {
-      await scenario(async ({ context, people, read, write }) => {
+  await scenario(async ({ context, people, read, write }) => {
+    for (const feeStatus of ['em_dia', 'aguardando_exito', 'pendente']) {
+      // O processo antigo da revisão, sem honorários, e o que já tinha um valor nessa mesma situação.
+      for (const process of [{ ...paid, feeStatus }, { ...paid, feeType: 'fixo', feeAmount: 500, feeStatus }]) {
         await write({ processes: [process] });
         const form = processForm(await openTab(people.titular, context.url), read).open('p1').set({ feeType: 'fixo', feeAmount: '1200' });
         assert.equal(form.status()[1], '', `${feeStatus}: a mudança aparece antes de salvar`);
         const saved = await form.save();
         assert.deepEqual([saved.requisitionStatus, saved.feeStatus], ['', feeStatus]);
         assert.deepEqual([financialView([saved]), dashboardFees([saved])], [charged, charged.expected], `formulário, ${feeStatus}`);
-      }, ['gestor'], PRO);
-      const launched = await launch(process, { entryType: 'fixo', status: feeStatus, grossAmount: '1200' });
-      assert.deepEqual([financialView([launched]), dashboardFees([launched])], [charged, charged.expected], `lançamento, ${feeStatus}`);
-      if (!process.feeAmount) continue;
-      assert.deepEqual(financialView([await editEntry(process, 'honorarios', { grossAmount: '1200' })]), charged, `edição do lançamento, ${feeStatus}`);
+        const launched = await launch(process, { entryType: 'fixo', status: feeStatus, grossAmount: '1200' });
+        assert.deepEqual([financialView([launched]), dashboardFees([launched])], [charged, charged.expected], `lançamento, ${feeStatus}`);
+        if (process.feeAmount) assert.deepEqual(financialView([await editEntry(process, 'honorarios', { grossAmount: '1200' })]), charged, `edição do lançamento, ${feeStatus}`);
+      }
     }
-  }
+  }, ['gestor'], PRO);
 });
 
 test('REV41O-OBS-02: a quitação antiga fica quando o valor não muda ou quando a situação é "Quitado"', async () => {
