@@ -1,6 +1,7 @@
 /**
  * Rodada 41N — o que só a tela mostra: requisição que não existe (R41M-F-01), botão escondido que aparecia (F-02), cor
- * do aviso no tema claro e contadores de Configurações (F-05).
+ * do aviso no tema claro e contadores de Configurações (F-05). Da 41O, a retirada da requisição e a situação antiga que
+ * travava o formulário (REV41N-OBS-01 e OBS-02). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desse caso.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -146,6 +147,61 @@ test('R41M-F-01: mudar só a fase não cria requisição, e a requisição de ve
       assert.equal((await stored('p1')).requisitionStatus, '');
       assert.equal((await stored('Caio Teste')).requisitionStatus, '');
     });
+  });
+});
+
+const SCREENS = process.env.ATRIUM_SCREENSHOT_DIR;
+const screenshot = async (page, name) => { if (SCREENS) await page.screenshot({ path: `${SCREENS}/${name}.png` }); };
+const statusChoices = page => page.locator('#field-requisitionStatus option').evaluateAll(options => options.filter(option => !option.disabled).map(option => option.value));
+
+test('REV41N-OBS-01 e OBS-02: retirar a requisição a retira, e "Pago e Repassado" antigo não trava o formulário', async () => {
+  const requested = { ...FIXED, economicValue: 45000, feeType: 'exito', feePercentage: 30, feeAmount: null, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  const paid = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: '', feeAmount: null, feeStatus: '', requisitionStatus: 'repassado' };
+  await withOffice(['financeiro'], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [mode, who, width, theme] of [['shadow', 'titular', 1250, 'light'], ['enforced', 'financeiro', 390, 'dark']]) {
+      const res = await fetch(context.url('/api/office'), { method: 'PATCH', headers: { ...people.titular.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ accessMode: mode }) });
+      assert.equal(res.status, 200, await res.clone().text());
+      await write({ processes: [requested, paid] });
+      const label = `${who} ${mode} ${width}px`;
+      const stored = async id => { const { requisitionType, requisitionAmount, requisitionStatus: status, economicValue } = (await read()).processes.find(item => item.id === id); return [requisitionType, requisitionAmount, status, economicValue]; };
+      await withPage(context.server.baseUrl, people[who], { width, theme }, async page => {
+        const before = await financial(page);
+        assert.equal(before.count, '1 requisição', label);
+        assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a03.000,00', label);
+
+        await openProcess(page, 'p1');
+        assert.deepEqual(await requisitionStatus(page), [false, 'aguardando_deposito'], label);
+        await page.selectOption('#field-requisitionType', '');
+        await page.fill('#field-requisitionAmount', '');
+        assert.deepEqual(await requisitionStatus(page), [true, ''], label);
+        await page.locator('#field-requisitionStatus').scrollIntoViewIfNeeded();
+        await screenshot(page, `obs01-retirada-${who}-${width}`);
+        await saveForm(page);
+
+        await openProcess(page, 'p2');
+        assert.deepEqual(await requisitionStatus(page), [false, 'repassado'], label);
+        assert.deepEqual(await statusChoices(page), ['', 'repassado'], `${label}: manter ou retirar`);
+        await page.locator('#field-requisitionStatus').scrollIntoViewIfNeeded();
+        await screenshot(page, `obs02-antes-${who}-${width}`);
+        await page.selectOption('#field-feeType', 'fixo');
+        await page.fill('#field-feeAmount', '1200');
+        await page.selectOption('#field-feeStatus', 'pendente');
+        assert.deepEqual(await requisitionStatus(page), [false, ''], label);
+        await screenshot(page, `obs02-depois-${who}-${width}`);
+        await saveForm(page);
+
+        const after = await financial(page);
+        assert.equal(after.count, '0 requisições', label);
+        assert.equal(after.rows.length, 1, `${label}: ${JSON.stringify(after.rows)}`);
+        assert.match(after.rows[0], /1\.200,00.*A Faturar/i, label);
+        assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a01.200,00', label);
+        await screenshot(page, `financeiro-${who}-${width}`);
+        await show(page, 'dashboard');
+        assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a01.200,00', `${label}: a área de trabalho mostra o mesmo total`);
+        await page.evaluate(() => window.Atrium.Store.flush());
+        assert.deepEqual([await stored('p1'), (await stored('p2'))[2]], [['', null, '', 45000], ''], label);
+      });
+    }
   });
 });
 
