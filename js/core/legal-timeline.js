@@ -1,4 +1,4 @@
-import { requisitionStatusOf } from './plan-access.js?v=3.6.1-r41n.1';
+import { requisitionStatusOf } from './plan-access.js?v=3.6.1-r41o.1';
 import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const EVENT_ORDER = Object.freeze({
