@@ -119,9 +119,12 @@ test('REV42H-OBS-01: honorário quitado que volta a contar gera aviso, mesmo com
     [{ ...monthly, feeMonthly: null, feeAmount: 1200 }, 'mensal', '800', {}, `Este lançamento volta os honorários de Quitado para Pendente, e o valor fixo de 1200.00 deixa de contar. ${EDIT}`, ['0.00', '800.00']],
     // Com parcelas, o total é a soma delas, mas a quitação gravada muda do mesmo jeito.
     [{ ...monthly, feeInstallments: [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }] }, 'mensal', '800', {}, `${back('a mensalidade')} ${PARCELS} ${ONLY.mensal}`, ['500.00', '500.00']],
-    // Nada se perde: a quitação continua, não havia quitação, ou o quitado era R$ 0,00.
+    // "Em dia" não é quitação, mas o recibo a trata como possível pagamento: desde a 42J, sair dela também avisa.
+    [{ ...monthly, feeStatus: 'em_dia' }, 'mensal', '800', {}, `Este lançamento volta a mensalidade de Em dia para Pendente. Com "Pendente", a prestação de contas desconta 800.00 do cliente, mesmo que ele já tenha pago. Se a mensalidade está em dia, escolha "Em dia".`, ['800.00', '800.00']],
+    // Nada se perde: a quitação ou o "Em dia" continua, não havia quitação, ou o quitado era R$ 0,00.
     [monthly, 'mensal', '800', { status: 'quitado' }, '', ['0.00', '0.00']],
-    [{ ...monthly, feeStatus: 'em_dia' }, 'mensal', '800', {}, '', ['800.00', '800.00']],
+    [{ ...monthly, feeStatus: 'em_dia' }, 'mensal', '800', { status: 'em_dia' }, '', ['800.00', '800.00']],
+    [{ ...monthly, feeStatus: 'pendente' }, 'mensal', '800', {}, '', ['800.00', '800.00']],
     [{ ...monthly, feeMonthly: 0 }, 'mensal', '800', {}, '', ['0.00', '800.00']],
     [{ ...BASE, feeStatus: 'quitado' }, 'mensal', '800', {}, '', ['0.00', '800.00']],
     // A quitação da requisição de verdade não é dos honorários: ela não muda por aqui, e o total também não.

@@ -10,8 +10,8 @@
  * muda o tipo (REV42D-OBS-01 a OBS-04). Da 42F, o aviso da soma no contrato, a requisição que só tem o campo antigo e o
  * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Da 42G, o contrato completo para quem segue o aviso
  * (REV42F-OBS-01), e o êxito lançado em processo que já é de êxito. Da 42H, o mesmo conselho sem apagar o valor
- * (REV42G-OBS-01) e o aviso de fixo, mensalidade e requisição sobre outro igual (REV42G-OBS-02). Com
- * `ATRIUM_SCREENSHOT_DIR`, grava os prints.
+ * (REV42G-OBS-01) e o aviso de fixo, mensalidade e requisição sobre outro igual (REV42G-OBS-02). Da 42J, a mensalidade que
+ * deixa de estar "Em dia" (REV42I-OBS-01). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -611,17 +611,18 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
   const monthly = { ...FIXED, id: 'p7', number: '5007777-21.2099.8.21.0001', client: 'Gil Teste', feeType: 'mensal', feeAmount: null, feeMonthly: 800 };
   const settled = { ...monthly, id: 'p8', number: '5008888-85.2099.8.21.0001', client: 'Hugo Teste', feeStatus: 'quitado' };
   const transferred = { ...doubled, id: 'p9', number: '5009999-52.2099.8.21.0001', client: 'Iara Teste', requisitionStatus: 'repassado' };
+  const upToDate = { ...monthly, id: 'p11', number: '5011111-20.2099.8.21.0001', client: 'Lia Teste', feeStatus: 'em_dia', requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
   const estimated = { ...waiting, id: 'p10', number: '5010101-32.2099.8.21.0001', client: 'Joel Teste' };
   await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
     for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
-      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly, settled, transferred, estimated] });
+      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly, settled, transferred, estimated, upToDate] });
       const label = `${width}px ${theme}`;
       await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
         const shot = async (name, focus) => {
           if (!SCREENS) return;
           await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
           await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
-          await screenshot(page, `r42i-${name}-${width}-${theme}`);
+          await screenshot(page, `r42j-${name}-${width}-${theme}`);
         };
         /** O texto à vista, inteiro, dentro do painel e sem nada por cima, com o contraste sobre o próprio fundo. */
         const notice = selector => page.locator(selector).evaluate(element => {
@@ -803,7 +804,9 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         // O mesmo valor em honorário quitado ou requisição repassada: o aviso acompanha a situação escolhida.
         for (const [id, type, value, settling, open, expected] of [
           ['p8', 'mensal', '800', 'quitado', 'pendente', 'Este lançamento volta a mensalidade de Quitado para Pendente. O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.'],
-          ['p9', 'rpv', '10850', 'repassado', 'requisitado', 'Este lançamento volta a requisição de Repassado para Requisitado. O processo guarda uma requisição só: para manter a atual, não salve este lançamento.']
+          ['p9', 'rpv', '10850', 'repassado', 'requisitado', 'Este lançamento volta a requisição de Repassado para Requisitado. O processo guarda uma requisição só: para manter a atual, não salve este lançamento.'],
+          // "Em dia" não é quitação, mas sair dela faz o recibo descontar a mensalidade.
+          ['p11', 'mensal', '800', 'em_dia', 'aguardando_exito', 'Este lançamento volta a mensalidade de Em dia para Pendente. Com "Pendente", a prestação de contas desconta R$ 800,00 do cliente, mesmo que ele já tenha pago. Se a mensalidade está em dia, escolha "Em dia".']
         ]) {
           await page.locator('#newFinancialEntryButton').click();
           await chooseLink(page, id);
@@ -811,8 +814,9 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           await page.fill('#finGrossInput', value);
           const reopened = await notice('#finEntryNotice');
           assert.equal(reopened.text, expected, label);
-          highlighted(reopened, `o aviso de ${type} quitado`);
-          await shot(`${type}-quitado`, '#finEntryNotice');
+          highlighted(reopened, `o aviso de ${type} ${settling}`);
+          assert.deepEqual(await atOnce(), [true, true], `${label}: sem rolar a tela, o aviso de ${type} ${settling} e o campo em uso estão à vista`);
+          await shot(`${type}-${settling}`, '#finEntryNotice');
           await page.selectOption('#finStatusSelect', settling);
           assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: ${type} continua quitado`);
           await page.selectOption('#finStatusSelect', open);
@@ -834,7 +838,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await shot('primeira-requisicao', '#finEntryNotice');
         await page.locator('#financialEntryCancel').click();
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p10: ['exito', 30, 3000, null], p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p11: ['mensal', null, null, 800], p10: ['exito', 30, 3000, null], p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });

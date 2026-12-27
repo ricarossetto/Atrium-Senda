@@ -1085,13 +1085,25 @@ const feesAreSettled = process => !hasNoCharge(process)
   && (!isUnsettledFee(process.feeStatus) || (!hasRequisition(process) && !isUnsettledFee(process.requisitionStatus)));
 const PARCELS_PREVAIL = 'O previsto continua sendo a soma das parcelas.';
 const hasParcels = process => Array.isArray(process?.feeInstallments) && process.feeInstallments.length > 0;
+const hasReceipt = process => Array.isArray(process?.receipts) && process.receipts.some(receipt => receipt?.status !== 'estornado' && Number(receipt?.amount) > 0);
+/**
+ * Mensalidade "Em dia" que conta nos honorários: o cliente pode já ter pago, e a prestação de contas deixa a lacuna. É a mesma
+ * condição de `mayBePaidApart`, nos documentos, que também não usa o valor não confirmado da requisição.
+ */
+const monthlyIsUpToDate = process => {
+  if (process.feeStatus !== 'em_dia' || !finiteAmount(process.feeMonthly)) return false;
+  // Zero por cento continua dizendo "sem cobrança"; outro percentual não teria sobre o que incidir.
+  const billed = requisitionValueUnconfirmed(process) && finiteAmount(process.feePercentage) ? { ...process, feePercentage: null } : process;
+  return expectedFees({ ...billed, feeMonthly: Number(process.feeMonthly) + 1 }) !== expectedFees(billed);
+};
 
 /**
  * O lançamento de honorários grava um campo e muda o tipo do processo. Se isso troca um valor que ele já tinha, ou faz algum
  * deixar de contar no previsto, a pessoa precisa saber antes de salvar. Em processo que já é do mesmo tipo, avisa quando o que
  * está digitado muda o valor gravado ou, no êxito, também o percentual. O mesmo valor também avisa se os honorários estavam
- * quitados e a situação escolhida não quita: eles voltam a contar como a receber. `typed` é o que está nos campos; o
- * percentual fica vazio nos outros tipos, e valor que não seria gravado conta como não digitado.
+ * quitados e a situação escolhida não quita: eles voltam a contar como a receber. Na mensalidade, avisa ainda quando ela
+ * deixa de estar "Em dia", porque a prestação de contas passa a descontá-la. `typed` é o que está nos campos; o percentual
+ * fica vazio nos outros tipos, e valor que não seria gravado conta como não digitado.
  */
 function replacementHint(owner, entryType, typed, formatCurrency) {
   const written = FEE_FIELD[entryType];
@@ -1115,17 +1127,24 @@ function replacementHint(owner, entryType, typed, formatCurrency) {
   const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
   if (success && entryType !== 'exito') dropped.push(`${replaced && stored && written === 'feeAmount' ? 'o êxito calculado' : 'o êxito'} de ${formatCurrency(success)}`);
   const reopened = Boolean(OPEN_STATUS_NAMES[typed.status]) && feesAreSettled(owner);
-  if (!replaced && !rate && !dropped.length && !reopened) return '';
+  const lapsed = !reopened && entryType === 'mensal' && ['pendente', 'aguardando_exito'].includes(typed.status) && monthlyIsUpToDate(owner);
+  if (!replaced && !rate && !dropped.length && !reopened && !lapsed) return '';
   const parcels = hasParcels(owner);
   const changes = [replaced && `substitui ${replaced}`, rate, !again && `muda o tipo para ${FEE_TYPE_NAMES[entryType]}`].filter(Boolean);
   if (reopened) changes.push(reopens(changes.length ? 'a situação' : entryType === 'exito' || finiteAmount(owner[written]) > 0 ? FEE_NAMES[entryType] : 'os honorários', 'Quitado', typed.status));
+  const onlyLapsed = lapsed && !changes.length;
+  if (lapsed) changes.push(reopens(changes.length ? 'a situação' : FEE_NAMES.mensal, 'Em dia', typed.status));
   const said = [changes.slice(0, -1).join(', '), changes.at(-1)].filter(Boolean).join(' e ');
   const lost = dropped.length ? `${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : '';
   return [
     said ? `Este lançamento ${said}${lost && `, e ${lost}`}.` : `Com este lançamento, ${lost}.`,
     parcels ? PARCELS_PREVAIL : '',
-    again && !lost ? ONLY_ONE[entryType]
-      : rate || reopened ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
+    // Com recebimento ou parcelas, a prestação de contas mantém a lacuna.
+    lapsed && saved > 0 && !parcels && !hasReceipt(owner)
+      ? `Com "${OPEN_STATUS_NAMES[typed.status]}", a prestação de contas desconta ${formatCurrency(saved)} do cliente, mesmo que ele já tenha pago.` : '',
+    lapsed ? 'Se a mensalidade está em dia, escolha "Em dia".' : '',
+    onlyLapsed ? '' : again && !lost ? ONLY_ONE[entryType]
+      : rate || reopened || lapsed ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
   ].filter(Boolean).join(' ');
 }
 

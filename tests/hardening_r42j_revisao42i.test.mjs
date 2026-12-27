@@ -1,0 +1,90 @@
+/**
+ * Rodada 42J — observações da revisão da 42I (REV42I-OBS-01 a OBS-05) e as lacunas de teste que ela apontou.
+ *
+ * Módulos reais, com dados sintéticos e sem rede externa. O que depende da tela está em `hardening_r41n_telas.test.mjs`.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { launch, receipt } from './r42e-fees.mjs';
+
+const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
+const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+const PARCELS = [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }];
+
+/** O aviso em destaque do lançamento. */
+const notice = ({ fields }) => (fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent);
+/** O lançamento como a pessoa o faz: tipo, processo, valor, percentual e, se ela mudar, a situação. */
+const record = (process, type, gross, { percentage = '', status = '' } = {}) => {
+  const entry = launch(process, type, gross, percentage);
+  if (status) entry.type({ finStatusSelect: status });
+  return entry;
+};
+
+const MONTHLY = { ...REQUEST, feeType: 'mensal', feeMonthly: 800, feeStatus: 'em_dia' };
+const KEEP = 'Se a mensalidade está em dia, escolha "Em dia".';
+const ONLY_MONTHLY = 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.';
+const EDIT = 'Para manter o que o processo já tem, edite-o.';
+const discounts = (amount, status = 'Pendente') => `Com "${status}", a prestação de contas desconta ${amount} do cliente, mesmo que ele já tenha pago.`;
+const GAP = ['R$ 10.000,00', 'R$ [VALOR DOS HONORÁRIOS]', 'R$ [VALOR LÍQUIDO]'];
+
+test('REV42I-OBS-01: mensalidade "Em dia" que deixa de estar gera aviso, e o aviso diz o que o recibo passa a descontar', async () => {
+  const back = (status = 'Pendente') => `Este lançamento volta a mensalidade de Em dia para ${status}.`;
+  for (const [process, gross, status, text, before, after] of [
+    // O caso da revisão: lançar a mensalidade do mês seguinte fazia o recibo descontar R$ 800,00 em silêncio.
+    [MONTHLY, '800', '', `${back()} ${discounts('800.00')} ${KEEP}`, GAP, ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    [MONTHLY, '800', 'aguardando_exito', `${back('Aguardando êxito')} ${discounts('800.00', 'Aguardando êxito')} ${KEEP}`, GAP, ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    // Continua "Em dia", ou a situação escolhida quita: o recibo continua com a lacuna.
+    [MONTHLY, '800', 'em_dia', '', GAP, GAP],
+    [MONTHLY, '800', 'quitado', '', GAP, GAP],
+    // Não estava "Em dia": o recibo já descontava.
+    [{ ...MONTHLY, feeStatus: 'pendente' }, '800', '', '', ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00'], ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    [{ ...MONTHLY, feeStatus: 'aguardando_exito' }, '800', '', '', ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00'], ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    // O valor muda junto: o aviso cita o valor novo, que é o do recibo.
+    [MONTHLY, '900', '', `Este lançamento substitui a mensalidade de 800.00 por 900.00 e volta a situação de Em dia para Pendente. ${discounts('900.00')} ${KEEP} ${ONLY_MONTHLY}`, GAP, ['R$ 10.000,00', 'R$ 900,00', 'R$ 9.100,00']],
+    [MONTHLY, '900', 'em_dia', `Este lançamento substitui a mensalidade de 800.00 por 900.00. ${ONLY_MONTHLY}`, GAP, GAP],
+    [MONTHLY, '0', '', `Este lançamento substitui a mensalidade de 800.00 por 0.00 e volta a situação de Em dia para Pendente. ${KEEP} ${ONLY_MONTHLY}`, GAP, ['R$ 10.000,00', 'R$ 0,00', 'R$ 10.000,00']],
+    // O tipo muda junto: misto que somava a mensalidade, e processo sem tipo.
+    [{ ...MONTHLY, feeType: 'misto', feeAmount: 1200 }, '800', '', `Este lançamento substitui a mensalidade de 800.00, muda o tipo para Mensal e volta a situação de Em dia para Pendente, e o valor fixo de 1200.00 deixa de contar. ${discounts('800.00')} ${KEEP} ${EDIT}`, GAP, ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    [{ ...MONTHLY, feeType: '' }, '800', '', `Este lançamento substitui a mensalidade de 800.00, muda o tipo para Mensal e volta a situação de Em dia para Pendente. ${discounts('800.00')} ${KEEP} ${EDIT}`, GAP, ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    // Recebimento ou parcelas mantêm a lacuna: a situação volta, mas o recibo não muda.
+    [{ ...MONTHLY, receipts: [{ id: 'r1', amount: 800, status: 'recebido' }] }, '800', '', `${back()} ${KEEP}`, GAP, GAP],
+    [{ ...MONTHLY, feeInstallments: PARCELS }, '800', '', `${back()} O previsto continua sendo a soma das parcelas. ${KEEP}`, GAP, GAP],
+    [{ ...MONTHLY, receipts: [{ id: 'r1', amount: 800, status: 'estornado' }] }, '800', '', `${back()} ${discounts('800.00')} ${KEEP}`, GAP, ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    // Requisição antiga, de valor não confirmado: o recibo não o usa, então a mensalidade é que conta nele.
+    [{ ...MONTHLY, feeType: '', feePercentage: 30, requisitionAmount: undefined, economicValue: 45000 }, '800', '', `Este lançamento substitui a mensalidade de 800.00, muda o tipo para Mensal e volta a situação de Em dia para Pendente, e o êxito de 13500.00 deixa de contar. ${discounts('800.00')} ${KEEP} ${EDIT}`, ['R$ [VALOR BRUTO]', 'R$ [VALOR DOS HONORÁRIOS]', 'R$ [VALOR LÍQUIDO]'], ['R$ [VALOR BRUTO]', 'R$ 800,00', 'R$ [VALOR LÍQUIDO]']],
+    [{ ...MONTHLY, feeType: 'exito', feePercentage: 0, requisitionAmount: undefined, economicValue: 45000 }, '800', '', `Este lançamento substitui a mensalidade de 800.00 e muda o tipo para Mensal. Para manter os dois, edite o processo.`, ['R$ [VALOR BRUTO]', 'R$ 0,00 (0%)', 'R$ [VALOR LÍQUIDO]'], ['R$ [VALOR BRUTO]', 'R$ 800,00', 'R$ [VALOR LÍQUIDO]']],
+    // Sem requisição, o recibo ainda não tem líquido, mas a mensalidade já aparece nele como honorário a descontar.
+    [{ ...BASE, feeType: 'mensal', feeMonthly: 800, feeStatus: 'em_dia' }, '800', '', `${back()} ${discounts('800.00')} ${KEEP}`, null, null],
+    // "Em dia" sem mensalidade que conte é só a situação inicial do cadastro: não há pagamento a perder.
+    [{ ...MONTHLY, feeMonthly: 0 }, '800', '', '', ['R$ 10.000,00', 'R$ 0,00', 'R$ 10.000,00'], ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']],
+    [{ ...REQUEST, feeStatus: 'em_dia' }, '800', '', '', null, null],
+    [{ ...MONTHLY, feeType: 'fixo', feeAmount: 1200 }, '800', '', `Este lançamento substitui a mensalidade de 800.00 e muda o tipo para Mensal, e o valor fixo de 1200.00 deixa de contar. Para manter tudo, edite o processo.`, ['R$ 10.000,00', 'R$ 1.200,00', 'R$ 8.800,00'], ['R$ 10.000,00', 'R$ 800,00', 'R$ 9.200,00']]
+  ]) {
+    const label = JSON.stringify([process.feeType, process.feeAmount ?? null, process.feeMonthly ?? null, process.feeStatus, gross, status]);
+    const entry = record(process, 'mensal', gross, { status });
+    assert.equal(notice(entry), text, label);
+    if (before) assert.deepEqual(receipt(process), before, `${label}: o recibo antes`);
+    const saved = await entry.send();
+    if (after) assert.deepEqual(receipt(saved), after, `${label}: o recibo depois`);
+    assert.deepEqual([saved.feeType, saved.feeMonthly, saved.feeStatus, saved.feeAmount], ['mensal', Number(gross), status || 'pendente', process.feeAmount], `${label}: o que é gravado não muda`);
+  }
+  // O aviso acompanha a situação escolhida; sem valor digitado, ainda não há o que dizer.
+  const entry = record(MONTHLY, 'mensal', '800');
+  assert.notEqual(notice(entry), '');
+  entry.type({ finStatusSelect: 'em_dia' });
+  assert.equal(notice(entry), '');
+  entry.type({ finStatusSelect: 'aguardando_exito' });
+  assert.match(notice(entry), /^Este lançamento volta a mensalidade de Em dia para Aguardando êxito\./);
+  entry.type({ finGrossInput: '' });
+  assert.equal(notice(entry), '');
+  // Fixo e êxito não têm essa regra: neles, "Em dia" é a situação inicial do cadastro, e o recibo já os descontava.
+  assert.equal(notice(record({ ...REQUEST, feeType: 'fixo', feeAmount: 1200, feeStatus: 'em_dia' }, 'fixo', '1200')), '');
+  assert.equal(notice(record({ ...REQUEST, feeType: 'exito', feePercentage: 30, feeStatus: 'em_dia' }, 'rpv', '10000')), '');
+  // Quitação antiga e "Em dia" juntos: o que se perde é a quitação.
+  assert.equal(notice(record({ ...BASE, feeType: 'mensal', feeMonthly: 800, feeStatus: 'em_dia', requisitionStatus: 'repassado' }, 'mensal', '800')), `Este lançamento volta a mensalidade de Quitado para Pendente. ${ONLY_MONTHLY}`);
+  // Na edição, a situação está à vista de quem a muda.
+  const editing = launch(MONTHLY, 'mensal', '');
+  editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
+  assert.equal(notice(editing), '');
+});
