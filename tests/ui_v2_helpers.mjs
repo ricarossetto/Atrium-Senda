@@ -154,7 +154,7 @@ export const UI_V2_IMPORTER_FIXTURE = Object.freeze({
   ]),
   processes: Object.freeze([{ externalId: 'import-process-v2', number: '5000000-00.2026.8.21.0001', client: 'Cliente Mineral Sintético', court: 'TJ Sintético', source: 'Importação' }]),
   contacts: Object.freeze([{ externalId: 'import-contact-v2', name: 'Contato Mineral Sintético', document: 'DOCUMENTO-SINTETICO-IMPORT-001', source: 'Importação' }]),
-  tasks: Object.freeze([{ externalId: 'import-task-v2', title: 'Revisar lote sintético', deadline: '2026-09-10', fatalDeadline: '', source: 'Importação' }])
+  tasks: Object.freeze([{ id: 'import-task-v2', externalId: 'import-task-v2', title: 'Revisar lote sintético', deadline: '2026-09-10', fatalDeadline: '', source: 'Importação' }])
 });
 
 export async function prepareUiV2ImporterFixture(page, { preview = false, data = UI_V2_IMPORTER_FIXTURE } = {}) {

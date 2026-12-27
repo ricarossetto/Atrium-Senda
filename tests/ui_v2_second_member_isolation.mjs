@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { generateTotp } from '../lib/security.mjs';
 import { freshTotp } from './helpers.mjs';
 import { prepareUiV2Page, startUiV2Session, switchUiV2View } from './ui_v2_helpers.mjs';
 
@@ -49,7 +48,7 @@ try {
       body: JSON.stringify({ userId: member.id, status: 'active', password: adminPassword, code: totpCode })
     });
     return { status: response.status, body: await response.json() };
-  }, { username: USERNAME, adminPassword: session.adminPassword, totpCode: generateTotp(session.manualSecret) });
+  }, { username: USERNAME, adminPassword: session.adminPassword, totpCode: await freshTotp(session.manualSecret) });
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
 
   const loginResponse = await fetch(`${session.server.baseUrl}/api/auth/login`, {

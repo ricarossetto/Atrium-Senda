@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { DISCARDED_RECORD_MESSAGE } from '../js/core/client-reconciliation.js';
+import { DISCARDED_CADASTRO_MESSAGE } from '../js/core/client-reconciliation.js';
 import { createProcessesFeature } from '../js/features/processes.js';
 import { postJson, startTestServer } from './helpers.mjs';
 
@@ -835,7 +835,7 @@ try {
   refuseWrites = true;
   await page.fill('#field-number', '5000316-62.2026.4.04.0001');
   await page.click('#modalForm button[type="submit"]');
-  await page.locator('#modalFormNotice', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.locator('#modalFormNotice', { hasText: DISCARDED_CADASTRO_MESSAGE }).waitFor();
   refuseWrites = false;
   assert.equal(stateWrites, 1, 'A recusa deve responder a uma única gravação.');
   assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Processo recusado deve manter o formulário aberto.');

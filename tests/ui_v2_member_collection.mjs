@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
-import { generateTotp } from '../lib/security.mjs';
 
 // Membro comum não inicia coleta: o botão Sincronizar só traz o que já foi coletado, e os de coleta somem.
 const PASSWORD = 'Senha-Membro-Coleta-2026!';
@@ -9,7 +8,7 @@ const server = await startTestServer({ env: { BETA_DISABLE_AUTOMATIONS: 'true' }
 const browser = await chromium.launch({ headless: true });
 try {
   const setup = await (await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'titular_coleta', displayName: 'Titular Teste', password: PASSWORD })).json();
-  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const adminCookie = verified.headers.get('set-cookie').split(';')[0];
   const adminCsrf = (await verified.json()).csrfToken;
   const registered = await (await postJson(`${server.baseUrl}/api/auth/register`, { username: 'membro_coleta', displayName: 'Membro Teste', email: 'membro.coleta@example.test', password: PASSWORD, officeRoleId: 'associate' }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf })).json();

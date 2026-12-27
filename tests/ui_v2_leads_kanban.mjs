@@ -16,10 +16,12 @@ try {
       { id: 'kanban-proposta', client: 'Cliente Kanban Proposta', serviceType: 'Ação Sintética D', status: 'proposta', origin: 'Outro', responsible: 'Advogada Teste', estimatedFee: 3500, registeredAt: '2026-09-04' },
       { id: 'kanban-fechado', client: 'Cliente Kanban Fechado', serviceType: 'Ação Sintética E', status: 'fechado', origin: 'Outro', responsible: 'Advogada Teste', estimatedFee: 4500, registeredAt: '2026-09-05' },
       { id: 'kanban-declinado', client: 'Cliente Kanban Declinado', serviceType: 'Ação Sintética F', status: 'declinado', origin: 'Outro', responsible: 'Advogada Teste', estimatedFee: 500, registeredAt: '2026-09-06' },
-      { id: 'kanban-desconhecido', client: 'Cliente Kanban Histórico', serviceType: 'Ação Sintética G', status: 'status_historico', origin: 'Outro', responsible: 'Advogada Teste', estimatedFee: 0, registeredAt: '2026-09-07' }
+      { id: 'kanban-desconhecido', client: 'Cliente Kanban Histórico', serviceType: 'Ação Sintética G', status: 'novo', origin: 'Outro', responsible: 'Advogada Teste', estimatedFee: 0, registeredAt: '2026-09-07' }
     );
     Store.save();
     if (!await Store.flush()) throw new Error('Fixture save failed');
+    // O servidor não grava etapa desconhecida: ela só existe na tela, como em um acervo antigo já aberto.
+    Store.state.leads.find(lead => lead.id === 'kanban-desconhecido').status = 'status_historico';
     App.renderAll();
     App.switchView('leads');
   });
@@ -38,6 +40,7 @@ try {
   assert.equal(await page.locator('[data-lead-column="novo"] .lead-kanban-count').textContent(), '3');
   assert.equal(await page.locator('[data-lead-column="proposta"] .lead-kanban-count').textContent(), '1');
   assert.equal(await page.locator('[data-lead-column="novo"] [data-lead-id="kanban-desconhecido"]').count(), 1, 'Estágio desconhecido não pode sumir do quadro.');
+  await page.evaluate(() => { window.Atrium.Store.state.leads.find(lead => lead.id === 'kanban-desconhecido').status = 'novo'; });
 
   await page.locator('[data-lead-column="novo"] [data-lead-move="kanban-novo-1"]').selectOption('proposta');
   await page.waitForFunction(() => document.querySelector('[data-lead-column="proposta"] [data-lead-id="kanban-novo-1"]'));
