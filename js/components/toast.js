@@ -1,4 +1,7 @@
 const EXIT_MS = 150;
+/** Tempo de leitura por letra, até meio minuto. O aviso de até 71 letras continua com os 4,3 segundos de sempre. */
+const READING_MS = 60;
+const LONGEST_MS = 30000;
 
 export const Toast = Object.freeze({
   /** Fim da sessão: nenhum aviso da tela anterior fica por cima da tela de entrada. */
@@ -30,7 +33,7 @@ export const Toast = Object.freeze({
     for (const old of visible.slice(0, Math.max(0, visible.length - 2))) old.remove();
     // A saída (motion.css, .is-leaving) começa um instante antes; a remoção acontece no mesmo
     // momento de antes, então o tempo total do aviso não muda.
-    const lifetime = action ? 7000 : 4300;
+    const lifetime = Math.max(action ? 7000 : 4300, Math.min(LONGEST_MS, String(message ?? '').length * READING_MS));
     setTimeout(() => toast.classList.add('is-leaving'), lifetime - EXIT_MS);
     setTimeout(() => toast.remove(), lifetime);
     return toast;
