@@ -2592,9 +2592,10 @@ export function createTasksFeature({
       return record;
     },
 
-    upsertExternalTask(record, externalKey = 'id') {
+    /** `known` é a tarefa atual, quando quem chama já a encontrou. */
+    upsertExternalTask(record, externalKey = 'id', known = null) {
       const identity = record?.externalId || record?.[externalKey] || record?.id;
-      const existing = store.state.tasks.find(item => (item.externalId || item[externalKey] || item.id) === identity);
+      const existing = known || store.state.tasks.find(item => (item.externalId || item[externalKey] || item.id) === identity);
       if (!existing) return store.upsert('tasks', record, externalKey);
       const protectedFields = new Set(['id', 'status', 'deadline', 'fatalDeadline', 'priority', 'responsible', 'responsibles', 'assigneeUserId', 'followerUserIds', 'completedAt', 'timeLogs', 'timeSpentMinutes', 'history', 'notes']);
       // Prazo declarado pela fonte acompanha a publicação; prazo digitado por pessoa

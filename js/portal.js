@@ -20,7 +20,7 @@ import { CONNECTION_FAILURE_MESSAGE, reachServer, searchContent } from './core/a
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r41j.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { PROCESS_FINANCE_FIELDS, financeBlockReason, isSecretaryRestricted, processFinanceWasRefused, withoutProcessFinance } from './core/plan-access.js?v=3.6.1-r41k.1';
+import { financeBlockReason, importedFinanceWasRefused, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r41k.1';
 import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
@@ -86,6 +86,7 @@ import { createExternalCalendarFeature } from './features/external-calendar.js?v
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r41k.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
+import { applyJsonImport } from './core/json-import.js?v=3.6.1-r41l.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
@@ -3233,62 +3234,42 @@ function getAssistantContextSearchComponent() {
       }
       const snapshot = JSON.parse(JSON.stringify(Store.state));
       try {
-        const requested = [];
-        const imported = (collection, record) => { if (record?.id) requested.push({ collection, id: String(record.id) }); };
         // Dados financeiros que o servidor não gravaria ficam fora do envio, e o aviso diz quais processos os perderam.
         const financeReason = financeBlockReason();
-        const processesInFile = new Map();
-        const defaultTerm = Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular';
-        if (Array.isArray(payload)) {
-          payload.forEach(record => {
-            if (!record?.title && !record?.text) return;
-            imported('intimations', Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString() }));
+        const hasCollections = !Array.isArray(payload) && ['intimations', 'tasks', 'processes', 'agenda'].some(key => Array.isArray(payload?.[key]));
+        if (hasCollections && Store.state.settings.demoMode) {
+          ['agenda', 'intimations', 'processes'].forEach(collection => {
+            Store.state[collection] = Store.state[collection].filter(item => !String(item.id || '').includes('demo'));
           });
-        } else if (payload && typeof payload === 'object') {
-          const hasCollections = ['intimations', 'tasks', 'processes', 'agenda'].some(key => Array.isArray(payload[key]));
-          if (hasCollections) {
-            if (Store.state.settings.demoMode) {
-              ['agenda', 'intimations', 'processes'].forEach(collection => {
-                Store.state[collection] = Store.state[collection].filter(item => !String(item.id || '').includes('demo'));
-              });
-              getTasksFeature().removeTasksWhere(item => String(item.id || '').includes('demo'));
-            }
-            (payload.intimations || []).forEach(record => {
-              imported('intimations', Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString(), ...record }));
-            });
-            (payload.tasks || []).forEach(record => {
-              imported('tasks', getTasksFeature().upsertExternalTask({ id: record.id || uid('task'), title: record.title || 'Tarefa importada', status: record.status || 'triagem', source: record.source || 'Arquivo JSON', priority: record.priority || 'normal', responsible: record.responsible || 'Advogado', createdAt: new Date().toISOString(), ...record }));
-            });
-            (payload.processes || []).forEach(record => {
-              const process = { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record };
-              // Número já cadastrado: o processo continua com o identificador que tem, senão perderia os honorários gravados, as tarefas e os documentos.
-              const sameNumber = process.number ? Store.state.processes.filter(item => item?.number === process.number) : [];
-              process.id = (sameNumber.find(item => collectionKey(item) === collectionKey(process)) || sameNumber[0])?.id || process.id;
-              imported('processes', Store.upsert('processes', financeReason ? withoutProcessFinance(process) : process, 'number'));
-              processesInFile.set(String(process.id), { ...processesInFile.get(String(process.id)), ...process });
-            });
-            (payload.agenda || []).forEach(record => {
-              imported('agenda', Store.upsert('agenda', { id: record.id || uid('agenda'), title: record.title || 'Compromisso importado', date: record.date || isoDate(), source: record.source || 'Arquivo JSON', createdAt: new Date().toISOString(), ...record }));
-            });
-            if (requested.length > 0) Store.state.settings.demoMode = false;
-          } else if (payload.title || payload.text) {
-            imported('intimations', Store.upsert('intimations', { id: payload.id || uid('int'), source: payload.source || 'Arquivo JSON', status: payload.status || 'nova', unread: true, title: payload.title || 'Intimação importada', process: payload.process || '', client: payload.client || '', court: payload.court || '', publishedAt: payload.publishedAt || isoDate(), text: payload.text || payload.description || '', term: payload.term || defaultTerm, createdAt: new Date().toISOString(), ...payload }));
-          }
+          getTasksFeature().removeTasksWhere(item => String(item.id || '').includes('demo'));
         }
+        const { requested, finance, keptTasks } = applyJsonImport(Store, payload, {
+          upsertTask: (record, existing) => getTasksFeature().upsertExternalTask(record, 'id', existing),
+          financeBlocked: Boolean(financeReason),
+          defaultTerm: Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular'
+        });
+        if (hasCollections && requested.length > 0) Store.state.settings.demoMode = false;
         if (!await Store.flush()) throw new Error('Os registros foram lidos, mas não puderam ser salvos. Tente novamente.');
         // Um registro repetido no arquivo conta uma vez, e o que o servidor recusou não conta.
         const records = [...new Map(requested.map(record => [`${record.collection}|${record.id}`, record])).values()];
         const { saved, refused } = savedAndRefused(Store, records);
         const refusedText = refused.length ? ` ${plural(refused.length, 'registro não foi gravado', 'registros não foram gravados')}, porque seu acesso não permite.` : '';
+        const savedProcess = id => Store.state.processes.find(item => String(item.id) === id);
         const withoutFees = saved.filter(({ collection, id }) => collection === 'processes'
-          && processFinanceWasRefused(Store.state.processes.find(item => String(item.id) === id), processesInFile.get(id), null, PROCESS_FINANCE_FIELDS)).length;
+          && importedFinanceWasRefused(savedProcess(id), finance.get(id)?.sent, finance.get(id)?.before)).length;
         const financeText = withoutFees ? ` ${plural(withoutFees, 'processo do arquivo tem', 'processos do arquivo têm')} honorários que não foram gravados. ${financeReason || 'O servidor não aceitou esses dados.'}` : '';
+        // Perfil Financeiro com acesso só ao resumo do processo: o servidor grava os honorários e devolve o resto.
+        const partial = (Store.lastFlush?.partialRecords || []).filter(({ collection, id }) => records.some(record => record.collection === collection && record.id === String(id))).length;
+        const partialText = partial ? ` ${plural(partial, 'processo já cadastrado recebeu', 'processos já cadastrados receberam')} só os dados financeiros, porque seu perfil não altera os demais.` : '';
+        const kept = saved.filter(({ collection, id }) => collection === 'tasks' && keptTasks.includes(id)).length;
+        const keptText = kept ? ` ${plural(kept, 'tarefa já cadastrada mantém', 'tarefas já cadastradas mantêm')} a situação, o prazo, a prioridade, o responsável e as anotações que tinha${kept === 1 ? '' : 'm'}: o arquivo não altera esses dados.` : '';
+        const notes = `${refusedText}${financeText}${partialText}${keptText}`;
         if (saved.length) {
-          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${refusedText}${financeText}`);
+          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${notes}`);
           await Store.flush();
         }
         this.renderAll();
-        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${refusedText}${financeText}` : `Nenhum registro importado.${refusedText}`, saved.length && !refused.length && !withoutFees ? 'success' : 'warning');
+        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${notes}` : `Nenhum registro importado.${refusedText}`, saved.length && !notes ? 'success' : 'warning');
       } catch (error) {
         Store.state = snapshot;
         this.renderAll();

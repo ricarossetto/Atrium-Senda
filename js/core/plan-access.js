@@ -93,6 +93,15 @@ export function financeEntryRefusal(action, windowRef = globalThis.window) {
 }
 
 /**
+ * O mesmo para um arquivo importado, em que campo ausente não é campo apagado: `sent` é o que o arquivo traz, e só isso é
+ * conferido. A situação sozinha conta quando o processo já tinha honorários (`before`).
+ */
+export function importedFinanceWasRefused(saved, sent, before = null) {
+  if (!saved || !sent || !(hasProcessFinance(sent, PROCESS_FINANCE_FIELDS) || hasProcessFinance(before, PROCESS_FINANCE_FIELDS))) return false;
+  return PROCESS_FINANCE_FIELDS.some(field => filled(sent[field]) && textOf(sent[field]) !== textOf(saved[field]));
+}
+
+/**
  * O servidor devolveu os dados financeiros que esta tela enviou? `before` é o processo como estava quando a edição
  * começou: valor que a pessoa apagou e continua gravado também foi recusado. Vazio e ausente são a mesma coisa;
  * situação sozinha não conta.
