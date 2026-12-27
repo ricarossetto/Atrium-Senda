@@ -12,7 +12,7 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance } from '../core/plan-access.js?v=3.6.1-r41l.1';
+import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance, hasRequisition, requisitionStatusOf } from '../core/plan-access.js?v=3.6.1-r41l.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -1704,7 +1704,7 @@ export function createProcessesFeature({
         { name: 'requisitionType', label: 'Requisição judicial (RPV / Alvará)', type: 'select', options: [{value:'',label:'Nenhuma requisição ativa'},{value:'rpv_federal',label:'RPV Federal (TRF4)'},{value:'precatorio_federal',label:'Precatório Federal (TRF4)'},{value:'alvara_estadual',label:'Alvará Judicial Estadual (TJRS)'},{value:'alvara_trabalhista',label:'Alvará Trabalhista (TRT4)'}] },
         { name: 'requisitionAmount', label: 'Valor bruto requisitado (R$)', type: 'number', placeholder: 'Ex: 45000' },
         { name: 'requisitionBank', label: 'Banco depositário', type: 'select', options: [{value:'',label:'Não definido'},{value:'bb',label:'Banco do Brasil'},{value:'cef',label:'Caixa Econômica Federal'},{value:'banrisul',label:'Banrisul'},{value:'outro',label:'Outro banco'}] },
-        { name: 'requisitionStatus', label: 'Status da requisição', type: 'select', options: [{value:'requisitado',label:'Requisitado / Expedido'},{value:'aguardando_deposito',label:'Aguardando Depósito Bancário'},{value:'disponivel_saque',label:'Disponível para Saque / Levantamento'},{value:'repassado',label:'Pago e Repassado ao Cliente'}] },
+        { name: 'requisitionStatus', label: 'Status da requisição', type: 'select', options: [{value:'',label:'Não definido'},{value:'requisitado',label:'Requisitado / Expedido'},{value:'aguardando_deposito',label:'Aguardando Depósito Bancário'},{value:'disponivel_saque',label:'Disponível para Saque / Levantamento'},{value:'repassado',label:'Pago e Repassado ao Cliente'}] },
         { name: 'feeNotes', label: 'Condições de pagamento e faturamento', type: 'textarea', full: true },
         { name: 'secrecy', label: 'Visibilidade', type: 'select', options: [{value:'false',label:'Consulta pública'},{value:'true',label:'Segredo de justiça'}] },
         { name: 'monitoring', label: 'Monitoramento', type: 'select', options: [{value:'active',label:'Monitorando'},{value:'attention',label:'Precisa de atenção'}] },
@@ -1719,8 +1719,10 @@ export function createProcessesFeature({
         risk: 'provavel',
         registeredAt: defaults.registeredAt || (defaults.createdAt ? defaults.createdAt.slice(0, 10) : isoDate()),
         ...defaults,
+        requisitionStatus: requisitionStatusOf(defaults),
         secrecy: String(Boolean(defaults.secrecy))
       }, `${summaryHtml}${tjrsAssistHtml}`);
+      if (!financeWriteBlock(windowRef)) this.bindRequisitionStatus(defaults);
       // Sem nenhum campo que este perfil possa gravar, o formulário é só consulta.
       const submit = financeOnly && financeWriteBlock(windowRef) ? documentRef?.querySelector?.('#modalForm footer .button.gold') : null;
       if (submit) submit.hidden = true;
@@ -1746,6 +1748,24 @@ export function createProcessesFeature({
         const previewButton = byId('processTjrsPreview');
         if (previewButton) previewButton.textContent = 'Consultar dados locais';
       });
+    },
+
+    /** A situação só pode ser escolhida com requisição (tipo ou valor). Ao informar uma, começa em "Requisitado"; ao retirar, fica vazia. */
+    bindRequisitionStatus(defaults) {
+      const [type, amount, status] = ['requisitionType', 'requisitionAmount', 'requisitionStatus'].map(name => byId(`field-${name}`));
+      if (!type || !amount || !status) return;
+      const active = () => hasRequisition({ ...defaults, requisitionType: type.value, requisitionAmount: amount.value });
+      const withoutRequisition = hasRequisition(defaults) ? '' : status.value;
+      let chosen = status.value || 'requisitado';
+      status.disabled = !active();
+      const sync = () => {
+        if (status.disabled !== active()) return;
+        if (!status.disabled) chosen = status.value;
+        status.disabled = !active();
+        status.value = status.disabled ? withoutRequisition : chosen;
+      };
+      type.addEventListener('change', sync);
+      amount.addEventListener('input', sync);
     },
 
     updateCnjAssist() {
@@ -1875,6 +1895,7 @@ export function createProcessesFeature({
         ...Object.fromEntries(PROCESS_FINANCE_FORM_FIELDS.filter(field => Object.hasOwn(informed, field)).map(field => [field, informed[field]])),
         updatedAt: new Date().toISOString()
       };
+      record.requisitionStatus = requisitionStatusOf(record, stored);
       store.upsert('processes', record);
       store.audit('Processo atualizado', `${record.number || 'sem número'} · honorários e requisição`, { type: 'process', id: record.id });
       return record;
@@ -1976,6 +1997,7 @@ export function createProcessesFeature({
         responsibleUserIds,
         updatedAt: new Date().toISOString()
       };
+      record.requisitionStatus = requisitionStatusOf(record, defaults);
       // Campo que o formulário não pediu continua como está no acervo, sem virar uma alteração que o servidor recusaria.
       if (financeWriteBlock(windowRef)) {
         const stored = editing ? (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;

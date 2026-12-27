@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { financeEntryRefusal, isProFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r41l.1';
+import { financeEntryRefusal, hasRequisition, isProFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r41l.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -278,8 +278,6 @@ export function createFinancialFeature({
         totalReceipts = roundCents(totalReceipts + receipts
           .filter(receipt => receipt.status !== 'estornado')
           .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0));
-        const hasRequisitionAmount = proc.requisitionAmount !== '' && proc.requisitionAmount !== null && proc.requisitionAmount !== undefined;
-        const hasRpvAmount = proc.rpvAmount !== '' && proc.rpvAmount !== null && proc.rpvAmount !== undefined;
 
         const processExpenses = Array.isArray(proc.expenses) ? proc.expenses : [];
         pendingExpenses = roundCents(pendingExpenses + processExpenses
@@ -355,7 +353,7 @@ export function createFinancialFeature({
         }
 
         // Cálculo oficial do RPV / Precatório (BUG-003)
-        if (proc.requisitionStatus || hasRequisitionAmount || hasRpvAmount) {
+        if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(proc.requisitionAmount ?? proc.rpvAmount ?? proc.economicValue ?? 0);
           const feePct = finiteAmount(proc.feePercentage ?? 30);

@@ -48,6 +48,30 @@ export function hasProcessFinance(process, fields = PROCESS_FINANCE_FORM_FIELDS)
   return fields.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
 }
 
+/** Situação que o formulário gravava em todo processo, mesmo com "Nenhuma requisição ativa". */
+const AUTOMATIC_REQUISITION_STATUS = 'requisitado';
+
+/**
+ * Há requisição quando há tipo ou valor; a situação sozinha não conta. `economicValue` também guarda o valor da causa
+ * (planilha e TJRS): só vale como requisição antiga quando alguém informou uma situação diferente da automática.
+ */
+export function hasRequisition(process) {
+  const informed = field => String(process?.[field] ?? '').trim() !== '';
+  return informed('requisitionType') || informed('requisitionAmount') || informed('rpvAmount')
+    || (informed('economicValue') && informed('requisitionStatus') && process.requisitionStatus !== AUTOMATIC_REQUISITION_STATUS);
+}
+
+/**
+ * Situação da requisição a exibir e a gravar em `process`; `stored` é o processo como estava antes da edição. Sem
+ * requisição, fica vazia. A que alguém informou antes desta regra continua como estava: "Pago e Repassado" já conta
+ * como quitação, e apagá-la mudaria os totais.
+ */
+export function requisitionStatusOf(process, stored = process) {
+  if (hasRequisition(process)) return process.requisitionStatus ?? '';
+  const previous = stored?.requisitionStatus ?? '';
+  return hasRequisition(stored) || previous === AUTOMATIC_REQUISITION_STATUS ? '' : previous;
+}
+
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */
 export function withoutProcessFinance(process) {
   return Object.fromEntries(Object.entries(process).filter(([field]) => !PROCESS_FINANCE_FIELDS.includes(field)));
