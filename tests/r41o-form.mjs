@@ -19,6 +19,8 @@ class Field {
   get value() { return this.current; }
   set value(value) { this.current = !this.options || this.options.some(option => option.value === String(value)) ? String(value) : ''; }
   addEventListener(type, listener) { this.listeners.push([type, listener]); }
+  /** O campo da tela, onde o módulo põe o aviso que muda com o que a pessoa faz. */
+  closest() { return { querySelector: () => this.hint || null, appendChild: hint => { this.hint = hint; } }; }
   emit(...types) { for (const [type, listener] of this.listeners) if (types.includes(type)) listener({ currentTarget: this }); }
 }
 
@@ -29,7 +31,7 @@ export function processForm(tab, read) {
   const toasts = [];
   const feature = createProcessesFeature({
     store: tab.store,
-    documentRef: { getElementById: id => (id.startsWith('field-') && id !== 'field-number' ? fields[id.slice(6)] || null : null), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'v2' } } },
+    documentRef: { getElementById: id => (id.startsWith('field-') && id !== 'field-number' ? fields[id.slice(6)] || null : null), createElement: () => ({ dataset: {}, setAttribute() {}, textContent: '' }), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'v2' } } },
     normalizeText: value => String(value || '').toLowerCase(), escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0, sortRecords: records => records,
     updateTableSortHeaders() {}, showToast: (text, kind) => toasts.push([kind, text]), secureFetch: async () => ({ json: async () => ({}) }), getLinkedTasks: () => [], getLinkedIntimations: () => [], isTerminalStatus: () => false, exportJson() {},
     openModal(mode, title, eyebrow, asked, values) { fields = Object.fromEntries(asked.filter(({ type }) => type !== 'notice').map(field => [field.name, new Field(field, values[field.name])])); }
@@ -54,6 +56,8 @@ export function processForm(tab, read) {
     },
     /** Situação da requisição na tela: `[desligado, valor, opções que podem ser escolhidas]`. */
     status: () => [fields.requisitionStatus.disabled, fields.requisitionStatus.value, fields.requisitionStatus.options.filter(option => !option.disabled).length],
+    /** O que está no campo e o aviso ao lado dele. */
+    shown: name => [fields[name].value, (fields[name].hint?.textContent ?? '').replaceAll('\u00a0', ' ')],
     async save() {
       const data = Object.fromEntries(Object.entries(fields).filter(([, field]) => !field.disabled).map(([name, field]) => [name, field.value]));
       assert.ok(feature.saveProcess(data, defaults), JSON.stringify(toasts));

@@ -167,10 +167,11 @@ test('REV42B-OBS-03: passar de êxito para misto não conta o êxito duas vezes'
     const typed = await (await open(request)).set({ feeType: 'misto', feeAmount: '1200' }).set({ feeType: 'fixo' }).save();
     assert.equal(typed.feeAmount, 1200);
 
-    // Êxito em valor, sem percentual: não há o que somar em dobro, até alguém informar o percentual.
+    // Êxito em valor, sem percentual: não há o que somar em dobro. Com o percentual, só sai o que coincide com ele (REV42C-OBS-02).
     const byValue = { ...REQUEST, feeType: 'exito', feeAmount: 500 };
     assert.equal((await (await open(byValue)).set({ feeType: 'misto' }).save()).feeAmount, 500);
-    assert.equal((await (await open(byValue)).set({ feeType: 'misto', feePercentage: '30' }).save()).feeAmount, null);
+    assert.equal((await (await open(byValue)).set({ feeType: 'misto', feePercentage: '30' }).save()).feeAmount, 500);
+    assert.equal((await (await open(byValue)).set({ feeType: 'misto', feePercentage: '5' }).save()).feeAmount, null);
     for (const feeType of ['misto', 'fixo']) assert.equal((await (await open({ ...REQUEST, feeType, feeAmount: 1200, feePercentage: 30 })).set({ feeType: 'horas' }).set({ feeType: 'misto' }).save()).feeAmount, 1200, `${feeType}: a parte fixa não é do êxito`);
   }, ['gestor'], PRO);
 });

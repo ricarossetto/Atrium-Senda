@@ -114,7 +114,7 @@ test('REV42A-OBS-05: a prestação de contas usa os honorários informados e dei
     [{ feeType: 'exito', feePercentage: '', feeAmount: 500 }, 'R$ 500,00', 'R$ 9.500,00'],
     [{ feeType: 'fixo', feePercentage: 30, feeAmount: 1200 }, 'R$ 1.200,00', 'R$ 8.800,00'],
     [{ feeType: 'misto', feePercentage: 30, feeAmount: 1200 }, 'R$ 4.200,00', 'R$ 5.800,00'],
-    [{ feeType: 'exito', feePercentage: 0 }, '[0% de Honorários]', 'R$ 10.000,00'],
+    [{ feeType: 'exito', feePercentage: 0 }, 'R$ 0,00 (0%)', 'R$ 10.000,00'],
     [{ feeType: 'fixo', feeAmount: 12000 }, 'R$ 12.000,00', NET_GAP]
   ];
   for (const [fees, fee, net] of cases) {

@@ -1,6 +1,6 @@
 /**
- * Lançamento no Financeiro para as suítes das rodadas 42A a 42C, sem navegador: um processo, o formulário preenchido e a
- * gravação do próprio módulo. Devolve o processo como ficou.
+ * Lançamento no Financeiro para as suítes das rodadas 42A a 42D, sem navegador: um processo, o formulário preenchido e a
+ * gravação do próprio módulo. Devolve o processo como ficou. Com `realStore`, grava pelo Store de uma aba de verdade.
  */
 import assert from 'node:assert/strict';
 
@@ -14,12 +14,12 @@ class Field {
   addEventListener(type, listener) { if (type === 'input') this.listeners.push(listener); }
 }
 
-export function financialEntry(process) {
+export function financialEntry(process, realStore = null) {
   const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finSumGross', 'finSumFee', 'finSumNet', 'finGrossConfirmField', 'finGrossConfirmInput'].map(id => [id, new Field()]));
   const toasts = [];
   const opened = [];
   const audits = [];
-  const store = { state: { processes: [structuredClone(process)], contacts: [], officeExpenses: [], audit: [] }, upsert() {}, save() {}, audit: (action, detail) => audits.push(detail), flushWithResult: async () => ({ ok: true, discardedCollections: [] }) };
+  const store = realStore ?? { state: { processes: [structuredClone(process)], contacts: [], officeExpenses: [], audit: [] }, upsert() {}, save() {}, audit: (action, detail) => audits.push(detail), flushWithResult: async () => ({ ok: true, discardedCollections: [] }) };
   const feature = createFinancialFeature({
     store, documentRef: { getElementById: id => fields[id] || null, querySelectorAll: () => [], body: { style: {} }, documentElement: { dataset: {} } },
     normalizeText: String, escapeHtml: String, formatCurrency: value => Number(value).toFixed(2), showToast: (text, kind) => toasts.push([kind, text]), onOpenProcess: item => opened.push(item.id)

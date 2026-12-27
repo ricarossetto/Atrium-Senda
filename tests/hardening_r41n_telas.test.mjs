@@ -4,7 +4,9 @@
  * travava o formulário (REV41N-OBS-01 e OBS-02). Da 42A, a requisição sem valor ou sem percentual e a cobrança com "Em
  * dia" (REV41O-OBS-01 a OBS-03). Da 42B, a edição que grava o que mostra, a requisição que abre sem percentual e os
  * documentos com lacuna (REV42A-OBS-01, OBS-05 e OBS-06). Da 42C, os campos que não se aplicam, a requisição antiga
- * confirmada, o êxito sobre a requisição e a passagem para o misto (REV42B-OBS-01 a OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
+ * confirmada, o êxito sobre a requisição e a passagem para o misto (REV42B-OBS-01 a OBS-06). Da 42D, os avisos do êxito
+ * em requisição não confirmada e do valor retirado no misto, e o recibo com honorário zero (REV42C-OBS-01 a OBS-03). Com
+ * `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -482,6 +484,107 @@ test('REV42B-OBS-01 a OBS-06: o lançamento mostra só o que se aplica, confirma
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.requisitionAmount ?? null]]));
         assert.deepEqual(saved, { p1: ['', 30, null, 30000], p2: ['misto', 20, 1200, 10000], p3: ['fixo', 20, null, 10000], p4: ['fixo', null, 1200, 10000] }, label);
+      });
+    }
+  });
+});
+
+test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o misto diz o que retirou, e zero não deixa lacuna', async () => {
+  const success = { feeType: 'exito', feePercentage: 30, feeAmount: 1200 };
+  const old = { ...FIXED, feeType: '', feeAmount: null, requisitionType: 'rpv_federal', requisitionStatus: 'aguardando_deposito', economicValue: 45000 };
+  const requested = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', ...success, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  const plain = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', ...success };
+  const free = { ...requested, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: 'fixo', feePercentage: null, feeAmount: 0, feeStatus: 'quitado' };
+  const mixed = { ...FIXED, id: 'p5', number: '5005555-66.2099.8.21.0001', client: 'Eva Teste', feeType: 'misto', feeAmount: 1200 };
+  await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
+      await write({ processes: [old, requested, plain, free, mixed] });
+      const label = `${width}px ${theme}`;
+      await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
+        const shot = async (name, focus) => {
+          if (!SCREENS) return;
+          await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
+          await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
+          await screenshot(page, `r42d-${name}-${width}-${theme}`);
+        };
+        /** O texto à vista, inteiro e dentro da janela. */
+        const readable = async selector => {
+          const [text, fits] = await page.locator(selector).evaluate(element => {
+            const panel = element.closest('.modal, .financial-entry-modal') || document.body;
+            const [box, limit] = [element.getBoundingClientRect(), panel.getBoundingClientRect()];
+            return [element.textContent.replaceAll('\u00a0', ' '), element.checkVisibility() && box.height > 0 && box.left >= limit.left && box.right <= limit.right + 1 && element.scrollWidth <= element.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth];
+          });
+          assert.equal(fits, true, `${label}: ${selector} inteiro na tela`);
+          return text;
+        };
+        const launch = async id => {
+          await page.locator('#newFinancialEntryButton').click();
+          await page.selectOption('#finTypeSelect', 'exito');
+          await page.locator('#finLinkSearch').click();
+          await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
+          await page.fill('#finGrossInput', '10000');
+          await page.fill('#finFeePctInput', '30');
+          return page.locator('#finSumGross, #finSumFee, #finSumNet').allTextContents().then(texts => texts.map(text => text.replace('\u00a0', ' ')));
+        };
+        const send = async () => {
+          await page.locator('#financialEntryForm button[type="submit"]').click();
+          await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
+        };
+        await financial(page);
+
+        // Êxito em requisição antiga: vale a base digitada, e a tela pede a confirmação.
+        assert.deepEqual(await launch('p1'), ['R$ 10.000,00', 'R$ 3.000,00', 'R$ 7.000,00'], label);
+        assert.match(await readable('#finFeePctHint'), /^Vale a base digitada\. O valor da requisição \(R\$ 45\.000,00\) pode ser o da causa/, label);
+        await shot('exito-nao-confirmado', '#finFeePctHint');
+        await send();
+        await page.locator('[data-financial-record="p1"]:visible').first().press('Enter');
+        await page.locator('#financialEntryBackdrop:not(.hidden)').waitFor();
+        assert.equal(await page.locator('#finGrossConfirmInput').isVisible(), true, `${label}: a confirmação está onde o aviso diz`);
+        await page.fill('#finGrossInput', '10000');
+        await send();
+
+        // Êxito em processo misto: a tela diz o que será substituído.
+        await launch('p5');
+        assert.match(await readable('#finFeePctHint'), /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito/, label);
+        await shot('exito-em-misto', '#finFeePctHint');
+        await page.locator('#financialEntryCancel').click();
+
+        // Sem requisição, o valor sai com aviso e volta ao apagar o percentual.
+        const amount = () => page.locator('#field-feeAmount').inputValue();
+        const NOTICE = '[data-mixed-fees]';
+        await openProcess(page, 'p3');
+        await page.selectOption('#field-feeType', 'misto');
+        assert.deepEqual([await amount(), /^Retiramos R\$ 1\.200,00 deste campo, porque pode ser o êxito calculado/.test(await readable(NOTICE))], ['', true], label);
+        if (width > 600) {
+          const [fixed, monthly] = await page.locator('#field-feeAmount, #field-feeMonthly').evaluateAll(fields => fields.map(field => field.getBoundingClientRect()).map(({ y, height }) => [Math.round(y), Math.round(height)]));
+          assert.deepEqual(monthly, fixed, `${label}: o aviso não desalinha o campo vizinho`);
+        }
+        await shot('misto-retirado', NOTICE);
+        await page.fill('#field-feePercentage', '');
+        assert.deepEqual([await amount(), await page.locator(NOTICE).textContent()], ['1200', ''], `${label}: sem percentual, o valor volta`);
+        await page.fill('#field-feePercentage', '30');
+        assert.equal(await amount(), '', label);
+        await page.locator('#field-feeAmount').pressSequentially('1200');
+        assert.deepEqual([await amount(), await page.locator(NOTICE).textContent()], ['1200', ''], `${label}: o que a pessoa digita fica`);
+        await saveForm(page);
+
+        // Com o valor da requisição informado, a parte fixa continua no campo.
+        await openProcess(page, 'p2');
+        await page.selectOption('#field-feeType', 'misto');
+        assert.deepEqual([await amount(), /^Mantivemos R\$ 1\.200,00 como parte fixa, porque não é 30% da requisição/.test(await readable(NOTICE))], ['1200', true], label);
+        await shot('misto-mantido', NOTICE);
+        await saveForm(page);
+        const { rows } = await financial(page);
+        assert.match(rows.find(text => text.includes('Bia Teste')), /4\.200,00/, label);
+        assert.match(rows.find(text => text.includes('Ana Teste')), /10\.000,00.*3\.000,00.*7\.000,00/, label);
+
+        assert.equal(await page.evaluate(() => window.portalApp.openDocumentGenerator({ type: 'prestacao_contas_rpv', processId: 'p4' })), true);
+        assert.match(await page.locator('#docGenPreviewText').inputValue(), /R\$ 10\.000,00\n.*R\$ 0,00\n.*R\$ 10\.000,00/, `${label}: honorário zero não deixa lacuna`);
+        await shot('prestacao-zero', '#docGenPreviewText');
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+        await page.evaluate(() => window.Atrium.Store.flush());
+        const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.requisitionAmount ?? null]]));
+        assert.deepEqual(saved, { p1: ['exito', 30, 3000, 10000], p2: ['misto', 30, 1200, 10000], p3: ['misto', 30, 1200, null], p4: ['fixo', null, 0, 10000], p5: ['misto', null, 1200, null] }, label);
       });
     }
   });
