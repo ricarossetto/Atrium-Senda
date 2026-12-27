@@ -11,16 +11,14 @@ import test from 'node:test';
 import { createModal } from '../js/components/modal.js';
 import { KEPT_FINANCE_MESSAGE, REFUSED_FINANCE_MESSAGE, refusalNotice } from '../js/core/client-reconciliation.js';
 import * as planAccess from '../js/core/plan-access.js';
-import { collectionKey } from '../js/core/office-scope.js';
-import { isoDate, uid } from '../js/core/store.js';
 import { createDashboardFeature } from '../js/features/dashboard.js';
-import { savedAndRefused } from '../js/features/importer.js';
 import { createProcessesFeature } from '../js/features/processes.js';
 import { createTasksFeature } from '../js/features/tasks.js';
 import { renderTaskCard, renderTaskListRow } from '../js/views/ui-v2/tasks-presenter.js';
 import { canReadAuditTrail, canWriteFinancial, isSecretaryWorkspaceRestricted } from '../lib/office/access-control.mjs';
 import { PROCESS_FINANCE_FIELDS } from '../lib/office/office-insights.mjs';
 import { styleOf } from './css-cascade.mjs';
+import { authOf, importJson } from './json-import-tab.mjs';
 import { portalMethods } from './portal-methods.mjs';
 import { ROLES } from './r40b-office.mjs';
 import { openTab } from './r40h-tab.mjs';
@@ -31,10 +29,6 @@ const read = file => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
 const PRO = { env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } };
 const CASE = '5001111-04.2099.8.21.0001';
 const officeCase = (id, more = {}) => ({ id, number: '', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', ...more });
-const authOf = async (context, person) => {
-  const status = await (await fetch(context.url('/api/auth/status'), { headers: person.headers })).json();
-  return { currentWorkspace: status.workspace, currentUser: status.user };
-};
 const grant = async (context, people, name, permissionOverrides) => {
   const res = await fetch(context.url(`/api/office/members/${people[name].id}`), { method: 'PATCH', headers: { ...people.titular.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ permissionOverrides }) });
   assert.equal(res.status, 200, await res.clone().text());
@@ -43,20 +37,6 @@ const grant = async (context, people, name, permissionOverrides) => {
 // ============================================================================
 // REV41J-OBS-01 — importar JSON
 // ============================================================================
-
-/** Escolhe o arquivo em Publicações, com a sessão `auth`, e devolve o aviso e o que a auditoria registrou. */
-async function importJson(tab, auth, content) {
-  const toasts = [];
-  const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
-  const { importJson: run } = portalMethods(['importJson'], {
-    Store: tab.store, uid, isoDate, plural, collectionKey, savedAndRefused, ...planAccess, document: { getElementById: () => ({}) },
-    financeBlockReason: () => financeBlockReason({ AtriumAuth: auth }), getTasksFeature: () => ({ removeTasksWhere() {}, upsertExternalTask: record => tab.store.upsert('tasks', record) })
-  });
-  await run.call({ toast: (message, type) => toasts.push([type, message]), renderAll() {} }, { text: async () => JSON.stringify(content) });
-  assert.equal(toasts.length, 1, JSON.stringify(toasts));
-  const [entry] = tab.store.state.audit.filter(({ action }) => action === 'Arquivo importado');
-  return { type: toasts[0][0], text: toasts[0][1], audit: entry?.detail || '' };
-}
 
 test('REV41J-OBS-01: a tela conhece todos os campos financeiros que o servidor protege no processo', () => {
   assert.deepEqual([...planAccess.PROCESS_FINANCE_FIELDS].sort(), [...PROCESS_FINANCE_FIELDS].sort());

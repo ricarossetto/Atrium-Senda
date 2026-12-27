@@ -236,7 +236,7 @@ test('R41A-P2-04: o que o servidor recusa aparece na mensagem, na revisão e na 
 
 test('REV40J-OBS-06: a importação de JSON conta o que ficou gravado, e cancelar a planilha diz que foi descartada', async () => {
   const portal = await readFile(new URL('../js/portal.js', import.meta.url), 'utf8');
-  const block = portal.slice(portal.indexOf('const requested = [];'), portal.indexOf('exportJson(data, filename) {'));
+  const block = portal.slice(portal.indexOf('async importJson(file) {'), portal.indexOf('exportJson(data, filename) {'));
   assert.ok(block.indexOf('await Store.flush()') < block.indexOf('savedAndRefused(Store, records)'), 'conta depois de gravar');
   assert.ok(block.indexOf('savedAndRefused(Store, records)') < block.indexOf("Store.audit('Arquivo importado'"), 'a auditoria usa a contagem conferida');
   assert.doesNotMatch(block, /imported\+\+/);
