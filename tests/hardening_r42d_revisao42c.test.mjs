@@ -15,6 +15,7 @@ import { openTab } from './r40h-tab.mjs';
 import { scenario } from './r40i-office.mjs';
 import { dashboardFees, financialView, processForm } from './r41o-form.mjs';
 import { financialEntry } from './r42a-financial.mjs';
+import { hint } from './r42e-fees.mjs';
 
 const CASE = '5001111-04.2099.8.21.0001';
 const BASE = { id: 'p1', number: CASE, client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -43,7 +44,6 @@ function launchSuccess(process, gross, percentage, store = null) {
   return entry;
 }
 const summary = entry => [entry.fields.finSumGross.textContent, ...entry.preview()];
-const hint = entry => entry.fields.finFeePctHint.textContent;
 
 test('REV42C-OBS-01: êxito em requisição de valor não confirmado usa a base digitada e pede a confirmação', async () => {
   const unconfirmed = [

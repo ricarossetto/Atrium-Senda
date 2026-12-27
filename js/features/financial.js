@@ -808,6 +808,7 @@ export function createFinancialFeature({
       if (dateLabel) dateLabel.textContent = isInstallment ? 'Vencimento' : isReceipt ? 'Data do recebimento' : 'Data da despesa';
       const owner = editingEntry ? this.entryOwner(editingEntry.ownerId) : (store.state?.processes || []).find(item => item.id === byId('finProcessSelect')?.value);
       this.syncPercentageField(entryType, owner);
+      this.syncEntryNotice(entryType, owner);
       const gross = roundCents(finiteAmount(parseFloat(byId('finGrossInput')?.value)));
       const feePct = parseFloat(byId('finFeePctInput')?.value);
       const isFeeValue = Boolean(editingEntry?.byValue) || ['fixo', 'mensal'].includes(entryType);
@@ -845,14 +846,23 @@ export function createFinancialFeature({
       if (!editingEntry && applies && fromProcess) copiedPercentage = { id: owner?.id, value: field.value };
       else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
       const hint = byId('finFeePctHint');
-      const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: field.value }, formatCurrency);
       const message = !applies ? 'Não se aplica a este tipo de lançamento.'
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
         : entryType === 'exito' ? editingEntry ? '' : successBaseHint(owner, formatCurrency)
         : !hasNoFees(owner) && hasNoCharge(owner) ? 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.'
         : 'Deixe em branco se não houver percentual.';
-      if (hint) hint.textContent = [message, replacement].filter(Boolean).join(' ');
+      if (hint) hint.textContent = message;
+    },
+
+    /** O que o lançamento troca no processo, em aviso próprio: o campo do percentual, ao lado, fica desligado em fixo e mensal. */
+    syncEntryNotice(entryType, owner) {
+      const notice = byId('finEntryNotice');
+      if (!notice) return;
+      const text = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value }, formatCurrency);
+      // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
+      if (notice.textContent !== text) notice.textContent = text;
+      notice.hidden = !text;
     },
 
     async handleEntrySubmit(event) {

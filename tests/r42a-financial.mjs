@@ -15,7 +15,7 @@ class Field {
 }
 
 export function financialEntry(process, realStore = null) {
-  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finSumGross', 'finSumFee', 'finSumNet', 'finGrossConfirmField', 'finGrossConfirmInput'].map(id => [id, new Field()]));
+  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finEntryNotice', 'finSumGross', 'finSumFee', 'finSumNet', 'finGrossConfirmField', 'finGrossConfirmInput'].map(id => [id, new Field()]));
   const toasts = [];
   const opened = [];
   const audits = [];

@@ -18,7 +18,8 @@ export function launch(process, type, gross, percentage = '', store = null) {
   entry.type({ finTypeSelect: type, finProcessSelect: 'p1', finGrossInput: gross, ...(percentage === '' ? {} : { finFeePctInput: percentage }) });
   return entry;
 }
-export const hint = entry => entry.fields.finFeePctHint.textContent;
+/** O que a pessoa lê no lançamento: o texto de apoio do percentual e, desde a 42I, o aviso em destaque junto da prévia. */
+export const hint = ({ fields }) => [fields.finFeePctHint.textContent, fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent].filter(Boolean).join(' ');
 
 /** O gerador de documentos com estes processos. `choose` troca o modelo e o processo, como a pessoa faria, e diz o que está à vista. */
 export function documentGenerator(...processes) {

@@ -555,8 +555,8 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
 
         // Êxito em processo misto: a tela diz o que será substituído.
         await launch('p5');
-        assert.match(await readable('#finFeePctHint'), /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito/, label);
-        await shot('exito-em-misto', '#finFeePctHint');
+        assert.match(await readable('#finEntryNotice'), /^Este lançamento substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito/, label);
+        await shot('exito-em-misto', '#finEntryNotice');
         await page.locator('#financialEntryCancel').click();
 
         // Sem requisição, o valor sai com aviso e volta ao apagar o percentual.
@@ -618,7 +618,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           if (!SCREENS) return;
           await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
           await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
-          await screenshot(page, `r42h-${name}-${width}-${theme}`);
+          await screenshot(page, `r42i-${name}-${width}-${theme}`);
         };
         /** O texto à vista, inteiro, dentro do painel e sem nada por cima, com o contraste sobre o próprio fundo. */
         const notice = selector => page.locator(selector).evaluate(element => {
@@ -737,10 +737,11 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         ]) {
           await page.selectOption('#finTypeSelect', type);
           if (type === 'exito') await page.fill('#finFeePctInput', '30');
-          const replaced = await notice('#finFeePctHint');
+          const replaced = await notice('#finEntryNotice');
           assert.match(replaced.text, expected, label);
-          assert.equal(replaced.fits, true, `${label}: o aviso de ${type} inteiro na tela`);
-          if (type !== 'fixo') await shot(`lancamento-${type}`, '#finFeePctHint');
+          highlighted(replaced, `o aviso de ${type}`);
+          assert.equal(await page.locator('#finFeePctHint').textContent(), type === 'exito' ? '' : 'Não se aplica a este tipo de lançamento.', `${label}: o campo do percentual mantém o texto dele`);
+          if (type !== 'fixo') await shot(`lancamento-${type}`, '#finEntryNotice');
         }
         // Em processo que já é de êxito, o aviso acompanha o que se digita, e o que ele diz é o que fica gravado.
         await page.locator('#financialEntryCancel').click();
@@ -749,33 +750,39 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.selectOption('#finTypeSelect', 'exito');
         await page.fill('#finGrossInput', '10000');
         await page.fill('#finFeePctInput', '30');
-        assert.equal(await page.locator('#finFeePctHint').textContent(), '', `${label}: o mesmo êxito não troca nada`);
+        assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: o mesmo êxito não troca nada`);
         await page.fill('#finGrossInput', '20000');
-        assert.match((await notice('#finFeePctHint')).text, /^Este lançamento substitui o êxito de R\$ 3\.000,00\. O processo guarda um êxito só/, label);
+        assert.match((await notice('#finEntryNotice')).text, /^Este lançamento substitui o êxito de R\$ 3\.000,00\. O processo guarda um êxito só/, label);
         await page.fill('#finFeePctInput', '12.5');
-        const again = await notice('#finFeePctHint');
+        const again = await notice('#finEntryNotice');
         assert.equal(again.text, 'Este lançamento substitui o êxito de R$ 3.000,00 e troca o percentual de 30% por 12,5%. O processo guarda um êxito só: para manter o atual, não salve este lançamento.', label);
-        assert.equal(again.fits, true, `${label}: o aviso do êxito sobre êxito inteiro na tela`);
-        await shot('exito-em-exito', '#finFeePctHint');
+        highlighted(again, 'o aviso do êxito sobre êxito');
+        assert.deepEqual(await page.evaluate(() => [
+          document.getElementById('finEntryNotice').getAttribute('role'),
+          Math.round(document.querySelector('.financial-entry-summary').getBoundingClientRect().top) >= Math.round(document.getElementById('finEntryNotice').getBoundingClientRect().bottom),
+          getComputedStyle(document.getElementById('finEntryNotice')).position
+        ]), ['status', true, 'static'], `${label}: anunciado, junto da prévia e fora da faixa presa ao pé no celular`);
+        await shot('exito-em-exito', '#finEntryNotice');
         await page.locator('#financialEntryForm button[type="submit"]').click();
         await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
         await page.evaluate(() => window.Atrium.Store.flush());
         // Requisição, mensalidade e fixo sobre outro do mesmo tipo: o aviso diz o valor que sai e o que entra, e some com o mesmo valor.
         for (const [id, type, current, expected] of [
-          ['p1', 'rpv', '10850', /^Valem os honorários .* Este lançamento substitui o valor da requisição de R\$ 10\.850,00 por R\$ 500,00\. O processo guarda uma requisição só: para manter a atual, não salve este lançamento\.$/],
-          ['p7', 'mensal', '800', /^Não se aplica .* Este lançamento substitui a mensalidade de R\$ 800,00 por R\$ 500,00\. O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento\.$/],
-          ['p6', 'fixo', '1200', /^Não se aplica .* Este lançamento substitui o valor fixo de R\$ 1\.200,00 por R\$ 500,00\. O processo guarda um valor fixo só: para manter o atual, não salve este lançamento\.$/]
+          ['p1', 'rpv', '10850', /^Este lançamento substitui o valor da requisição de R\$ 10\.850,00 por R\$ 500,00\. O processo guarda uma requisição só: para manter a atual, não salve este lançamento\.$/],
+          ['p7', 'mensal', '800', /^Este lançamento substitui a mensalidade de R\$ 800,00 por R\$ 500,00\. O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento\.$/],
+          ['p6', 'fixo', '1200', /^Este lançamento substitui o valor fixo de R\$ 1\.200,00 por R\$ 500,00\. O processo guarda um valor fixo só: para manter o atual, não salve este lançamento\.$/]
         ]) {
           await page.locator('#newFinancialEntryButton').click();
           await chooseLink(page, id);
           await page.selectOption('#finTypeSelect', type);
           await page.fill('#finGrossInput', current);
-          assert.doesNotMatch(await page.locator('#finFeePctHint').textContent(), /substitui/, `${label}: ${type} com o mesmo valor`);
+          assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: ${type} com o mesmo valor`);
           await page.fill('#finGrossInput', '500');
-          const same = await notice('#finFeePctHint');
+          const same = await notice('#finEntryNotice');
           assert.match(same.text, expected, label);
-          assert.equal(same.fits, true, `${label}: o aviso de ${type} sobre ${type} inteiro na tela`);
-          await shot(`${type}-em-${type}`, '#finFeePctHint');
+          highlighted(same, `o aviso de ${type} sobre ${type}`);
+          assert.match(await page.locator('#finFeePctHint').textContent(), type === 'rpv' ? /^Valem os honorários já informados no processo\. Para mudar, abra o processo\.$/ : /^Não se aplica a este tipo de lançamento\.$/, label);
+          await shot(`${type}-em-${type}`, '#finEntryNotice');
           // Só o último é salvo.
           if (type !== 'fixo') await page.locator('#financialEntryCancel').click();
         }
