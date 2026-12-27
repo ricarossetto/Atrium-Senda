@@ -22,11 +22,15 @@ assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|\bsave\s*\(|\bflush
 assert.match(featureSource, /const gross = finiteAmount\(requisitionGross\(proc\)\)/);
 assert.doesNotMatch(featureSource, /economicValue/);
 assert.doesNotMatch(featureSource, /feePercentage \?\? 30/, 'Nenhum percentual é suposto.');
-assert.match(featureSource, /hasFeeAmount \? roundCents\(finiteAmount\(proc\.feeAmount\)\)\s+: roundCents\(hasFeePercentage \? gross \* feePct \/ 100 : finiteAmount\(proc\.feeMonthly\)\)/);
+assert.match(featureSource, /const feeAmount = expectedFees\(proc\)/, 'Requisição: a conta comum às telas.');
+assert.match(featureSource, /const feeVal = expectedFees\(proc\)/, 'Honorários: a mesma conta.');
 assert.match(featureSource, /Math\.max\(0, roundCents\(gross - feeAmount\)\)/);
 assert.match(featureSource, /if \(submittingEntry\) return/);
 assert.match(featureSource, /store\.state = stateBeforeSubmit/);
-assert.match(featureSource, /entryType === 'rpv'[\s\S]*requisitionAmount = grossAmount[\s\S]*entryType === 'exito'[\s\S]*feeAmount = roundCents\(grossAmount \* feePercentage \/ 100\)[\s\S]*entryType === 'fixo'[\s\S]*feeAmount = grossAmount[\s\S]*entryType === 'mensal'[\s\S]*feeMonthly = grossAmount/);
+// O que cada tipo grava está em uma função só, usada pela prévia e pela gravação.
+assert.match(featureSource, /FEE_FIELD = Object\.freeze\(\{ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' \}\)/);
+assert.equal((featureSource.match(/^\s+(?:if \(!isDetailEntry\) )?applyFeeEntry\(/gm) || []).length, 2, 'Prévia e gravação usam a mesma função.');
+assert.match(featureSource, /type === 'rpv'[\s\S]*requisitionAmount = gross[\s\S]*FEE_FIELD\[type\]\] = gross[\s\S]*feeAmount = roundCents\(gross \* finiteAmount\(percentage\) \/ 100\)/);
 
 const session = await startUiV2Session();
 try {
@@ -111,7 +115,8 @@ try {
     if (['despesa', 'parcela', 'recebimento'].includes(type)) await page.locator('#finDescriptionInput').fill(description);
     if (date) await page.locator('#finDateInput').fill(date);
     await page.locator('#finGrossInput').fill(gross);
-    await page.locator('#finFeePctInput').fill(percentage);
+    if (['rpv', 'exito'].includes(type)) await page.locator('#finFeePctInput').fill(percentage);
+    else assert.equal(await page.locator('#finFeePctInput').isDisabled(), true, `Percentual não se aplica: ${type}`);
   }
   async function dispatchSubmit() {
     await page.locator('#financialEntryForm').evaluate(form => form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[type="submit"]') })));

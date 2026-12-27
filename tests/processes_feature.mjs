@@ -796,7 +796,7 @@ try {
   await page.selectOption('#finTypeSelect', 'rpv');
   await page.selectOption('#finStatusSelect', 'aguardando_deposito');
   await page.fill('#finGrossInput', '50000');
-  await page.fill('#finFeePctInput', '20');
+  assert.deepEqual([await page.locator('#finFeePctInput').isDisabled(), await page.locator('#finFeePctInput').inputValue()], [true, '35'], 'O lançamento mostra o percentual do contrato e não aceita outro.');
   await page.click('#financialEntryForm button[type="submit"]');
   await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
   const financeMutation = await page.evaluate(id => window.Atrium.Store.state.processes.find(item => item.id === id), created.id);

@@ -268,18 +268,18 @@ try {
   }, processIds);
 
   await page.evaluate(() => window.Atrium.App.switchView('dashboard'));
-  assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a03.400,00', 'Dashboard deve preservar seu cálculo histórico próprio.');
+  assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a03.400,00', 'Êxito de 30% sobre a requisição de 10.000 mais 400 de honorário fixo.');
 
   await page.evaluate(() => window.Atrium.App.switchView('financial'));
   await page.locator('#view-financial.active').waitFor();
   assert.deepEqual(await page.locator('#financialFilters button').evaluateAll(buttons => buttons.map(button => [button.dataset.finFilter, button.textContent.trim()])), [
     ['all', 'Todos'], ['rpv', 'RPVs / Alvarás'], ['honorarios', 'Honorários'], ['recebimentos', 'Recebimentos'], ['despesas', 'Despesas'], ['sugestao', 'Com sugestão']
   ]);
-  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a02.900,00', 'Métrica financeira pode divergir historicamente do Dashboard.');
+  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a03.400,00', 'O Financeiro mostra o mesmo total da área de trabalho: antes mostrava 2.900.');
   assert.equal(await page.locator('#finMetricRpvCount').textContent(), '1 requisição');
   assert.equal(await page.locator('#financialTableBody tr').count(), 2);
   const initialText = await page.locator('#financialTableBody').textContent();
-  for (const expected of ['RPV-DASH-SINTETICO', 'Cliente Dashboard Sintético', 'RPV / Alvará (30%)', '10.000,00', '2.500,00', '7.500,00', 'Requisitado / Expedido', 'HON-SINTETICO', 'A Faturar']) {
+  for (const expected of ['RPV-DASH-SINTETICO', 'Cliente Dashboard Sintético', 'RPV / Alvará (30%)', '10.000,00', '3.000,00', '7.000,00', 'Requisitado / Expedido', 'HON-SINTETICO', 'A Faturar']) {
     assert.ok(initialText.includes(expected), 'Tabela financeira deve preservar: ' + expected);
   }
 
@@ -319,7 +319,8 @@ try {
   assert.equal(await page.locator('#finProcessSelect').inputValue(), '');
   assert.equal(await page.locator('#finTypeSelect').inputValue(), 'rpv');
   assert.equal(await page.locator('#finStatusSelect').inputValue(), 'requisitado');
-  assert.equal(await page.locator('#finFeePctInput').inputValue(), '30');
+  assert.equal(await page.locator('#finFeePctInput').inputValue(), '', 'O percentual abre em branco: 30% não pode ser suposto.');
+  assert.match(await page.locator('#finFeePctHint').textContent(), /em branco/);
   assert.deepEqual(await page.locator('#finSumGross, #finSumFee, #finSumNet').allTextContents(), ['R$\u00a00,00', 'R$\u00a00,00', 'R$\u00a00,00']);
   await page.fill('#finGrossInput', '0');
   await page.fill('#finFeePctInput', '0');
@@ -378,8 +379,8 @@ try {
   const submitCases = [
     { id: 'target-rpv', type: 'rpv', gross: '1000', percentage: '10', status: 'requisitado' },
     { id: 'target-exito', type: 'exito', gross: '2000', percentage: '20', status: 'aguardando_exito' },
-    { id: 'target-fixo', type: 'fixo', gross: '3000', percentage: '0', status: 'pendente' },
-    { id: 'target-mensal', type: 'mensal', gross: '4000', percentage: '25', status: 'em_dia' }
+    { id: 'target-fixo', type: 'fixo', gross: '3000', status: 'pendente' },
+    { id: 'target-mensal', type: 'mensal', gross: '4000', status: 'em_dia' }
   ];
   const requestsBeforeSaves = observedRequests.length;
   for (const item of submitCases) {
@@ -388,7 +389,8 @@ try {
     await page.selectOption('#finTypeSelect', item.type);
     await page.selectOption('#finStatusSelect', item.status);
     await page.fill('#finGrossInput', item.gross);
-    await page.fill('#finFeePctInput', item.percentage);
+    if (['rpv', 'exito'].includes(item.type)) await page.fill('#finFeePctInput', item.percentage);
+    else assert.deepEqual([await page.locator('#finFeePctInput').isDisabled(), await page.locator('#finFeePctInput').inputValue()], [true, ''], 'Fixo e mensal não têm percentual: ' + item.type);
     await page.click('#financialEntryForm button[type="submit"]');
     await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
   }
@@ -398,7 +400,7 @@ try {
   await page.selectOption('#finStatusSelect', 'pendente');
   await page.fill('#finDescriptionInput', 'Preparo recursal');
   await page.fill('#finGrossInput', '5000');
-  await page.fill('#finFeePctInput', '15');
+  assert.equal(await page.locator('#finFeePctInput').isDisabled(), true, 'O percentual não se aplica a este lançamento.');
   await page.click('#financialEntryForm button[type="submit"]');
   await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
   await page.evaluate(() => window.Atrium.Store.flush());
@@ -451,7 +453,7 @@ try {
   const saveRequests = observedRequests.slice(requestsBeforeSaves);
   assert.ok(saveRequests.length >= 1, 'Save deve usar a persistência normal do Store.');
   assert.equal(saveRequests.every(request => new URL(request.url).pathname === '/api/state'), true, 'Save financeiro só pode usar /api/state.');
-  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a010.400,00');
+  assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a010.900,00');
   assert.equal(await page.locator('#finMetricRpvCount').textContent(), '2 requisições');
   assert.equal(await page.locator('#finMetricExpenses').textContent(), 'R$\u00a05.000,00');
   assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a010.900,00', 'Dashboard deve ler os campos oficiais sem rótulos de UI persistidos.');
@@ -487,7 +489,7 @@ try {
   await page.selectOption('#finTypeSelect', 'fixo');
   await page.selectOption('#finStatusSelect', 'pendente');
   await page.fill('#finGrossInput', '5000');
-  await page.fill('#finFeePctInput', '15');
+  assert.equal(await page.locator('#finFeePctInput').isDisabled(), true, 'O percentual não se aplica a este lançamento.');
   await page.click('#financialEntryForm button[type="submit"]');
   await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.Atrium.Store.state.audit.filter(item => item.action === 'Lançamento financeiro registrado').length), auditsBeforeSecondAuth + 1, 'Segundo auth não pode duplicar submit/audit.');
