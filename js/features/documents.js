@@ -106,11 +106,11 @@ function rpvAccountability(process) {
   const fee = expectedFees(requisition);
   const rate = isInformed(process?.feePercentage) ? Number(process.feePercentage) : null;
   const label = explainedByPercentage(requisition) ? ` (${rate}%)` : '';
-  const known = !hasNoFees(requisition) && !(rate > 0 && !gross && percentageCounts(requisition)) && Boolean(label || !mayBePaidApart(requisition));
+  const known = !hasNoFees(requisition) && !(rate > 0 && !gross && percentageCounts(requisition)) && Boolean((label && fee) || !mayBePaidApart(requisition));
   return {
     label,
     gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
-    fee: known ? `${reais(fee)}${label}` : label ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
+    fee: known ? `${reais(fee)}${label}` : label && rate ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
     net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]'
   };
 }

@@ -237,6 +237,7 @@ test('REV42C, fora do escopo: 0% informado é R$ 0,00, e não lacuna', () => {
     assert.deepEqual(receipt({ ...REQUEST, ...fees }), ['R$ 10.000,00', 'R$ 0,00 (0%)', 'R$ 10.000,00'], JSON.stringify(fees));
     assert.deepEqual(receipt({ ...REQUEST, ...fees, requisitionAmount: null }), ['R$ [VALOR BRUTO]', 'R$ 0,00 (0%)', 'R$ [VALOR LÍQUIDO]']);
   }
+  assert.deepEqual(receipt({ ...REQUEST, feePercentage: 0, feeInstallments: installment(3000) }), GAP, 'as parcelas prevalecem também sobre 0%');
   assert.deepEqual(receipt({ ...REQUEST, feePercentage: 30, requisitionAmount: null })[1], '[30% de Honorários]', 'percentual sem requisição continua lacuna');
 });
 
