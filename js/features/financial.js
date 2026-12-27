@@ -1,10 +1,10 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
 import { FEE_FIELD, chargesFeesAgain, expectedFees, explainedByPercentage, financeEntryRefusal, hasNoCharge, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, requisitionValueUnconfirmed, sameValue, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { percent } from '../core/mixed-fees.js?v=3.6.1-r42f.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
+const percent = value => `${String(Number(value)).replace('.', ',')}%`;
 const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const todayIsoSaoPaulo = (now = new Date()) => {
   try {
@@ -1064,7 +1064,7 @@ function replacementHint(owner, entryType, typed, formatCurrency) {
   const named = field => `${names[field]} de ${formatCurrency(finiteAmount(owner[field]))}`;
   const replaced = finiteAmount(owner[written]) > 0 && !(copy && written === 'feeAmount') ? named(written) : '';
   const rate = finiteAmount(owner.feePercentage) > 0 && String(typed ?? '').trim() && !sameValue(owner.feePercentage, typed)
-    ? `troca o percentual de ${percent(Number(owner.feePercentage))} por ${percent(Number(typed))}` : '';
+    ? `troca o percentual de ${percent(owner.feePercentage)} por ${percent(typed)}` : '';
   const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
   if (success && entryType !== 'exito') dropped.push(`${replaced && stored && written === 'feeAmount' ? 'o êxito calculado' : 'o êxito'} de ${formatCurrency(success)}`);
   if (!replaced && !rate && !dropped.length) return '';
