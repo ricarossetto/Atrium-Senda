@@ -37,11 +37,12 @@ export const PROCESS_FINANCE_FORM_FIELDS = Object.freeze([
   'requisitionType', 'requisitionAmount', 'requisitionBank', 'requisitionStatus'
 ]);
 
-const filled = value => value !== undefined && value !== null && value !== '';
+const filled = value => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length);
+const textOf = value => (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
 
 /** Situação sozinha não é dado: o formulário já nasce com uma. */
-export function hasProcessFinance(process) {
-  return PROCESS_FINANCE_FORM_FIELDS.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
+export function hasProcessFinance(process, fields = PROCESS_FINANCE_FORM_FIELDS) {
+  return fields.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
 }
 
 /** Secretária sem administração do escritório: o servidor não grava financeiro dela, nem com a permissão avulsa (`isSecretaryWorkspaceRestricted`). */
@@ -83,8 +84,14 @@ export function financeEntryRefusal(action, windowRef = globalThis.window) {
     : `Você não tem permissão para ${action} lançamentos financeiros. Peça esse acesso a quem administra o escritório.`;
 }
 
-/** O servidor devolveu os dados financeiros que esta tela enviou? Vazio e ausente são a mesma coisa; situação sozinha não conta. */
-export function processFinanceWasRefused(saved, sent) {
-  if (!saved || !hasProcessFinance(sent)) return false;
-  return PROCESS_FINANCE_FORM_FIELDS.some(field => filled(sent[field]) && String(sent[field]) !== String(saved[field] ?? ''));
+/**
+ * O servidor devolveu os dados financeiros que esta tela enviou? `before` é o processo como estava quando a edição
+ * começou: valor que a pessoa apagou e continua gravado também foi recusado. Vazio e ausente são a mesma coisa;
+ * situação sozinha não conta.
+ */
+export function processFinanceWasRefused(saved, sent, before = null, fields = PROCESS_FINANCE_FORM_FIELDS) {
+  if (!saved || !sent || !(hasProcessFinance(sent, fields) || hasProcessFinance(before, fields))) return false;
+  return fields.some(field => (filled(sent[field])
+    ? textOf(sent[field]) !== textOf(saved[field])
+    : filled(before?.[field]) && filled(saved[field])));
 }

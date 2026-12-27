@@ -2869,6 +2869,7 @@ function getAssistantContextSearchComponent() {
       }
       // Cópia: a gravação pode trocar o registro pela versão do servidor.
       const sentRecord = savedRecord ? { ...savedRecord } : null;
+      const recordBefore = { ...this.modalMode.defaults };
       Store.save();
       this.renderAll();
       if (!await Store.flush()) {
@@ -2884,7 +2885,7 @@ function getAssistantContextSearchComponent() {
         throw persistenceError;
       }
       const submittedSection = this.modalMode?.defaults?._section;
-      const notice = refusalNotice(Store, clientCollection, sentRecord);
+      const notice = refusalNotice(Store, clientCollection, sentRecord, recordBefore);
       // Registro descartado: o formulário continua aberto, porque só nele está o que a pessoa digitou.
       if (notice?.saved !== false) this.closeModal();
       if (submittedMode === 'configuration' && configurationChangeRefused(Store)) {

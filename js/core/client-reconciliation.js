@@ -1,5 +1,5 @@
 import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40i.3';
-import { processFinanceWasRefused } from './plan-access.js?v=3.6.1-r41j.1';
+import { hasProcessFinance, processFinanceWasRefused } from './plan-access.js?v=3.6.1-r41j.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
@@ -54,6 +54,9 @@ export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o process
 
 export const REFUSED_FINANCE_MESSAGE = 'Processo salvo sem os honorários e a requisição: o servidor não aceitou esses dados. Eles não foram gravados.';
 
+/** O processo já tinha honorários ou requisição, e a alteração ou a exclusão deles foi recusada. */
+export const KEPT_FINANCE_MESSAGE = 'Processo salvo, mas os honorários e a requisição continuam como estavam: o servidor não aceitou a alteração desses dados.';
+
 export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
 
 /** Parte de uma série recorrente: a recusa também acontece quando um colega dividiu ou excluiu a série antes. Não diz qual foi o motivo. */
@@ -94,9 +97,10 @@ function discardedMessage(collection, sent) {
 
 /**
  * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
- * falso, o que a pessoa digitou não existe em nenhum outro lugar: o formulário precisa continuar aberto.
+ * falso, o que a pessoa digitou não existe em nenhum outro lugar: o formulário precisa continuar aberto. `before` é o
+ * registro como estava quando a edição começou.
  */
-export function refusalNotice(store, collection, sent) {
+export function refusalNotice(store, collection, sent, before = null) {
   if (!collection || !sent?.id) return null;
   const last = store.lastFlush;
   const records = store.state[collection];
@@ -105,7 +109,7 @@ export function refusalNotice(store, collection, sent) {
   if (!last?.discardedCollections?.includes?.(collection)) return null;
   if (recordWasDiscarded(records, sent)) return { saved: false, message: discardedMessage(collection, sent) };
   const saved = collection === 'processes' ? records.find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent)) : null;
-  const refused = [clientWasRefused(records, sent) ? REFUSED_CLIENT_MESSAGE : '', processFinanceWasRefused(saved, sent) ? REFUSED_FINANCE_MESSAGE : ''].filter(Boolean);
+  const refused = [clientWasRefused(records, sent) ? REFUSED_CLIENT_MESSAGE : '', processFinanceWasRefused(saved, sent, before) ? (hasProcessFinance(saved) ? KEPT_FINANCE_MESSAGE : REFUSED_FINANCE_MESSAGE) : ''].filter(Boolean);
   return refused.length ? { saved: true, message: refused.join(' ') } : null;
 }
 
