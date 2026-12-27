@@ -13,7 +13,7 @@ import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } fro
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, expectedFees, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave, requisitionValueUnconfirmed, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { keepAmountsTogether, mixedFeeParts, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
+import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -1838,6 +1838,8 @@ export function createProcessesFeature({
         const process = { ...defaults, ...shown, ...parseFinanceAmounts(shown), feeType: type.value };
         return { ...process, ...requisitionToSave(process, defaults) };
       };
+      /** O valor que alguém informou na requisição, como ficaria ao salvar: retirá-la também tira o do campo antigo. */
+      const informedRequisition = () => Number(String(requisition?.value ?? '').trim() || planned().rpvAmount) || 0;
       const describe = ({ calculated, remove, rate }) => {
         const process = planned();
         const success = successFees(process);
@@ -1849,13 +1851,14 @@ export function createProcessesFeature({
           : requisitionValueUnconfirmed(process) ? `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}, que pode ser o valor da causa. Confirme o valor da requisição.`
           : `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}.`;
         if (touched) return !parcels && success && Number(amount.value) > 0 ? [total] : [''];
-        if (!remove) return [`Mantivemos ${value} como parte fixa, porque não é ${String(rate).replace('.', ',')}% da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}apague o valor.`, true];
+        // Sem êxito na conta, nada está somado duas vezes, e apagar o valor zeraria o previsto.
+        if (!remove) return !success && !parcels ? [''] : [`Mantivemos ${value} como parte fixa, porque não é ${percent(rate)} da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}apague o valor.`, true];
         if (!calculated) return [`Retiramos ${value} deste campo, porque pode ser o êxito calculado. ${total} Se for a parte fixa, digite o valor de novo.`, true];
         return success && !parcels ? [`Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`] : [`Retiramos ${value} deste campo: é o êxito calculado. ${total}`, true];
       };
       const review = () => {
         const rate = Number(percentage.value);
-        const gross = Number(requisition?.value) || oldRequisition;
+        const gross = informedRequisition();
         const sums = type.value === 'misto' && rate > 0;
         const calculated = isShare(gross, rate) || isShare(Number(defaults.requisitionAmount) || oldRequisition, Number(defaults.feePercentage));
         const remove = sums && (calculated || !(gross > 0));
