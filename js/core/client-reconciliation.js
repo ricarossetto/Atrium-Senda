@@ -68,6 +68,9 @@ export const DISCARDED_CADASTRO_MESSAGE = 'Registro não salvo: seu acesso não 
 /** Edição devolvida inteira: não diz qual vínculo foi recusado, porque ele pode ser particular de outra pessoa. */
 export const RESTORED_RECORD_MESSAGE = 'Alteração não salva: seu acesso não permite gravar com os dados informados, e o registro continua como estava. Confira o número do processo ou fale com quem administra o escritório.';
 
+/** Quem recebe só o resumo financeiro do processo tentou mudar também outros dados. */
+export const PARTIAL_PROCESS_MESSAGE = 'Honorários e requisição salvos. Os demais dados do processo continuam como estavam, porque seu perfil não os altera.';
+
 export const RELEASED_RECORD_MESSAGE = 'Registro salvo. Ele não aparece mais para você, porque o acesso depende do responsável ou do processo.';
 
 const listsRecord = (records, collection, sent) => (Array.isArray(records) ? records : []).some(item => item?.collection === collection && String(item.id) === String(sent?.id));
@@ -105,6 +108,7 @@ export function refusalNotice(store, collection, sent, before = null) {
   const last = store.lastFlush;
   const records = store.state[collection];
   if (listsRecord(last?.restoredRecords, collection, sent)) return { saved: false, message: RESTORED_RECORD_MESSAGE };
+  if (listsRecord(last?.partialRecords, collection, sent)) return { saved: true, message: PARTIAL_PROCESS_MESSAGE };
   if (listsRecord(last?.releasedRecords, collection, sent) && recordWasDiscarded(records, sent)) return { saved: true, released: true, message: RELEASED_RECORD_MESSAGE };
   if (!last?.discardedCollections?.includes?.(collection)) return null;
   if (recordWasDiscarded(records, sent)) return { saved: false, message: discardedMessage(collection, sent) };

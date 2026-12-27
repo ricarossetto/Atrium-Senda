@@ -651,11 +651,12 @@ export const Store = {
         ? payload.discardedCollections.filter(name => typeof name === 'string')
         : [];
       // `restoredRecords`: a edição foi recusada e o registro voltou à versão gravada. `releasedRecords`: a edição foi
-      // gravada, mas quem editou deixou de ver o registro (delegou a tarefa, retirou o processo).
-      const [restoredRecords, releasedRecords] = [payload.restoredRecords, payload.releasedRecords].map(list => (Array.isArray(list) ? list.filter(item => item?.collection && item?.id) : []));
+      // gravada, mas quem editou deixou de ver o registro (delegou a tarefa, retirou o processo). `partialRecords`: do
+      // resumo financeiro de um processo, só os honorários e a requisição foram gravados.
+      const [restoredRecords, releasedRecords, partialRecords] = [payload.restoredRecords, payload.releasedRecords, payload.partialRecords].map(list => (Array.isArray(list) ? list.filter(item => item?.collection && item?.id) : []));
       const changedByServer = [...new Set([...discardedCollections, ...releasedRecords.map(item => String(item.collection))])];
       if (changedByServer.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, changedByServer);
-      return { ok: true, discardedCollections, restoredRecords, releasedRecords, revision: this.revision };
+      return { ok: true, discardedCollections, restoredRecords, releasedRecords, partialRecords, revision: this.revision };
     } catch (error) {
       const detail = error?.persistenceDetail || persistenceFailureDetail(null, '');
       if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {

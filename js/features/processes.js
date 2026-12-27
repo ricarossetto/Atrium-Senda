@@ -15,8 +15,31 @@ import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance } from '../core/plan-access.js?v=3.6.1-r41k.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
+const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
+
 export const PROCESS_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const PROCESS_DEFAULT_PAGE_SIZE = 25;
+
+const INVALID_AMOUNTS_MESSAGE = 'Informe valores financeiros válidos, não negativos e percentual entre 0 e 100.';
+
+/** Vazio vira `null`; valor inválido, `undefined`. */
+function parseOptionalNumber(value, { percentage = false } = {}) {
+  if (value === '' || value === null || value === undefined) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || (percentage && number > 100)) return undefined;
+  return number;
+}
+
+/** Os valores de honorários e requisição do formulário, ou `null` se algum for inválido. */
+function parseFinanceAmounts(data) {
+  const amounts = {
+    feePercentage: parseOptionalNumber(data.feePercentage, { percentage: true }),
+    feeAmount: parseOptionalNumber(data.feeAmount),
+    feeMonthly: parseOptionalNumber(data.feeMonthly),
+    requisitionAmount: parseOptionalNumber(data.requisitionAmount)
+  };
+  return Object.values(amounts).includes(undefined) ? null : amounts;
+}
 
 function processTotalPages(total, size) {
   const safeSize = PROCESS_PAGE_SIZES.includes(size) ? size : PROCESS_DEFAULT_PAGE_SIZE;
@@ -115,6 +138,12 @@ export function createProcessesFeature({
   const processAccessKeys = new Map();
   // Chaves legadas já migradas ao cofre nesta sessão; evita POST repetido.
   const migratedAccessKeyProcesses = new Set();
+  /** Perfil que recebe só o resumo financeiro do processo (`financeSummary`, posto pelo servidor): o resto não seria gravado. */
+  const summaryRefused = item => {
+    const current = item?.financeSummary ? item : (store.state?.processes || []).find(entry => entry?.id === item?.id && entry.financeSummary);
+    if (current) showToast?.(FINANCE_SUMMARY_MESSAGE, 'warning');
+    return Boolean(current);
+  };
   /**
    * Honorários e requisições que o servidor não gravaria não são pedidos: o motivo ocupa o lugar deles. Valor já
    * cadastrado continua à vista, só para consulta.
@@ -821,7 +850,7 @@ export function createProcessesFeature({
 
     async deleteProcess(item) {
       const number = String(item?.number || item?.protocol || '').trim();
-      if (!item?.id || !number) return false;
+      if (!item?.id || !number || summaryRefused(item)) return false;
       const confirmation = String(await confirmProcessDeletion(number) || '').trim();
       if (confirmation !== number) {
         showToast?.('Exclusão cancelada: o número informado não confere.', 'error');
@@ -1613,7 +1642,12 @@ export function createProcessesFeature({
       const actionTypes = (store.state.configuration?.actionTypes || []).map(item => ({ value: item.name, label: item.name }));
       const actionGroups = (store.state.configuration?.actionGroups || []).map(item => ({ value: item.name, label: item.name }));
       const summary = getProcessSummary(defaults);
-      const summaryHtml = defaults.id ? `<section class="process-summary-card" data-process-summary>
+      // Resumo financeiro: vara, etapa e andamentos não chegam a este perfil, e mostrá-los vazios pareceria falta de cadastro.
+      const financeOnly = Boolean(defaults.id && defaults.financeSummary);
+      const summaryHtml = financeOnly ? `<section class="process-summary-card" data-process-summary>
+        <div class="process-summary-heading"><div><span>Resumo financeiro do processo</span><strong>${escapeHtml(defaults.number || 'Processo sem número')}</strong></div><small>${escapeHtml(defaults.client || 'Cliente não informado')}</small></div>
+        <p>${escapeHtml(FINANCE_SUMMARY_MESSAGE)}</p>
+      </section>` : defaults.id ? `<section class="process-summary-card" data-process-summary>
         <div class="process-summary-heading"><div><span>Resumo rápido do processo</span><strong>${escapeHtml(summary.processNumber || 'Processo sem número')}</strong></div><small>${escapeHtml(defaults.client || 'Cliente não informado')} · ${escapeHtml(defaults.court || 'Órgão não informado')}</small></div>
         <div class="process-summary-metrics">
           <div><strong>${summary.openTasks}</strong><span>Tarefas abertas</span></div>
@@ -1625,7 +1659,7 @@ export function createProcessesFeature({
       </section>` : '';
 
       // A consulta assistida só existe no TJRS: em processo de outro tribunal ela só atrapalha.
-      const showTjrsAssist = !defaults.id || /^\d{13}821\d{4}$/.test(String(defaults.number || '').replace(/\D/g, ''));
+      const showTjrsAssist = !financeOnly && (!defaults.id || /^\d{13}821\d{4}$/.test(String(defaults.number || '').replace(/\D/g, '')));
       const tjrsAssistHtml = !showTjrsAssist ? '' : `<section class="process-tjrs-assist" aria-labelledby="processTjrsAssistHeading">
         <div><span>Processo do TJRS</span><strong id="processTjrsAssistHeading">Dados pela varredura do eproc com A1</strong><p>A chave abaixo só é necessária em processo com segredo de justiça.</p></div>
         <div class="process-tjrs-assist-key">
@@ -1676,7 +1710,7 @@ export function createProcessesFeature({
         { name: 'monitoring', label: 'Monitoramento', type: 'select', options: [{value:'active',label:'Monitorando'},{value:'attention',label:'Precisa de atenção'}] },
         { name: 'notes', label: 'Anotações gerais', type: 'textarea', full: true }
       ];
-      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', withFinanceAccess(fields, defaults), {
+      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', withFinanceAccess(financeOnly ? fields.filter(({ name }) => PROCESS_FINANCE_FORM_FIELDS.includes(name)) : fields, defaults), {
         secrecy: false,
         monitoring: 'active',
         feeStatus: 'em_dia',
@@ -1687,6 +1721,9 @@ export function createProcessesFeature({
         ...defaults,
         secrecy: String(Boolean(defaults.secrecy))
       }, `${summaryHtml}${tjrsAssistHtml}`);
+      // Sem nenhum campo que este perfil possa gravar, o formulário é só consulta.
+      const submit = financeOnly && financeWriteBlock(windowRef) ? documentRef?.querySelector?.('#modalForm footer .button.gold') : null;
+      if (submit) submit.hidden = true;
       byId('processTjrsPreview')?.addEventListener('click', event => this.previewTjrsDraft(event.currentTarget));
       const numberField = byId('field-number');
       if (numberField) {
@@ -1820,8 +1857,32 @@ export function createProcessesFeature({
       }
     },
 
+    /** Edição do resumo financeiro: parte do que está na tela e leva só honorários e requisição. */
+    saveProcessFinance(data, defaults) {
+      if (financeWriteBlock(windowRef)) {
+        showToast?.(financeBlockReason(windowRef), 'warning');
+        return null;
+      }
+      const amounts = parseFinanceAmounts(data);
+      if (!amounts) {
+        showToast?.(INVALID_AMOUNTS_MESSAGE, 'error');
+        return null;
+      }
+      const stored = (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) || defaults;
+      const informed = { ...data, ...amounts };
+      const record = {
+        ...stored,
+        ...Object.fromEntries(PROCESS_FINANCE_FORM_FIELDS.filter(field => Object.hasOwn(informed, field)).map(field => [field, informed[field]])),
+        updatedAt: new Date().toISOString()
+      };
+      store.upsert('processes', record);
+      store.audit('Processo atualizado', `${record.number || 'sem número'} · honorários e requisição`, { type: 'process', id: record.id });
+      return record;
+    },
+
     saveProcess(data, defaults = {}) {
       const editing = Boolean(defaults.id);
+      if (editing && defaults.financeSummary) return this.saveProcessFinance(data, defaults);
       const accessKey = cleanAccessKey(data.accessKey || data.chaveAcesso || byId('field-accessKey')?.value);
       // Número CNJ de 20 dígitos: DV conferido, duplicidade bloqueada e formato
       // oficial garantido. Números antigos/provisórios (menos de 20 dígitos)
@@ -1875,19 +1936,10 @@ export function createProcessesFeature({
       const assistedDraft = !editing && pendingTjrsDraft && normalizeCnj(pendingTjrsDraft.number) === normalizeCnj(data.number)
         ? structuredClone(pendingTjrsDraft)
         : {};
-      const parseOptionalNumber = (value, { percentage = false } = {}) => {
-        if (value === '' || value === null || value === undefined) return null;
-        const number = Number(value);
-        if (!Number.isFinite(number) || number < 0 || (percentage && number > 100)) return undefined;
-        return number;
-      };
-      const feePercentage = parseOptionalNumber(data.feePercentage, { percentage: true });
-      const feeAmount = parseOptionalNumber(data.feeAmount);
-      const feeMonthly = parseOptionalNumber(data.feeMonthly);
-      const requisitionAmount = parseOptionalNumber(data.requisitionAmount);
+      const amounts = parseFinanceAmounts(data);
       const caseValue = parseOptionalNumber(data.caseValue);
-      if ([feePercentage, feeAmount, feeMonthly, requisitionAmount, caseValue].includes(undefined)) {
-        showToast?.('Informe valores financeiros válidos, não negativos e percentual entre 0 e 100.', 'error');
+      if (!amounts || caseValue === undefined) {
+        showToast?.(INVALID_AMOUNTS_MESSAGE, 'error');
         return null;
       }
       const preservedEprocDetails = safeDefaults.eprocDetails && typeof safeDefaults.eprocDetails === 'object'
@@ -1913,10 +1965,7 @@ export function createProcessesFeature({
         ...assistedDraft,
         ...safeDefaults,
         ...safeData,
-        feePercentage,
-        feeAmount,
-        feeMonthly,
-        requisitionAmount,
+        ...amounts,
         caseValue,
         ...(preservedEprocDetails ? { eprocDetails: preservedEprocDetails } : {}),
         ...(preservedStructuredParties ? { structuredParties: preservedStructuredParties } : {}),
@@ -1954,7 +2003,7 @@ export function createProcessesFeature({
      * origem interna explícita, sem criar coleção, rota, prazo ou ciência judicial.
      */
     openMovementModal(item) {
-      if (!item?.id || typeof openModal !== 'function') return false;
+      if (!item?.id || typeof openModal !== 'function' || summaryRefused(item)) return false;
       const currentUser = globalThis.KellerAuth?.currentUser || {};
       openModal('processMovement', 'Novo andamento', 'Registro manual do escritório', [
         { name: 'date', label: 'Data do andamento', type: 'date', required: true },
