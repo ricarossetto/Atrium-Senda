@@ -1,6 +1,7 @@
 /**
  * Rodada 42G — observações da revisão da 42F (REV42F-OBS-01 e OBS-02) e pendências declaradas nela: o conselho do contrato
- * deixa a cláusula completa para quem o segue, e o lançamento mensal cita a mensalidade que apaga.
+ * deixa a cláusula completa para quem o segue, o lançamento mensal cita a mensalidade que
+ * apaga, e o êxito lançado em processo que já é de êxito diz o que troca.
  *
  * Módulos reais, com dados sintéticos e sem rede externa. O que depende da tela está em `hardening_r41n_telas.test.mjs`.
  */
@@ -69,4 +70,57 @@ test('REV42F-OBS-02: o lançamento mensal cita a mensalidade que apaga, mesmo qu
   const fixed = launch({ ...success, feeAmount: 3000 }, 'fixo', '500');
   assert.equal(hint(fixed), 'Não se aplica a este tipo de lançamento. Este lançamento muda o tipo para Fixo, e o êxito de 3000.00 deixa de contar. Para manter os dois, edite o processo.');
   assert.equal((await fixed.send()).feeMonthly, 800);
+});
+
+test('Pendência da 42F: o êxito lançado em processo que já é de êxito diz o que troca', async () => {
+  const ONE = 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.';
+  const REQUESTED = 'Vale o valor da requisição do processo (10000.00), e não a base digitada. ';
+  const success = { ...BASE, feeType: 'exito', feePercentage: 20, feeAmount: 2000 };
+  const requested = { ...success, ...REQUEST };
+  /** O que está à vista ao digitar, e o que fica gravado: percentual, valor e mensalidade. */
+  const cases = [
+    [success, ['10000', '30'], `Este lançamento substitui o êxito de 2000.00 e troca o percentual de 20% por 30%. ${ONE}`, [30, 3000]],
+    [success, ['15000', '20'], `Este lançamento substitui o êxito de 2000.00. ${ONE}`, [20, 3000]],
+    [success, ['10000', '0'], `Este lançamento substitui o êxito de 2000.00 e troca o percentual de 20% por 0%. ${ONE}`, [0, 0]],
+    // O valor pode coincidir com outro percentual, e o percentual pode nunca ter tido valor.
+    [success, ['16000', '12.5'], `Este lançamento troca o percentual de 20% por 12,5%. ${ONE}`, [12.5, 2000]],
+    [{ ...success, feeAmount: null }, ['10000', '30'], `Este lançamento troca o percentual de 20% por 30%. ${ONE}`, [30, 3000]],
+    [{ ...success, feePercentage: null }, ['10000', '30'], `Este lançamento substitui o êxito de 2000.00. ${ONE}`, [30, 3000]],
+    // Com requisição, a base é a dela. Se o gravado não é o que conta, o aviso diz de qual fala.
+    [requested, ['1', '30'], `${REQUESTED}Este lançamento substitui o êxito de 2000.00 e troca o percentual de 20% por 30%. ${ONE}`, [30, 3000]],
+    [{ ...requested, feeAmount: 3000 }, ['1', '20'], `${REQUESTED}Este lançamento substitui o êxito gravado de 3000.00. ${ONE}`, [20, 2000]],
+    // Com parcelas, o previsto é o delas.
+    [{ ...success, feeInstallments: [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }] }, ['10000', '30'], `Este lançamento substitui o êxito de 2000.00 e troca o percentual de 20% por 30%. O previsto continua sendo a soma das parcelas. ${ONE}`, [30, 3000]],
+    // Processo de êxito que só tinha a mensalidade: ela deixa de contar, e dá para manter as duas.
+    [{ ...success, feePercentage: null, feeAmount: null, feeMonthly: 800 }, ['10000', '30'], 'Com este lançamento, a mensalidade de 800.00 deixa de contar. Para manter os dois, edite o processo.', [30, 3000]],
+    [{ ...success, feeAmount: null, feeMonthly: 800 }, ['10000', '30'], 'Este lançamento troca o percentual de 20% por 30%, e a mensalidade de 800.00 deixa de contar. Para manter o que o processo já tem, edite-o.', [30, 3000]],
+    // Nada se perde: o mesmo êxito, inclusive sem arredondar, ou o primeiro.
+    [success, ['10000', '20.0'], '', [20, 2000]],
+    [requested, ['1', '20'], REQUESTED.trim(), [20, 2000]],
+    [{ ...success, feePercentage: 33.33, feeAmount: 33.36333 }, ['100.1', '33.33'], '', [33.33, 33.36]],
+    [{ ...success, feePercentage: null, feeAmount: null }, ['10000', '30'], '', [30, 3000]],
+    [{ ...success, feePercentage: 0, feeAmount: 0 }, ['10000', '30'], '', [30, 3000]]
+  ];
+  for (const [process, typed, text, written] of cases) {
+    const label = JSON.stringify([process.feePercentage, process.feeAmount, process.requisitionAmount ?? null, typed]);
+    const entry = launch(process, 'exito', ...typed);
+    assert.equal(hint(entry), text, label);
+    const saved = await entry.send();
+    assert.deepEqual([saved.feeType, saved.feePercentage, saved.feeAmount, saved.feeMonthly], ['exito', ...written, process.feeMonthly], label);
+  }
+  // Falta digitar a base ou o percentual: ainda não há o que comparar.
+  for (const typed of [['', '30'], ['10000', ''], ['', '']]) assert.equal(hint(launch(success, 'exito', ...typed)), '', JSON.stringify(typed));
+  // Editar o próprio êxito é mudar o que está à vista: não há aviso.
+  const editing = launch(success, 'exito', '');
+  editing.feature.editRecord({ processId: 'p1', kind: 'honorarios' });
+  editing.type({ finFeePctInput: '30' });
+  assert.equal(hint(editing), '');
+});
+
+test('Pendência da 42F: com requisição antiga, o aviso do êxito não fala do valor que pode ser o da causa', async () => {
+  const old = { ...BASE, requisitionType: 'rpv_federal', requisitionStatus: 'aguardando_deposito', economicValue: 45000, feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+  const entry = launch(old, 'exito', '20000', '30');
+  assert.match(hint(entry), /^Vale a base digitada\. .* Este lançamento substitui o êxito gravado de 3000\.00\. O processo guarda um êxito só: para manter o atual, não salve este lançamento\.$/);
+  assert.doesNotMatch(hint(entry), /13500/, 'os totais continuam sobre o valor à vista: esse êxito não deixa de contar');
+  assert.equal((await entry.send()).feeAmount, 6000);
 });

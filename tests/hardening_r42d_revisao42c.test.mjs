@@ -106,7 +106,8 @@ test('REV42C, fora do escopo: o lançamento de êxito avisa que substitui o valo
     assert.match(hint(entry), /substitui o valor fixo de 1200\.00 e muda o tipo para Êxito\. Para manter os dois, edite o processo\./, feeType);
   }
   assert.match(hint(launchSuccess({ ...REQUEST, feeType: 'misto', feeAmount: 1200 }, '1', '30')), /e não a base digitada\. Este lançamento substitui/, 'os dois avisos juntos');
-  for (const fees of [{}, { feeType: 'misto' }, { feeType: 'misto', feeAmount: 0 }, { feeType: 'exito', feeAmount: 1200 }]) assert.equal(hint(launchSuccess({ ...BASE, ...fees }, '1', '30')), '', JSON.stringify(fees));
+  for (const fees of [{}, { feeType: 'misto' }, { feeType: 'misto', feeAmount: 0 }]) assert.equal(hint(launchSuccess({ ...BASE, ...fees }, '1', '30')), '', JSON.stringify(fees));
+  assert.match(hint(launchSuccess({ ...BASE, feeType: 'exito', feeAmount: 1200 }, '1', '30')), /^Este lançamento substitui o êxito de 1200\.00\. /, 'desde a 42G, também em processo de êxito');
 });
 
 test('REV42C-OBS-02: passar de êxito para misto só retira o que é êxito, diz o que saiu e devolve', async () => {

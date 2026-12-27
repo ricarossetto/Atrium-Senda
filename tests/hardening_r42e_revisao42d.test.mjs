@@ -138,7 +138,13 @@ test('REV42D-OBS-02: o lançamento que muda o tipo diz o que substitui e o que d
   assert.equal(hint(launch({ ...BASE, feeType: 'mensal', feeMonthly: 800, feeInstallments: installment(500) }, 'exito', '10000', '30')), `Este lançamento muda o tipo para Êxito, e a mensalidade de 800.00 deixa de valer. O previsto continua sendo a soma das parcelas. ${KEEP}`);
 
   // Sem valor, ou sem mudar o tipo, não há o que avisar.
-  for (const fees of [{}, { feeType: 'mensal' }, { feeType: 'mensal', feeMonthly: 0 }, { feeType: 'misto', feeAmount: 0, feeMonthly: 0 }, { ...SUCCESS, feeAmount: 3000 }, { feeType: 'exito', feeAmount: 1200 }]) assert.equal(hint(launch({ ...BASE, ...fees }, 'exito', '1', '30')), '', JSON.stringify(fees));
+  for (const fees of [{}, { feeType: 'mensal' }, { feeType: 'mensal', feeMonthly: 0 }, { feeType: 'misto', feeAmount: 0, feeMonthly: 0 }]) assert.equal(hint(launch({ ...BASE, ...fees }, 'exito', '1', '30')), '', JSON.stringify(fees));
+  // Desde a 42G, o êxito lançado sobre outro também diz o que troca; o mesmo êxito continua sem aviso.
+  for (const feeAmount of [3000, 1200]) for (const fees of [SUCCESS, { feeType: 'exito' }]) {
+    const process = { ...BASE, ...fees, feeAmount };
+    assert.match(hint(launch(process, 'exito', '1', '30')), new RegExp(`^Este lançamento substitui o êxito de ${feeAmount}\\.00\\. `), JSON.stringify(process));
+    assert.equal(hint(launch(process, 'exito', String(feeAmount / 0.3), '30')), '', JSON.stringify(process));
+  }
   for (const [fees, type] of [[{ feeType: 'fixo', feeAmount: 1200 }, 'fixo'], [{ feeType: 'mensal', feeMonthly: 800 }, 'mensal'], [{}, 'fixo'], [{ feeType: 'exito', feePercentage: 30 }, 'mensal'], [{ feeType: 'misto', feeAmount: 1200 }, 'parcela'], [{ feeType: 'misto', feeAmount: 1200 }, 'despesa']]) {
     assert.equal(hint(launch({ ...BASE, ...fees }, type, '500')), 'Não se aplica a este tipo de lançamento.', JSON.stringify([fees, type]));
   }

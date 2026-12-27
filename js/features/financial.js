@@ -845,7 +845,7 @@ export function createFinancialFeature({
       if (!editingEntry && applies && fromProcess) copiedPercentage = { id: owner?.id, value: field.value };
       else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
       const hint = byId('finFeePctHint');
-      const replacement = editingEntry ? '' : replacementHint(owner, entryType, field.value, formatCurrency);
+      const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: field.value }, formatCurrency);
       if (hint) hint.textContent = !applies ? ['Não se aplica a este tipo de lançamento.', replacement].filter(Boolean).join(' ')
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
@@ -1048,38 +1048,50 @@ const FEE_TYPE_NAMES = Object.freeze({ exito: 'Êxito', fixo: 'Fixo', mensal: 'M
 
 /**
  * O lançamento de honorários grava um campo e muda o tipo do processo. Se isso troca um valor que ele já tinha, ou faz algum
- * deixar de contar no previsto, a pessoa precisa saber antes de salvar. O de êxito troca também o percentual; `typed` é o
- * que está no campo, vazio nos outros tipos.
+ * deixar de contar no previsto, a pessoa precisa saber antes de salvar. O de êxito troca também o percentual; por isso, avisa
+ * até em processo que já é de êxito, quando o que está digitado muda o valor ou o percentual gravado. `typed` é o que está
+ * nos campos; o percentual fica vazio nos outros tipos.
  */
 function replacementHint(owner, entryType, typed, formatCurrency) {
   const written = FEE_FIELD[entryType];
-  if (!owner || !written || owner.feeType === entryType) return '';
+  const [gross, percentage] = [typed.gross, typed.percentage].map(value => String(value ?? '').trim());
+  const again = owner?.feeType === entryType;
+  if (!owner || !written || (again && (entryType !== 'exito' || !gross || !percentage))) return '';
   const counts = field => finiteAmount(owner[field]) > 0 && expectedFees({ ...owner, [field]: Number(owner[field]) + 1 }) !== expectedFees(owner);
   const success = percentageCounts(owner) ? successFees(owner) : 0;
   // Em processo de êxito com requisição, conta o percentual sobre ela. O valor gravado costuma ser uma cópia dele; se foi
   // calculado sobre outra base, é outro valor, e o lançamento o apaga.
   const stored = owner.feeType === 'exito' && success > 0;
   const copy = stored && roundCents(finiteAmount(owner.feeAmount)) === success;
-  const names = { feeAmount: owner.feeType !== 'exito' ? 'o valor fixo' : stored ? 'o êxito gravado' : 'o êxito', feeMonthly: 'a mensalidade' };
+  const names = { feeAmount: owner.feeType !== 'exito' ? 'o valor fixo' : stored && !copy ? 'o êxito gravado' : 'o êxito', feeMonthly: 'a mensalidade' };
   const named = field => `${names[field]} de ${formatCurrency(finiteAmount(owner[field]))}`;
-  const replaced = finiteAmount(owner[written]) > 0 && !(copy && written === 'feeAmount') ? named(written) : '';
-  const rate = finiteAmount(owner.feePercentage) > 0 && String(typed ?? '').trim() && !sameValue(owner.feePercentage, typed)
-    ? `troca o percentual de ${percent(owner.feePercentage)} por ${percent(typed)}` : '';
+  const kept = again ? roundCents(finiteAmount(owner.feeAmount)) === successAmount(owner, finiteAmount(gross), percentage) : copy && written === 'feeAmount';
+  const replaced = finiteAmount(owner[written]) > 0 && !kept ? named(written) : '';
+  const rate = finiteAmount(owner.feePercentage) > 0 && percentage && !sameValue(owner.feePercentage, percentage)
+    ? `troca o percentual de ${percent(owner.feePercentage)} por ${percent(percentage)}` : '';
   const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
   if (success && entryType !== 'exito') dropped.push(`${replaced && stored && written === 'feeAmount' ? 'o êxito calculado' : 'o êxito'} de ${formatCurrency(success)}`);
   if (!replaced && !rate && !dropped.length) return '';
   const parcels = Array.isArray(owner.feeInstallments) && owner.feeInstallments.length > 0;
-  const changes = [replaced && `substitui ${replaced}`, rate].filter(Boolean).join(', ');
+  const changes = [replaced && `substitui ${replaced}`, rate, !again && `muda o tipo para ${FEE_TYPE_NAMES[entryType]}`].filter(Boolean);
+  const said = [changes.slice(0, -1).join(', '), changes.at(-1)].filter(Boolean).join(' e ');
+  const lost = dropped.length ? `${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : '';
   return [
-    `Este lançamento ${changes ? `${changes} e ` : ''}muda o tipo para ${FEE_TYPE_NAMES[entryType]}${dropped.length ? `, e ${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : ''}.`,
+    said ? `Este lançamento ${said}${lost && `, e ${lost}`}.` : `Com este lançamento, ${lost}.`,
     parcels ? 'O previsto continua sendo a soma das parcelas.' : '',
-    rate ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
+    again && !lost ? 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.'
+      : rate ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
   ].filter(Boolean).join(' ');
 }
 
 /** Base do percentual: o valor que alguém informou na requisição ou, sem ele, o que foi digitado. O valor da causa nunca é a base. */
 function feeBase(process, gross) {
   return requisitionValueUnconfirmed(process) ? gross : finiteAmount(requisitionGross(process)) || gross;
+}
+
+/** O valor que o lançamento de êxito grava. O aviso o compara com o que o processo já tem. */
+function successAmount(process, gross, percentage) {
+  return roundCents(feeBase(process, gross) * finiteAmount(percentage) / 100);
 }
 
 /**
@@ -1106,7 +1118,7 @@ function applyFeeEntry(process, { type, status, gross, percentage, confirmed = f
   if (type !== 'exito' || editing?.byValue) { process[FEE_FIELD[type]] = gross; return; }
   if (sameGross && samePercentage) return;
   process.feePercentage = percentage;
-  process.feeAmount = roundCents(feeBase(process, gross) * finiteAmount(percentage) / 100);
+  process.feeAmount = successAmount(process, gross, percentage);
 }
 
 function finiteAmount(value) {

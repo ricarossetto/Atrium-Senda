@@ -9,7 +9,7 @@
  * 42E, a soma da parte fixa com o êxito em destaque no formulário e no gerador de documentos, e o aviso do lançamento que
  * muda o tipo (REV42D-OBS-01 a OBS-04). Da 42F, o aviso da soma no contrato, a requisição que só tem o campo antigo e o
  * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Da 42G, o contrato completo para quem segue o aviso
- * (REV42F-OBS-01). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
+ * (REV42F-OBS-01), e o êxito lançado em processo que já é de êxito. Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -739,10 +739,26 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           assert.equal(replaced.fits, true, `${label}: o aviso de ${type} inteiro na tela`);
           if (type !== 'fixo') await shot(`lancamento-${type}`, '#finFeePctHint');
         }
+        // Em processo que já é de êxito, o aviso acompanha o que se digita, e o que ele diz é o que fica gravado.
         await page.locator('#financialEntryCancel').click();
+        await page.locator('#newFinancialEntryButton').click();
+        await chooseLink(page, 'p2');
+        await page.selectOption('#finTypeSelect', 'exito');
+        await page.fill('#finGrossInput', '10000');
+        await page.fill('#finFeePctInput', '30');
+        assert.equal(await page.locator('#finFeePctHint').textContent(), '', `${label}: o mesmo êxito não troca nada`);
+        await page.fill('#finGrossInput', '20000');
+        assert.match((await notice('#finFeePctHint')).text, /^Este lançamento substitui o êxito de R\$ 3\.000,00\. O processo guarda um êxito só/, label);
+        await page.fill('#finFeePctInput', '12.5');
+        const again = await notice('#finFeePctHint');
+        assert.equal(again.text, 'Este lançamento substitui o êxito de R$ 3.000,00 e troca o percentual de 30% por 12,5%. O processo guarda um êxito só: para manter o atual, não salve este lançamento.', label);
+        assert.equal(again.fits, true, `${label}: o aviso do êxito sobre êxito inteiro na tela`);
+        await shot('exito-em-exito', '#finFeePctHint');
+        await page.locator('#financialEntryForm button[type="submit"]').click();
+        await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p1: ['exito', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p1: ['exito', 30, null, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });
