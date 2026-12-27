@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { chargesFeesAgain, financeEntryRefusal, hasRequisition, isProFeatureIncluded, isUnsettledFee, requisitionGross } from '../core/plan-access.js?v=3.6.1-r41o.1';
+import { chargesFeesAgain, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, requisitionGross } from '../core/plan-access.js?v=3.6.1-r41o.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -356,7 +356,10 @@ export function createFinancialFeature({
         if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(requisitionGross(proc));
-          const feePct = finiteAmount(proc.feePercentage ?? 30);
+          // Sem percentual informado, os honorários previstos são zero: nenhuma tela supõe um percentual.
+          const hasFeePercentage = proc.feePercentage !== '' && proc.feePercentage !== null && proc.feePercentage !== undefined;
+          const feePct = hasFeePercentage ? finiteAmount(proc.feePercentage) : 0;
+          const requisitionLabel = hasFeePercentage ? `RPV / Alvará (${feePct}%)` : 'RPV / Alvará';
           const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
           const feeAmount = hasFeeAmount ? roundCents(finiteAmount(proc.feeAmount)) : roundCents(gross * feePct / 100);
           const netClient = Math.max(0, roundCents(gross - feeAmount));
@@ -382,7 +385,7 @@ export function createFinancialFeature({
                 kind: 'rpv',
                 processNumber: proc.number || 'Processo sem número',
                 client: proc.client || 'Cliente',
-                typeLabel: `RPV / Alvará (${feePct}%)`,
+                typeLabel: requisitionLabel,
                 gross,
                 feeAmount,
                 netClient,
@@ -394,7 +397,7 @@ export function createFinancialFeature({
                 <tr>
                   <td><strong>${escapeHtml(proc.number || 'Processo sem número')}</strong></td>
                   <td>${escapeHtml(proc.client || 'Cliente')}</td>
-                  <td><span class="status-chip connected">RPV / Alvará (${feePct}%)</span></td>
+                  <td><span class="status-chip connected">${requisitionLabel}</span></td>
                   <td>${formatCurrency(gross)}</td>
                   <td><strong style="color:var(--gold);">${formatCurrency(feeAmount)}</strong></td>
                   <td><strong style="color:var(--success);">${formatCurrency(netClient)}</strong></td>
@@ -863,6 +866,8 @@ export function createFinancialFeature({
       if (entryType === 'rpv') {
         process.requisitionAmount = grossAmount;
         process.requisitionStatus = status;
+        // O percentual da prévia só era usado nela. Em processo que já tem honorários informados, valem os dele.
+        if (feePercentage !== null && hasNoFees(process)) process.feePercentage = feePercentage;
       } else if (entryType === 'exito') {
         if (feePercentage === null) {
           showToast?.('Informe o percentual explícito dos honorários de êxito.', 'error');

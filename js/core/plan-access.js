@@ -129,6 +129,11 @@ export function chargesFeesAgain(before, after) {
     && (before.feeStatus !== after.feeStatus || FEE_VALUES.some(field => !sameValue(before[field], after[field])));
 }
 
+/** Processo sem percentual nem valor de honorários. */
+export function hasNoFees(process) {
+  return !FEE_VALUES.some(field => informed(process, field));
+}
+
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */
 export function withoutProcessFinance(process) {
   return Object.fromEntries(Object.entries(process).filter(([field]) => !PROCESS_FINANCE_FIELDS.includes(field)));
