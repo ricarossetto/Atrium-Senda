@@ -738,6 +738,11 @@ function getAssistantContextSearchComponent() {
     return linksFeature;
   }
 
+  function clearSearchField(id) {
+    const input = document.getElementById(id);
+    if (input) input.value = '';
+  }
+
   function getPublicationsFeature() {
     publicationsFeature ||= createPublicationsFeature({
       store: Store,
@@ -751,6 +756,8 @@ function getAssistantContextSearchComponent() {
       onOpenProcess: process => {
         if (!process?.id) return;
         getPublicationsFeature().closeDetail({ restoreFocus: false });
+        // A lista abre inteira. O texto de uma busca anterior sai do campo: o próximo redesenho o aplicaria e tiraria o processo dela.
+        clearSearchField('processSearch');
         App.switchView('processes');
         App.renderProcesses('');
         [...document.querySelectorAll('#processTableBody [data-process-id]')].find(row => row.dataset.processId === String(process.id))?.click();
@@ -758,6 +765,7 @@ function getAssistantContextSearchComponent() {
       onOpenContact: contact => {
         if (!contact?.id) return;
         getPublicationsFeature().closeDetail({ restoreFocus: false });
+        clearSearchField('contactSearch');
         App.switchView('contacts');
         getContactsFeature().setRoleFilter('all');
         App.renderContacts('');

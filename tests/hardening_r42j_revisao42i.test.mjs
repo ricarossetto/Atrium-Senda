@@ -9,6 +9,7 @@ import test from 'node:test';
 
 import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
 import { documentGenerator, launch, receipt } from './r42e-fees.mjs';
+import { directory, processList } from './r42i-list.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
 const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
@@ -202,4 +203,51 @@ test('REV42I-OBS-02: durante a digitação, o aviso espera a pausa, e só o text
   rate.feature.openEntryModal();
   rate.rest();
   assert.deepEqual(rate.said.slice(1), ['']);
+});
+
+const portal = readFileSync(new URL('../js/portal.js', import.meta.url), 'utf8');
+/** Um método ou uma função de `js/portal.js`, como está no arquivo, ligado ao que o teste oferece. */
+const fromPortal = (pattern, wrap, scope) => new Function(...Object.keys(scope), `return ${wrap(pattern.exec(portal)[1])};`)(...Object.values(scope));
+const documentWith = fields => ({ getElementById: id => fields[id] ?? null, querySelectorAll: () => [] });
+const renderAllWith = document => fromPortal(/\n    (renderAll\(\) \{[\s\S]*?\n    \}),\n/, source => `{ ${source} }`, { document });
+/** Abrir pela publicação: `onOpenProcess` ou `onOpenContact`. */
+const openedFromPublication = (name, scope) => {
+  const document = scope.document;
+  const clearSearchField = fromPortal(/\n  (function clearSearchField\(id\) \{[\s\S]*?\n  \})\n/, source => `(${source})`, { document });
+  return fromPortal(new RegExp(`\\n      ${name}: (\\w+ => \\{[\\s\\S]*?\\n      \\}),\\n`), source => `(${source})`, { clearSearchField, getPublicationsFeature: () => ({ closeDetail() {} }), ...scope });
+};
+
+test('REV42I-OBS-05: o processo aberto por uma publicação continua na lista depois do redesenho', t => {
+  const list = processList(t, directory);
+  const document = documentWith({ processSearch: list.search });
+  const App = renderAllWith(document);
+  Object.assign(App, {
+    currentView: 'inbox', isStateReadyForRender: () => true, syncViewLoadingState() {}, renderOfficeIdentity() {}, renderDashboardMetrics() {},
+    switchView(view) { App.currentView = view; App.renderProcesses(list.search.value); },
+    renderProcesses: (query = '') => list.feature.render(query)
+  });
+  // A busca ficou no campo: só a Bia. A publicação é da Ana.
+  list.search.value = 'bia';
+  list.feature.handleSort('id');
+  App.renderProcesses('bia');
+  const ana = list.processes[0];
+  assert.deepEqual([ana.client, list.rows.includes(ana.id), list.feature.pagination.total], ['Ana Teste', false, 60]);
+  openedFromPublication('onOpenProcess', { document, App })(ana);
+  const whole = () => assert.deepEqual([App.currentView, list.search.value, list.rows.includes(ana.id), list.feature.pagination.total], ['processes', '', true, 90]);
+  whole();
+  App.renderAll();
+  whole();
+  // Sem processo, nada muda, nem a busca.
+  list.search.value = 'bia';
+  openedFromPublication('onOpenProcess', { document, App })(null);
+  assert.equal(list.search.value, 'bia');
+});
+
+test('REV42I-OBS-05: abrir o contato pela publicação também retira o texto da busca anterior', () => {
+  const search = { value: 'busca anterior' };
+  const calls = [];
+  const App = { switchView: view => calls.push(['tela', view, search.value]), renderContacts: query => calls.push(['lista', query, search.value]) };
+  const feature = { setRoleFilter: role => calls.push(['papel', role]), selectContact: id => calls.push(['contato', id, search.value]) };
+  openedFromPublication('onOpenContact', { document: documentWith({ contactSearch: search }), App, getContactsFeature: () => feature })({ id: 'c1' });
+  assert.deepEqual(calls, [['tela', 'contacts', ''], ['papel', 'all'], ['lista', '', ''], ['contato', 'c1', '']]);
 });

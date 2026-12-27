@@ -90,11 +90,15 @@ try {
   await page.evaluate(() => window.Atrium.App.selectIntimation('nav-publication'));
   await page.locator('#view-inbox.publication-detail-open').waitFor();
 
+  // O texto de buscas anteriores não tira da lista o que a publicação abre, nem quando a tela é redesenhada.
+  await page.evaluate(() => { for (const id of ['processSearch', 'contactSearch']) document.getElementById(id).value = 'busca anterior'; });
   await page.locator('[data-open-process-id="nav-process"]').click();
   await page.locator('#view-processes.active').waitFor();
   await page.locator('#processInspectorBackdrop:not(.hidden)').waitFor();
   assert.equal(await page.locator('#processInspectorTitle').textContent(), '5000000-00.2026.4.04.0000');
   await page.locator('#processInspectorClose').click();
+  await page.evaluate(() => window.Atrium.App.renderAll());
+  assert.deepEqual([await page.locator('#processSearch').inputValue(), await page.locator('#processTableBody [data-process-id="nav-process"]').count()], ['', 1]);
 
   await switchUiV2View(page, 'inbox');
   await page.evaluate(() => window.Atrium.App.selectIntimation('nav-publication'));
@@ -102,6 +106,7 @@ try {
   await page.locator('[data-open-contact-id="nav-contact"]').click();
   await page.locator('#view-contacts.active').waitFor();
   assert.equal(await page.locator('#contactInspector.is-open').count(), 1);
+  assert.deepEqual([await page.locator('#contactSearch').inputValue(), await page.locator('#contactsV2Workspace .contact-record[data-contact-id="nav-contact"]').count()], ['', 1]);
   assert.match(await page.locator('#contactInspector').textContent(), /Cliente Navegação Sintética/);
   await page.locator('[data-contact-assistant]').click();
   await page.locator('#view-assistant.active').waitFor();
