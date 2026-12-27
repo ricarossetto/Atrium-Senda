@@ -12,6 +12,14 @@ js/features/financial.js, js/views/ui-v2/financial-presenter.js, Store oficial, 
 - Não há segundo Store, banco ou transporte financeiro. Registros são persistidos com save/flush e revisão; falha não é apresentada como sucesso.
 - officeExpenses exige array limitado, ID e descrição não vazios, valor numérico finito não negativo e status pendente, pago ou reembolsado.
 
+## O que é uma requisição
+
+- **Tipo ou valor.** O processo só conta em "RPVs / alvarás em tramitação" e só sai da lista "Honorários" quando tem tipo (`requisitionType`) ou valor (`requisitionAmount` ou o antigo `rpvAmount`; zero lançado no Financeiro vale). A situação sozinha não conta (`hasRequisition`, `js/core/plan-access.js`). A contagem é feita na leitura, então vale também para os processos que o formulário antigo gravou como "requisitado", sem migração.
+- **Valor da causa não é requisição.** `economicValue` guarda o valor da causa que vem da planilha e do TJRS. Ele só vale como requisição em registro antigo cuja situação alguém mudou para outra diferente de "requisitado".
+- **Situação só com requisição.** No formulário do processo, o campo fica desativado e "Não definido" enquanto não houver tipo ou valor. Ao informar um deles, começa em "Requisitado / Expedido", à vista de quem edita; ao retirar os dois, fica vazio. Ao salvar, `requisitionStatusOf` aplica a mesma regra ao que a tela enviou. O painel do processo, a linha do tempo e a busca também a usam.
+- **Exceção: situação informada antes desta regra.** Diferente de "requisitado" e sem tipo nem valor, ela continua gravada. "Pago e Repassado" já conta como quitação dos honorários, e apagá-la mudaria os totais.
+- Testes: `tests/hardening_r41n_revisao41m.test.mjs` e, no navegador, `tests/hardening_r41n_telas.test.mjs`.
+
 ## UI e segurança
 A pesquisa local resolve IDs de processos/contatos ou a opção Escritório, sem requests de busca. Edição textual limpa a identidade selecionada. Estado permanece privado e cifrado; backup/restauração seguem o contrato do Store.
 A carteira renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de lançamentos. Paginação é preferência de apresentação local, sem Store paralelo, revision, request, auditoria ou timer: busca, filtro e tamanho resetam para a página 1; a navegação entre páginas a preserva. Métricas e edição por índice global (`visibleRecords`) usam a coleção integral.
