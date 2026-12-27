@@ -115,7 +115,8 @@ export function requisitionToSave(process, stored = {}) {
 }
 
 const FEE_VALUES = ['feePercentage', 'feeAmount', 'feeMonthly'];
-const sameValue = (left, right) => informed({ left }, 'left') === informed({ right }, 'right') && Number(left ?? '') === Number(right ?? '');
+/** Dois valores de formulário são iguais? Vazio e ausente são a mesma coisa; zero informado é outra. */
+export const sameValue = (left, right) => informed({ left }, 'left') === informed({ right }, 'right') && Number(left ?? '') === Number(right ?? '');
 
 /** Honorários com situação de cobrança (qualquer uma que não seja quitação). */
 export const isUnsettledFee = status => !['pago', 'quitado', 'repassado'].includes(status);
@@ -132,6 +133,35 @@ export function chargesFeesAgain(before, after) {
 /** Processo sem percentual nem valor de honorários. */
 export function hasNoFees(process) {
   return !FEE_VALUES.some(field => informed(process, field));
+}
+
+const moneyOf = value => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
+const roundCents = value => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** Honorários de êxito: o percentual informado sobre o valor da requisição. Zero enquanto faltar um dos dois. */
+export function successFees(process) {
+  return roundCents(moneyOf(requisitionGross(process)) * moneyOf(process?.feePercentage) / 100);
+}
+
+/**
+ * Honorários previstos do processo. É a única conta: Financeiro, área de trabalho, painel do processo, ficha do contato e
+ * prestação de contas a usam. O tipo escolhe o que vale primeiro, e o que não foi informado (ou é zero) dá lugar ao
+ * seguinte: êxito, o percentual sobre a requisição; mensalidade, o valor mensal; os demais, o valor informado. O misto
+ * soma as partes. Nada é suposto: sem honorários informados, zero.
+ */
+export function expectedFees(process) {
+  const [amount, monthly, success] = [moneyOf(process?.feeAmount), moneyOf(process?.feeMonthly), successFees(process)];
+  if (process?.feeType === 'misto') return roundCents(amount + monthly + success);
+  const order = process?.feeType === 'exito' ? [success, amount, monthly]
+    : process?.feeType === 'mensal' ? [monthly, amount, success]
+    : [amount, success, monthly];
+  return roundCents(order.find(value => value > 0) ?? 0);
+}
+
+/** O percentual muda os honorários previstos de uma requisição deste processo? Não muda quando valem os informados em valor. */
+export function percentageCounts(process) {
+  const withRate = feePercentage => expectedFees({ ...process, requisitionType: '', requisitionAmount: 100, feePercentage });
+  return withRate(100) !== withRate(0);
 }
 
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */

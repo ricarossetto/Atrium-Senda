@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { chargesFeesAgain, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, requisitionGross } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { chargesFeesAgain, expectedFees, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, requisitionGross } from '../core/plan-access.js?v=3.6.1-r42a.2';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -356,13 +356,10 @@ export function createFinancialFeature({
         if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(requisitionGross(proc));
-          // Sem percentual informado, vale o honorário mensal, se houver, ou zero: nenhuma tela supõe um percentual.
           const hasFeePercentage = proc.feePercentage !== '' && proc.feePercentage !== null && proc.feePercentage !== undefined;
           const feePct = hasFeePercentage ? finiteAmount(proc.feePercentage) : 0;
           const requisitionLabel = hasFeePercentage ? `RPV / Alvará (${feePct}%)` : 'RPV / Alvará';
-          const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
-          const feeAmount = hasFeeAmount ? roundCents(finiteAmount(proc.feeAmount))
-            : roundCents(hasFeePercentage ? gross * feePct / 100 : finiteAmount(proc.feeMonthly));
+          const feeAmount = expectedFees(proc);
           const netClient = Math.max(0, roundCents(gross - feeAmount));
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
           const statusInfo = FINANCIAL_STATUS_MAP[rawRequisitionStatus] || {
@@ -411,9 +408,7 @@ export function createFinancialFeature({
           const hasFeeAmount = proc.feeAmount !== '' && proc.feeAmount !== null && proc.feeAmount !== undefined;
           const hasFeeMonthly = proc.feeMonthly !== '' && proc.feeMonthly !== null && proc.feeMonthly !== undefined;
           if (hasFeeAmount || hasFeeMonthly) {
-            const feeVal = proc.feeType === 'misto'
-              ? roundCents(finiteAmount(proc.feeAmount) + finiteAmount(proc.feeMonthly))
-              : roundCents(finiteAmount(hasFeeAmount ? proc.feeAmount : proc.feeMonthly));
+            const feeVal = expectedFees(proc);
             if (!hasInstallmentSchedule && !isPaid) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + feeVal);
             if ((filter === 'all' || filter === 'honorarios') && (!needle || normalizeText(`${proc.number} ${proc.client} ${proc.feeType}`).includes(needle))) {
               pushRecord({

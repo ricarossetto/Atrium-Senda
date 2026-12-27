@@ -8,7 +8,7 @@ import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { requisitionGross } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { expectedFees } from '../core/plan-access.js?v=3.6.1-r42a.2';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
@@ -608,21 +608,7 @@ export function createDashboardFeature({
         }
         const isPaid = process.feeStatus === 'pago' || process.feeStatus === 'quitado' || process.feeStatus === 'repassado' || process.requisitionStatus === 'repassado' || process.requisitionStatus === 'pago';
         if (isPaid) return;
-        if (process.feeType === 'fixo' && process.feeAmount) {
-          feesPending += Number(process.feeAmount);
-        } else if (process.feeType === 'mensal' && process.feeMonthly) {
-          feesPending += Number(process.feeMonthly);
-        } else if (process.feeType === 'misto') {
-          if (process.feeAmount) feesPending += Number(process.feeAmount);
-          if (process.feeMonthly) feesPending += Number(process.feeMonthly);
-        } else if (process.feePercentage) {
-          const feePercentage = Number(process.feePercentage);
-          const baseValue = Number(requisitionGross(process));
-          if (baseValue > 0) feesPending += baseValue * feePercentage / 100;
-          else if (process.feeAmount) feesPending += Number(process.feeAmount);
-        } else if (process.feeAmount) {
-          feesPending += Number(process.feeAmount);
-        }
+        feesPending += expectedFees(process);
       });
 
       const thirtyDaysAgo = Date.now() - 30 * 86400000;
