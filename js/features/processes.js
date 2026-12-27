@@ -509,7 +509,10 @@ export function createProcessesFeature({
       if (resetPage) currentPage = 1;
       // Avatar do responsável: a lista pré-carrega o diretório; o clique no processo aguarda o cache.
       if (!teamDirectoryAt) void refreshTeamDirectory();
-      if (!officeDirectoryLoaded()) void refreshOfficeDirectory().then(() => this.render());
+      // Só redesenha se o diretório trouxe alguém: sem sessão ele nunca carrega, e a lista se redesenharia sem parar.
+      if (!officeDirectoryLoaded()) {
+        void refreshOfficeDirectory().then(directory => { if (directory.users.length || directory.teams.length) this.render(query); });
+      }
       const needle = normalizeText(query);
       const allProcesses = Array.isArray(store.state.processes) ? store.state.processes : [];
       const suppressions = processSuppressions(store.state);

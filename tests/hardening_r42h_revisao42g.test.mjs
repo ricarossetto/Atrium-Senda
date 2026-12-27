@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { resetOfficeDirectoryCache } from '../js/core/office-directory.js?v=3.5.0';
 import { expectedFees } from '../js/core/plan-access.js';
 import { createConfigurationFeature } from '../js/features/configuration.js';
 import { createProcessesFeature } from '../js/features/processes.js';
@@ -223,4 +224,45 @@ test('REV42G, fora do escopo: o valor dos honorários sai com duas casas na list
     list.feature.render();
     assert.equal(/<span class="fee-chip fixo">([^<]*)/.exec(list.html)?.[1], text);
   }
+});
+
+test('REV42G, fora do escopo: a lista de processos só é redesenhada quando o diretório do escritório traz alguém, e mantém a busca', async t => {
+  t.after(resetOfficeDirectoryCache);
+  const processes = [{ ...BASE, client: 'Ana Teste' }, { ...BASE, id: 'p2', number: '5002222-73.2099.8.21.0001', client: 'Bia Teste' }];
+  const settled = () => new Promise(resolve => { setTimeout(resolve, 20); });
+  const answer = (users, teams, ok = true) => async url => ({ ok, status: ok ? 200 : 401, json: async () => (String(url).includes('/teams') ? { teams } : { users }) });
+  const open = secureFetch => {
+    resetOfficeDirectoryCache();
+    session(t, secureFetch);
+    const list = classicList(...processes);
+    // Com o laço, a lista se redesenha sem parar e o teste não termina: a partir da quinta vez, ele acusa.
+    const { render } = list.feature;
+    list.feature.render = function (...args) { assert.ok(list.drawn < 5, 'laço na lista de processos'); return render.apply(this, args); };
+    return list;
+  };
+
+  // Sem o módulo de sessão, sem permissão, com a rede fora ou com o diretório vazio, não há nome novo a mostrar.
+  for (const [label, secureFetch] of [['sem sessão', null], ['recusado', answer([], [], false)], ['sem rede', async () => { throw new Error('rede fora'); }], ['vazio', answer([], [])]]) {
+    const list = open(secureFetch);
+    list.feature.render('bia');
+    await settled();
+    assert.deepEqual([list.drawn, list.rows], [1, ['p2']], label);
+  }
+  // Com alguém no diretório, ou só com uma equipe, a segunda passagem mantém o texto da busca.
+  for (const [label, secureFetch] of [['integrante', answer([{ id: 'u1', username: 'ana', displayName: 'Ana Teste' }], [])], ['equipe', answer([], [{ id: 't1', name: 'Equipe Teste' }])]]) {
+    const list = open(secureFetch);
+    list.feature.render('bia');
+    await settled();
+    assert.deepEqual([list.drawn, list.rows], [2, ['p2']], label);
+    list.feature.render('ana');
+    await settled();
+    assert.deepEqual([list.drawn, list.rows], [3, ['p1']], `${label}: diretório já carregado`);
+  }
+  // O que a pessoa digita enquanto o diretório carrega prevalece.
+  const list = open(answer([{ id: 'u1', username: 'ana', displayName: 'Ana Teste' }], []));
+  list.feature.render('');
+  assert.deepEqual(list.rows, ['p1', 'p2']);
+  list.feature.render('bia', { resetPage: true });
+  await settled();
+  assert.deepEqual([list.drawn, list.rows], [4, ['p2']]);
 });
