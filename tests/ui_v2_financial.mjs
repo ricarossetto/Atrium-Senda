@@ -31,7 +31,7 @@ assert.match(featureSource, /store\.state = stateBeforeSubmit/);
 // O que cada tipo grava está em uma função só, usada pela prévia e pela gravação.
 assert.match(planSource, /export const FEE_FIELD = Object\.freeze\(\{ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' \}\)/);
 assert.equal((featureSource.match(/^\s+(?:if \(!isDetailEntry\) )?applyFeeEntry\(/gm) || []).length, 2, 'Prévia e gravação usam a mesma função.');
-assert.match(featureSource, /type === 'rpv'[\s\S]*requisitionAmount = gross[\s\S]*FEE_FIELD\[type\]\] = gross[\s\S]*feeAmount = roundCents\(gross \* finiteAmount\(percentage\) \/ 100\)/);
+assert.match(featureSource, /type === 'rpv'[\s\S]*requisitionAmount = gross[\s\S]*FEE_FIELD\[type\]\] = gross[\s\S]*feeAmount = roundCents\(feeBase\(process, gross\) \* finiteAmount\(percentage\) \/ 100\)/);
 
 const session = await startUiV2Session();
 try {
