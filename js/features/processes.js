@@ -13,7 +13,7 @@ import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } fro
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, expectedFees, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave, requisitionValueUnconfirmed, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
+import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42f.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
