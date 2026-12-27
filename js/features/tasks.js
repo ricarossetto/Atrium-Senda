@@ -1,5 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41c.1';
-import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r41j.1';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
@@ -10,7 +10,7 @@ import { resolveIntimationId, findIntimationRecord } from '../core/publication-s
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b6.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r40i.3';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
@@ -225,7 +225,7 @@ export function createTasksFeature({
         || PT_BR_COLLATOR.compare(String(left.definition?.name || ''), String(right.definition?.name || '')))
       .map(({ definition, area }) => ({
         value: String(definition?.name || ''),
-        label: `${area} · ${Number(definition?.points) || 0} pts`,
+        label: `${area} · ${(Number(definition?.points) || 0).toLocaleString('pt-BR')} pts`,
         group: area
       }))
       .filter(option => option.value);
@@ -1876,7 +1876,7 @@ export function createTasksFeature({
         <div class="task-top">
           <span class="task-source">${escapeHtml(taskSourceLabel(task.source))}</span>
           <span class="task-badges">
-            <b class="task-points" title="Pontuação da tarefa">${iconSvg('tasks')} ${points} pts</b>
+            <b class="task-points" title="Pontuação da tarefa">${iconSvg('tasks')} ${points.toLocaleString('pt-BR')} pts</b>
             ${timeBadge}
             ${task.priority === 'urgente' ? '<span class="task-priority" title="Urgente">!</span>' : ''}
           </span>
@@ -2588,7 +2588,7 @@ export function createTasksFeature({
       const addMinutes = Number(data.addMinutes);
       const record = this.buildTask(data, defaults);
       store.upsert('tasks', record);
-      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`, { type: 'task', id: record.id });
+      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points.toLocaleString('pt-BR')} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`, { type: 'task', id: record.id });
       return record;
     },
 

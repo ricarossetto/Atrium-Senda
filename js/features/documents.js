@@ -67,6 +67,7 @@ export function createDocumentsFeature({
   normalizeText = value => String(value ?? '').trim().toLowerCase(),
   showToast = () => {},
   getCurrentUser = () => null,
+  formatDate = value => String(value ?? ''),
   getIsoDate = () => new Date().toISOString().slice(0, 10),
   onOpenGenerator = null,
   onOpenAssistant = null,
@@ -727,7 +728,7 @@ ${id.lawyerOab} - ${id.officeName}`;
             <strong>${escapeHtml(document.name)}</strong>
           </div>
           <span>${escapeHtml(documentOwnerName(document))}</span>
-          <small>${escapeHtml(document.documentType || 'Documento')} · ${escapeHtml(document.documentDate || '')} · ${escapeHtml(formatDocumentSize(document.size))}</small>
+          <small>${[document.documentType || 'Documento', document.documentDate ? formatDate(document.documentDate) : '', formatDocumentSize(document.size)].filter(Boolean).map(escapeHtml).join(' · ')}</small>
           ${document.metadata?.origin ? `<small>Origem: ${escapeHtml(document.metadata.origin)}</small>` : ''}
           ${document.metadata?.tags?.length ? `<div class="document-metadata-tags" aria-label="Tags">${document.metadata.tags.map(tag => `<span>${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
           ${document.metadata?.summary ? `<p class="document-metadata-summary">${escapeHtml(document.metadata.summary)}</p>` : ''}
@@ -740,7 +741,7 @@ ${id.lawyerOab} - ${id.officeName}`;
             ? (allowDelete
               ? `<button class="button ghost" type="button" data-document-action="restore">Restaurar</button><button class="button danger" type="button" data-document-action="purge">Excluir definitivamente</button>`
               : '')
-            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button>${hasContent ? '<button class="button ghost" type="button" data-document-action="preview">Preview</button>' : ''}${hasContent || document.intelligence?.ocr ? `<button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>` : ''}${hasContent && canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}${hasContent ? '<button class="button ghost" type="button" data-document-action="download">Baixar</button>' : ''}${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
+            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button>${hasContent ? '<button class="button ghost" type="button" data-document-action="preview">Visualizar</button>' : ''}${hasContent || document.intelligence?.ocr ? `<button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>` : ''}${hasContent && canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}${hasContent ? '<button class="button ghost" type="button" data-document-action="download">Baixar</button>' : ''}${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
         </div>
       </article>`;
     }).join('')
@@ -1095,11 +1096,11 @@ ${id.lawyerOab} - ${id.officeName}`;
     },
 
     async showDocumentPreview(document) {
-      const body = openIntelligencePanel(document, 'Preview seguro', `${document.name} · conteúdo derivado apenas para leitura`);
+      const body = openIntelligencePanel(document, 'Visualização segura', `${document.name} · conteúdo derivado apenas para leitura`);
       if (!body) return false;
       try {
         const response = await secureFetch(`/api/documents/${encodeURIComponent(document.id)}/preview`, { headers: { Accept: 'text/plain,image/png,image/jpeg,image/webp' } });
-        if (!response.ok) throw await responseError(response, 'Não foi possível gerar preview seguro deste arquivo.');
+        if (!response.ok) throw await responseError(response, 'Não foi possível gerar a visualização segura deste arquivo.');
         body.replaceChildren();
         const contentType = String(response.headers.get('content-type') || '').toLowerCase();
         if (contentType.startsWith('image/')) {
@@ -1112,7 +1113,7 @@ ${id.lawyerOab} - ${id.officeName}`;
           }
           const image = documentRef.createElement('img');
           image.src = `data:${contentType.split(';')[0] || 'image/png'};base64,${windowRef.btoa(binary)}`;
-          image.alt = `Preview seguro de ${document.name}`;
+          image.alt = `Visualização segura de ${document.name}`;
           image.style.maxWidth = '100%';
           image.style.height = 'auto';
           image.style.display = 'block';

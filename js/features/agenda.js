@@ -95,7 +95,7 @@ export function collectAgendaActivities({
       time: isFatal ? 'Prazo fatal' : (shortTime || deadlineKicker(task)),
       timeHint: isFatal ? 'Prazo fatal definido por pessoa nesta tarefa' : deadlineKickerHint(task),
       title: task.title,
-      subtitle: `${task.process ? `${task.process} · ` : ''}${task.client || 'Tarefa interna'}${task.points ? ` · ${task.points} pts` : ''}`,
+      subtitle: `${task.process ? `${task.process} · ` : ''}${task.client || 'Tarefa interna'}${task.points ? ` · ${(Number(task.points) || 0).toLocaleString('pt-BR')} pts` : ''}`,
       isFatal,
       status: task.status,
       timeMins,

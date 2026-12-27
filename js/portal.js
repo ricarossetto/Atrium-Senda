@@ -933,6 +933,7 @@ function getAssistantContextSearchComponent() {
       getCurrentUser: () => window.AtriumAuth?.currentUser,
       getIsoDate: () => isoDate(),
       onOpenGenerator: options => App.openDocumentGenerator(options),
+      formatDate,
       onOpenAssistant: documentRecord => openAssistantContext('document', documentRecord?.id),
       onOpenOwner: (ownerType, ownerId) => App.handleGlobalSearchSelection({ target: ownerType === 'process' ? 'process' : 'contact', id: ownerId }),
       renderV2Catalog: renderDocumentsV2Catalog,
@@ -1413,6 +1414,13 @@ function getAssistantContextSearchComponent() {
       if (perms.includes('office.manage')) return false;
       return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
     },
+    /** Quem o servidor deixa baixar a auditoria completa (`canReadAuditTrail`, sem a secretaria). */
+    canExportAudit(user = window.AtriumAuth?.currentUser) {
+      if (!user || this.isSecretaryRestricted(user)) return false;
+      if (user.isPrincipal === true || ['admin', 'master_admin'].includes(String(user.role || '').trim().toLowerCase())) return true;
+      const perms = Array.isArray(user.permissions) ? user.permissions : [];
+      return perms.includes('audit.read') || perms.includes('office.manage');
+    },
     isJudicialIntegrationRestricted(user = window.AtriumAuth?.currentUser) {
       if (!user) return true;
       if (user.isPrincipal === true) return false;
@@ -1439,6 +1447,8 @@ function getAssistantContextSearchComponent() {
         el.classList.toggle('hidden', restrictIntegrations);
         el.hidden = restrictIntegrations;
       });
+      const exportsAudit = this.canExportAudit(user);
+      document.querySelectorAll('#btnExportAuditLog, #view-audit :is(.audit-export-note, .audit-export-hint)').forEach(el => el.classList.toggle('hidden', !exportsAudit));
     },
     async init() {
       installStaticFieldContext();
@@ -2759,7 +2769,7 @@ function getAssistantContextSearchComponent() {
       const modalSubmitLabel = modalSubmitButton?.textContent;
       if (modalSubmitButton) {
         modalSubmitButton.disabled = true;
-        modalSubmitButton.textContent = 'Salvando…';
+        modalSubmitButton.textContent = this.modalMode.mode === 'reauth' ? 'Confirmando…' : 'Salvando…';
       }
       const submittedMode = this.modalMode.mode;
       const modalStateBeforeSubmit = JSON.parse(JSON.stringify(Store.state));

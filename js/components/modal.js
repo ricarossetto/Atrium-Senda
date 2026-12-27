@@ -208,7 +208,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     const footerSubmit = document.querySelector('#modalForm footer .button.gold');
     if (footerSubmit) {
       footerSubmit.hidden = false;
-      footerSubmit.textContent = /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
+      footerSubmit.textContent = mode === 'reauth' ? 'Confirmar' : /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
     }
     document.getElementById('modalBackdrop').dataset.modalMode = mode;
     document.getElementById('modalBackdrop').classList.remove('hidden');

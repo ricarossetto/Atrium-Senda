@@ -474,7 +474,7 @@ export function createDashboardFeature({
               <div class="dashboard-task-tags">
                 <span class="task-tag ${typeBadge}">${typeLabel}</span>
                 ${task.responsible ? `<span class="task-tag user">${iconSvg('contacts')} ${escapeHtml(task.responsible)}</span>` : ''}
-                ${points ? `<span class="task-tag points" style="background:rgba(212,175,55,0.15);color:var(--gold);font-weight:600;">${iconSvg('tasks')} ${points} pts${difficultyText ? ` (${difficultyText})` : ''}</span>` : ''}
+                ${points ? `<span class="task-tag points" style="background:rgba(212,175,55,0.15);color:var(--gold);font-weight:600;">${iconSvg('tasks')} ${Number(points).toLocaleString('pt-BR')} pts${difficultyText ? ` (${difficultyText})` : ''}</span>` : ''}
                 ${task.priority === 'urgente' ? '<span class="task-tag" style="background:rgba(239,68,68,0.15);color:var(--danger);font-weight:700;">URGENTE</span>' : ''}
               </div>
             </div>

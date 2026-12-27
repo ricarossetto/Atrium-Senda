@@ -1070,7 +1070,7 @@ export function createConfigurationFeature({
 
       if (configurationSection === 'diagnostic') {
         if (byId('configurationHeading')) byId('configurationHeading').textContent = 'Diagnóstico e Saúde do Sistema';
-        if (byId('configurationCount')) byId('configurationCount').textContent = 'Atrium v2.0';
+        if (byId('configurationCount')) byId('configurationCount').textContent = store.serverMeta?.appVersion ? `ATRIUM v${store.serverMeta.appVersion}` : 'ATRIUM';
         onRenderDiagnostic();
         presentation?.sync?.({ section: configurationSection, special: true, recovery });
         return;

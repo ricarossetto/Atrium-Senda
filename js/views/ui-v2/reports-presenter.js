@@ -88,7 +88,7 @@ export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'd
       <td>${escape(localDateInput(item.completedAt) ? formatDate(localDateInput(item.completedAt)) : formatDate(item.completedAt), escapeHtml)}</td>
       <td class="reports-number">${escape(durationLabel(item.durationMinutes, formatMinutes), escapeHtml)}</td>
       <td class="reports-number">${escape(delayLabel(item.delayDays), escapeHtml)}</td>
-      <td class="reports-number">${item.points}</td>
+      <td class="reports-number">${item.points.toLocaleString('pt-BR')}</td>
     </tr>`).join('') || '';
 
   const typeRows = byType.map(entry => `<li><span>${escape(entry.type, escapeHtml)}</span><strong>${entry.count}</strong></li>`).join('')
