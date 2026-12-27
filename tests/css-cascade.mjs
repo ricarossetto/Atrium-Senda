@@ -83,10 +83,13 @@ function matchSelector(selector, path) {
   return walk(parts.length - 1, path.length - 1);
 }
 
-/** "section.document-archive#x" vira um elemento; o caminho vai da raiz até o elemento conferido. */
+/** "section.document-archive#x" ou "input[type="password"]" vira um elemento; o caminho vai da raiz até o elemento conferido. */
 const element = text => ({
   tag: /^[\w-]+/.exec(text)[0], id: /#([\w-]+)/.exec(text)?.[1] || '', classes: [...text.matchAll(/\.([\w-]+)/g)].map(match => match[1]),
-  attributes: text.startsWith('html') ? { 'data-ui': 'v2', 'data-theme': 'light' } : {}
+  attributes: {
+    ...(text.startsWith('html') ? { 'data-ui': 'v2', 'data-theme': 'light' } : {}),
+    ...Object.fromEntries([...text.matchAll(/\[([\w-]+)="([^"]*)"\]/g)].map(([, name, value]) => [name, value]))
+  }
 });
 const pathOf = text => ['html', 'body', 'div#appShell', ...text.split(' ')].map(element);
 
