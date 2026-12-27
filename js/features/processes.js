@@ -1697,8 +1697,8 @@ export function createProcessesFeature({
         { name: 'lastMovement', label: 'Último andamento', type: 'textarea', full: true },
         { name: 'feeType', label: 'Tipo de honorários', type: 'select', options: [{value:'',label:'Não definido'},{value:'exito',label:'Êxito (Quota Litis %)'},{value:'fixo',label:'Fixo (Pró-labore)'},{value:'misto',label:'Misto (Fixo + Êxito)'},{value:'mensal',label:'Mensalidade (Partido)'},{value:'horas',label:'Cobrança por Hora'}] },
         { name: 'feePercentage', label: 'Percentual de êxito (%)', type: 'number', placeholder: 'Ex: 30' },
-        { name: 'feeAmount', label: 'Valor fixo / causa (R$)', type: 'number', placeholder: 'Ex: 5000' },
-        { name: 'feeMonthly', label: 'Valor mensal (R$)', type: 'number', placeholder: 'Ex: 1500' },
+        { name: 'feeAmount', label: 'Valor fixo / causa (R$)', type: 'number', placeholder: 'Ex: 5000', note: 'No Misto, só a parte fixa: o êxito vem do percentual.' },
+        { name: 'feeMonthly', label: 'Valor mensal (R$)', type: 'number', placeholder: 'Ex: 1500', note: 'No Misto, soma à parte fixa e ao êxito.' },
         { name: 'caseValue', label: 'Valor da causa (R$)', type: 'number', step: '0.01', placeholder: 'Ex: 45000.00' },
         { name: 'feeStatus', label: 'Situação dos honorários', type: 'select', options: [{value:'em_dia',label:'Em dia / Regular'},{value:'aguardando_exito',label:'Aguardando êxito processual'},{value:'pendente',label:'Pendente / Cobrança'},{value:'quitado',label:'Quitado'},{value:'repassado',label:'Quitado (compatibilidade legada)'}] },
         { name: 'requisitionType', label: 'Requisição judicial (RPV / Alvará)', type: 'select', options: [{value:'',label:'Nenhuma requisição ativa'},{value:'rpv_federal',label:'RPV Federal (TRF4)'},{value:'precatorio_federal',label:'Precatório Federal (TRF4)'},{value:'alvara_estadual',label:'Alvará Judicial Estadual (TJRS)'},{value:'alvara_trabalhista',label:'Alvará Trabalhista (TRT4)'}] },
@@ -1722,7 +1722,10 @@ export function createProcessesFeature({
         requisitionStatus: requisitionStatusOf(defaults),
         secrecy: String(Boolean(defaults.secrecy))
       }, `${summaryHtml}${tjrsAssistHtml}`);
-      if (!financeWriteBlock(windowRef)) this.bindRequisitionStatus(defaults);
+      if (!financeWriteBlock(windowRef)) {
+        this.bindRequisitionStatus(defaults);
+        this.bindMixedFees(defaults);
+      }
       // Sem nenhum campo que este perfil possa gravar, o formulário é só consulta.
       const submit = financeOnly && financeWriteBlock(windowRef) ? documentRef?.querySelector?.('#modalForm footer .button.gold') : null;
       if (submit) submit.hidden = true;
@@ -1796,6 +1799,32 @@ export function createProcessesFeature({
       status.addEventListener('change', () => { chosenByHand ||= !present; });
       feeStatus.addEventListener('change', reviewCharge);
       for (const fee of fees) field(fee)?.addEventListener('input', reviewCharge);
+    },
+
+    /**
+     * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. Ao passar para o misto, que soma os
+     * dois, esse valor sai do campo, à vista de quem edita, e volta se a pessoa desistir. O que ela digitar fica.
+     */
+    bindMixedFees(defaults) {
+      const [type, amount, percentage] = ['feeType', 'feeAmount', 'feePercentage'].map(name => byId(`field-${name}`));
+      if (!type || !amount || !percentage || defaults.feeType !== 'exito' || !(Number(amount.value) > 0)) return;
+      const recorded = amount.value;
+      let removed = false;
+      const change = value => {
+        amount.value = value;
+        amount.dispatchEvent?.(new Event('input', { bubbles: true }));
+      };
+      const review = () => {
+        if (!removed && type.value === 'misto' && Number(percentage.value) > 0 && amount.value === recorded) {
+          removed = true;
+          change('');
+        } else if (removed && type.value !== 'misto') {
+          removed = false;
+          if (amount.value === '') change(recorded);
+        }
+      };
+      type.addEventListener('change', review);
+      percentage.addEventListener('input', review);
     },
 
     updateCnjAssist() {
