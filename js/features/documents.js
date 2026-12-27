@@ -59,23 +59,34 @@ function contractFeeType(process) {
   return FEE_TYPE_ALIASES[type] || type;
 }
 
-/** Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta. */
-function contractFeeClause(process) {
+/** O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio. */
+const doubleCountNotice = (sum, fixed) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(fixed)} for o próprio êxito, ele está somado duas vezes: apague esse valor no processo.`;
+
+/**
+ * Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta.
+ * `notice`: a cláusula soma um valor fixo ao percentual, com ou sem requisição, e o valor pode ser o próprio êxito.
+ */
+function contractFees(process) {
   const hasPercentage = isInformed(process?.feePercentage);
   const hasAmount = isInformed(process?.feeAmount);
   const hasMonthly = isInformed(process?.feeMonthly);
-  const percentage = `${hasPercentage ? process.feePercentage : '[PERCENTUAL]'}%`;
+  const percentage = percent(hasPercentage ? process.feePercentage : '[PERCENTUAL]');
   const amount = hasAmount ? reais(process.feeAmount) : 'R$ [VALOR DOS HONORÁRIOS]';
   const monthly = hasMonthly ? reais(process.feeMonthly) : 'R$ [VALOR MENSAL]';
   // Processo sem tipo de honorários: a cláusula segue os valores que ele tem.
   const type = contractFeeType(process)
     || (hasPercentage ? (hasAmount || hasMonthly ? 'misto' : 'exito') : hasAmount ? 'fixo' : hasMonthly ? 'mensal' : 'exito');
-  if (type === 'exito') return `Honorários contratuais de ${percentage} (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`;
-  if (type === 'fixo') return `Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`;
-  if (type === 'mensal') return `Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`;
-  if (type === 'horas') return 'Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.';
+  const only = clause => ({ clause, notice: '' });
+  if (type === 'exito') return only(`Honorários contratuais de ${percentage} (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`);
+  if (type === 'fixo') return only(`Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`);
+  if (type === 'mensal') return only(`Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`);
+  if (type === 'horas') return only('Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.');
   const parts = hasMonthly ? (hasAmount ? `valor fixo de ${amount} e mensal de ${monthly}` : `valor mensal de ${monthly}`) : `valor fixo de ${amount}`;
-  return `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`;
+  return {
+    clause: `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`,
+    notice: Number(process?.feeAmount) > 0 && Number(process?.feePercentage) > 0
+      ? doubleCountNotice(`o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`, process.feeAmount) : ''
+  };
 }
 
 /**
@@ -110,19 +121,24 @@ function rpvAccountability(process) {
   const fee = expectedFees(requisition);
   const rate = isInformed(process?.feePercentage) ? Number(process.feePercentage) : null;
   const missingValue = !fee && !(rate > 0) && Boolean(VALUE_FIELDS[process?.feeType]?.every(field => !isInformed(process[field])));
-  const label = !missingValue && explainedByPercentage(requisition) ? ` (${rate}%)` : '';
+  const label = !missingValue && explainedByPercentage(requisition) ? ` (${percent(rate)})` : '';
   const known = !missingValue && !hasNoFees(requisition) && !(rate > 0 && !gross && percentageCounts(requisition)) && Boolean((label && fee) || !mayBePaidApart(requisition));
   const parts = known && !label && process?.feeType === 'misto' && successFees(requisition) ? mixedFeeParts(requisition) : [];
-  const detail = parts.length ? ` (${[...parts.slice(0, -1), `${rate}%`].join(' + ')})` : label;
-  const fixed = parts.length && Number(process.feeAmount) > 0 ? reais(process.feeAmount) : '';
+  const detail = parts.length ? ` (${[...parts.slice(0, -1), percent(rate)].join(' + ')})` : label;
   return {
     label,
     gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
-    fee: known ? `${reais(fee)}${detail}` : label && rate ? `[${rate}% de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
+    fee: known ? `${reais(fee)}${detail}` : label && rate ? `[${percent(rate)} de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
     net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]',
-    notice: fixed ? `Confira os honorários antes de emitir: ${reais(fee)} são ${parts.join(' + ')}. Se ${fixed} for o próprio êxito, ele está somado duas vezes: apague esse valor no processo.` : ''
+    notice: parts.length && Number(process.feeAmount) > 0 ? doubleCountNotice(`${reais(fee)} são ${parts.join(' + ')}`, process.feeAmount) : ''
   };
 }
+
+/** Documentos que somam a parte fixa e o êxito do misto, e o aviso de cada um. */
+const DOCUMENT_NOTICES = Object.freeze({
+  contrato_honorarios: process => contractFees(process).notice,
+  prestacao_contas_rpv: process => rpvAccountability(process).notice
+});
 
 export const DOCUMENT_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const DOCUMENT_DEFAULT_PAGE_SIZE = 25;
@@ -241,7 +257,7 @@ O CONTRATADO prestará assistência jurídica e patrocínio dos interesses do CO
 
 CLÁUSULA SEGUNDA - DOS HONORÁRIOS
 Pelos serviços profissionais prestados, o CONTRATANTE pagará ao CONTRATADO:
-${contractFeeClause(process)}
+${contractFees(process).clause}
 
 Parágrafo Único: Os honorários de sucumbência eventualmente arbitrados por juízo pertencem integralmente e com exclusividade ao CONTRATADO, sem qualquer compensação com os honorários contratuais, na forma do Art. 23 da Lei nº 8.906/94 (Estatuto da Advocacia).
 
@@ -1404,7 +1420,7 @@ ${id.lawyerOab} - ${id.officeName}`;
       const text = DOCUMENT_GENERATORS[type](contact, process);
       const previewArea = byId('docGenPreviewText');
       if (previewArea) previewArea.value = text;
-      showNotice(type === 'prestacao_contas_rpv' ? rpvAccountability(process).notice : '');
+      showNotice(DOCUMENT_NOTICES[type]?.(process) ?? '');
       const typeContext = byId('docGenContextType');
       const contactContext = byId('docGenContextContact');
       const processContext = byId('docGenContextProcess');
@@ -1454,5 +1470,5 @@ ${id.lawyerOab} - ${id.officeName}`;
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { expectedFees, explainedByPercentage, hasNoFees, isUnsettledFee, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { keepAmountsTogether, mixedFeeParts, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
+import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
