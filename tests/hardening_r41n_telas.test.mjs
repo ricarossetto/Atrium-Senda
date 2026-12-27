@@ -609,9 +609,11 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
   const legacy = { ...doubled, id: 'p5', number: '5005555-66.2099.8.21.0001', client: 'Eva Teste', requisitionAmount: null, rpvAmount: 12000 };
   const fixed = { ...FIXED, id: 'p6', number: '5006666-02.2099.8.21.0001', client: 'Fabi Teste', feeType: 'fixo', feeAmount: 1200, feeStatus: 'em_dia' };
   const monthly = { ...FIXED, id: 'p7', number: '5007777-21.2099.8.21.0001', client: 'Gil Teste', feeType: 'mensal', feeAmount: null, feeMonthly: 800 };
+  const settled = { ...monthly, id: 'p8', number: '5008888-85.2099.8.21.0001', client: 'Hugo Teste', feeStatus: 'quitado' };
+  const transferred = { ...doubled, id: 'p9', number: '5009999-52.2099.8.21.0001', client: 'Iara Teste', requisitionStatus: 'repassado' };
   await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
     for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
-      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly] });
+      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly, settled, transferred] });
       const label = `${width}px ${theme}`;
       await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
         const shot = async (name, focus) => {
@@ -789,8 +791,27 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.locator('#financialEntryForm button[type="submit"]').click();
         await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
         await page.evaluate(() => window.Atrium.Store.flush());
+        // O mesmo valor em honorário quitado ou requisição repassada: o aviso acompanha a situação escolhida.
+        for (const [id, type, value, settling, open, expected] of [
+          ['p8', 'mensal', '800', 'quitado', 'pendente', 'Este lançamento volta a mensalidade de Quitado para Pendente. O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.'],
+          ['p9', 'rpv', '10850', 'repassado', 'requisitado', 'Este lançamento volta a requisição de Repassado para Requisitado. O processo guarda uma requisição só: para manter a atual, não salve este lançamento.']
+        ]) {
+          await page.locator('#newFinancialEntryButton').click();
+          await chooseLink(page, id);
+          await page.selectOption('#finTypeSelect', type);
+          await page.fill('#finGrossInput', value);
+          const reopened = await notice('#finEntryNotice');
+          assert.equal(reopened.text, expected, label);
+          highlighted(reopened, `o aviso de ${type} quitado`);
+          await shot(`${type}-quitado`, '#finEntryNotice');
+          await page.selectOption('#finStatusSelect', settling);
+          assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: ${type} continua quitado`);
+          await page.selectOption('#finStatusSelect', open);
+          assert.equal(await page.locator('#finEntryNotice').isVisible(), true, label);
+          await page.locator('#financialEntryCancel').click();
+        }
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });

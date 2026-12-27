@@ -7,14 +7,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { launch } from './r42e-fees.mjs';
+import { financialView } from './r41o-form.mjs';
+import { hint, launch } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
 const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
 
 const NOT_APPLIED = 'Não se aplica a este tipo de lançamento.';
 const FROM_PROCESS = 'Valem os honorários já informados no processo. Para mudar, abra o processo.';
-const ONLY = { fixo: 'O processo guarda um valor fixo só: para manter o atual, não salve este lançamento.', mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.', rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.' };
+const ONLY = { exito: 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.', fixo: 'O processo guarda um valor fixo só: para manter o atual, não salve este lançamento.', mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.', rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.' };
 /** O aviso em destaque e o texto de apoio do percentual, cada um no seu lugar. */
 const shown = ({ fields }) => [fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent, fields.finFeePctHint.textContent];
 
@@ -71,4 +72,110 @@ test('REV42H-OBS-03: o leitor de tela é avisado uma vez por texto, pelo mesmo c
   assert.equal(written, 0, 'texto igual não é escrito de novo');
   lancamento.type({ finGrossInput: '600' });
   assert.deepEqual([written, /por 600\.00\./.test(text)], [1, true]);
+});
+
+/** O lançamento como a pessoa o faz: tipo, processo, valor, percentual e, se ela mudar, a situação. */
+const record = (process, type, gross, { percentage = '', status = '' } = {}) => {
+  const entry = launch(process, type, gross, percentage);
+  if (status) entry.type({ finStatusSelect: status });
+  return entry;
+};
+/** "Honorários a faturar", no Financeiro. */
+const due = process => financialView([process]).expected;
+const EDIT = 'Para manter o que o processo já tem, edite-o.';
+const PARCELS = 'O previsto continua sendo a soma das parcelas.';
+
+test('REV42H-OBS-01: honorário quitado que volta a contar gera aviso, mesmo com o mesmo valor', async () => {
+  const monthly = { ...BASE, feeType: 'mensal', feeMonthly: 800, feeStatus: 'quitado' };
+  const fixed = { ...BASE, feeType: 'fixo', feeAmount: 1200, feeStatus: 'quitado' };
+  const success = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000, feeStatus: 'quitado' };
+  const back = (what, to = 'Pendente') => `Este lançamento volta ${what} de Quitado para ${to}.`;
+  for (const [process, type, gross, options, notice, totals] of [
+    // O caso da revisão: lançar a mensalidade do mês seguinte apagava a quitação em silêncio.
+    [monthly, 'mensal', '800', {}, `${back('a mensalidade')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    [monthly, 'mensal', '800', { status: 'em_dia' }, `${back('a mensalidade', 'Em dia')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    [monthly, 'mensal', '800', { status: 'aguardando_exito' }, `${back('a mensalidade', 'Aguardando êxito')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    [fixed, 'fixo', '1200', {}, `${back('o valor fixo')} ${ONLY.fixo}`, ['0.00', '1200.00']],
+    [success, 'exito', '10000', { percentage: '30' }, `${back('o êxito')} ${ONLY.exito}`, ['0.00', '3000.00']],
+    // A quitação que a migração gravou, e a que só estava no "Pago e Repassado" antigo, sem requisição.
+    [{ ...monthly, feeStatus: 'repassado' }, 'mensal', '800', {}, `${back('a mensalidade')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    [{ ...monthly, feeStatus: 'pago' }, 'mensal', '800', {}, `${back('a mensalidade')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    [{ ...monthly, feeStatus: 'em_dia', requisitionStatus: 'repassado' }, 'mensal', '800', {}, `${back('a mensalidade')} ${ONLY.mensal}`, ['0.00', '800.00']],
+    // Outra mudança no mesmo lançamento: a quitação entra na mesma frase.
+    [monthly, 'mensal', '900', {}, `Este lançamento substitui a mensalidade de 800.00 por 900.00 e volta a situação de Quitado para Pendente. ${ONLY.mensal}`, ['0.00', '900.00']],
+    [success, 'exito', '10000', { percentage: '20' }, `Este lançamento substitui o êxito de 3000.00, troca o percentual de 30% por 20% e volta a situação de Quitado para Pendente. ${ONLY.exito}`, ['0.00', '2000.00']],
+    [fixed, 'mensal', '800', {}, `Este lançamento muda o tipo para Mensal e volta a situação de Quitado para Pendente, e o valor fixo de 1200.00 deixa de contar. ${EDIT}`, ['0.00', '800.00']],
+    [{ ...fixed, feeType: '' }, 'fixo', '1200', {}, `Este lançamento substitui o valor fixo de 1200.00, muda o tipo para Fixo e volta a situação de Quitado para Pendente. ${EDIT}`, ['0.00', '1200.00']],
+    [{ ...monthly, feeMonthly: null, feeAmount: 1200 }, 'mensal', '800', {}, `Este lançamento volta os honorários de Quitado para Pendente, e o valor fixo de 1200.00 deixa de contar. ${EDIT}`, ['0.00', '800.00']],
+    // Com parcelas, o total é a soma delas, mas a quitação gravada muda do mesmo jeito.
+    [{ ...monthly, feeInstallments: [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }] }, 'mensal', '800', {}, `${back('a mensalidade')} ${PARCELS} ${ONLY.mensal}`, ['500.00', '500.00']],
+    // Nada se perde: a quitação continua, não havia quitação, ou o quitado era R$ 0,00.
+    [monthly, 'mensal', '800', { status: 'quitado' }, '', ['0.00', '0.00']],
+    [{ ...monthly, feeStatus: 'em_dia' }, 'mensal', '800', {}, '', ['800.00', '800.00']],
+    [{ ...monthly, feeMonthly: 0 }, 'mensal', '800', {}, '', ['0.00', '800.00']],
+    [{ ...BASE, feeStatus: 'quitado' }, 'mensal', '800', {}, '', ['0.00', '800.00']],
+    // A quitação da requisição de verdade não é dos honorários: ela não muda por aqui, e o total também não.
+    [{ ...REQUEST, feeType: 'mensal', feeMonthly: 800, requisitionStatus: 'repassado' }, 'mensal', '800', {}, '', ['0.00', '0.00']]
+  ]) {
+    const label = JSON.stringify([process.feeType, process.feeStatus, process.requisitionStatus ?? null, type, gross, options]);
+    const entry = record(process, type, gross, options);
+    assert.equal(shown(entry)[0], notice, label);
+    const saved = await entry.send();
+    assert.deepEqual([due(process), due(saved)], totals, `${label}: honorários a faturar`);
+    assert.deepEqual([saved.feeType, saved.feeStatus], [type, options.status || 'pendente'], `${label}: o que é gravado não muda`);
+  }
+  // Escolher "Quitado" retira o aviso; sem valor digitado, ainda não há o que dizer.
+  const entry = record(monthly, 'mensal', '800');
+  entry.type({ finStatusSelect: 'quitado' });
+  assert.equal(shown(entry)[0], '');
+  entry.type({ finStatusSelect: 'pendente' });
+  assert.notEqual(shown(entry)[0], '');
+  entry.type({ finGrossInput: '' });
+  assert.equal(shown(entry)[0], '');
+  // Editar a situação do próprio lançamento é mudar o que está à vista.
+  const editing = launch(monthly, 'mensal', '');
+  editing.feature.editRecord({ processId: 'p1', kind: 'honorarios' });
+  editing.type({ finStatusSelect: 'pendente' });
+  assert.equal(hint(editing), NOT_APPLIED);
+});
+
+test('REV42H-OBS-01: requisição repassada que volta a "Requisitado" gera aviso, mesmo com o mesmo valor', async () => {
+  const paid = { ...REQUEST, feeType: 'exito', feePercentage: 30, requisitionStatus: 'repassado' };
+  const back = to => `Este lançamento volta a requisição de Repassado para ${to}.`;
+  const UNSETTLED = 'Com este lançamento, os honorários deixam de constar como quitados. Se já foram pagos, marque "Quitado" na situação deles, no processo.';
+  for (const [process, gross, options, notice, totals] of [
+    // O caso da revisão: o total ia de zero a 3.000 em silêncio.
+    [paid, '10000', {}, `${back('Requisitado')} ${ONLY.rpv}`, ['0.00', '3000.00']],
+    [paid, '10000', { status: 'aguardando_deposito' }, `${back('Aguardando Depósito')} ${ONLY.rpv}`, ['0.00', '3000.00']],
+    [paid, '10000', { status: 'disponivel_saque' }, `${back('Disponível para Saque')} ${ONLY.rpv}`, ['0.00', '3000.00']],
+    [{ ...paid, requisitionStatus: 'pago' }, '10000', {}, `${back('Requisitado')} ${ONLY.rpv}`, ['0.00', '3000.00']],
+    [paid, '500', {}, `Este lançamento substitui o valor da requisição de 10000.00 por 500.00 e volta a situação de Repassado para Requisitado. ${ONLY.rpv}`, ['0.00', '150.00']],
+    // Requisição que só tinha o tipo, e a antiga, com o valor que pode ser o da causa.
+    [{ ...paid, requisitionAmount: null }, '10000', {}, `${back('Requisitado')} ${ONLY.rpv}`, ['0.00', '3000.00']],
+    [{ ...paid, requisitionType: undefined, requisitionAmount: undefined, economicValue: 45000 }, '10000', {}, `Este lançamento substitui o valor da requisição de 45000.00, que pode ser o da causa, por 10000.00 e volta a situação de Repassado para Requisitado. ${ONLY.rpv}`, ['0.00', '3000.00']],
+    // Os honorários têm quitação própria: o total não muda, mas a situação da requisição muda.
+    [{ ...paid, feeStatus: 'quitado' }, '10000', {}, `${back('Requisitado')} ${ONLY.rpv}`, ['0.00', '0.00']],
+    [{ ...paid, feeInstallments: [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }] }, '10000', {}, `${back('Requisitado')} ${PARCELS} ${ONLY.rpv}`, ['500.00', '500.00']],
+    // "Pago e Repassado" antigo, sem requisição: quem perde a quitação são os honorários.
+    [{ ...BASE, feeType: 'fixo', feeAmount: 1200, requisitionStatus: 'repassado' }, '10000', {}, UNSETTLED, ['0.00', '1200.00']],
+    [{ ...BASE, feeType: 'fixo', feeAmount: 1200, requisitionStatus: 'repassado', economicValue: 45000, economicValueIsCaseValue: true }, '10000', {}, UNSETTLED, ['0.00', '1200.00']],
+    [{ ...BASE, feeType: 'fixo', feeAmount: 1200, feeStatus: 'quitado', requisitionStatus: 'repassado' }, '10000', {}, '', ['0.00', '0.00']],
+    [{ ...BASE, requisitionStatus: 'repassado' }, '10000', {}, '', ['0.00', '0.00']],
+    // Nada se perde: a requisição continua repassada, ou não estava.
+    [paid, '10000', { status: 'repassado' }, '', ['0.00', '0.00']],
+    [{ ...paid, requisitionStatus: 'disponivel_saque' }, '10000', {}, '', ['3000.00', '3000.00']],
+    [{ ...REQUEST, feeType: 'fixo', feeAmount: 1200, feeStatus: 'quitado' }, '10000', {}, '', ['0.00', '0.00']]
+  ]) {
+    const label = JSON.stringify([process.requisitionAmount ?? null, process.economicValue ?? null, process.requisitionStatus, process.feeStatus, gross, options]);
+    const entry = record(process, 'rpv', gross, options);
+    assert.equal(shown(entry)[0], notice, label);
+    const saved = await entry.send();
+    assert.deepEqual([due(process), due(saved)], totals, `${label}: honorários a faturar`);
+    assert.deepEqual([saved.requisitionAmount, saved.requisitionStatus, saved.feeStatus, saved.feeAmount], [Number(gross), options.status || 'requisitado', process.feeStatus, process.feeAmount], `${label}: o que é gravado não muda`);
+  }
+  assert.equal(shown(record(paid, 'rpv', ''))[0], '', 'sem valor digitado');
+  const editing = launch(paid, 'rpv', '');
+  editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
+  editing.type({ finStatusSelect: 'requisitado' });
+  assert.equal(shown(editing)[0], '', 'na edição, a situação está à vista');
 });

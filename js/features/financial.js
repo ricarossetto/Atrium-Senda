@@ -162,6 +162,7 @@ export function createFinancialFeature({
       });
       byId('finFeePctInput')?.addEventListener('input', () => this.updateModalSummary());
       byId('finTypeSelect')?.addEventListener('change', () => this.updateModalSummary());
+      byId('finStatusSelect')?.addEventListener('change', () => this.updateModalSummary());
       installPanelSizeToggle(byId('financialEntryBackdrop')?.querySelector?.('.financial-entry-modal'));
       return true;
     },
@@ -859,7 +860,7 @@ export function createFinancialFeature({
     syncEntryNotice(entryType, owner) {
       const notice = byId('finEntryNotice');
       if (!notice) return;
-      const text = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value }, formatCurrency);
+      const text = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value, status: byId('finStatusSelect')?.value }, formatCurrency);
       // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
       if (notice.textContent !== text) notice.textContent = text;
       notice.hidden = !text;
@@ -1063,19 +1064,30 @@ const ONLY_ONE = Object.freeze({
   mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.',
   rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.'
 });
+const FEE_NAMES = Object.freeze({ exito: 'o êxito', fixo: 'o valor fixo', mensal: 'a mensalidade' });
+/** Situações que não quitam, com o nome que as listas usam. */
+const OPEN_STATUS_NAMES = Object.freeze({
+  pendente: 'Pendente', em_dia: 'Em dia', aguardando_exito: 'Aguardando êxito',
+  requisitado: 'Requisitado', aguardando_deposito: 'Aguardando Depósito', disponivel_saque: 'Disponível para Saque'
+});
+const reopens = (what, settled, status) => `volta ${what} de ${settled} para ${OPEN_STATUS_NAMES[status]}`;
+/** Honorários que constam como quitados: pela situação deles ou, sem requisição, pelo "Pago e Repassado" antigo. */
+const feesAreSettled = process => !hasNoCharge(process)
+  && (!isUnsettledFee(process.feeStatus) || (!hasRequisition(process) && !isUnsettledFee(process.requisitionStatus)));
 const PARCELS_PREVAIL = 'O previsto continua sendo a soma das parcelas.';
 const hasParcels = process => Array.isArray(process?.feeInstallments) && process.feeInstallments.length > 0;
 
 /**
  * O lançamento de honorários grava um campo e muda o tipo do processo. Se isso troca um valor que ele já tinha, ou faz algum
  * deixar de contar no previsto, a pessoa precisa saber antes de salvar. Em processo que já é do mesmo tipo, avisa quando o que
- * está digitado muda o valor gravado ou, no êxito, também o percentual. `typed` é o que está nos campos; o percentual fica
- * vazio nos outros tipos, e valor que não seria gravado conta como não digitado.
+ * está digitado muda o valor gravado ou, no êxito, também o percentual. O mesmo valor também avisa se os honorários estavam
+ * quitados e a situação escolhida não quita: eles voltam a contar como a receber. `typed` é o que está nos campos; o
+ * percentual fica vazio nos outros tipos, e valor que não seria gravado conta como não digitado.
  */
 function replacementHint(owner, entryType, typed, formatCurrency) {
   const written = FEE_FIELD[entryType];
   const [gross, percentage] = [Number(typed.gross) >= 0 ? typed.gross : '', typed.percentage].map(value => String(value ?? '').trim());
-  if (entryType === 'rpv') return requisitionReplacementHint(owner, gross, formatCurrency);
+  if (entryType === 'rpv') return requisitionReplacementHint(owner, gross, typed.status, formatCurrency);
   const again = owner?.feeType === entryType;
   if (!owner || !written || (again && (!gross || (entryType === 'exito' && !percentage)))) return '';
   const counts = field => finiteAmount(owner[field]) > 0 && expectedFees({ ...owner, [field]: Number(owner[field]) + 1 }) !== expectedFees(owner);
@@ -1093,29 +1105,36 @@ function replacementHint(owner, entryType, typed, formatCurrency) {
     ? `troca o percentual de ${percent(owner.feePercentage)} por ${percent(percentage)}` : '';
   const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
   if (success && entryType !== 'exito') dropped.push(`${replaced && stored && written === 'feeAmount' ? 'o êxito calculado' : 'o êxito'} de ${formatCurrency(success)}`);
-  if (!replaced && !rate && !dropped.length) return '';
+  const reopened = Boolean(OPEN_STATUS_NAMES[typed.status]) && feesAreSettled(owner);
+  if (!replaced && !rate && !dropped.length && !reopened) return '';
   const parcels = hasParcels(owner);
   const changes = [replaced && `substitui ${replaced}`, rate, !again && `muda o tipo para ${FEE_TYPE_NAMES[entryType]}`].filter(Boolean);
+  if (reopened) changes.push(reopens(changes.length ? 'a situação' : entryType === 'exito' || finiteAmount(owner[written]) > 0 ? FEE_NAMES[entryType] : 'os honorários', 'Quitado', typed.status));
   const said = [changes.slice(0, -1).join(', '), changes.at(-1)].filter(Boolean).join(' e ');
   const lost = dropped.length ? `${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : '';
   return [
     said ? `Este lançamento ${said}${lost && `, e ${lost}`}.` : `Com este lançamento, ${lost}.`,
     parcels ? PARCELS_PREVAIL : '',
     again && !lost ? ONLY_ONE[entryType]
-      : rate ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
+      : rate || reopened ? 'Para manter o que o processo já tem, edite-o.' : `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
   ].filter(Boolean).join(' ');
 }
 
-/** O mesmo aviso para a requisição: o processo guarda o valor de uma só, e outro lançamento o troca, com o êxito calculado sobre ele. */
-function requisitionReplacementHint(owner, gross, formatCurrency) {
+/**
+ * O mesmo aviso para a requisição: o processo guarda uma só, e outro lançamento troca o valor dela, com o êxito calculado
+ * sobre ele, e a situação. O "Pago e Repassado" antigo, sem requisição, quitava os honorários, e a situação nova o apaga.
+ */
+function requisitionReplacementHint(owner, gross, status, formatCurrency) {
+  if (!owner || !gross) return '';
   const current = roundCents(finiteAmount(requisitionGross(owner)));
-  if (!current || !gross || current === roundCents(gross)) return '';
   const doubt = requisitionValueUnconfirmed(owner) ? ', que pode ser o da causa,' : '';
-  return [
-    `Este lançamento substitui o valor da requisição de ${formatCurrency(current)}${doubt} por ${formatCurrency(roundCents(gross))}.`,
-    hasParcels(owner) ? PARCELS_PREVAIL : '',
-    ONLY_ONE.rpv
-  ].filter(Boolean).join(' ');
+  const changes = current && current !== roundCents(gross)
+    ? [`substitui o valor da requisição de ${formatCurrency(current)}${doubt} por ${formatCurrency(roundCents(gross))}`] : [];
+  const reopened = Boolean(OPEN_STATUS_NAMES[status]) && !isUnsettledFee(owner.requisitionStatus);
+  if (reopened && hasRequisition(owner)) changes.push(reopens(changes.length ? 'a situação' : 'a requisição', 'Repassado', status));
+  if (changes.length) return [`Este lançamento ${changes.join(' e ')}.`, hasParcels(owner) ? PARCELS_PREVAIL : '', ONLY_ONE.rpv].filter(Boolean).join(' ');
+  return reopened && isUnsettledFee(owner.feeStatus) && feesAreSettled(owner)
+    ? 'Com este lançamento, os honorários deixam de constar como quitados. Se já foram pagos, marque "Quitado" na situação deles, no processo.' : '';
 }
 
 /** Base do percentual: o valor que alguém informou na requisição ou, sem ele, o que foi digitado. O valor da causa nunca é a base. */
