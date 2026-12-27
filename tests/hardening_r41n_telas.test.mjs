@@ -5,8 +5,9 @@
  * dia" (REV41O-OBS-01 a OBS-03). Da 42B, a edição que grava o que mostra, a requisição que abre sem percentual e os
  * documentos com lacuna (REV42A-OBS-01, OBS-05 e OBS-06). Da 42C, os campos que não se aplicam, a requisição antiga
  * confirmada, o êxito sobre a requisição e a passagem para o misto (REV42B-OBS-01 a OBS-06). Da 42D, os avisos do êxito
- * em requisição não confirmada e do valor retirado no misto, e o recibo com honorário zero (REV42C-OBS-01 a OBS-03). Com
- * `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
+ * em requisição não confirmada e do valor retirado no misto, e o recibo com honorário zero (REV42C-OBS-01 a OBS-03). Da
+ * 42E, a soma da parte fixa com o êxito em destaque no formulário e no gerador de documentos, e o aviso do lançamento que
+ * muda o tipo (REV42D-OBS-01 a OBS-04). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -585,6 +586,132 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.requisitionAmount ?? null]]));
         assert.deepEqual(saved, { p1: ['exito', 30, 3000, 10000], p2: ['misto', 30, 1200, 10000], p3: ['misto', 30, 1200, null], p4: ['fixo', null, 0, 10000], p5: ['misto', null, 1200, null] }, label);
+      });
+    }
+  });
+});
+
+test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e no recibo, e o lançamento diz o que deixa de contar', async () => {
+  const doubled = { ...FIXED, feeType: 'exito', feePercentage: 30, feeAmount: 3000, requisitionType: 'rpv_federal', requisitionAmount: 10850, requisitionStatus: 'aguardando_deposito' };
+  const waiting = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+  const both = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeType: 'misto', feeAmount: 1200, feeMonthly: 800 };
+  const unvalued = { ...doubled, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: 'fixo', feePercentage: 0, feeAmount: null };
+  await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
+      await write({ processes: [doubled, waiting, both, unvalued] });
+      const label = `${width}px ${theme}`;
+      await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
+        const shot = async (name, focus) => {
+          if (!SCREENS) return;
+          await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
+          await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
+          await screenshot(page, `r42e-${name}-${width}-${theme}`);
+        };
+        /** O texto à vista, inteiro, dentro do painel e sem nada por cima, com o contraste sobre o próprio fundo. */
+        const notice = selector => page.locator(selector).evaluate(element => {
+          element.scrollIntoView({ block: 'center' });
+          const panel = element.closest('.modal, .financial-entry-modal');
+          const [box, limit] = [element.getBoundingClientRect(), panel.getBoundingClientRect()];
+          const canvas = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+          const luminance = color => {
+            canvas.fillStyle = color;
+            canvas.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map(part => part / 255).map(part => (part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4));
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const style = getComputedStyle(element);
+          const [dark, bright] = [luminance(style.color), luminance(style.backgroundColor)].sort((left, right) => left - right);
+          const covered = [[box.left + 12, box.top + 12], [box.right - 12, box.bottom - 12]].some(([x, y]) => !element.contains(document.elementFromPoint(x, y)));
+          return {
+            text: element.textContent.replaceAll('\u00a0', ' '),
+            fits: element.checkVisibility() && box.height > 0 && box.left >= limit.left && box.right <= limit.right + 1 && element.scrollWidth <= element.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth && !covered,
+            contrast: (bright + 0.05) / (dark + 0.05), border: style.borderTopWidth, background: style.backgroundColor
+          };
+        });
+        const highlighted = ({ fits, contrast, border, background }, where) => {
+          assert.equal(fits, true, `${label}: ${where} inteiro na tela`);
+          assert.ok(contrast >= 4.5, `${label}: contraste de ${contrast.toFixed(2)} em ${where}`);
+          assert.equal(border, '1px', `${label}: ${where}`);
+          assert.notEqual(background, 'rgba(0, 0, 0, 0)', `${label}: ${where} tem fundo próprio`);
+        };
+        const NOTICE = '[data-mixed-fees]';
+
+        // Êxito sobre base estimada que vira misto: a consequência aparece em destaque antes de salvar.
+        await openProcess(page, 'p1');
+        assert.equal(await page.locator(NOTICE).textContent(), '', label);
+        await page.selectOption('#field-feeType', 'misto');
+        const kept = await notice(NOTICE);
+        assert.match(kept.text, /O previsto passa a R\$ 6\.255,00: R\$ 3\.000,00 \+ 30% de R\$ 10\.850,00\. Se R\$ 3\.000,00 for o êxito, ele está somado duas vezes: apague o valor\.$/, label);
+        highlighted(kept, 'o aviso da troca');
+        if (width > 600) {
+          const [fixed, monthly] = await page.locator('#field-feeAmount, #field-feeMonthly').evaluateAll(fields => fields.map(field => field.getBoundingClientRect()).map(({ y, height }) => [Math.round(y), Math.round(height)]));
+          assert.deepEqual(monthly, fixed, `${label}: o aviso não desalinha o campo vizinho`);
+        }
+        await shot('misto-soma', NOTICE);
+        await saveForm(page);
+        await openProcess(page, 'p1');
+        const reopened = await notice(NOTICE);
+        assert.deepEqual([reopened.text, reopened.fits, reopened.border], ['O previsto é R$ 6.255,00: R$ 3.000,00 + 30% de R$ 10.850,00.', true, '0px'], `${label}: a conta continua à vista`);
+        await shot('misto-reaberto', NOTICE);
+        await closeForm(page);
+
+        // No gerador, o recibo mostra as partes, e o aviso fica fora do texto que o cliente assina.
+        const generate = async (type, processId) => {
+          assert.equal(await page.evaluate(wanted => window.portalApp.openDocumentGenerator(wanted), { type, processId }), true, label);
+          return (await page.locator('#docGenPreviewText').inputValue()).replaceAll('\u00a0', ' ');
+        };
+        const text = await generate('prestacao_contas_rpv', 'p1');
+        assert.match(text, /R\$ 10\.850,00\n.*R\$ 6\.255,00 \(R\$ 3\.000,00 \+ 30%\)\n.*R\$ 4\.595,00/, label);
+        assert.doesNotMatch(text, /Confira os honorários/, label);
+        const check = await notice('#docGenNotice');
+        assert.match(check.text, /^Confira os honorários antes de emitir: .* ele está somado duas vezes: apague esse valor no processo\.$/, label);
+        highlighted(check, 'o aviso do recibo');
+        const area = await page.locator('#docGenPreviewText').evaluate(element => [element.getBoundingClientRect().top - document.getElementById('docGenNotice').getBoundingClientRect().bottom, element.getBoundingClientRect().height]);
+        assert.ok(area[0] >= 0 && area[1] >= 250, `${label}: o texto continua legível abaixo do aviso (${area})`);
+        await shot('recibo-soma', '#docGenNotice');
+        await page.selectOption('#docGenTypeSelect', 'procuracao');
+        assert.equal(await page.locator('#docGenNotice').isVisible(), false, `${label}: outro documento não leva o aviso`);
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+        assert.match(await generate('prestacao_contas_rpv', 'p4'), /R\$ 10\.850,00\n.*R\$ \[VALOR DOS HONORÁRIOS\]\n.*R\$ \[VALOR LÍQUIDO\]/, `${label}: 0% não informa o valor fixo`);
+        assert.equal(await page.locator('#docGenNotice').isVisible(), false, label);
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+
+        // Seguir o aviso corrige o previsto.
+        await openProcess(page, 'p1');
+        await page.fill('#field-feeAmount', '');
+        assert.equal(await page.locator(NOTICE).textContent(), '', label);
+        await saveForm(page);
+
+        // Sem requisição, o aviso diz que o percentual ainda não entra no previsto.
+        await openProcess(page, 'p2');
+        await page.selectOption('#field-feeType', 'misto');
+        const removed = await notice(NOTICE);
+        assert.match(removed.text, /^Retiramos R\$ 3\.000,00 .* Sem o valor da requisição, o percentual ainda não entra no previsto, que passa a R\$ 0,00\./, label);
+        highlighted(removed, 'o aviso sem requisição');
+        await shot('misto-sem-requisicao', NOTICE);
+        await closeForm(page);
+
+        // O lançamento de honorários diz o que substitui e o que deixa de contar, nos três tipos.
+        const { rows } = await financial(page);
+        assert.match(rows.find(row => row.includes('Ana Teste')), /3\.255,00/, label);
+        await page.locator('#newFinancialEntryButton').click();
+        await page.locator('#finLinkSearch').click();
+        await page.locator('#finLinkResults [data-identity="p3"]').click();
+        for (const [type, expected] of [
+          ['exito', /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito, e a mensalidade de R\$ 800,00 deixa de contar\. Para manter tudo, edite o processo\.$/],
+          ['fixo', /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Fixo, e a mensalidade de R\$ 800,00 deixa de contar\./],
+          ['mensal', /substitui a mensalidade de R\$ 800,00 e muda o tipo para Mensal, e o valor fixo de R\$ 1\.200,00 deixa de contar\./]
+        ]) {
+          await page.selectOption('#finTypeSelect', type);
+          const replaced = await notice('#finFeePctHint');
+          assert.match(replaced.text, expected, label);
+          assert.equal(replaced.fits, true, `${label}: o aviso de ${type} inteiro na tela`);
+          if (type !== 'fixo') await shot(`lancamento-${type}`, '#finFeePctHint');
+        }
+        await page.locator('#financialEntryCancel').click();
+        await page.evaluate(() => window.Atrium.Store.flush());
+        const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
+        assert.deepEqual(saved, { p1: ['misto', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', null, 1200, 800], p4: ['fixo', 0, null, null] }, label);
       });
     }
   });

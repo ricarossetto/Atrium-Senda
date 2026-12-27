@@ -127,11 +127,11 @@ test('REV42C-OBS-02: passar de êxito para misto só retira o que é êxito, diz
 
     const fixed = await open({ ...REQUEST, ...success, feeAmount: 1200 });
     fixed.set(mixed);
-    assert.deepEqual(fixed.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. Se for o êxito, apague o valor.']);
+    assert.deepEqual(fixed.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 4.200,00: R$ 1.200,00 + 30% de R$ 10.000,00. Se R$ 1.200,00 for o êxito, ele está somado duas vezes: apague o valor.']);
     const two = await fixed.save();
     assert.deepEqual([two.feeAmount, ...everyScreen(two)], [1200, ...all('4200.00')]);
 
-    const REMOVED = 'Retiramos R$ 1.200,00 deste campo, porque pode ser o êxito calculado, que o percentual já soma. Se for a parte fixa, digite o valor de novo.';
+    const REMOVED = 'Retiramos R$ 1.200,00 deste campo, porque pode ser o êxito calculado. Sem o valor da requisição, o percentual ainda não entra no previsto, que passa a R$ 0,00. Se for a parte fixa, digite o valor de novo.';
     const unknown = await open({ ...BASE, ...success, feeAmount: 1200 });
     unknown.set(mixed);
     assert.deepEqual(unknown.shown('feeAmount'), ['', REMOVED]);
@@ -159,7 +159,7 @@ test('REV42C-OBS-02: passar de êxito para misto só retira o que é êxito, diz
     // O que a pessoa digita fica, em qualquer ordem.
     const typed = await open({ ...REQUEST, ...success, feeAmount: 3000 });
     typed.set(mixed).set({ feeAmount: '3000' }).set({ feePercentage: '' }).set({ feePercentage: '30' }).set({ feeType: 'exito' }).set(mixed);
-    assert.deepEqual(typed.shown('feeAmount'), ['3000', '']);
+    assert.deepEqual(typed.shown('feeAmount'), ['3000', 'O previsto passa a R$ 6.000,00: R$ 3.000,00 + 30% de R$ 10.000,00.']);
     const erased = await open({ ...REQUEST, ...success, feeAmount: 1200 });
     erased.set(mixed).set({ feeAmount: '' }).set({ feePercentage: '' });
     assert.deepEqual(erased.shown('feeAmount'), ['', ''], 'o que a pessoa apagou não volta');
@@ -183,7 +183,7 @@ test('REV42C-OBS-02: passar de êxito para misto só retira o que é êxito, diz
     assert.deepEqual(later.set({ requisitionAmount: '' }).shown('feeAmount'), ['', REMOVED]);
 
     // O valor da causa não confirmado não é valor de requisição.
-    assert.deepEqual((await open({ ...OLD, ...success, feeAmount: 1200 })).set(mixed).shown('feeAmount'), ['', REMOVED]);
+    assert.deepEqual((await open({ ...OLD, ...success, feeAmount: 1200 })).set(mixed).shown('feeAmount'), ['', 'Retiramos R$ 1.200,00 deste campo, porque pode ser o êxito calculado. O previsto passa a R$ 13.500,00: 30% de R$ 45.000,00, que pode ser o valor da causa. Confirme o valor da requisição. Se for a parte fixa, digite o valor de novo.']);
 
     // Êxito em valor: digitar "50" passa por "5", que coincide, e o valor volta.
     const byValue = await open({ ...REQUEST, feeType: 'exito', feeAmount: 500 });
