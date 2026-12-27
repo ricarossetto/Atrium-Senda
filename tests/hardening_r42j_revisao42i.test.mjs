@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
 import { documentGenerator, launch, receipt } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -119,4 +120,86 @@ test('REV42I-OBS-02: a região do aviso fica sempre na página, vazia, sem ocupa
   assert.equal(written, 0);
   assert.equal(generator.choose('procuracao').notice, '');
   assert.deepEqual([written, region.hidden], [1, undefined]);
+});
+
+test('REV42I-OBS-02: durante a digitação, o aviso espera a pausa, e só o texto final é anunciado', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  /** Digita algarismo por algarismo, só com o evento que a tecla gera, e devolve cada texto que o leitor de tela receberia. */
+  const typing = (process, type, { percentage = '', open = '' } = {}) => {
+    const entry = launch(process, type, open, percentage);
+    const region = entry.fields.finEntryNotice;
+    const said = [];
+    let text = region.textContent;
+    Object.defineProperty(region, 'textContent', { get: () => text, set: value => { said.push(value); text = value; } });
+    const press = (id, value, pause = 150) => {
+      entry.fields[id].value = value;
+      for (const listener of entry.fields[id].listeners) listener();
+      t.mock.timers.tick(pause);
+    };
+    return { ...entry, said, press, keys: (id, value, pause) => { for (let size = 1; size <= value.length; size += 1) press(id, value.slice(0, size), pause); }, rest: () => t.mock.timers.tick(ENTRY_NOTICE_PAUSE) };
+  };
+  const monthly = { ...BASE, feeType: 'mensal', feeMonthly: 800 };
+  const success = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+  const replaces = value => `Este lançamento substitui a mensalidade de 800.00 por ${value}. ${ONLY_MONTHLY}`;
+  // Os três casos da revisão: antes, 4, 2 e 5 textos.
+  for (const [process, type, value, said] of [
+    [{ ...REQUEST, requisitionAmount: 10850 }, 'rpv', '10850', []],
+    [monthly, 'mensal', '800', []],
+    [success, 'rpv', '20000', ['O previsto passa a ser 30% da requisição: 6000.00, e não o êxito gravado de 3000.00.']],
+    [monthly, 'mensal', '900', [replaces('900.00')]]
+  ]) {
+    const entry = typing(process, type);
+    entry.keys('finGrossInput', value);
+    assert.deepEqual(entry.said, [], `${type} ${value}: nada durante a digitação`);
+    entry.rest();
+    assert.deepEqual(entry.said, said, `${type} ${value}: depois da pausa`);
+  }
+
+  // A prévia não espera, e o aviso só surge depois da pausa inteira, contada da última tecla.
+  const entry = typing(monthly, 'mensal');
+  entry.press('finGrossInput', '9', 0);
+  assert.equal(entry.fields.finSumFee.textContent, '9.00');
+  t.mock.timers.tick(ENTRY_NOTICE_PAUSE - 1);
+  assert.deepEqual(entry.said, []);
+  entry.press('finGrossInput', '90', 0);
+  t.mock.timers.tick(ENTRY_NOTICE_PAUSE - 1);
+  assert.deepEqual(entry.said, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(entry.said, [replaces('90.00')]);
+  // O aviso à vista só é trocado, ou retirado, depois da pausa; voltar ao mesmo valor antes dela não o repete.
+  entry.keys('finGrossInput', '700');
+  entry.press('finGrossInput', '90');
+  entry.rest();
+  assert.equal(entry.said.length, 1);
+  entry.keys('finGrossInput', '800');
+  assert.equal(entry.said.length, 1);
+  entry.rest();
+  assert.deepEqual(entry.said, [replaces('90.00'), '']);
+
+  // Uma escolha atualiza na hora e dispensa o que estava à espera.
+  entry.press('finGrossInput', '900');
+  entry.fields.finTypeSelect.value = 'despesa';
+  entry.feature.updateModalSummary();
+  entry.rest();
+  assert.equal(entry.said.length, 2);
+  entry.fields.finTypeSelect.value = 'mensal';
+  entry.feature.updateModalSummary();
+  assert.deepEqual(entry.said.slice(2), [replaces('900.00')]);
+
+  // O percentual também é digitado. Fechar ou abrir outro lançamento não deixa um aviso atrasado.
+  const rate = typing(success, 'exito', { open: '10000', percentage: '30' });
+  rate.keys('finFeePctInput', '12.5');
+  assert.deepEqual(rate.said, []);
+  rate.rest();
+  assert.equal(rate.said.length, 1);
+  assert.match(rate.said[0], /troca o percentual de 30% por 12,5%/);
+  rate.press('finFeePctInput', '20');
+  rate.feature.closeEntryModal();
+  rate.rest();
+  assert.equal(rate.said.length, 1);
+  rate.press('finFeePctInput', '25');
+  rate.fields.finProcessSelect.value = '';
+  rate.feature.openEntryModal();
+  rate.rest();
+  assert.deepEqual(rate.said.slice(1), ['']);
 });

@@ -21,6 +21,8 @@ const todayIsoSaoPaulo = (now = new Date()) => {
 
 export const FINANCIAL_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const FINANCIAL_DEFAULT_PAGE_SIZE = 25;
+/** Pausa na digitação, em milissegundos, antes de mostrar ou trocar o aviso do lançamento. */
+export const ENTRY_NOTICE_PAUSE = 600;
 
 function financialTotalPages(total, size) {
   const safeSize = FINANCIAL_PAGE_SIZES.includes(size) ? size : FINANCIAL_DEFAULT_PAGE_SIZE;
@@ -74,6 +76,7 @@ export function createFinancialFeature({
   let financialPageSize = FINANCIAL_DEFAULT_PAGE_SIZE;
   let lastFinancialTotal = 0;
   let submittingEntry = false;
+  let noticeTimer = null;
   let financialSuggestions = new Map();
   let financialTriageRunning = false;
   let lastFocusedElement = null;
@@ -158,9 +161,9 @@ export function createFinancialFeature({
       byId('finGrossInput')?.addEventListener('input', () => {
         // Digitar o valor também o informa, mesmo que seja igual ao que estava à vista.
         if (editingEntry?.confirmsGross && byId('finGrossConfirmInput')) byId('finGrossConfirmInput').checked = true;
-        this.updateModalSummary();
+        this.updateModalSummary({ typing: true });
       });
-      byId('finFeePctInput')?.addEventListener('input', () => this.updateModalSummary());
+      byId('finFeePctInput')?.addEventListener('input', () => this.updateModalSummary({ typing: true }));
       byId('finTypeSelect')?.addEventListener('change', () => this.updateModalSummary());
       byId('finStatusSelect')?.addEventListener('change', () => this.updateModalSummary());
       installPanelSizeToggle(byId('financialEntryBackdrop')?.querySelector?.('.financial-entry-modal'));
@@ -746,6 +749,7 @@ export function createFinancialFeature({
     },
 
     closeEntryModal() {
+      clearTimeout(noticeTimer);
       const backdrop = byId('financialEntryBackdrop');
       const wasOpen = backdrop && !backdrop.classList.contains('hidden');
       if (backdrop) backdrop.classList.add('hidden');
@@ -781,7 +785,8 @@ export function createFinancialFeature({
       }
     },
 
-    updateModalSummary() {
+    /** `typing`: a pessoa está digitando um valor. A prévia acompanha cada tecla; o aviso espera a pausa. */
+    updateModalSummary({ typing = false } = {}) {
       const entryType = byId('finTypeSelect')?.value || 'rpv';
       const isExpense = entryType === 'despesa';
       const isInstallment = entryType === 'parcela';
@@ -817,7 +822,7 @@ export function createFinancialFeature({
       // A prévia aplica o lançamento a uma cópia do processo e usa a mesma conta da lista.
       const draft = { ...owner };
       if (!isDetailEntry) applyFeeEntry(draft, { type: entryType, status: statusSelect?.value, gross, percentage: feePct >= 0 ? feePct : null }, editingEntry);
-      this.syncEntryNotice(entryType, owner, draft);
+      this.syncEntryNotice(entryType, owner, draft, typing);
       // Êxito em requisição de valor não confirmado: o previsto ainda usa o valor à vista, e a prévia mostra o que será gravado.
       const fee = isDetailEntry ? 0 : entryType === 'exito' && requisitionValueUnconfirmed(draft) ? finiteAmount(draft.feeAmount) : expectedFees(draft);
       // Com requisição, o bruto é o dela: em êxito, a base digitada não entra na conta.
@@ -856,15 +861,25 @@ export function createFinancialFeature({
       if (hint) hint.textContent = message;
     },
 
-    /** O que o lançamento troca no processo, em aviso próprio: o campo do percentual, ao lado, fica desligado em fixo e mensal. */
-    syncEntryNotice(entryType, owner, draft) {
+    /**
+     * O que o lançamento troca no processo, em aviso próprio: o campo do percentual, ao lado, fica desligado em fixo e mensal.
+     * O texto cita o valor digitado. Durante a digitação, espera a pausa: quem escreve o valor certo não vê um aviso aparecer
+     * e sumir, e o leitor de tela não recebe um texto por tecla. Uma escolha (tipo, vínculo, situação) o atualiza na hora.
+     */
+    syncEntryNotice(entryType, owner, draft, typing) {
+      clearTimeout(noticeTimer);
       const notice = byId('finEntryNotice');
       if (!notice) return;
       // Na edição, o que sai está à vista no próprio campo, menos o valor gravado que a requisição faz deixar de contar.
       const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value, status: byId('finStatusSelect')?.value }, formatCurrency);
       const text = [replacement, entryType === 'rpv' ? requisitionPrevailsHint(owner, draft, formatCurrency) : ''].filter(Boolean).join(' ');
-      // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
+      // Texto igual não é escrito de novo: o leitor de tela poderia repeti-lo.
       if (notice.textContent === text) return;
+      if (typing) noticeTimer = setTimeout(() => this.showEntryNotice(notice, text), ENTRY_NOTICE_PAUSE);
+      else this.showEntryNotice(notice, text);
+    },
+
+    showEntryNotice(notice, text) {
       notice.textContent = text;
       if (!text) return;
       // O formulário rola só o necessário para mostrar o aviso que nasce abaixo da dobra. O campo em uso vem por último,

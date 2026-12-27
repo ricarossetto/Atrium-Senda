@@ -11,7 +11,7 @@
  * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Da 42G, o contrato completo para quem segue o aviso
  * (REV42F-OBS-01), e o êxito lançado em processo que já é de êxito. Da 42H, o mesmo conselho sem apagar o valor
  * (REV42G-OBS-01) e o aviso de fixo, mensalidade e requisição sobre outro igual (REV42G-OBS-02). Da 42J, a mensalidade que
- * deixa de estar "Em dia" (REV42I-OBS-01). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
+ * deixa de estar "Em dia" (REV42I-OBS-01) e o aviso do lançamento que espera a pausa na digitação (REV42I-OBS-02). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -21,6 +21,7 @@ import test, { after, before } from 'node:test';
 
 import { chromium } from 'playwright';
 
+import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
 import { officeWithMembers } from './r40b-office.mjs';
 
 const CASE = '5001111-04.2099.8.21.0001';
@@ -80,6 +81,13 @@ const chooseLink = async (page, id) => {
   await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
   await page.locator('#finLinkResults').waitFor({ state: 'hidden' });
 };
+/**
+ * O aviso do lançamento espera uma pausa na digitação. Com `expected`, aguarda o texto pedido, e quem chama confere o que está à
+ * vista. Sem ele, deixa passar a pausa inteira: só assim dá para afirmar que nada apareceu.
+ */
+const noticeSettles = (page, expected = null) => (expected
+  ? page.waitForFunction(source => new RegExp(source).test(document.getElementById('finEntryNotice').textContent.replaceAll('\u00a0', ' ')), expected.source).catch(() => {})
+  : page.waitForTimeout(ENTRY_NOTICE_PAUSE + 200));
 const saveForm = async page => {
   await page.locator('#modalForm button[type="submit"]').click();
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
@@ -555,6 +563,7 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
 
         // Êxito em processo misto: a tela diz o que será substituído.
         await launch('p5');
+        await noticeSettles(page, /muda o tipo para Êxito/);
         assert.match(await readable('#finEntryNotice'), /^Este lançamento substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito/, label);
         await shot('exito-em-misto', '#finEntryNotice');
         await page.locator('#financialEntryCancel').click();
@@ -752,6 +761,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         ]) {
           await page.selectOption('#finTypeSelect', type);
           if (type === 'exito') await page.fill('#finFeePctInput', '30');
+          await noticeSettles(page, expected);
           const replaced = await notice('#finEntryNotice');
           assert.match(replaced.text, expected, label);
           highlighted(replaced, `o aviso de ${type}`);
@@ -765,10 +775,13 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.selectOption('#finTypeSelect', 'exito');
         await page.fill('#finGrossInput', '10000');
         await page.fill('#finFeePctInput', '30');
+        await noticeSettles(page);
         assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: o mesmo êxito não troca nada`);
         await page.fill('#finGrossInput', '20000');
+        await noticeSettles(page, /substitui o êxito/);
         assert.match((await notice('#finEntryNotice')).text, /^Este lançamento substitui o êxito de R\$ 3\.000,00\. O processo guarda um êxito só/, label);
         await page.fill('#finFeePctInput', '12.5');
+        await noticeSettles(page, /por 12,5%/);
         const again = await notice('#finEntryNotice');
         assert.equal(again.text, 'Este lançamento substitui o êxito de R$ 3.000,00 e troca o percentual de 30% por 12,5%. O processo guarda um êxito só: para manter o atual, não salve este lançamento.', label);
         highlighted(again, 'o aviso do êxito sobre êxito');
@@ -790,8 +803,10 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           await chooseLink(page, id);
           await page.selectOption('#finTypeSelect', type);
           await page.fill('#finGrossInput', current);
+          await noticeSettles(page);
           assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: ${type} com o mesmo valor`);
           await page.fill('#finGrossInput', '500');
+          await noticeSettles(page, expected);
           assert.deepEqual(await atOnce(), [true, true], `${label}: sem rolar a tela, o aviso de ${type} e o campo em uso estão à vista`);
           const same = await notice('#finEntryNotice');
           assert.match(same.text, expected, label);
@@ -815,6 +830,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           await chooseLink(page, id);
           await page.selectOption('#finTypeSelect', type);
           await page.fill('#finGrossInput', value);
+          await noticeSettles(page, /^Este lançamento volta/);
           const reopened = await notice('#finEntryNotice');
           assert.equal(reopened.text, expected, label);
           highlighted(reopened, `o aviso de ${type} ${settling}`);
@@ -833,6 +849,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         for (const [value, success] of [['10000', ''], ['20000', '6.000,00'], ['500', '150,00']]) {
           await page.fill('#finGrossInput', value);
           assert.equal((await page.locator('#finSumFee').textContent()).replaceAll('\u00a0', ' '), `R$ ${success || '3.000,00'}`, label);
+          await noticeSettles(page, success ? new RegExp(success) : null);
           if (!success) { assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: o previsto não muda`); continue; }
           const prevails = await notice('#finEntryNotice');
           assert.equal(prevails.text, `O previsto passa a ser 30% da requisição: R$ ${success}, e não o êxito gravado de R$ 3.000,00.`, label);
@@ -840,6 +857,29 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         }
         await shot('primeira-requisicao', '#finEntryNotice');
         await page.locator('#financialEntryCancel').click();
+        // Digitando algarismo por algarismo, o leitor de tela recebe só o texto final, e o valor já gravado não gera nenhum.
+        for (const [id, type, value, said] of [
+          ['p9', 'rpv', '10850', ['Este lançamento volta a requisição de Repassado para Requisitado. O processo guarda uma requisição só: para manter a atual, não salve este lançamento.']],
+          ['p7', 'mensal', '800', []],
+          ['p10', 'rpv', '20000', ['O previsto passa a ser 30% da requisição: R$ 6.000,00, e não o êxito gravado de R$ 3.000,00.']]
+        ]) {
+          await page.locator('#newFinancialEntryButton').click();
+          await chooseLink(page, id);
+          await page.selectOption('#finTypeSelect', type);
+          await page.evaluate(() => {
+            const region = document.getElementById('finEntryNotice');
+            window.noticeSaid = [];
+            window.noticeWatch?.disconnect();
+            window.noticeWatch = new MutationObserver(() => window.noticeSaid.push(region.textContent.replaceAll('\u00a0', ' ')));
+            window.noticeWatch.observe(region, { childList: true, characterData: true, subtree: true });
+          });
+          await page.locator('#finGrossInput').pressSequentially(value, { delay: 120 });
+          assert.deepEqual(await page.evaluate(() => window.noticeSaid), [], `${label}: ${type} ${value}, nada durante a digitação`);
+          await noticeSettles(page);
+          assert.deepEqual(await page.evaluate(() => window.noticeSaid), said, `${label}: ${type} ${value}, depois da pausa`);
+          assert.deepEqual(await atOnce().then(([shown, field]) => [shown || !said.length, field]), [true, true], `${label}: ${type} ${value}, o aviso e o campo em uso estão à vista`);
+          await page.locator('#financialEntryCancel').click();
+        }
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
         assert.deepEqual(saved, { p11: ['mensal', null, null, 800], p10: ['exito', 30, 3000, null], p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
