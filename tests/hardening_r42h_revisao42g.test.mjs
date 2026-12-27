@@ -167,3 +167,19 @@ test('REV42G-OBS-02: requisição sobre requisição diz o valor que troca', asy
   editing.type({ finGrossInput: '500' });
   assert.equal(hint(editing), BLANK, 'na edição, o percentual da requisição pode ser mudado');
 });
+
+test('REV42G-OBS-03: com o valor da requisição não confirmado, o mesmo êxito sobre a base digitada não gera aviso', async () => {
+  const old = { ...OLD, feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+  const base = 'Vale a base digitada. O valor da requisição (45000.00) pode ser o da causa: abra o lançamento da requisição e confirme. Até lá, os totais continuam calculados sobre ele.';
+  for (const [gross, percentage, extra, feeAmount] of [
+    // 30% de 10.000 é o que já está gravado. Sobre os 45.000 à vista seriam 13.500, e o aviso seria falso.
+    ['10000', '30', '', 3000],
+    // O contrário também: a base igual ao valor à vista muda o que está gravado.
+    ['45000', '30', ' Este lançamento substitui o êxito gravado de 3000.00. O processo guarda um êxito só: para manter o atual, não salve este lançamento.', 13500]
+  ]) {
+    const entry = launch(old, 'exito', gross, percentage);
+    assert.equal(hint(entry), `${base}${extra}`, gross);
+    const saved = await entry.send();
+    assert.deepEqual([saved.feeAmount, saved.feePercentage, saved.economicValue, saved.requisitionAmount], [feeAmount, 30, 45000, undefined], gross);
+  }
+});
