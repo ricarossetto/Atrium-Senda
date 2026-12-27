@@ -1,7 +1,8 @@
 /**
  * Rodada 41N — o que só a tela mostra: requisição que não existe (R41M-F-01), botão escondido que aparecia (F-02), cor
  * do aviso no tema claro e contadores de Configurações (F-05). Da 41O, a retirada da requisição e a situação antiga que
- * travava o formulário (REV41N-OBS-01 e OBS-02). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desse caso.
+ * travava o formulário (REV41N-OBS-01 e OBS-02). Da 42A, a requisição sem valor ou sem percentual e a cobrança com "Em
+ * dia" (REV41O-OBS-01 a OBS-03). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -200,6 +201,66 @@ test('REV41N-OBS-01 e OBS-02: retirar a requisição a retira, e "Pago e Repassa
         assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a01.200,00', `${label}: a área de trabalho mostra o mesmo total`);
         await page.evaluate(() => window.Atrium.Store.flush());
         assert.deepEqual([await stored('p1'), (await stored('p2'))[2]], [['', null, '', 45000], ''], label);
+      });
+    }
+  });
+});
+
+test('REV41O-OBS-01 a OBS-03: requisição sem valor ou sem percentual mostra zero, e "Em dia" com valor novo volta a contar', async () => {
+  const fromCourt = { ...FIXED, economicValue: 45000, economicValueIsCaseValue: true, feeType: 'exito', feePercentage: 30, feeAmount: null };
+  const paid = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: '', feeAmount: null, feeStatus: 'em_dia', requisitionStatus: 'repassado' };
+  const noPercentage = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeType: '', feeAmount: null, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  const empty = { ...FIXED, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: '', feeAmount: null };
+  await withOffice(['financeiro'], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [mode, who, width, theme] of [['shadow', 'titular', 1250, 'light'], ['enforced', 'financeiro', 390, 'dark']]) {
+      const res = await fetch(context.url('/api/office'), { method: 'PATCH', headers: { ...people.titular.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ accessMode: mode }) });
+      assert.equal(res.status, 200, await res.clone().text());
+      await write({ processes: [fromCourt, paid, noPercentage, empty] });
+      const label = `${who} ${mode} ${width}px`;
+      await withPage(context.server.baseUrl, people[who], { width, theme }, async page => {
+        const total = () => page.locator('#finMetricHonorarios').textContent();
+        const rowOf = async client => (await financial(page)).rows.find(row => row.includes(client));
+        assert.equal((await financial(page)).count, '1 requisição', label);
+        assert.equal(await total(), 'R$\u00a00,00', `${label}: requisição sem percentual`);
+        assert.doesNotMatch(await rowOf('Caio Teste'), /%/, label);
+
+        await openProcess(page, 'p1');
+        await page.selectOption('#field-requisitionType', 'rpv_federal');
+        assert.deepEqual(await requisitionStatus(page), [false, 'requisitado'], label);
+        await saveForm(page);
+        assert.equal((await financial(page)).count, '2 requisições', label);
+        assert.doesNotMatch(await rowOf('Ana Teste'), /45\.000|13\.500/, label);
+        assert.equal(await total(), 'R$\u00a00,00', `${label}: o valor da causa não conta`);
+
+        await openProcess(page, 'p2');
+        await page.selectOption('#field-feeType', 'fixo');
+        await page.fill('#field-feeAmount', '1200');
+        assert.equal(await page.locator('#field-feeStatus').inputValue(), 'em_dia', label);
+        assert.deepEqual(await requisitionStatus(page), [false, ''], `${label}: a quitação antiga sai à vista`);
+        await page.locator('#field-requisitionStatus').scrollIntoViewIfNeeded();
+        await screenshot(page, `r42a-em-dia-${who}-${width}`);
+        await saveForm(page);
+        assert.match(await rowOf('Bia Teste'), /1\.200,00.*A Faturar/i, label);
+
+        await page.locator('#newFinancialEntryButton').click();
+        await page.locator('#finLinkSearch').click();
+        await page.locator('#finLinkResults [data-identity="p4"]').click();
+        await page.fill('#finGrossInput', '5000');
+        await page.fill('#finFeePctInput', '20');
+        assert.equal(await page.locator('#finSumFee').textContent(), 'R$\u00a01.000,00', label);
+        await page.locator('#financialEntryForm button[type="submit"]').click();
+        await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
+        assert.match(await rowOf('Davi Teste'), /20%.*5\.000,00.*1\.000,00/i, `${label}: a lista repete a prévia`);
+        assert.equal(await total(), 'R$\u00a02.200,00', label);
+        await screenshot(page, `r42a-financeiro-${who}-${width}`);
+        await page.locator('[data-financial-record="p3"]').first().scrollIntoViewIfNeeded();
+        await screenshot(page, `r42a-financeiro-lista-${who}-${width}`);
+
+        await show(page, 'dashboard');
+        assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a02.200,00', `${label}: a área de trabalho mostra o mesmo total`);
+        await page.evaluate(() => window.Atrium.Store.flush());
+        const saved = Object.fromEntries((await read()).processes.map(item => [item.id, item]));
+        assert.deepEqual([saved.p1.requisitionAmount, saved.p1.economicValue, saved.p2.requisitionStatus, saved.p3.feePercentage ?? null, saved.p4.feePercentage], [null, 45000, '', null, 20], label);
       });
     }
   });
