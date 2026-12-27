@@ -11,6 +11,7 @@ import { resetOfficeDirectoryCache } from '../js/core/office-directory.js?v=3.5.
 import { expectedFees } from '../js/core/plan-access.js';
 import { createConfigurationFeature } from '../js/features/configuration.js';
 import { createProcessesFeature } from '../js/features/processes.js';
+import { createTasksFeature } from '../js/features/tasks.js';
 import { renderInspector } from '../js/views/ui-v2/processes-presenter.js';
 import { openTab } from './r40h-tab.mjs';
 import { scenario } from './r40i-office.mjs';
@@ -415,4 +416,34 @@ test('REV42H-OBS-06: redesenhar a tela inteira mantém a busca da lista de proce
   app.currentView = 'processes';
   app.renderAll();
   assert.equal(list.feature.pagination.total, 90, 'sem texto, a lista volta inteira');
+});
+
+test('REV42H, dívida do Kanban: o quadro só é redesenhado quando o diretório do escritório traz alguém', async t => {
+  const { KellerAuth } = globalThis;
+  t.after(() => { globalThis.KellerAuth = KellerAuth; resetOfficeDirectoryCache(); });
+  const answer = (users, teams, ok = true) => async url => ({ ok, status: ok ? 200 : 401, json: async () => (String(url).includes('/teams') ? { teams } : { users }) });
+  const ana = [{ id: 'u1', username: 'ana', displayName: 'Ana Teste' }];
+  for (const [label, secureFetch, expected] of [
+    // Sem o módulo de sessão, o diretório nunca carrega: era aqui que o quadro se redesenhava sem parar.
+    ['sem sessão', null, 1], ['recusado', answer([], [], false), 1], ['sem rede', async () => { throw new Error('rede fora'); }, 1], ['vazio', answer([], []), 1],
+    ['integrante', answer(ana, []), 2], ['equipe', answer([], [{ id: 't1', name: 'Equipe Teste' }]), 2]
+  ]) {
+    resetOfficeDirectoryCache();
+    globalThis.KellerAuth = secureFetch ? { currentUser: {}, secureFetch } : undefined;
+    let [drawn, html] = [0, ''];
+    const board = { classList: { add() {}, remove() {} }, addEventListener() {}, get innerHTML() { return html; }, set innerHTML(value) { drawn += 1; html = value; }, querySelectorAll: () => [], querySelector: () => null };
+    const feature = createTasksFeature({
+      store: { state: { tasks: [{ id: 't1', title: 'Tarefa Teste', status: 'triagem', responsible: 'Ana Teste' }], processes: [], intimations: [], contacts: [], terms: [], settings: {} } },
+      documentRef: { getElementById: id => (id === 'kanbanBoard' ? board : null), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'classic' } } },
+      windowRef: {}, navigatorRef: {}, escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0, daysUntil: () => 0,
+      decodeHtmlEntities: String, initials: String, isTerminalStatus: () => false, getCurrentUserName: () => 'Ana Teste', now: () => 0
+    });
+    // Com o laço, o quadro se redesenha sem parar e o teste não termina: a partir da quinta vez, ele acusa.
+    const { renderKanban } = feature;
+    feature.renderKanban = function (...args) { assert.ok(drawn < 5, `${label}: laço no Kanban`); return renderKanban.apply(this, args); };
+    feature.renderKanban();
+    await settled();
+    assert.equal(drawn, expected, label);
+    assert.match(html, /Tarefa Teste/, label);
+  }
 });

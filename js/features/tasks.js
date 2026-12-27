@@ -1719,7 +1719,8 @@ export function createTasksFeature({
         void refreshTeamDirectory().then(directory => { if (directory.length) this.refreshMemberAvatars(); });
       }
       if (!officeDirectoryLoaded()) {
-        void refreshOfficeDirectory().then(() => this.renderKanban());
+        // Só redesenha se o diretório trouxe alguém: sem sessão ele nunca carrega, e o quadro se redesenharia sem parar.
+        void refreshOfficeDirectory().then(directory => { if (directory.users.length || directory.teams.length) this.renderKanban(); });
       }
       void loadTaskDuplicateGroups();
       void loadTaskAiDuplicates();

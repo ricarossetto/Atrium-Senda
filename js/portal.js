@@ -101,7 +101,7 @@ import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42i.6';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42c.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42i.7';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r41l.1';
 /** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
 const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes', contact: 'contacts' });
