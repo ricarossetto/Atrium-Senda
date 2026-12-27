@@ -1,4 +1,4 @@
-import { isProFeatureIncluded, setPlanFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r42a.1';
+import { isProFeatureIncluded, setPlanFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r42a.2';
 
 const normalizeExternalUrl = value => {
   try {

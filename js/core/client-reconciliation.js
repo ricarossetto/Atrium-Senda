@@ -1,5 +1,5 @@
 import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40i.3';
-import { hasProcessFinance, processFinanceWasRefused } from './plan-access.js?v=3.6.1-r42a.1';
+import { hasProcessFinance, processFinanceWasRefused } from './plan-access.js?v=3.6.1-r42a.2';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
