@@ -44,14 +44,24 @@ export function hasProcessFinance(process) {
   return PROCESS_FINANCE_FORM_FIELDS.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
 }
 
+/** Secretária sem administração do escritório: o servidor não grava financeiro dela, nem com a permissão avulsa (`isSecretaryWorkspaceRestricted`). */
+export function isSecretaryRestricted(user) {
+  if (!user || user.isPrincipal === true) return false;
+  if (['admin', 'master_admin'].includes(String(user.role || '').trim().toLowerCase())) return false;
+  if (Array.isArray(user.permissions) && user.permissions.includes('office.manage')) return false;
+  return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+}
+
 /**
  * Por que o servidor não gravaria honorários e requisições nesta sessão: `plan` (a edição não inclui o financeiro),
- * `permission` (o perfil não grava) ou vazio. Espelha `canWriteFinancial`; quem decide continua sendo o servidor.
+ * `permission` (o perfil não grava) ou vazio. Espelha `canWriteFinancial` e a restrição da secretária; quem decide
+ * continua sendo o servidor.
  */
 export function financeWriteBlock(windowRef = globalThis.window) {
   const auth = windowRef?.AtriumAuth || windowRef?.KellerAuth;
   const included = auth?.currentWorkspace?.financeIncluded;
   if (typeof included === 'boolean' ? !included : isSendaBasicWorkspace(windowRef)) return 'plan';
+  if (isSecretaryRestricted(auth?.currentUser)) return 'permission';
   const permissions = auth?.currentUser?.permissions;
   return Array.isArray(permissions) && !permissions.includes('finance.write') && !permissions.includes('office.manage') ? 'permission' : '';
 }

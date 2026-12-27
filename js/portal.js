@@ -20,7 +20,7 @@ import { CONNECTION_FAILURE_MESSAGE, reachServer, searchContent } from './core/a
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r41j.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { financeBlockReason } from './core/plan-access.js?v=3.6.1-r41j.1';
+import { financeBlockReason, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r41j.1';
 import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
@@ -1406,14 +1406,7 @@ function getAssistantContextSearchComponent() {
       try { preference = localStorage.getItem('atrium_ui_density'); } catch {}
       document.documentElement.dataset.uiDensity = resolveDensityFromPlan(window.AtriumAuth?.currentWorkspace?.plan, preference, window.location.hostname);
     },
-    isSecretaryRestricted(user = window.AtriumAuth?.currentUser) {
-      if (!user || user.isPrincipal === true) return false;
-      const role = String(user.role || '').trim().toLowerCase();
-      if (role === 'admin' || role === 'master_admin') return false;
-      const perms = Array.isArray(user.permissions) ? user.permissions : [];
-      if (perms.includes('office.manage')) return false;
-      return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
-    },
+    isSecretaryRestricted(user = window.AtriumAuth?.currentUser) { return isSecretaryRestricted(user); },
     /** Quem o servidor deixa baixar a auditoria completa (`canReadAuditTrail`, sem a secretaria). */
     canExportAudit(user = window.AtriumAuth?.currentUser) {
       if (!user || this.isSecretaryRestricted(user)) return false;
