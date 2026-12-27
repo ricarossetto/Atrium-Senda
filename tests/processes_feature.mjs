@@ -594,6 +594,13 @@ try {
     await page.locator(`#processTableBody [data-process-id="${expectedId}"]`).waitFor();
     assert.equal(await page.locator('#processTableBody [data-process-id]').count(), 1, `Busca deve localizar apenas ${expectedId} por ${query}.`);
   }
+  // Redesenhar a tela inteira, como depois de recarregar os dados, não devolve a lista completa a quem está buscando.
+  await page.evaluate(() => window.Atrium.App.renderAll());
+  assert.deepEqual(
+    [await page.locator('#processSearch').inputValue(), await page.locator('#processTableBody [data-process-id]').evaluateAll(rows => rows.map(row => row.dataset.processId))],
+    ['2026-08-28', ['process-federal']],
+    'Redesenhar a tela deve manter a busca digitada.'
+  );
   await page.locator('#processSearch').fill('registro inexistente fase 9');
   assert.match(await page.locator('#processTableBody').textContent(), /Nenhum processo encontrado/);
   await page.locator('#processSearch').fill('');

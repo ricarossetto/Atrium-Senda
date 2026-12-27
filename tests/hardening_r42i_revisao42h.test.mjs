@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { resetOfficeDirectoryCache } from '../js/core/office-directory.js?v=3.5.0';
 import { expectedFees } from '../js/core/plan-access.js';
 import { createConfigurationFeature } from '../js/features/configuration.js';
+import { createProcessesFeature } from '../js/features/processes.js';
 import { renderInspector } from '../js/views/ui-v2/processes-presenter.js';
 import { openTab } from './r40h-tab.mjs';
 import { scenario } from './r40i-office.mjs';
@@ -324,4 +326,93 @@ test('REV42H-OBS-05: o recibo e o contrato dão o mesmo conselho, e seguir qualq
     assert.doesNotMatch(`${after.fee} ${after.clause}`, /\[/, `${label}: sem lacuna`);
     assert.deepEqual([after.receipt.notice, after.contract.notice], ['', ''], label);
   }
+});
+
+const portal = readFileSync(new URL('../js/portal.js', import.meta.url), 'utf8');
+
+/** A lista de processos com o que a pessoa deixou nela: texto no campo de busca, ordem e página. */
+function processList(t, secureFetch) {
+  resetOfficeDirectoryCache();
+  const { KellerAuth, CSS } = globalThis;
+  t.after(() => { Object.assign(globalThis, { KellerAuth, CSS }); resetOfficeDirectoryCache(); });
+  globalThis.KellerAuth = { currentUser: {}, secureFetch };
+  globalThis.CSS = { escape: String };
+  // 90 processos, 60 deles da mesma cliente: a busca deixa três páginas de 25.
+  const processes = Array.from({ length: 90 }, (_, index) => ({ ...BASE, id: `p${String(index).padStart(2, '0')}`, number: `processo ${index}`, client: index % 3 ? 'Bia Teste' : 'Ana Teste' }));
+  const search = { value: '', addEventListener() {} };
+  const list = { drawn: 0, html: '', search, processes, get rows() { return [...list.html.matchAll(/data-process-id="([^"]*)" tabindex/g)].map(([, id]) => id); } };
+  const elements = {
+    processSearch: search,
+    processTableBody: { set innerHTML(html) { list.drawn += 1; list.html = html; }, querySelectorAll: () => [], querySelector: () => null },
+    processInspectorContent: { querySelector: () => null, querySelectorAll: selector => (selector.includes('team') ? [{ value: 't1' }] : []) }
+  };
+  list.feature = createProcessesFeature({
+    store: { state: { processes, contacts: [] }, revision: 1, upsert: (name, item) => { processes[processes.findIndex(({ id }) => id === item.id)] = item; }, adoptServerRevision() {} }, windowRef: {},
+    documentRef: { getElementById: id => elements[id] || null, querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'classic' } } },
+    normalizeText: value => String(value || '').toLowerCase(), escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0,
+    sortRecords: (records, { field, direction }) => [...records].sort((a, b) => String(a[field] ?? '').localeCompare(String(b[field] ?? '')) * (direction === 'asc' ? 1 : -1)),
+    secureFetch, updateTableSortHeaders() {}, showToast: (text, kind) => { list.toast = [kind, text]; }, getLinkedTasks: () => [], getLinkedIntimations: () => [], isTerminalStatus: () => false
+  });
+  return list;
+}
+const settled = () => new Promise(resolve => { setTimeout(resolve, 20); });
+const directory = async url => ({ ok: true, status: 200, json: async () => (String(url).includes('/teams') ? { teams: [{ id: 't1', name: 'Equipe Teste' }] } : { users: [] }) });
+/** Busca "bia", pelo identificador em ordem crescente, na segunda página. */
+const leaveOnSecondPage = list => {
+  list.search.value = 'bia';
+  list.feature.handleSort('id');
+  list.feature.setPage(2);
+  const ids = list.processes.filter(({ client }) => client === 'Bia Teste').map(({ id }) => id);
+  const expected = { page: 2, total: 60, rows: ids.slice(25, 50) };
+  assert.deepEqual({ page: list.feature.page, total: list.feature.pagination.total, rows: list.rows }, expected);
+  return () => assert.deepEqual({ page: list.feature.page, total: list.feature.pagination.total, rows: list.rows }, expected);
+};
+
+test('REV42H-OBS-06: a segunda passagem da lista mantém o texto da busca, a ordem e a página', async t => {
+  const list = processList(t, directory);
+  const same = leaveOnSecondPage(list);
+  const { drawn } = list;
+  await settled();
+  assert.ok(list.drawn > drawn, 'o diretório chegou e a lista foi desenhada de novo');
+  same();
+});
+
+test('REV42H-OBS-06: salvar a equipe do processo mantém a busca, a ordem e a página', async t => {
+  const calls = [];
+  const list = processList(t, async (url, options) => {
+    if (!String(url).includes('/assignment')) return directory(url);
+    calls.push([url, options.method, JSON.parse(options.body)]);
+    return { ok: true, json: async () => ({ process: { ...list.processes[40], teamIds: ['t1'] }, revision: 2 }) };
+  });
+  const same = leaveOnSecondPage(list);
+  await settled();
+  const { drawn } = list;
+  assert.equal(await list.feature.saveProcessAccess(list.processes[40]), true);
+  assert.deepEqual([calls, list.toast[0], list.drawn], [[['/api/processes/p40/assignment', 'PATCH', { teamIds: ['t1'], responsibleUserIds: [], expectedRevision: 1 }]], 'success', drawn + 1]);
+  assert.deepEqual(list.processes[40].teamIds, ['t1']);
+  same();
+});
+
+test('REV42H-OBS-06: redesenhar a tela inteira mantém a busca da lista de processos', t => {
+  const list = processList(t, directory);
+  const same = leaveOnSecondPage(list);
+  // O corpo de `renderAll`, como está em `js/portal.js`, com a lista de verdade.
+  const source = /\n    (renderAll\(\) \{[\s\S]*?\n    \}),\n/.exec(portal)[1];
+  const app = new Function('document', `return { ${source} };`)({ getElementById: id => (id === 'processSearch' ? list.search : null) });
+  const drawn = [];
+  Object.assign(app, {
+    currentView: 'processes', isStateReadyForRender: () => true, syncViewLoadingState() {},
+    renderOfficeIdentity: (...args) => drawn.push(['identidade', ...args]), renderDashboardMetrics: (...args) => drawn.push(['contadores', ...args]),
+    renderProcesses: (query = '') => list.feature.render(query), renderContacts: (query = '') => drawn.push(['contatos', query])
+  });
+  app.renderAll();
+  same();
+  assert.deepEqual(drawn, [['identidade', undefined], ['contadores', undefined]], 'as outras partes da tela não recebem o texto');
+  app.currentView = 'contacts';
+  app.renderAll();
+  assert.deepEqual(drawn.at(-1), ['contatos', '']);
+  list.search.value = '';
+  app.currentView = 'processes';
+  app.renderAll();
+  assert.equal(list.feature.pagination.total, 90, 'sem texto, a lista volta inteira');
 });

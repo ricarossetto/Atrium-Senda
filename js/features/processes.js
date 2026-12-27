@@ -1625,7 +1625,7 @@ export function createProcessesFeature({
         store.adoptServerRevision(payload.revision);
         showToast?.('Equipe e acesso do processo atualizados.', 'success');
         getPresenter().close?.();
-        this.render();
+        this.render(byId('processSearch')?.value || '');
         return true;
       } catch (error) {
         console.warn('[processes] Atribuição processual:', error.message);

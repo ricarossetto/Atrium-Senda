@@ -97,7 +97,7 @@ import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42i.4';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42i.6';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
@@ -1777,7 +1777,9 @@ function getAssistantContextSearchComponent() {
       const methods = ['renderOfficeIdentity', this.currentView === 'dashboard' ? 'renderDashboard' : 'renderDashboardMetrics'];
       if (viewRenderers[this.currentView]) methods.push(viewRenderers[this.currentView]);
       methods.forEach(method => {
-        try { this[method]?.(); } catch (error) { console.error(`Falha em ${method}:`, error); }
+        // A lista de processos volta com o texto que está no campo de busca, como em `switchView`.
+        const query = method === 'renderProcesses' ? document.getElementById('processSearch')?.value || '' : undefined;
+        try { this[method]?.(query); } catch (error) { console.error(`Falha em ${method}:`, error); }
       });
     },
     isStateReadyForRender(status = Store.stateStatus) {
