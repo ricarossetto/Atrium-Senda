@@ -20,7 +20,7 @@ import { CONNECTION_FAILURE_MESSAGE, reachServer, searchContent } from './core/a
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r41j.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { financeBlockReason, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r41j.1';
+import { PROCESS_FINANCE_FIELDS, financeBlockReason, isSecretaryRestricted, processFinanceWasRefused, withoutProcessFinance } from './core/plan-access.js?v=3.6.1-r41j.1';
 import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
@@ -3235,6 +3235,9 @@ function getAssistantContextSearchComponent() {
       try {
         const requested = [];
         const imported = (collection, record) => { if (record?.id) requested.push({ collection, id: String(record.id) }); };
+        // Dados financeiros que o servidor não gravaria ficam fora do envio, e o aviso diz quais processos os perderam.
+        const financeReason = financeBlockReason();
+        const processesInFile = new Map();
         const defaultTerm = Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular';
         if (Array.isArray(payload)) {
           payload.forEach(record => {
@@ -3257,7 +3260,12 @@ function getAssistantContextSearchComponent() {
               imported('tasks', getTasksFeature().upsertExternalTask({ id: record.id || uid('task'), title: record.title || 'Tarefa importada', status: record.status || 'triagem', source: record.source || 'Arquivo JSON', priority: record.priority || 'normal', responsible: record.responsible || 'Advogado', createdAt: new Date().toISOString(), ...record }));
             });
             (payload.processes || []).forEach(record => {
-              imported('processes', Store.upsert('processes', { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record }, 'number'));
+              const process = { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record };
+              // Número já cadastrado: o processo continua com o identificador que tem, senão perderia os honorários gravados, as tarefas e os documentos.
+              const sameNumber = process.number ? Store.state.processes.filter(item => item?.number === process.number) : [];
+              process.id = (sameNumber.find(item => collectionKey(item) === collectionKey(process)) || sameNumber[0])?.id || process.id;
+              imported('processes', Store.upsert('processes', financeReason ? withoutProcessFinance(process) : process, 'number'));
+              processesInFile.set(String(process.id), { ...processesInFile.get(String(process.id)), ...process });
             });
             (payload.agenda || []).forEach(record => {
               imported('agenda', Store.upsert('agenda', { id: record.id || uid('agenda'), title: record.title || 'Compromisso importado', date: record.date || isoDate(), source: record.source || 'Arquivo JSON', createdAt: new Date().toISOString(), ...record }));
@@ -3272,12 +3280,15 @@ function getAssistantContextSearchComponent() {
         const records = [...new Map(requested.map(record => [`${record.collection}|${record.id}`, record])).values()];
         const { saved, refused } = savedAndRefused(Store, records);
         const refusedText = refused.length ? ` ${plural(refused.length, 'registro não foi gravado', 'registros não foram gravados')}, porque seu acesso não permite.` : '';
+        const withoutFees = saved.filter(({ collection, id }) => collection === 'processes'
+          && processFinanceWasRefused(Store.state.processes.find(item => String(item.id) === id), processesInFile.get(id), null, PROCESS_FINANCE_FIELDS)).length;
+        const financeText = withoutFees ? ` ${plural(withoutFees, 'processo do arquivo tem', 'processos do arquivo têm')} honorários que não foram gravados. ${financeReason || 'O servidor não aceitou esses dados.'}` : '';
         if (saved.length) {
-          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${refusedText}`);
+          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${refusedText}${financeText}`);
           await Store.flush();
         }
         this.renderAll();
-        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${refusedText}` : `Nenhum registro importado.${refusedText}`, saved.length && !refused.length ? 'success' : 'warning');
+        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${refusedText}${financeText}` : `Nenhum registro importado.${refusedText}`, saved.length && !refused.length && !withoutFees ? 'success' : 'warning');
       } catch (error) {
         Store.state = snapshot;
         this.renderAll();

@@ -37,12 +37,20 @@ export const PROCESS_FINANCE_FORM_FIELDS = Object.freeze([
   'requisitionType', 'requisitionAmount', 'requisitionBank', 'requisitionStatus'
 ]);
 
+/** Todos os que o servidor protege. Os que o formulário não pede nascem no Financeiro, e um arquivo importado pode trazê-los. */
+export const PROCESS_FINANCE_FIELDS = Object.freeze([...PROCESS_FINANCE_FORM_FIELDS, 'feeInstallments', 'receipts', 'expenses', 'rpvAmount']);
+
 const filled = value => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length);
 const textOf = value => (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
 
 /** Situação sozinha não é dado: o formulário já nasce com uma. */
 export function hasProcessFinance(process, fields = PROCESS_FINANCE_FORM_FIELDS) {
   return fields.some(field => !['feeStatus', 'requisitionStatus'].includes(field) && filled(process?.[field]));
+}
+
+/** O processo sem os dados financeiros: o que já está no acervo continua como está. */
+export function withoutProcessFinance(process) {
+  return Object.fromEntries(Object.entries(process).filter(([field]) => !PROCESS_FINANCE_FIELDS.includes(field)));
 }
 
 /** Secretária sem administração do escritório: o servidor não grava financeiro dela, nem com a permissão avulsa (`isSecretaryWorkspaceRestricted`). */
