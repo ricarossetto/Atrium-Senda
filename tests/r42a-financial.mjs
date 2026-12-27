@@ -1,5 +1,5 @@
 /**
- * Lançamento no Financeiro para as suítes das rodadas 42A e 42B, sem navegador: um processo, o formulário preenchido e a
+ * Lançamento no Financeiro para as suítes das rodadas 42A a 42C, sem navegador: um processo, o formulário preenchido e a
  * gravação do próprio módulo. Devolve o processo como ficou.
  */
 import assert from 'node:assert/strict';
@@ -7,22 +7,24 @@ import assert from 'node:assert/strict';
 import { createFinancialFeature } from '../js/features/financial.js';
 
 class Field {
-  constructor(value = '') { Object.assign(this, { value, dataset: {}, options: [], textContent: '', disabled: false }); }
+  constructor(value = '') { Object.assign(this, { value, dataset: {}, options: [], textContent: '', disabled: false, hidden: false, checked: false, listeners: [] }); }
   /** Como na tela: ao trocar as opções de um `<select>`, a primeira fica escolhida. */
   set innerHTML(html) { this.value = /<option value="([^"]*)"/.exec(html)?.[1] ?? this.value; }
   focus() {}
-  addEventListener() {}
+  addEventListener(type, listener) { if (type === 'input') this.listeners.push(listener); }
 }
 
 export function financialEntry(process) {
-  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finSumGross', 'finSumFee', 'finSumNet'].map(id => [id, new Field()]));
+  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finSumGross', 'finSumFee', 'finSumNet', 'finGrossConfirmField', 'finGrossConfirmInput'].map(id => [id, new Field()]));
   const toasts = [];
   const opened = [];
-  const store = { state: { processes: [structuredClone(process)], contacts: [], officeExpenses: [], audit: [] }, upsert() {}, save() {}, audit() {}, flushWithResult: async () => ({ ok: true, discardedCollections: [] }) };
+  const audits = [];
+  const store = { state: { processes: [structuredClone(process)], contacts: [], officeExpenses: [], audit: [] }, upsert() {}, save() {}, audit: (action, detail) => audits.push(detail), flushWithResult: async () => ({ ok: true, discardedCollections: [] }) };
   const feature = createFinancialFeature({
     store, documentRef: { getElementById: id => fields[id] || null, querySelectorAll: () => [], body: { style: {} }, documentElement: { dataset: {} } },
     normalizeText: String, escapeHtml: String, formatCurrency: value => Number(value).toFixed(2), showToast: (text, kind) => toasts.push([kind, text]), onOpenProcess: item => opened.push(item.id)
   });
+  feature.init();
   const submit = async values => {
     const { FormData } = globalThis;
     globalThis.FormData = class { get(name) { return values[name] ?? null; } };
@@ -36,15 +38,16 @@ export function financialEntry(process) {
     for (const [id, value] of Object.entries(values)) {
       assert.equal(fields[id].disabled, false, `campo desligado: ${id}`);
       fields[id].value = value;
+      for (const listener of fields[id].listeners) listener();
       feature.updateModalSummary();
     }
   };
   const send = () => submit({
     processId: fields.finProcessSelect.value, entryType: fields.finTypeSelect.value, status: fields.finStatusSelect.value, grossAmount: fields.finGrossInput.value,
-    feePercentage: fields.finFeePctInput.disabled ? null : fields.finFeePctInput.value
+    feePercentage: fields.finFeePctInput.disabled ? null : fields.finFeePctInput.value, grossConfirmed: fields.finGrossConfirmInput.checked ? 'true' : null
   });
   const preview = () => [fields.finSumFee.textContent, fields.finSumNet.textContent];
-  return { feature, fields, submit, type, send, preview, opened };
+  return { feature, store, fields, submit, type, send, preview, opened, audits };
 }
 
 /** Lançamento novo. */

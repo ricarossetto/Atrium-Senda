@@ -3,7 +3,8 @@
  * do aviso no tema claro e contadores de Configurações (F-05). Da 41O, a retirada da requisição e a situação antiga que
  * travava o formulário (REV41N-OBS-01 e OBS-02). Da 42A, a requisição sem valor ou sem percentual e a cobrança com "Em
  * dia" (REV41O-OBS-01 a OBS-03). Da 42B, a edição que grava o que mostra, a requisição que abre sem percentual e os
- * documentos com lacuna (REV42A-OBS-01, OBS-05 e OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
+ * documentos com lacuna (REV42A-OBS-01, OBS-05 e OBS-06). Da 42C, os campos que não se aplicam, a requisição antiga
+ * confirmada, o êxito sobre a requisição e a passagem para o misto (REV42B-OBS-01 a OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -365,6 +366,122 @@ test('REV42A-OBS-01, OBS-05 e OBS-06: o Financeiro grava o que mostra, a requisi
         assert.match(await document('contrato_honorarios', 'p2'), /Honorários mensais no valor de R\$ 300,00/, label);
         assert.match(await document('contrato_honorarios', 'p4'), /Honorários contratuais de \[PERCENTUAL\]%/, label);
         await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+      });
+    }
+  });
+});
+
+test('REV42B-OBS-01 a OBS-06: o lançamento mostra só o que se aplica, confirma a requisição antiga e não conta o êxito em dobro', async () => {
+  const old = { ...FIXED, feeType: '', feeAmount: null, feePercentage: 30, requisitionType: 'rpv_federal', requisitionStatus: 'aguardando_deposito', economicValue: 30000 };
+  const requested = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: '', feeAmount: null, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  const waived = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeAmount: 0 };
+  const settled = { ...requested, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: 'fixo', feeAmount: 1200, feeStatus: 'quitado' };
+  await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
+      await write({ processes: [old, requested, waived, settled] });
+      const label = `${width}px ${theme}`;
+      const shot = async (page, name, focus) => {
+        if (!SCREENS) return;
+        await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
+        if (focus) await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await screenshot(page, `r42c-${name}-${width}-${theme}`);
+      };
+      await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
+        const shown = selector => page.locator(selector).evaluate(element => element.checkVisibility() && element.getBoundingClientRect().height > 0);
+        const preview = () => page.locator('#finSumGross, #finSumFee, #finSumNet').allTextContents().then(texts => texts.map(text => text.replace('\u00a0', ' ')));
+        const save = async () => {
+          await page.locator('#financialEntryForm button[type="submit"]').click();
+          await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
+        };
+        const start = async (type, id) => {
+          await page.locator('#newFinancialEntryButton').click();
+          await page.selectOption('#finTypeSelect', type);
+          await page.locator('#finLinkSearch').click();
+          await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
+        };
+        const fits = async () => assert.deepEqual(await page.evaluate(() => {
+          const dialog = document.querySelector('#financialEntryBackdrop .financial-entry-modal');
+          return [document.documentElement.scrollWidth <= innerWidth, dialog.scrollWidth <= dialog.clientWidth];
+        }), [true, true], `${label}: nada passa da largura`);
+        await financial(page);
+
+        // Identificação e data só existem em despesa, parcela e recebimento.
+        await page.locator('#newFinancialEntryButton').click();
+        for (const [type, detail] of [['rpv', false], ['exito', false], ['fixo', false], ['mensal', false], ['parcela', true], ['recebimento', true], ['despesa', true], ['rpv', false]]) {
+          await page.selectOption('#finTypeSelect', type);
+          assert.deepEqual([await shown('#finDescriptionInput'), await shown('#finDateInput'), await shown('#finGrossConfirmInput')], [detail, detail, false], `${label}: ${type}`);
+        }
+        await fits();
+        await shot(page, 'rpv-nova');
+        await page.locator('#financialEntryCancel').click();
+
+        // Requisição antiga: salvar sem confirmar não grava; marcar grava o valor à vista.
+        const open = async id => {
+          await page.locator(`[data-financial-record="${id}"]:visible`).first().press('Enter');
+          await page.locator('#financialEntryBackdrop:not(.hidden)').waitFor();
+        };
+        const amount = id => page.evaluate(wanted => window.Atrium.Store.state.processes.find(item => item.id === wanted).requisitionAmount ?? null, id);
+        await open('p1');
+        assert.deepEqual([await shown('#finGrossConfirmInput'), await page.locator('#finGrossConfirmInput').isChecked()], [true, false], label);
+        const box = await page.locator('#finGrossConfirmField').boundingBox();
+        assert.ok(box.height >= 44, `${label}: área de toque de ${box.height}px`);
+        await fits();
+        await shot(page, 'requisicao-antiga', '#finGrossConfirmField');
+        await save();
+        assert.equal(await amount('p1'), null, label);
+        await open('p1');
+        assert.equal(await page.locator('#finGrossConfirmInput').isChecked(), false, `${label}: a marca não fica de um lançamento para o outro`);
+        await page.locator('#finGrossConfirmInput').focus();
+        await page.keyboard.press('Space');
+        await save();
+        assert.equal(await amount('p1'), 30000, label);
+        await open('p1');
+        assert.equal(await shown('#finGrossConfirmInput'), false, label);
+        await page.locator('#financialEntryCancel').click();
+
+        // Honorário de R$ 0,00 não trava o percentual.
+        await start('rpv', 'p3');
+        await page.fill('#finGrossInput', '10000');
+        assert.equal(await page.locator('#finFeePctInput').isDisabled(), false, label);
+        await page.fill('#finFeePctInput', '20');
+        assert.deepEqual(await preview(), ['R$ 10.000,00', 'R$ 2.000,00', 'R$ 8.000,00'], label);
+        await shot(page, 'honorario-zero', '#finFeePctHint');
+        await save();
+
+        // Êxito em processo com requisição: vale o valor dela.
+        await start('exito', 'p2');
+        await page.fill('#finGrossInput', '2000');
+        await page.fill('#finFeePctInput', '20');
+        assert.deepEqual(await preview(), ['R$ 10.000,00', 'R$ 2.000,00', 'R$ 8.000,00'], label);
+        assert.match(await page.locator('#finFeePctHint').textContent(), /requisição do processo/, label);
+        await fits();
+        await shot(page, 'exito-com-requisicao', '#finFeePctHint');
+        await save();
+        assert.equal(await page.locator('#finMetricHonorarios').textContent(), 'R$\u00a013.000,00', `${label}: 9.000 + 2.000 + 2.000`);
+
+        // Do êxito para o misto: o valor calculado sai do campo fixo.
+        await openProcess(page, 'p2');
+        assert.equal(await page.locator('#field-feeAmount').inputValue(), '2000', label);
+        await page.selectOption('#field-feeType', 'misto');
+        assert.equal(await page.locator('#field-feeAmount').inputValue(), '', label);
+        await page.selectOption('#field-feeType', 'exito');
+        assert.equal(await page.locator('#field-feeAmount').inputValue(), '2000', label);
+        await page.selectOption('#field-feeType', 'misto');
+        await page.fill('#field-feeAmount', '1200');
+        await shot(page, 'misto', '#field-feeAmount');
+        await saveForm(page);
+        const row = (await financial(page)).rows.find(text => text.includes('Bia Teste'));
+        assert.match(row, /3\.200,00/, label);
+        assert.doesNotMatch(row, /%/, `${label}: 20% não explica o valor`);
+        await shot(page, 'financeiro');
+
+        assert.equal(await page.evaluate(() => window.portalApp.openDocumentGenerator({ type: 'prestacao_contas_rpv', processId: 'p4' })), true);
+        assert.match(await page.locator('#docGenPreviewText').inputValue(), /R\$ 10\.000,00\n.*R\$ \[VALOR DOS HONORÁRIOS\]\n.*R\$ \[VALOR LÍQUIDO\]/, `${label}: fixo quitado não é descontado de novo`);
+        await shot(page, 'prestacao-quitado');
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+        await page.evaluate(() => window.Atrium.Store.flush());
+        const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.requisitionAmount ?? null]]));
+        assert.deepEqual(saved, { p1: ['', 30, null, 30000], p2: ['misto', 20, 1200, 10000], p3: ['fixo', 20, null, 10000], p4: ['fixo', null, 1200, 10000] }, label);
       });
     }
   });
