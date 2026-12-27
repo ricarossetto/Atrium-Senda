@@ -71,9 +71,22 @@ export function hasRequisition(process) {
       && informed(process, 'requisitionStatus') && process.requisitionStatus !== AUTOMATIC_REQUISITION_STATUS);
 }
 
-/** Valor bruto da requisição, ou zero quando não há requisição: o valor da causa não entra em honorário previsto. */
+/**
+ * Valor bruto da requisição. Zero quando não há requisição ou quando ninguém informou o valor dela: o valor da causa não
+ * entra em honorário previsto. `economicValue` só vale em registro antigo, sem a marca de valor da causa.
+ */
 export function requisitionGross(process) {
-  return hasRequisition(process) ? process.requisitionAmount ?? process.rpvAmount ?? process.economicValue ?? 0 : 0;
+  if (!hasRequisition(process)) return 0;
+  return process.requisitionAmount ?? process.rpvAmount ?? (process.economicValueIsCaseValue === true ? 0 : process.economicValue) ?? 0;
+}
+
+/**
+ * A edição mostra que `economicValue`, ainda sem a marca, é o valor da causa: a requisição tinha valor próprio, que foi
+ * apagado, ou acaba de ser criada sem valor. `stored` é o processo como estava antes.
+ */
+export function revealsCaseValue(process, stored = {}) {
+  if (!informed(process, 'economicValue') || process.economicValueIsCaseValue === true || informed(process, 'requisitionAmount')) return false;
+  return informed(stored, 'requisitionAmount') || (hasOwnRequisition(process) && !hasRequisition(stored));
 }
 
 /**
@@ -91,12 +104,14 @@ export function requisitionStatusOf(process, stored = process) {
 
 /** O que a edição grava da requisição, além do que a tela enviou. `stored` é o processo como estava antes dela. */
 export function requisitionToSave(process, stored = {}) {
-  // Retirar tipo e valor retira a requisição inteira, também a cópia que a migração deixou no campo antigo.
-  const withdrawn = hasShownRequisition(stored) && !hasShownRequisition(process) && informed(process, 'rpvAmount') ? { rpvAmount: null } : {};
+  // Retirar tipo e valor retira a requisição inteira, e apagar o valor apaga também a cópia que a migração deixou no campo antigo.
+  const erased = (hasShownRequisition(stored) && !hasShownRequisition(process)) || (informed(stored, 'requisitionAmount') && !informed(process, 'requisitionAmount'));
+  const withdrawn = erased && informed(process, 'rpvAmount') ? { rpvAmount: null } : {};
   const requisitionStatus = requisitionStatusOf({ ...process, ...withdrawn }, stored);
   // Requisição antiga que passa a "Requisitado": o valor vai para o campo próprio, senão ela deixaria de existir.
   const moved = !hasOwnRequisition(process) && hasRequisition(stored) && requisitionStatus === AUTOMATIC_REQUISITION_STATUS ? { requisitionAmount: stored.economicValue } : {};
-  return { requisitionStatus, ...withdrawn, ...moved };
+  const marked = revealsCaseValue({ ...process, ...moved }, stored) ? { economicValueIsCaseValue: true } : {};
+  return { requisitionStatus, ...withdrawn, ...moved, ...marked };
 }
 
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */

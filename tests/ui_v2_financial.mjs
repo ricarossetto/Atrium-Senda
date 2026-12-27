@@ -18,7 +18,9 @@ console.log('===============================================================\n')
 assert.equal((portalSource.match(/createFinancialFeature\s*\(/g) || []).length, 1, 'Deve existir uma única Financial Feature.');
 assert.doesNotMatch(`${featureSource}\n${portalSource}`, /state\.(?:financial|financialEntries|payments|ledger)|financialStore/);
 assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|\bsave\s*\(|\bflush\s*\(|\baudit\s*\(|setInterval|state\./);
-assert.match(featureSource, /proc\.requisitionAmount \?\? proc\.rpvAmount \?\? proc\.economicValue \?\? 0/);
+// A base da requisição vem da regra comum às telas, que não usa o valor da causa.
+assert.match(featureSource, /const gross = finiteAmount\(requisitionGross\(proc\)\)/);
+assert.doesNotMatch(featureSource, /economicValue/);
 assert.match(featureSource, /hasFeeAmount \? roundCents\(finiteAmount\(proc\.feeAmount\)\) : roundCents\(gross \* feePct \/ 100\)/);
 assert.match(featureSource, /Math\.max\(0, roundCents\(gross - feeAmount\)\)/);
 assert.match(featureSource, /if \(submittingEntry\) return/);
