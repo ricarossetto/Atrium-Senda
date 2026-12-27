@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { chargesFeesAgain, expectedFees, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, sameValue } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { chargesFeesAgain, expectedFees, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, sameValue } from '../core/plan-access.js?v=3.6.1-r42b.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';

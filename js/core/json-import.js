@@ -1,5 +1,5 @@
 import { cleanCnj, formatCnj } from './cnj.js?v=3.5.0';
-import { withoutProcessFinance } from './plan-access.js?v=3.6.1-r42a.2';
+import { withoutProcessFinance } from './plan-access.js?v=3.6.1-r42b.1';
 import { isoDate, uid } from './store.js?v=3.6.1-r41l.1';
 
 /** O arquivo traz o campo? Vazio e lista vazia não apagam o que está cadastrado nem substituem o valor inicial. */

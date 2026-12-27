@@ -1,6 +1,6 @@
 import { iconSvg } from '../views/ui-v2/primitives.js?v=3.5.0';
 import { linkedProcessFinder } from '../core/office-scope.js?v=3.6.1-r40i.3';
-import { requisitionStatusOf } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { requisitionStatusOf } from '../core/plan-access.js?v=3.6.1-r42b.1';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 
 const GROUPS = Object.freeze({

@@ -4,15 +4,15 @@ import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.j
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
-import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r42a.2';
+import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r42b.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
-import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.6.1-r42a.2';
+import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.6.1-r42b.1';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r42b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';

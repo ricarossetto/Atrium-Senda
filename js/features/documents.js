@@ -1418,5 +1418,5 @@ ${id.lawyerOab} - ${id.officeName}`;
 }
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { expectedFees, hasNoFees, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42a.2';
+import { expectedFees, hasNoFees, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
