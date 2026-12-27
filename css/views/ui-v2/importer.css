@@ -150,19 +150,15 @@ html[data-ui="v2"] #view-importer .importer-steps li div {
 }
 
 html[data-ui="v2"] #view-importer .importer-steps strong {
-  overflow: hidden;
   color: inherit;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
 }
 
 html[data-ui="v2"] #view-importer .importer-steps small {
-  overflow: hidden;
   color: var(--v2-color-muted-foreground);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
 }
 
 html[data-ui="v2"] #view-importer .importer-steps li[data-state="complete"],
@@ -187,6 +183,8 @@ html[data-ui="v2"] #view-importer .importer-steps li[data-state="current"] > spa
   background: var(--v2-color-primary);
   border-color: var(--v2-color-primary);
 }
+
+html[data-ui="v2"] #view-importer #importerCommitButton:disabled { opacity: .55; cursor: not-allowed; box-shadow: none; }
 
 html[data-ui="v2"] #view-importer .importer-grid {
   grid-template-columns: minmax(0, 1.45fr) minmax(280px, .75fr);
@@ -574,11 +572,13 @@ html[data-ui="v2"] #view-integrations .importer-integration-card {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 1100px) {
   html[data-ui="v2"] #view-importer .importer-steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
+@media (max-width: 700px) {
   html[data-ui="v2"] #view-importer .importer-preview-card > .card-heading {
     grid-template-columns: 1fr;
     align-items: start;

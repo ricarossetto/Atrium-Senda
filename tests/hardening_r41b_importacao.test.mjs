@@ -210,7 +210,7 @@ test('R41A-P2-04: o que o servidor recusa aparece na mensagem, na revisão e na 
       if (enforced) {
         assert.deepEqual(state.tasks.map(item => item.title), ['Minha']);
         assert.match(toasts.at(-1).join(' '), /^warning Importação concluída com pendências: 1 processo, 2 contatos e 1 tarefa; 2 registros não gravados por falta de acesso\.$/);
-        assert.match(elements.importerNotices.innerHTML, /Não foram gravados: 1 processo, 0 contatos e 1 tarefa, porque seu acesso não permite/);
+        assert.match(elements.importerNotices.innerHTML, /Não foram gravados: 1 processo e 1 tarefa, porque seu acesso não permite/);
         assert.equal(elements.importerPreviewCard.classList.contains('hidden'), false, 'a revisão continua aberta');
         assert.match(entry.detail, /^1 processo, 2 contatos e 1 tarefa importados.*; 2 registros não gravados por falta de acesso/);
       } else {

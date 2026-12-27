@@ -35,6 +35,9 @@ export function savedAndRefused(store, records) {
   return { saved: records.filter(isSaved), refused: records.filter(record => !isSaved(record)) };
 }
 
+/** “a”, “a e b”, “a, b e c”. */
+const joinNames = items => (items.length > 1 ? `${items.slice(0, -1).join(', ')} e ${items.at(-1)}` : items.join(''));
+
 const MAX_LISTED_COLUMNS = 12;
 
 /** Colunas com dados que não vão para nenhum registro. Sem o aviso, um prazo em coluna de título desconhecido sumiria calado. */
@@ -48,6 +51,13 @@ export function unusedColumnsNotice(columns) {
     : `${names.length} colunas têm dados que não serão importados: ${listed}${rest}. Se precisar deles, use nos títulos os nomes do modelo e envie de novo.`;
 }
 
+/** Coluna que o servidor já explicou, com outra orientação, não aparece de novo no aviso geral. */
+const withoutAdvice = ({ unusedColumns, withheldColumns }) => (Array.isArray(unusedColumns) ? unusedColumns : [])
+  .filter(name => !(Array.isArray(withheldColumns) ? withheldColumns : []).includes(name));
+
+/** Sem nenhum registro não há o que confirmar: a revisão fica só com o motivo. */
+const hasRecords = data => ['processes', 'contacts', 'tasks'].some(collection => data?.[collection]?.length > 0);
+
 const REFUSED_REASON = 'seu acesso não permite gravar com os dados informados';
 
 export function createImporterFeature({
@@ -57,6 +67,7 @@ export function createImporterFeature({
   secureFetch = (...args) => windowRef?.KellerAuth?.secureFetch(...args),
   escapeHtml = defaultEscapeHtml,
   showToast = () => {},
+  financeNotice = () => '',
   upsertProcess = () => {},
   upsertContact = () => {},
   upsertTask = () => {},
@@ -168,6 +179,7 @@ export function createImporterFeature({
           throw new Error(error.message || 'Não foi possível ler a planilha.');
         }
         const result = await response.json();
+        const withFees = (Array.isArray(result.processes) ? result.processes : []).filter(process => process?.feeType || (process?.feePercentage ?? '') !== '').length;
         return {
           ok: true,
           filename: result.filename || file.name,
@@ -176,7 +188,7 @@ export function createImporterFeature({
           contacts: Array.isArray(result.contacts) ? result.contacts : [],
           tasks: Array.isArray(result.tasks) ? result.tasks : [],
           preview: Array.isArray(result.preview) ? result.preview : [],
-          notices: [...(Array.isArray(result.notices) ? result.notices.map(String) : []), unusedColumnsNotice(result.unusedColumns)].filter(Boolean)
+          notices: [...(Array.isArray(result.notices) ? result.notices.map(String) : []), withFees ? financeNotice(withFees) : '', unusedColumnsNotice(withoutAdvice(result))].filter(Boolean)
         };
       } catch (error) {
         return {
@@ -243,6 +255,8 @@ export function createImporterFeature({
         }
       }
       this.renderNotices(data.notices);
+      const commitBtn = byId('importerCommitButton');
+      if (commitBtn) commitBtn.disabled = !hasRecords(data);
       const previewRows = data.preview || [];
       if (!previewRows.length) {
         presentation?.onPreview?.(data);
@@ -353,7 +367,7 @@ export function createImporterFeature({
     async commit() {
       if (isCommitting) return false;
       const data = importedSpreadsheetData;
-      if (!data) return false;
+      if (!data || !hasRecords(data)) return false;
       isCommitting = true;
       const commitBtn = byId('importerCommitButton');
       if (commitBtn) commitBtn.disabled = true;
@@ -381,9 +395,18 @@ export function createImporterFeature({
         const { saved, refused } = savedAndRefused(store, everyRecord);
         const total = (records, collection) => records.filter(record => record.collection === collection).length;
         const listOf = records => `${plural(total(records, 'processes'), 'processo', 'processos')}, ${plural(total(records, 'contacts'), 'contato', 'contatos')} e ${plural(total(records, 'tasks'), 'tarefa', 'tarefas')}`;
+        const refusedList = records => joinNames([
+          [total(records, 'processes'), 'processo', 'processos'], [total(records, 'contacts'), 'contato', 'contatos'], [total(records, 'tasks'), 'tarefa', 'tarefas']
+        ].filter(([count]) => count > 0).map(entry => plural(...entry)));
         if (refused.length && !saved.length) {
           // Nada mudou no acervo: a revisão continua aberta, com o motivo, e a auditoria não registra importação.
           this.renderNotices([`Nada foi importado: ${REFUSED_REASON}. Fale com quem administra o escritório.`], 'danger');
+          showToast('Nada foi importado. Confira o motivo na revisão.', 'error');
+          onRenderAll();
+          return false;
+        }
+        if (!saved.length) {
+          this.renderNotices(['Nada foi importado: nenhum registro da planilha pôde ser aproveitado. Se os processos foram excluídos da carteira, use “Reativar descoberta” em Processos e importe de novo.'], 'danger');
           showToast('Nada foi importado. Confira o motivo na revisão.', 'error');
           onRenderAll();
           return false;
@@ -400,7 +423,7 @@ export function createImporterFeature({
         await store.flush();
         if (failed || refused.length) {
           if (batch) this.renderOutcomes(outcomes);
-          if (refused.length) this.renderNotices([`Não foram gravados: ${listOf(refused)}, porque ${REFUSED_REASON}. Confira o vínculo com o processo ou fale com quem administra o escritório.`]);
+          if (refused.length) this.renderNotices([`Não foram gravados: ${refusedList(refused)}, porque ${REFUSED_REASON}. Confira o vínculo com o processo ou fale com quem administra o escritório.`]);
           showToast(`Importação concluída com pendências: ${listOf(saved)}${failed ? `; ${plural(failed, 'arquivo', 'arquivos')} com falha` : ''}${refusedText}.`, 'warning');
         } else {
           this.reset();
