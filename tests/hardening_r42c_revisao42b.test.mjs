@@ -136,6 +136,7 @@ test('REV42B-OBS-03: o Financeiro só mostra o percentual quando ele explica o v
   const label = fees => financialView([{ ...REQUEST, ...fees }]).rows[0].split(' | ')[0];
   assert.equal(label({ feeType: 'misto', feePercentage: 30, feeAmount: 1200 }), 'RPV / Alvará');
   assert.equal(label({ feeType: 'fixo', feePercentage: 30, feeAmount: 1200 }), 'RPV / Alvará');
+  assert.equal(label({ feeType: 'fixo', feePercentage: 30, feeAmount: 3000 }), 'RPV / Alvará', 'fixo que coincide com o percentual continua fixo');
   assert.equal(label({ feeType: 'exito', feePercentage: 0, feeAmount: 500 }), 'RPV / Alvará');
   for (const [fees, expected] of [[{ feeType: 'exito', feePercentage: 30, feeAmount: 999 }, '30'], [{ feePercentage: 12.5 }, '12.5'], [{ feePercentage: 0 }, '0'], [{ feeType: 'misto', feePercentage: 30 }, '30'], [{ feePercentage: 30, requisitionAmount: null }, '30']]) {
     assert.equal(label(fees), `RPV / Alvará (${expected}%)`, JSON.stringify(fees));
@@ -159,6 +160,8 @@ test('REV42B-OBS-03: passar de êxito para misto não conta o êxito duas vezes'
     assert.deepEqual([withFixed.feeAmount, ...everyScreen(withFixed)], [1200, ...all('4200.00')], 'R$ 1.200 + 30% de R$ 10.000');
     const same = await (await open(request)).set({ feeType: 'misto', feeAmount: '3000', feePercentage: '20' }).save();
     assert.deepEqual([same.feeAmount, same.feePercentage], [3000, 20], 'o que a pessoa digita fica, mesmo igual ao que saiu');
+    const before = await (await open(request)).set({ feeAmount: '1200' }).set({ feeType: 'misto' }).save();
+    assert.equal(before.feeAmount, 1200, 'a parte fixa digitada antes de trocar o tipo também fica');
     const back = await (await open(request)).set({ feeType: 'misto' }).set({ feeType: 'exito' }).save();
     assert.deepEqual([back.feeType, back.feeAmount], ['exito', 3000], 'desistir devolve o valor');
     const typed = await (await open(request)).set({ feeType: 'misto', feeAmount: '1200' }).set({ feeType: 'fixo' }).save();

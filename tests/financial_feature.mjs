@@ -171,7 +171,8 @@ for (const expected of [
 }
 assert.match(allHtml, /RPV-ZERO[\s\S]*RPV \/ Alvará \(0%\)[\s\S]*BRL 0\.00[\s\S]*BRL 0\.00[\s\S]*BRL 0\.00/);
 assert.match(allHtml, /RPV-FALLBACK[\s\S]*RPV \/ Alvará \(20%\)[\s\S]*BRL 1000\.00[\s\S]*BRL 200\.00[\s\S]*BRL 800\.00/);
-assert.match(allHtml, /RPV-ECONOMIC[\s\S]*RPV \/ Alvará \(25%\)[\s\S]*BRL 2000\.00[\s\S]*BRL 600\.00[\s\S]*BRL 1400\.00/);
+// Valem os R$ 600 informados, que não são 25% de R$ 2.000: a linha não mostra o percentual.
+assert.match(allHtml, /RPV-ECONOMIC(?:(?!<\/tr>)[\s\S])*>RPV \/ Alvará<(?:(?!<\/tr>)[\s\S])*BRL 2000\.00[\s\S]*BRL 600\.00[\s\S]*BRL 1400\.00/);
 assert.match(allHtml, /RPV-UNKNOWN[\s\S]*BRL 100\.00[\s\S]*BRL 200\.00[\s\S]*BRL 0\.00/);
 
 listeners.financialFilters[0].listener({ target: { closest: () => filterButtons[1] } });

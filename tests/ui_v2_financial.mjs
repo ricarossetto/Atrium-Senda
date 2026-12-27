@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { prepareUiV2FinancialFixture, prepareUiV2Page, startUiV2Session } from './ui_v2_helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const [featureSource, presenterSource, portalSource] = await Promise.all([
+const [featureSource, planSource, presenterSource, portalSource] = await Promise.all([
   readFile(path.join(ROOT, 'js/features/financial.js'), 'utf8'),
+  readFile(path.join(ROOT, 'js/core/plan-access.js'), 'utf8'),
   readFile(path.join(ROOT, 'js/views/ui-v2/financial-presenter.js'), 'utf8'),
   readFile(path.join(ROOT, 'js/portal.js'), 'utf8')
 ]);
@@ -28,7 +29,7 @@ assert.match(featureSource, /Math\.max\(0, roundCents\(gross - feeAmount\)\)/);
 assert.match(featureSource, /if \(submittingEntry\) return/);
 assert.match(featureSource, /store\.state = stateBeforeSubmit/);
 // O que cada tipo grava está em uma função só, usada pela prévia e pela gravação.
-assert.match(featureSource, /FEE_FIELD = Object\.freeze\(\{ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' \}\)/);
+assert.match(planSource, /export const FEE_FIELD = Object\.freeze\(\{ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' \}\)/);
 assert.equal((featureSource.match(/^\s+(?:if \(!isDetailEntry\) )?applyFeeEntry\(/gm) || []).length, 2, 'Prévia e gravação usam a mesma função.');
 assert.match(featureSource, /type === 'rpv'[\s\S]*requisitionAmount = gross[\s\S]*FEE_FIELD\[type\]\] = gross[\s\S]*feeAmount = roundCents\(gross \* finiteAmount\(percentage\) \/ 100\)/);
 
