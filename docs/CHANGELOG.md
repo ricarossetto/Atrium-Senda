@@ -39,6 +39,13 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Datas e horários**: tarefa ou compromisso com data ou horário que não existe é recusado, com o nome do registro e do campo. Escritas comuns de horário, como "14h30min", "14:00h", "14 horas", "14:00-15:00", "das 14 às 15h" e "22h às 24h", e plantões de até 16 horas são aceitos; intervalo invertido, como "14h às 13h", é recusado. O que já estava gravado continua abrindo.
 - **Teclado e leitor de tela**: ordenar, filtrar e exportar em Relatórios e enviar o relato de erro mantêm o cursor no controle usado; a recusa ao salvar um papel é anunciada.
 - **Aparência**: títulos das colunas numéricas de Relatórios alinham com os números; a lista da busca não fica mais sob o menu lateral em telas de largura média; textos longos quebram a linha em Auditoria, Configurações e Processos; e os botões que excluem têm um estilo só.
+- **Honorários e requisições do processo**: quando a edição não inclui o Financeiro ou o perfil não pode gravar esses dados, o formulário explica o motivo em vez de aceitar o que não seria salvo. O que já estava cadastrado aparece só para consulta. A revisão da planilha informa quantos processos têm honorários que não serão gravados.
+- **Planilha sem nada para importar**: a confirmação fica desligada, e a tela não anuncia mais uma importação concluída com zero itens. A lista do que não foi gravado mostra só o que existe, e a mesma coluna não aparece mais em dois avisos com orientações diferentes.
+- **Falta de conexão**: o relato de erro, a exportação da auditoria e a do diagnóstico explicam o problema em português, assim como a consulta aos índices do Banco Central.
+- **Configurações em telas de largura média**: selos, rótulos e botões do Diagnóstico e das Cópias ficam dentro dos cartões, sem palavras partidas. Em Escritório, os formulários de equipe e de novo membro e o catálogo de papéis cabem no cartão, e o papel de cada membro cabe na tela do celular. Com o acervo bloqueado, quem não administra vê só o aviso.
+- **Atendimentos em telas de largura média**: os nomes das etapas não ficam mais sobre os números, e os títulos da lista não se encostam.
+- **Formulários**: em Compromisso, “Salvar” fica à vista sem rolar. Em Processo, passar de um campo a outro não desloca mais o título e o botão para fora da tela.
+- **Textos e detalhes**: as etiquetas de prazo e de audiência ficam legíveis no tema claro; pontos usam vírgula decimal; Documentos mostra a data no formato brasileiro e “Visualizar”; o Diagnóstico informa a versão instalada; a confirmação de identidade tem o botão “Confirmar”; e a exportação da auditoria aparece só para quem pode usá-la.
 
 ### Segurança
 
