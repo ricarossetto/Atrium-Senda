@@ -8,7 +8,8 @@
  * em requisição não confirmada e do valor retirado no misto, e o recibo com honorário zero (REV42C-OBS-01 a OBS-03). Da
  * 42E, a soma da parte fixa com o êxito em destaque no formulário e no gerador de documentos, e o aviso do lançamento que
  * muda o tipo (REV42D-OBS-01 a OBS-04). Da 42F, o aviso da soma no contrato, a requisição que só tem o campo antigo e o
- * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
+ * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Da 42G, o contrato completo para quem segue o aviso
+ * (REV42F-OBS-01). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -613,7 +614,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           if (!SCREENS) return;
           await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
           await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
-          await screenshot(page, `r42f-${name}-${width}-${theme}`);
+          await screenshot(page, `r42g-${name}-${width}-${theme}`);
         };
         /** O texto à vista, inteiro, dentro do painel e sem nada por cima, com o contraste sobre o próprio fundo. */
         const notice = selector => page.locator(selector).evaluate(element => {
@@ -683,7 +684,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.selectOption('#docGenTypeSelect', 'contrato_honorarios');
         assert.match((await page.locator('#docGenPreviewText').inputValue()).replaceAll('\u00a0', ' '), /Honorários mistos no valor fixo de R\$ 3\.000,00, acrescidos de 30% sobre o êxito/, label);
         const contract = await notice('#docGenNotice');
-        assert.match(contract.text, /^Confira os honorários antes de emitir: o contrato soma R\$ 3\.000,00 \+ 30% sobre o êxito\. .* apague esse valor no processo\.$/, label);
+        assert.match(contract.text, /^Confira os honorários antes de emitir: o contrato soma R\$ 3\.000,00 \+ 30% sobre o êxito\. .* apague esse valor no processo e mude o tipo para Êxito\.$/, label);
         highlighted(contract, 'o aviso do contrato');
         await shot('contrato-soma', '#docGenNotice');
         await page.evaluate(() => window.portalApp.closeDocumentGenerator());
@@ -691,11 +692,15 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         assert.equal(await page.locator('#docGenNotice').isVisible(), false, label);
         await page.evaluate(() => window.portalApp.closeDocumentGenerator());
 
-        // Seguir o aviso corrige o previsto.
+        // Seguir o aviso do contrato corrige o previsto e deixa a cláusula completa.
         await openProcess(page, 'p1');
         await page.fill('#field-feeAmount', '');
-        assert.equal(await page.locator(NOTICE).textContent(), '', label);
+        await page.selectOption('#field-feeType', 'exito');
+        assert.deepEqual([await page.locator('#field-feeAmount').inputValue(), await page.locator(NOTICE).textContent()], ['', ''], label);
         await saveForm(page);
+        assert.match(await generate('contrato_honorarios', 'p1'), /Honorários contratuais de 30% \(quota litis\)/, label);
+        assert.equal(await page.locator('#docGenNotice').isVisible(), false, label);
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
 
         // Sem requisição, o aviso diz que o percentual ainda não entra no previsto.
         await openProcess(page, 'p2');
@@ -737,7 +742,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.locator('#financialEntryCancel').click();
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p1: ['misto', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p1: ['exito', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });

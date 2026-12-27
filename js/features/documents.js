@@ -59,8 +59,11 @@ function contractFeeType(process) {
   return FEE_TYPE_ALIASES[type] || type;
 }
 
-/** O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio. */
-const doubleCountNotice = (sum, fixed) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(fixed)} for o próprio êxito, ele está somado duas vezes: apague esse valor no processo.`;
+/**
+ * O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio. `also`: o
+ * que mais fazer, além de apagar o valor, para o documento ficar completo.
+ */
+const doubleCountNotice = (sum, fixed, also = '') => `Confira os honorários antes de emitir: ${sum}. Se ${reais(fixed)} for o próprio êxito, ele está somado duas vezes: apague esse valor no processo${also}.`;
 
 /**
  * Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta.
@@ -81,11 +84,15 @@ function contractFees(process) {
   if (type === 'fixo') return only(`Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`);
   if (type === 'mensal') return only(`Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`);
   if (type === 'horas') return only('Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.');
+  // Sem o valor fixo e sem mensalidade, o misto não tem parte em reais, e a cláusula ficaria com a lacuna dela. Processo sem
+  // tipo passa sozinho à cláusula do êxito.
+  const staysMixed = isInformed(process?.feeType) || hasMonthly;
+  const also = staysMixed && !(Number(process?.feeMonthly) > 0) ? ' e mude o tipo para Êxito' : '';
   const parts = hasMonthly ? (hasAmount ? `valor fixo de ${amount} e mensal de ${monthly}` : `valor mensal de ${monthly}`) : `valor fixo de ${amount}`;
   return {
     clause: `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`,
     notice: Number(process?.feeAmount) > 0 && Number(process?.feePercentage) > 0
-      ? doubleCountNotice(`o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`, process.feeAmount) : ''
+      ? doubleCountNotice(`o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`, process.feeAmount, also) : ''
   };
 }
 
