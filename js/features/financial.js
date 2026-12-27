@@ -922,6 +922,9 @@ export function createFinancialFeature({
         showToast?.('Tipo de lançamento financeiro não reconhecido.', 'error');
         return;
       }
+      // Sem requisição, "Pago e Repassado" só quitava os honorários: lançá-los como não quitados retira a quitação antiga.
+      if (['exito', 'fixo', 'mensal'].includes(entryType) && !isSettledFinancialStatus(status)
+        && isSettledFinancialStatus(process.requisitionStatus) && !hasRequisition(process)) process.requisitionStatus = '';
       process.updatedAt = new Date().toISOString();
       process.financialUpdatedAt = process.updatedAt;
 

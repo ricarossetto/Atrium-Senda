@@ -12,7 +12,7 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasProcessFinance, hasRequisition, requisitionStatusOf } from '../core/plan-access.js?v=3.6.1-r41n.1';
+import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r41n.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -1750,22 +1750,55 @@ export function createProcessesFeature({
       });
     },
 
-    /** A situação só pode ser escolhida com requisição (tipo ou valor). Ao informar uma, começa em "Requisitado"; ao retirar, fica vazia. */
+    /**
+     * A situação só pode ser escolhida com requisição (tipo ou valor). Ao informar uma, começa em "Requisitado"; ao retirar,
+     * fica vazia. A que já estava gravada sem tipo nem valor (registro antigo) pode ser mantida ou retirada.
+     */
     bindRequisitionStatus(defaults) {
-      const [type, amount, status] = ['requisitionType', 'requisitionAmount', 'requisitionStatus'].map(name => byId(`field-${name}`));
+      const field = name => byId(`field-${name}`);
+      const [type, amount, status] = ['requisitionType', 'requisitionAmount', 'requisitionStatus'].map(field);
       if (!type || !amount || !status) return;
-      const active = () => hasRequisition({ ...defaults, requisitionType: type.value, requisitionAmount: amount.value });
-      const withoutRequisition = hasRequisition(defaults) ? '' : status.value;
-      let chosen = status.value || 'requisitado';
-      status.disabled = !active();
-      const sync = () => {
-        if (status.disabled !== active()) return;
-        if (!status.disabled) chosen = status.value;
-        status.disabled = !active();
-        status.value = status.disabled ? withoutRequisition : chosen;
+      const informed = () => hasOwnRequisition({ requisitionType: type.value, requisitionAmount: amount.value });
+      const recorded = informed() ? '' : status.value;
+      const oldRequisition = !informed() && hasRequisition(defaults);
+      let present = informed();
+      let withRequisition = null;
+      let withoutRequisition = recorded;
+      let reviewCharge = () => {};
+      const apply = () => {
+        status.disabled = !present && !recorded && !oldRequisition;
+        for (const option of status.options || []) option.disabled = !present && !oldRequisition && !['', recorded].includes(option.value);
       };
+      const sync = () => {
+        if (present === informed()) return;
+        if (present) withRequisition = status.value;
+        else withoutRequisition = status.value;
+        present = !present;
+        status.value = present ? withRequisition ?? (status.value || 'requisitado') : withoutRequisition;
+        apply();
+        reviewCharge();
+      };
+      apply();
       type.addEventListener('change', sync);
       amount.addEventListener('input', sync);
+
+      const feeStatus = field('feeStatus');
+      if (recorded !== 'repassado' || oldRequisition || !feeStatus) return;
+      // Aqui "Pago e Repassado" só quita os honorários. Cobrar de novo retira a quitação, à vista de quem edita; desfazer a devolve.
+      const fees = ['feeAmount', 'feeMonthly', 'feePercentage'].map(field).filter(Boolean);
+      const initialStatus = feeStatus.value;
+      const initialFees = fees.map(({ value }) => value);
+      let chosenByHand = false;
+      reviewCharge = () => {
+        if (present || chosenByHand) return;
+        const charged = feeStatus.value === initialStatus
+          ? feeStatus.value === 'pendente' && fees.some(({ value }, index) => value !== initialFees[index])
+          : !['quitado', 'repassado'].includes(feeStatus.value);
+        status.value = charged ? '' : recorded;
+      };
+      status.addEventListener('change', () => { chosenByHand ||= !present; });
+      feeStatus.addEventListener('change', reviewCharge);
+      for (const fee of fees) fee.addEventListener('input', reviewCharge);
     },
 
     updateCnjAssist() {
@@ -1895,7 +1928,7 @@ export function createProcessesFeature({
         ...Object.fromEntries(PROCESS_FINANCE_FORM_FIELDS.filter(field => Object.hasOwn(informed, field)).map(field => [field, informed[field]])),
         updatedAt: new Date().toISOString()
       };
-      record.requisitionStatus = requisitionStatusOf(record, stored);
+      Object.assign(record, requisitionToSave(record, stored));
       store.upsert('processes', record);
       store.audit('Processo atualizado', `${record.number || 'sem número'} · honorários e requisição`, { type: 'process', id: record.id });
       return record;
@@ -1997,7 +2030,6 @@ export function createProcessesFeature({
         responsibleUserIds,
         updatedAt: new Date().toISOString()
       };
-      record.requisitionStatus = requisitionStatusOf(record, defaults);
       // Campo que o formulário não pediu continua como está no acervo, sem virar uma alteração que o servidor recusaria.
       if (financeWriteBlock(windowRef)) {
         const stored = editing ? (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;
@@ -2005,6 +2037,8 @@ export function createProcessesFeature({
           if (stored?.[field] === undefined) delete record[field];
           else record[field] = stored[field];
         }
+      } else {
+        Object.assign(record, requisitionToSave(record, defaults));
       }
       store.upsert('processes', record);
 
@@ -2380,7 +2414,7 @@ function mergeExternalProcess(existing, incoming) {
   const officialFields = new Set(['court', 'actionType', 'subject', 'datajudAlias', 'collectedAt']);
   const authoritativeExternal = /DataJud|CNJ/i.test(String(external.source || ''));
   for (const [field, value] of Object.entries(external)) {
-    if (!meaningful(value) || ['lastMovement', 'lastMovementAt', 'movements', 'monitoredTermIds', 'source'].includes(field)) continue;
+    if (!meaningful(value) || ['lastMovement', 'lastMovementAt', 'movements', 'monitoredTermIds', 'source', 'economicValueIsCaseValue'].includes(field)) continue;
     if (['id', 'externalId', 'number'].includes(field)) {
       if (!meaningful(merged[field])) merged[field] = value;
     } else if (field === 'datajudUpdatedAt') {
@@ -2391,6 +2425,9 @@ function mergeExternalProcess(existing, incoming) {
       merged[field] = value;
     }
   }
+  // Valor que chega sem requisição junto é o da causa: não pode virar requisição em processo que só tem a situação.
+  if (meaningful(external.economicValue) && !meaningful(current.economicValue)
+    && (external.economicValueIsCaseValue === true || !meaningful(external.requisitionStatus))) merged.economicValueIsCaseValue = true;
   merged.number = formatProcessNumber(external.number || current.number) || String(external.number || current.number || '').trim();
   const source = mergeSources(current.source, external.source);
   if (source) merged.source = source;

@@ -51,25 +51,52 @@ export function hasProcessFinance(process, fields = PROCESS_FINANCE_FORM_FIELDS)
 /** Situação que o formulário gravava em todo processo, mesmo com "Nenhuma requisição ativa". */
 const AUTOMATIC_REQUISITION_STATUS = 'requisitado';
 
-/**
- * Há requisição quando há tipo ou valor; a situação sozinha não conta. `economicValue` também guarda o valor da causa
- * (planilha e TJRS): só vale como requisição antiga quando alguém informou uma situação diferente da automática.
- */
-export function hasRequisition(process) {
-  const informed = field => String(process?.[field] ?? '').trim() !== '';
-  return informed('requisitionType') || informed('requisitionAmount') || informed('rpvAmount')
-    || (informed('economicValue') && informed('requisitionStatus') && process.requisitionStatus !== AUTOMATIC_REQUISITION_STATUS);
+const informed = (process, field) => String(process?.[field] ?? '').trim() !== '';
+/** Tipo e valor, os dois campos que o formulário mostra. */
+const hasShownRequisition = process => informed(process, 'requisitionType') || informed(process, 'requisitionAmount');
+
+/** Requisição com dados próprios: tipo ou valor. A situação sozinha e o valor da causa não contam. */
+export function hasOwnRequisition(process) {
+  return hasShownRequisition(process) || informed(process, 'rpvAmount');
 }
 
 /**
- * Situação da requisição a exibir e a gravar em `process`; `stored` é o processo como estava antes da edição. Sem
- * requisição, fica vazia. A que alguém informou antes desta regra continua como estava: "Pago e Repassado" já conta
- * como quitação, e apagá-la mudaria os totais.
+ * Requisição própria ou a de registro antigo, que só tem `economicValue`. Esse campo também guarda o valor da causa: só
+ * vale como requisição quando alguém informou uma situação diferente da automática e ninguém o marcou como valor da
+ * causa (`economicValueIsCaseValue`, posto pelo TJRS e pela planilha).
+ */
+export function hasRequisition(process) {
+  return hasOwnRequisition(process)
+    || (informed(process, 'economicValue') && process.economicValueIsCaseValue !== true
+      && informed(process, 'requisitionStatus') && process.requisitionStatus !== AUTOMATIC_REQUISITION_STATUS);
+}
+
+/** Valor bruto da requisição, ou zero quando não há requisição: o valor da causa não entra em honorário previsto. */
+export function requisitionGross(process) {
+  return hasRequisition(process) ? process.requisitionAmount ?? process.rpvAmount ?? process.economicValue ?? 0 : 0;
+}
+
+/**
+ * Situação da requisição a exibir e a gravar em `process`; `stored` é o processo como estava antes da edição. Quem não
+ * tem requisição, ou deixou de ter, fica sem situação. A que alguém informou antes desta regra continua até ser trocada:
+ * "Pago e Repassado" já conta como quitação, e apagá-la mudaria os totais.
  */
 export function requisitionStatusOf(process, stored = process) {
-  if (hasRequisition(process)) return process.requisitionStatus ?? '';
+  const chosen = process?.requisitionStatus ?? '';
+  if (hasOwnRequisition(process)) return chosen;
   const previous = stored?.requisitionStatus ?? '';
-  return hasRequisition(stored) || previous === AUTOMATIC_REQUISITION_STATUS ? '' : previous;
+  if (hasOwnRequisition(stored) || !informed(stored, 'requisitionStatus') || previous === AUTOMATIC_REQUISITION_STATUS) return '';
+  return chosen === previous || hasRequisition(stored) ? chosen : '';
+}
+
+/** O que a edição grava da requisição, além do que a tela enviou. `stored` é o processo como estava antes dela. */
+export function requisitionToSave(process, stored = {}) {
+  // Retirar tipo e valor retira a requisição inteira, também a cópia que a migração deixou no campo antigo.
+  const withdrawn = hasShownRequisition(stored) && !hasShownRequisition(process) && informed(process, 'rpvAmount') ? { rpvAmount: null } : {};
+  const requisitionStatus = requisitionStatusOf({ ...process, ...withdrawn }, stored);
+  // Requisição antiga que passa a "Requisitado": o valor vai para o campo próprio, senão ela deixaria de existir.
+  const moved = !hasOwnRequisition(process) && hasRequisition(stored) && requisitionStatus === AUTOMATIC_REQUISITION_STATUS ? { requisitionAmount: stored.economicValue } : {};
+  return { requisitionStatus, ...withdrawn, ...moved };
 }
 
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */
