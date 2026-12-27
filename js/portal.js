@@ -80,11 +80,11 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42d.1';
+import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42d.2';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42d.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42d.2';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
 import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
@@ -97,7 +97,7 @@ import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42d.1';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42d.2';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
