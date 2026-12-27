@@ -815,7 +815,8 @@ export function createFinancialFeature({
       // A prévia aplica o lançamento a uma cópia do processo e usa a mesma conta da lista.
       const draft = { ...owner };
       if (!isDetailEntry) applyFeeEntry(draft, { type: entryType, status: statusSelect?.value, gross, percentage: feePct >= 0 ? feePct : null }, editingEntry);
-      const fee = isDetailEntry ? 0 : expectedFees(draft);
+      // Êxito em requisição de valor não confirmado: aqui, ela fica sem valor, e vale o que será gravado.
+      const fee = isDetailEntry ? 0 : expectedFees(entryType === 'exito' && requisitionValueUnconfirmed(draft) ? { ...draft, economicValue: null } : draft);
       // Com requisição, o bruto é o dela: em êxito, a base digitada não entra na conta.
       const base = isDetailEntry || isFeeValue ? gross : feeBase(draft, gross);
       const net = Math.max(0, roundCents(base - fee));
@@ -842,15 +843,25 @@ export function createFinancialFeature({
       else if (copiedPercentage && copiedPercentage.id !== owner?.id && sameValue(copiedPercentage.value, field.value)) field.value = '';
       if (!editingEntry && applies && fromProcess) copiedPercentage = { id: owner?.id, value: field.value };
       else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
-      const requested = entryType === 'exito' && !editingEntry && hasRequisition(owner) ? finiteAmount(requisitionGross(owner)) : 0;
       const hint = byId('finFeePctHint');
       if (hint) hint.textContent = !applies ? 'Não se aplica a este tipo de lançamento.'
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
-        : requested > 0 ? `Vale o valor da requisição do processo (${formatCurrency(requested)}), e não a base digitada.`
-        : entryType !== 'rpv' ? ''
+        : entryType === 'exito' ? editingEntry ? '' : this.successHint(owner)
         : !hasNoFees(owner) && hasNoCharge(owner) ? 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.'
         : 'Deixe em branco se não houver percentual.';
+    },
+
+    /** O que a pessoa precisa saber ao lançar êxito: qual base vale e o que o lançamento substitui no processo. */
+    successHint(owner) {
+      const requested = finiteAmount(requisitionGross(owner));
+      const replaced = ['misto', 'fixo'].includes(owner?.feeType) ? finiteAmount(owner.feeAmount) : 0;
+      return [
+        !requested ? ''
+          : requisitionValueUnconfirmed(owner) ? `Vale a base digitada. O valor da requisição (${formatCurrency(requested)}) pode ser o da causa: abra o lançamento da requisição e confirme. Até lá, os totais continuam calculados sobre ele.`
+          : `Vale o valor da requisição do processo (${formatCurrency(requested)}), e não a base digitada.`,
+        replaced > 0 ? `Este lançamento substitui o valor fixo de ${formatCurrency(replaced)} e muda o tipo para Êxito. Para manter os dois, edite o processo.` : ''
+      ].filter(Boolean).join(' ');
     },
 
     async handleEntrySubmit(event) {
@@ -1034,9 +1045,9 @@ function isSettledFinancialStatus(status) {
   return ['pago', 'paga', 'quitado', 'repassado', 'recebido', 'reembolsado'].includes(String(status || '').toLowerCase());
 }
 
-/** Base do percentual: o valor da requisição, quando o processo tem uma com valor, ou o que foi digitado. */
+/** Base do percentual: o valor que alguém informou na requisição ou, sem ele, o que foi digitado. O valor da causa nunca é a base. */
 function feeBase(process, gross) {
-  return finiteAmount(requisitionGross(process)) || gross;
+  return requisitionValueUnconfirmed(process) ? gross : finiteAmount(requisitionGross(process)) || gross;
 }
 
 /**
