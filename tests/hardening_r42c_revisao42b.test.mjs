@@ -138,7 +138,7 @@ test('REV42B-OBS-03: o Financeiro só mostra o percentual quando ele explica o v
   assert.equal(label({ feeType: 'fixo', feePercentage: 30, feeAmount: 1200 }), 'RPV / Alvará');
   assert.equal(label({ feeType: 'fixo', feePercentage: 30, feeAmount: 3000 }), 'RPV / Alvará', 'fixo que coincide com o percentual continua fixo');
   assert.equal(label({ feeType: 'exito', feePercentage: 0, feeAmount: 500 }), 'RPV / Alvará');
-  for (const [fees, expected] of [[{ feeType: 'exito', feePercentage: 30, feeAmount: 999 }, '30'], [{ feePercentage: 12.5 }, '12.5'], [{ feePercentage: 0 }, '0'], [{ feeType: 'misto', feePercentage: 30 }, '30'], [{ feePercentage: 30, requisitionAmount: null }, '30']]) {
+  for (const [fees, expected] of [[{ feeType: 'exito', feePercentage: 30, feeAmount: 999 }, '30'], [{ feePercentage: 12.5 }, '12,5'], [{ feePercentage: 0 }, '0'], [{ feeType: 'misto', feePercentage: 30 }, '30'], [{ feePercentage: 30, requisitionAmount: null }, '30']]) {
     assert.equal(label(fees), `RPV / Alvará (${expected}%)`, JSON.stringify(fees));
   }
 });

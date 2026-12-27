@@ -1,13 +1,15 @@
 /**
  * Rodada 42G — observações da revisão da 42F (REV42F-OBS-01 e OBS-02) e pendências declaradas nela: o conselho do contrato
- * deixa a cláusula completa para quem o segue, o lançamento mensal cita a mensalidade que
- * apaga, e o êxito lançado em processo que já é de êxito diz o que troca.
+ * deixa a cláusula completa para quem o segue, o lançamento mensal cita a mensalidade que apaga, o êxito lançado em processo
+ * que já é de êxito diz o que troca, e o percentual sai com vírgula nas listas.
  *
  * Módulos reais, com dados sintéticos e sem rede externa. O que depende da tela está em `hardening_r41n_telas.test.mjs`.
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { createProcessesFeature } from '../js/features/processes.js';
+import { financialView } from './r41o-form.mjs';
 import { generate, hint, launch } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -123,4 +125,28 @@ test('Pendência da 42F: com requisição antiga, o aviso do êxito não fala do
   assert.match(hint(entry), /^Vale a base digitada\. .* Este lançamento substitui o êxito gravado de 3000\.00\. O processo guarda um êxito só: para manter o atual, não salve este lançamento\.$/);
   assert.doesNotMatch(hint(entry), /13500/, 'os totais continuam sobre o valor à vista: esse êxito não deixa de contar');
   assert.equal((await entry.send()).feeAmount, 6000);
+});
+
+/** A etiqueta de honorários da lista clássica de processos. */
+function feeChip(process) {
+  const body = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+  createProcessesFeature({
+    store: { state: { processes: [process], contacts: [] } }, windowRef: {},
+    documentRef: { getElementById: id => (id === 'processTableBody' ? body : null), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'classic' } } },
+    normalizeText: String, escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0,
+    sortRecords: records => records, updateTableSortHeaders() {}, showToast() {}, getLinkedTasks: () => [], getLinkedIntimations: () => [], isTerminalStatus: () => false
+  }).render();
+  return /<span class="fee-chip [^"]*">([^<]*)/.exec(body.innerHTML)?.[1] ?? null;
+}
+
+test('Pendência da 42F: o percentual sai com vírgula no Financeiro e na lista clássica de processos', t => {
+  const { KellerAuth } = globalThis;
+  t.after(() => { globalThis.KellerAuth = KellerAuth; });
+  globalThis.KellerAuth = { currentUser: {}, secureFetch: async () => ({ ok: false, json: async () => ({}) }) };
+  for (const [feePercentage, text] of [[12.5, '12,5%'], [33.33, '33,33%'], [30, '30%']]) {
+    const process = { ...REQUEST, feeType: 'exito', feePercentage };
+    assert.equal(financialView([process]).rows[0].split(' | ')[0], `RPV / Alvará (${text})`);
+    assert.equal(feeChip(process), `${text} êxito`);
+  }
+  assert.equal(financialView([{ ...REQUEST, feeType: 'exito', feePercentage: 0 }]).rows[0].split(' | ')[0], 'RPV / Alvará (0%)');
 });

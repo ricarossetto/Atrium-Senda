@@ -363,7 +363,7 @@ export function createFinancialFeature({
         if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(requisitionGross(proc));
-          const requisitionLabel = explainedByPercentage(proc) ? `RPV / Alvará (${finiteAmount(proc.feePercentage)}%)` : 'RPV / Alvará';
+          const requisitionLabel = explainedByPercentage(proc) ? `RPV / Alvará (${percent(finiteAmount(proc.feePercentage))})` : 'RPV / Alvará';
           const feeAmount = expectedFees(proc);
           const netClient = Math.max(0, roundCents(gross - feeAmount));
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
