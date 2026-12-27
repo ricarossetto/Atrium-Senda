@@ -232,6 +232,10 @@ test('REV42H-OBS-02: a requisição que faz o êxito gravado deixar de contar av
     assert.deepEqual([saved.requisitionAmount, saved.feeAmount, saved.feePercentage, saved.feeMonthly], [Number(gross), process.feeAmount, process.feePercentage, process.feeMonthly], `${label}: só o valor da requisição é gravado`);
   }
   for (const gross of ['', '-5', 'x']) assert.equal(shown(record(success, 'rpv', gross))[0], '', JSON.stringify(gross));
+  // No lançamento do próprio êxito, o percentual também passa a valer sobre a requisição: quem diz a troca é o aviso de sempre.
+  const own = shown(record({ ...REQUEST, ...success, ...typed, feePercentage: null }, 'exito', '500', { percentage: '20' }))[0];
+  assert.match(own, /^Este lançamento substitui o êxito/);
+  assert.doesNotMatch(own, /O previsto passa a ser/);
 });
 
 test('REV42H-OBS-02: informar o valor ao editar a requisição que só tem o tipo dá o mesmo aviso', async () => {
