@@ -9,7 +9,7 @@ import {
   isoDate,
   uid
 } from './core/store.js?v=3.6.1-r41l.1';
-import { applyClientReconciliation, linkOwnPublication, markNewClient, markTypedClient, refusalNotice } from './core/client-reconciliation.js?v=3.6.1-r42b.1';
+import { applyClientReconciliation, linkOwnPublication, markNewClient, markTypedClient, refusalNotice } from './core/client-reconciliation.js?v=3.6.1-r42c.1';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.6.1-r40i.3';
 import { clearCompletionNotifications, getCompletionNotifications, markCompletionNotificationsRead, refreshCompletionNotifications } from './core/notification-inbox.js?v=3.5.0';
@@ -18,9 +18,9 @@ import { resetTaskTriageForTests } from './core/task-triage.js?v=3.6.1-r28b.1';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.6.1-r28b.1';
 import { CONNECTION_FAILURE_MESSAGE, reachServer, searchContent } from './core/api.js?v=3.6.1-r41b.1';
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
-import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r42b.1';
+import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r42c.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { financeBlockReason, importedFinanceWasRefused, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r42b.1';
+import { financeBlockReason, importedFinanceWasRefused, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r42c.1';
 import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
@@ -64,11 +64,11 @@ import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-p
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40d.1';
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r41l.1';
-import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r42b.1';
+import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r42c.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r41l.1';
-import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r41j.1';
-import { createContactsFeature } from './features/contacts.js?v=3.6.1-r42b.1';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r42b.1';
+import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r42c.1';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r42c.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r42c.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,
@@ -80,13 +80,13 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42b.1';
+import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42c.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42b.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42c.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
-import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42b.1';
+import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
@@ -95,13 +95,13 @@ import { createLeadsFeature } from './features/leads.js?v=3.6.1-r41l.1';
 import { createLinksFeature } from './features/links.js?v=3.6.1-r41l.1';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42b.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42b.1';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42c.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42c.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r41l.1';
 /** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
 const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes', contact: 'contacts' });

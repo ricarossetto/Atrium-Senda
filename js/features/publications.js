@@ -1,5 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41l.1';
-import { isProFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r42b.1';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.6.1-r42c.1';
 import { createAttemptKey } from '../core/attempt-key.js?v=3.5.0';
 import {
   activeIntimations,

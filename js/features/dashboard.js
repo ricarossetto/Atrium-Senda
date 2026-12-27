@@ -8,7 +8,7 @@ import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { expectedFees } from '../core/plan-access.js?v=3.6.1-r42b.1';
+import { expectedFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
