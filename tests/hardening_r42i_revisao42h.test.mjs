@@ -7,7 +7,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { expectedFees } from '../js/core/plan-access.js';
+import { openTab } from './r40h-tab.mjs';
+import { scenario } from './r40i-office.mjs';
 import { financialView } from './r41o-form.mjs';
+import { editEntry } from './r42a-financial.mjs';
 import { hint, launch } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -178,4 +182,99 @@ test('REV42H-OBS-01: requisição repassada que volta a "Requisitado" gera aviso
   editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
   editing.type({ finStatusSelect: 'requisitado' });
   assert.equal(shown(editing)[0], '', 'na edição, a situação está à vista');
+});
+
+/** O previsto deixa de ser o valor gravado e passa a ser o percentual sobre a requisição. */
+const prevails = (rate, success, before, stored = 'o êxito gravado') => `O previsto passa a ser ${rate}% da requisição: ${success}, e não ${stored} de ${before}.`;
+
+test('REV42H-OBS-02: a requisição que faz o êxito gravado deixar de contar avisa, para menos e para mais', async () => {
+  const success = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+  const typed = { requisitionType: 'rpv_federal' };
+  for (const [process, gross, notice, [before, after]] of [
+    // O caso da revisão: o previsto caía de 3.000 para 150, e só a prévia mostrava.
+    [success, '500', prevails(30, '150.00', '3000.00'), [3000, 150]],
+    [success, '20000', prevails(30, '6000.00', '3000.00'), [3000, 6000]],
+    [{ ...success, feePercentage: 12.5 }, '10850', prevails('12,5', '1356.25', '3000.00'), [3000, 1356.25]],
+    // A requisição já existe, mas só com o tipo, com zero ou com o valor da causa, que não é dela.
+    [{ ...success, ...typed }, '500', prevails(30, '150.00', '3000.00'), [3000, 150]],
+    [{ ...success, ...typed, requisitionAmount: 0 }, '500', prevails(30, '150.00', '3000.00'), [3000, 150]],
+    [{ ...success, economicValue: 45000 }, '500', prevails(30, '150.00', '3000.00'), [3000, 150]],
+    [{ ...success, ...typed, economicValue: 45000, economicValueIsCaseValue: true }, '500', prevails(30, '150.00', '3000.00'), [3000, 150]],
+    // Quando o que contava era a mensalidade, é ela que o aviso cita.
+    [{ ...success, feeAmount: null, feeMonthly: 800 }, '10000', prevails(30, '3000.00', '800.00', 'a mensalidade'), [800, 3000]],
+    [{ ...success, feeType: '', feeAmount: null, feeMonthly: 800 }, '500', prevails(30, '150.00', '800.00', 'a mensalidade'), [800, 150]],
+    // Com a requisição repassada, os dois avisos.
+    [{ ...success, ...typed, requisitionStatus: 'repassado' }, '500', `Este lançamento volta a requisição de Repassado para Requisitado. ${ONLY.rpv} ${prevails(30, '150.00', '3000.00')}`, [3000, 150]],
+    // O previsto não muda, ou o gravado continua contando.
+    [success, '10000', '', [3000, 3000]],
+    [success, '0', '', [3000, 3000]],
+    [{ ...success, feePercentage: null }, '500', '', [3000, 3000]],
+    [{ ...success, feePercentage: 0 }, '500', '', [3000, 3000]],
+    [{ ...success, feeAmount: null }, '500', '', [0, 150]],
+    [{ ...success, feeType: 'fixo' }, '500', '', [3000, 3000]],
+    [{ ...success, feeType: 'misto' }, '500', '', [3000, 3150]],
+    [{ ...success, feeInstallments: [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }] }, '500', '', [3000, 150]],
+    // Com valor na requisição, o gravado já não contava: vale só o aviso da troca.
+    [{ ...REQUEST, ...success, ...typed }, '500', `Este lançamento substitui o valor da requisição de 10000.00 por 500.00. ${ONLY.rpv}`, [3000, 150]],
+    [{ ...success, ...typed, economicValue: 45000 }, '10000', `Este lançamento substitui o valor da requisição de 45000.00, que pode ser o da causa, por 10000.00. ${ONLY.rpv}`, [13500, 3000]]
+  ]) {
+    const label = JSON.stringify([process.feeType, process.feePercentage, process.requisitionType ?? null, process.requisitionAmount ?? null, process.economicValue ?? null, gross]);
+    const entry = record(process, 'rpv', gross);
+    assert.equal(shown(entry)[0], notice, label);
+    const saved = await entry.send();
+    assert.deepEqual([expectedFees(process), expectedFees(saved)], [before, after], `${label}: honorários previstos`);
+    assert.deepEqual([saved.requisitionAmount, saved.feeAmount, saved.feePercentage, saved.feeMonthly], [Number(gross), process.feeAmount, process.feePercentage, process.feeMonthly], `${label}: só o valor da requisição é gravado`);
+  }
+  for (const gross of ['', '-5', 'x']) assert.equal(shown(record(success, 'rpv', gross))[0], '', JSON.stringify(gross));
+});
+
+test('REV42H-OBS-02: informar o valor ao editar a requisição que só tem o tipo dá o mesmo aviso', async () => {
+  const process = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000, requisitionType: 'rpv_federal', requisitionStatus: 'aguardando_deposito' };
+  const edit = item => {
+    const entry = launch(item, 'rpv', '');
+    entry.feature.editRecord({ processId: 'p1', kind: 'rpv' });
+    return entry;
+  };
+  const entry = edit(process);
+  assert.equal(shown(entry)[0], '');
+  entry.type({ finGrossInput: '500' });
+  assert.equal(shown(entry)[0], prevails(30, '150.00', '3000.00'));
+  entry.type({ finFeePctInput: '20' });
+  assert.equal(shown(entry)[0], prevails(20, '100.00', '3000.00'));
+  assert.equal(expectedFees(await editEntry(process, 'rpv', { grossAmount: '500', feePercentage: '20' })), 100);
+  // Trocar um valor pelo outro continua à vista na própria edição.
+  const other = edit({ ...process, requisitionAmount: 10000 });
+  other.type({ finGrossInput: '500' });
+  assert.equal(shown(other)[0], '');
+  // Confirmar o valor de um cadastro antigo não muda o previsto, que já saía dele.
+  const old = { ...process, economicValue: 45000 };
+  const confirming = edit(old);
+  confirming.fields.finGrossConfirmInput.checked = true;
+  confirming.feature.updateModalSummary();
+  assert.equal(shown(confirming)[0], '');
+  const confirmed = await editEntry(old, 'rpv', { grossConfirmed: 'true' });
+  assert.deepEqual([confirmed.requisitionAmount, expectedFees(old), expectedFees(confirmed)], [45000, 13500, 13500]);
+});
+
+test('REV42H-OBS-01 e OBS-02: o aviso segue o que cada perfil vê, e o valor da causa não aparece para o Financeiro restrito', async () => {
+  const old = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000, requisitionType: 'rpv_federal', requisitionStatus: 'repassado', economicValue: 45000 };
+  await scenario(async ({ context, people, read, write, inBothModes }) => {
+    await inBothModes(async mode => {
+      for (const who of ['titular', 'financeiro']) {
+        await write({ processes: [old] });
+        const { store } = await openTab(people[who], context.url);
+        const restricted = mode === 'enforced' && who === 'financeiro';
+        assert.equal(store.state.processes[0].economicValue ?? null, restricted ? null : 45000, `${mode}, ${who}`);
+        const entry = launch(old, 'rpv', '500', '', store);
+        const [notice, support] = shown(entry);
+        assert.equal(notice, restricted
+          ? `Este lançamento volta a requisição de Repassado para Requisitado. ${ONLY.rpv} ${prevails(30, '150.00', '3000.00')}`
+          : `Este lançamento substitui o valor da requisição de 45000.00, que pode ser o da causa, por 500.00 e volta a situação de Repassado para Requisitado. ${ONLY.rpv}`, `${mode}, ${who}`);
+        if (restricted) assert.doesNotMatch(`${notice} ${support}`, /45000|13500|causa/);
+        await entry.send();
+        const [saved] = (await read()).processes;
+        assert.deepEqual([saved.requisitionAmount, saved.requisitionStatus, saved.feeAmount, saved.feePercentage, saved.economicValue, expectedFees(saved)], [500, 'requisitado', 3000, 30, 45000, 150], `${mode}, ${who}: o gravado é o mesmo`);
+      }
+    });
+  }, ['financeiro'], { env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 });

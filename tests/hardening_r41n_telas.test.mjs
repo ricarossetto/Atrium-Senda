@@ -611,9 +611,10 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
   const monthly = { ...FIXED, id: 'p7', number: '5007777-21.2099.8.21.0001', client: 'Gil Teste', feeType: 'mensal', feeAmount: null, feeMonthly: 800 };
   const settled = { ...monthly, id: 'p8', number: '5008888-85.2099.8.21.0001', client: 'Hugo Teste', feeStatus: 'quitado' };
   const transferred = { ...doubled, id: 'p9', number: '5009999-52.2099.8.21.0001', client: 'Iara Teste', requisitionStatus: 'repassado' };
+  const estimated = { ...waiting, id: 'p10', number: '5010101-32.2099.8.21.0001', client: 'Joel Teste' };
   await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
     for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
-      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly, settled, transferred] });
+      await write({ processes: [doubled, waiting, both, unvalued, legacy, fixed, monthly, settled, transferred, estimated] });
       const label = `${width}px ${theme}`;
       await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
         const shot = async (name, focus) => {
@@ -810,8 +811,22 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           assert.equal(await page.locator('#finEntryNotice').isVisible(), true, label);
           await page.locator('#financialEntryCancel').click();
         }
+        // A primeira requisição faz o êxito gravado deixar de contar: o aviso diz os dois valores, e o novo é o da prévia.
+        await page.locator('#newFinancialEntryButton').click();
+        await chooseLink(page, 'p10');
+        await page.selectOption('#finTypeSelect', 'rpv');
+        for (const [value, success] of [['10000', ''], ['20000', '6.000,00'], ['500', '150,00']]) {
+          await page.fill('#finGrossInput', value);
+          assert.equal((await page.locator('#finSumFee').textContent()).replaceAll('\u00a0', ' '), `R$ ${success || '3.000,00'}`, label);
+          if (!success) { assert.equal(await page.locator('#finEntryNotice').isVisible(), false, `${label}: o previsto não muda`); continue; }
+          const prevails = await notice('#finEntryNotice');
+          assert.equal(prevails.text, `O previsto passa a ser 30% da requisição: R$ ${success}, e não o êxito gravado de R$ 3.000,00.`, label);
+          highlighted(prevails, 'o aviso da primeira requisição');
+        }
+        await shot('primeira-requisicao', '#finEntryNotice');
+        await page.locator('#financialEntryCancel').click();
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
+        assert.deepEqual(saved, { p10: ['exito', 30, 3000, null], p8: ['mensal', null, null, 800], p9: ['exito', 30, 3000, null], p6: ['fixo', null, 500, null], p7: ['mensal', null, null, 800], p1: ['exito', 30, 3000, null], p2: ['exito', 12.5, 2500, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });

@@ -809,7 +809,6 @@ export function createFinancialFeature({
       if (dateLabel) dateLabel.textContent = isInstallment ? 'Vencimento' : isReceipt ? 'Data do recebimento' : 'Data da despesa';
       const owner = editingEntry ? this.entryOwner(editingEntry.ownerId) : (store.state?.processes || []).find(item => item.id === byId('finProcessSelect')?.value);
       this.syncPercentageField(entryType, owner);
-      this.syncEntryNotice(entryType, owner);
       const gross = roundCents(finiteAmount(parseFloat(byId('finGrossInput')?.value)));
       const feePct = parseFloat(byId('finFeePctInput')?.value);
       const isFeeValue = Boolean(editingEntry?.byValue) || ['fixo', 'mensal'].includes(entryType);
@@ -818,6 +817,7 @@ export function createFinancialFeature({
       // A prévia aplica o lançamento a uma cópia do processo e usa a mesma conta da lista.
       const draft = { ...owner };
       if (!isDetailEntry) applyFeeEntry(draft, { type: entryType, status: statusSelect?.value, gross, percentage: feePct >= 0 ? feePct : null }, editingEntry);
+      this.syncEntryNotice(entryType, owner, draft);
       // Êxito em requisição de valor não confirmado: o previsto ainda usa o valor à vista, e a prévia mostra o que será gravado.
       const fee = isDetailEntry ? 0 : entryType === 'exito' && requisitionValueUnconfirmed(draft) ? finiteAmount(draft.feeAmount) : expectedFees(draft);
       // Com requisição, o bruto é o dela: em êxito, a base digitada não entra na conta.
@@ -857,10 +857,12 @@ export function createFinancialFeature({
     },
 
     /** O que o lançamento troca no processo, em aviso próprio: o campo do percentual, ao lado, fica desligado em fixo e mensal. */
-    syncEntryNotice(entryType, owner) {
+    syncEntryNotice(entryType, owner, draft) {
       const notice = byId('finEntryNotice');
       if (!notice) return;
-      const text = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value, status: byId('finStatusSelect')?.value }, formatCurrency);
+      // Na edição, o que sai está à vista no próprio campo, menos o valor gravado que a requisição faz deixar de contar.
+      const replacement = editingEntry ? '' : replacementHint(owner, entryType, { gross: byId('finGrossInput')?.value, percentage: byId('finFeePctInput')?.value, status: byId('finStatusSelect')?.value }, formatCurrency);
+      const text = [replacement, entryType === 'rpv' ? requisitionPrevailsHint(owner, draft, formatCurrency) : ''].filter(Boolean).join(' ');
       // Texto igual não é escrito de novo: o leitor de tela o repetiria a cada tecla.
       if (notice.textContent !== text) notice.textContent = text;
       notice.hidden = !text;
@@ -1135,6 +1137,18 @@ function requisitionReplacementHint(owner, gross, status, formatCurrency) {
   if (changes.length) return [`Este lançamento ${changes.join(' e ')}.`, hasParcels(owner) ? PARCELS_PREVAIL : '', ONLY_ONE.rpv].filter(Boolean).join(' ');
   return reopened && isUnsettledFee(owner.feeStatus) && feesAreSettled(owner)
     ? 'Com este lançamento, os honorários deixam de constar como quitados. Se já foram pagos, marque "Quitado" na situação deles, no processo.' : '';
+}
+
+/**
+ * Enquanto a requisição não tem valor, vale o êxito ou a mensalidade gravados. Com ele, vale o percentual sobre a requisição
+ * (`draft`, o processo como o lançamento o deixa). Trocar a estimativa pelo valor real é o esperado; a pessoa só precisa
+ * saber que o previsto muda.
+ */
+function requisitionPrevailsHint(owner, draft, formatCurrency) {
+  const [before, success] = [expectedFees(owner), successFees(draft)];
+  if (hasParcels(owner) || !before || successFees(owner) || !success || success === before || expectedFees(draft) !== success) return '';
+  const stored = roundCents(finiteAmount(owner.feeAmount)) === before ? 'o êxito gravado' : 'a mensalidade';
+  return `O previsto passa a ser ${percent(draft.feePercentage)} da requisição: ${formatCurrency(success)}, e não ${stored} de ${formatCurrency(before)}.`;
 }
 
 /** Base do percentual: o valor que alguém informou na requisição ou, sem ele, o que foi digitado. O valor da causa nunca é a base. */
