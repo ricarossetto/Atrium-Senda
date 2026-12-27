@@ -60,6 +60,8 @@ export function processForm(tab, read) {
     status: () => [fields.requisitionStatus.disabled, fields.requisitionStatus.value, fields.requisitionStatus.options.filter(option => !option.disabled).length],
     /** O que está no campo e o aviso ao lado dele. */
     shown: name => [fields[name].value, (fields[name].hint?.textContent ?? '').replaceAll('\u00a0', ' ')],
+    /** O texto do aviso, com os espaços que a tela usa. */
+    hintText: name => fields[name].hint?.textContent ?? '',
     /** O aviso ao lado do campo está em destaque? */
     highlighted: name => fields[name].hint?.dataset.state === 'attention',
     async save() {

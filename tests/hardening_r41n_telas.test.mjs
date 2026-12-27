@@ -7,7 +7,8 @@
  * confirmada, o êxito sobre a requisição e a passagem para o misto (REV42B-OBS-01 a OBS-06). Da 42D, os avisos do êxito
  * em requisição não confirmada e do valor retirado no misto, e o recibo com honorário zero (REV42C-OBS-01 a OBS-03). Da
  * 42E, a soma da parte fixa com o êxito em destaque no formulário e no gerador de documentos, e o aviso do lançamento que
- * muda o tipo (REV42D-OBS-01 a OBS-04). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
+ * muda o tipo (REV42D-OBS-01 a OBS-04). Da 42F, o aviso da soma no contrato, a requisição que só tem o campo antigo e o
+ * percentual que o lançamento troca (REV42E-OBS-01, OBS-02 e OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -69,6 +70,12 @@ const openProcess = async (page, id) => {
 const closeForm = async page => {
   await page.evaluate(() => window.Atrium.App.closeModal());
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+};
+/** Escolhe o vínculo do lançamento e espera a lista sumir: ela fecha com transição e cobre os campos enquanto isso. */
+const chooseLink = async (page, id) => {
+  await page.locator('#finLinkSearch').click();
+  await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
+  await page.locator('#finLinkResults').waitFor({ state: 'hidden' });
 };
 const saveForm = async page => {
   await page.locator('#modalForm button[type="submit"]').click();
@@ -521,8 +528,7 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
         const launch = async id => {
           await page.locator('#newFinancialEntryButton').click();
           await page.selectOption('#finTypeSelect', 'exito');
-          await page.locator('#finLinkSearch').click();
-          await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
+          await chooseLink(page, id);
           await page.fill('#finGrossInput', '10000');
           await page.fill('#finFeePctInput', '30');
           return page.locator('#finSumGross, #finSumFee, #finSumNet').allTextContents().then(texts => texts.map(text => text.replace('\u00a0', ' ')));
@@ -594,18 +600,20 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
 test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e no recibo, e o lançamento diz o que deixa de contar', async () => {
   const doubled = { ...FIXED, feeType: 'exito', feePercentage: 30, feeAmount: 3000, requisitionType: 'rpv_federal', requisitionAmount: 10850, requisitionStatus: 'aguardando_deposito' };
   const waiting = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
-  const both = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeType: 'misto', feeAmount: 1200, feeMonthly: 800 };
+  const both = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeType: 'misto', feePercentage: 12.5, feeAmount: 1200, feeMonthly: 800 };
   const unvalued = { ...doubled, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: 'fixo', feePercentage: 0, feeAmount: null };
+  /** Requisição que só tem o valor no campo antigo. */
+  const legacy = { ...doubled, id: 'p5', number: '5005555-66.2099.8.21.0001', client: 'Eva Teste', requisitionAmount: null, rpvAmount: 12000 };
   await withOffice([], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
     for (const [width, theme] of [[1250, 'light'], [860, 'dark'], [390, 'dark'], [390, 'light']]) {
-      await write({ processes: [doubled, waiting, both, unvalued] });
+      await write({ processes: [doubled, waiting, both, unvalued, legacy] });
       const label = `${width}px ${theme}`;
       await withPage(context.server.baseUrl, people.titular, { width, theme }, async page => {
         const shot = async (name, focus) => {
           if (!SCREENS) return;
           await page.evaluate(() => document.querySelectorAll('#toastRegion .toast').forEach(toast => toast.remove()));
           await page.locator(focus).evaluate(element => element.scrollIntoView({ block: 'center' }));
-          await screenshot(page, `r42e-${name}-${width}-${theme}`);
+          await screenshot(page, `r42f-${name}-${width}-${theme}`);
         };
         /** O texto à vista, inteiro, dentro do painel e sem nada por cima, com o contraste sobre o próprio fundo. */
         const notice = selector => page.locator(selector).evaluate(element => {
@@ -671,6 +679,13 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await shot('recibo-soma', '#docGenNotice');
         await page.selectOption('#docGenTypeSelect', 'procuracao');
         assert.equal(await page.locator('#docGenNotice').isVisible(), false, `${label}: outro documento não leva o aviso`);
+        // O contrato soma as mesmas partes e pede a mesma conferência, também fora do texto.
+        await page.selectOption('#docGenTypeSelect', 'contrato_honorarios');
+        assert.match((await page.locator('#docGenPreviewText').inputValue()).replaceAll('\u00a0', ' '), /Honorários mistos no valor fixo de R\$ 3\.000,00, acrescidos de 30% sobre o êxito/, label);
+        const contract = await notice('#docGenNotice');
+        assert.match(contract.text, /^Confira os honorários antes de emitir: o contrato soma R\$ 3\.000,00 \+ 30% sobre o êxito\. .* apague esse valor no processo\.$/, label);
+        highlighted(contract, 'o aviso do contrato');
+        await shot('contrato-soma', '#docGenNotice');
         await page.evaluate(() => window.portalApp.closeDocumentGenerator());
         assert.match(await generate('prestacao_contas_rpv', 'p4'), /R\$ 10\.850,00\n.*R\$ \[VALOR DOS HONORÁRIOS\]\n.*R\$ \[VALOR LÍQUIDO\]/, `${label}: 0% não informa o valor fixo`);
         assert.equal(await page.locator('#docGenNotice').isVisible(), false, label);
@@ -691,18 +706,29 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await shot('misto-sem-requisicao', NOTICE);
         await closeForm(page);
 
+        // Requisição só no campo antigo: retirá-la deixa o percentual sem base, e o aviso não fala em soma dupla.
+        await openProcess(page, 'p5');
+        await page.selectOption('#field-feeType', 'misto');
+        assert.match((await notice(NOTICE)).text, /O previsto passa a R\$ 6\.600,00: R\$ 3\.000,00 \+ 30% de R\$ 12\.000,00\. .* somado duas vezes/, label);
+        await page.selectOption('#field-requisitionType', '');
+        const withdrawn = await notice(NOTICE);
+        assert.match(withdrawn.text, /^Retiramos R\$ 3\.000,00 .* que passa a R\$ 0,00\. Se for a parte fixa, digite o valor de novo\.$/, label);
+        highlighted(withdrawn, 'o aviso da requisição retirada');
+        await shot('misto-requisicao-retirada', NOTICE);
+        await closeForm(page);
+
         // O lançamento de honorários diz o que substitui e o que deixa de contar, nos três tipos.
         const { rows } = await financial(page);
         assert.match(rows.find(row => row.includes('Ana Teste')), /3\.255,00/, label);
         await page.locator('#newFinancialEntryButton').click();
-        await page.locator('#finLinkSearch').click();
-        await page.locator('#finLinkResults [data-identity="p3"]').click();
+        await chooseLink(page, 'p3');
         for (const [type, expected] of [
-          ['exito', /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Êxito, e a mensalidade de R\$ 800,00 deixa de contar\. Para manter tudo, edite o processo\.$/],
+          ['exito', /substitui o valor fixo de R\$ 1\.200,00, troca o percentual de 12,5% por 30% e muda o tipo para Êxito, e a mensalidade de R\$ 800,00 deixa de contar\. Para manter o que o processo já tem, edite-o\.$/],
           ['fixo', /substitui o valor fixo de R\$ 1\.200,00 e muda o tipo para Fixo, e a mensalidade de R\$ 800,00 deixa de contar\./],
           ['mensal', /substitui a mensalidade de R\$ 800,00 e muda o tipo para Mensal, e o valor fixo de R\$ 1\.200,00 deixa de contar\./]
         ]) {
           await page.selectOption('#finTypeSelect', type);
+          if (type === 'exito') await page.fill('#finFeePctInput', '30');
           const replaced = await notice('#finFeePctHint');
           assert.match(replaced.text, expected, label);
           assert.equal(replaced.fits, true, `${label}: o aviso de ${type} inteiro na tela`);
@@ -711,7 +737,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         await page.locator('#financialEntryCancel').click();
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null]]));
-        assert.deepEqual(saved, { p1: ['misto', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', null, 1200, 800], p4: ['fixo', 0, null, null] }, label);
+        assert.deepEqual(saved, { p1: ['misto', 30, null, null], p2: ['exito', 30, 3000, null], p3: ['misto', 12.5, 1200, 800], p4: ['fixo', 0, null, null], p5: ['exito', 30, 3000, null] }, label);
       });
     }
   });

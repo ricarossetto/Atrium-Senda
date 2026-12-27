@@ -109,7 +109,7 @@ test('REV42A-OBS-05: a prestação de contas usa os honorários informados e dei
   const cases = [
     [{ feeType: 'fixo', feeAmount: 1200 }, 'R$ 1.200,00', 'R$ 8.800,00'],
     [{ feeType: 'mensal', feeMonthly: 800 }, 'R$ 800,00', 'R$ 9.200,00'],
-    [{ feeType: 'exito', feePercentage: 12.5 }, 'R$ 1.250,00 (12.5%)', 'R$ 8.750,00'],
+    [{ feeType: 'exito', feePercentage: 12.5 }, 'R$ 1.250,00 (12,5%)', 'R$ 8.750,00'],
     [{ feeType: 'exito', feePercentage: 10, feeAmount: 999 }, 'R$ 1.000,00 (10%)', 'R$ 9.000,00'],
     [{ feeType: 'exito', feePercentage: '', feeAmount: 500 }, 'R$ 500,00', 'R$ 9.500,00'],
     [{ feeType: 'fixo', feePercentage: 30, feeAmount: 1200 }, 'R$ 1.200,00', 'R$ 8.800,00'],
@@ -126,7 +126,7 @@ test('REV42A-OBS-05: a prestação de contas usa os honorários informados e dei
     assert.deepEqual(receipt({ ...REQUEST, requisitionAmount: null, feePercentage: 30, ...missing }), ['R$ [VALOR BRUTO]', '[30% de Honorários]', NET_GAP]);
   }
   assert.deepEqual(receipt({ ...REQUEST, requisitionAmount: null, feeType: 'misto', feeAmount: 1200, feePercentage: 30 }), ['R$ [VALOR BRUTO]', FEE_GAP, NET_GAP], 'só a parte fixa não é o total');
-  assert.deepEqual(receipt({ ...REQUEST, requisitionAmount: 100.1, feePercentage: 33.33 }), ['R$ 100,10', 'R$ 33,36 (33.33%)', 'R$ 66,74'], 'centavos');
+  assert.deepEqual(receipt({ ...REQUEST, requisitionAmount: 100.1, feePercentage: 33.33 }), ['R$ 100,10', 'R$ 33,36 (33,33%)', 'R$ 66,74'], 'centavos');
   assert.deepEqual(receipt({ ...REQUEST, requisitionAmount: undefined, rpvAmount: 5000, feePercentage: 10 }), ['R$ 5.000,00', 'R$ 500,00 (10%)', 'R$ 4.500,00'], 'campo antigo da requisição');
 });
 
@@ -134,7 +134,7 @@ test('REV42A-OBS-05: o contrato não supõe percentual e aceita todos os tipos d
   const GAP = '[PERCENTUAL]%';
   for (const process of [null, REQUEST, { ...REQUEST, feePercentage: '' }, { ...REQUEST, feeType: 'exito', feePercentage: null }]) assert.match(clause(process), /^Honorários contratuais de \[PERCENTUAL\]% \(quota litis\)/);
   const cases = [
-    [{ feeType: 'exito', feePercentage: 12.5 }, 'Honorários contratuais de 12.5% (quota litis) incidentes'],
+    [{ feeType: 'exito', feePercentage: 12.5 }, 'Honorários contratuais de 12,5% (quota litis) incidentes'],
     [{ feePercentage: 20 }, 'Honorários contratuais de 20% (quota litis) incidentes'],
     [{ feeType: 'Êxito', feePercentage: 20 }, 'Honorários contratuais de 20% (quota litis) incidentes'],
     [{ feeType: 'fixo', feeAmount: 1200 }, 'Honorários fixos no valor de R$ 1.200,00, a serem'],

@@ -8,12 +8,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createDocumentsFeature } from '../js/features/documents.js';
 import { reconcileTjrsSnapshot } from '../lib/judicial/tjrs-sidecar-client.mjs';
-import { openTab } from './r40h-tab.mjs';
-import { scenario } from './r40i-office.mjs';
 import { dashboardFees, financialView, processForm } from './r41o-form.mjs';
-import { financialEntry } from './r42a-financial.mjs';
+import { generate, hint, launch, receipt, withForm } from './r42e-fees.mjs';
 
 const CASE = '5001111-04.2099.8.21.0001';
 const BASE = { id: 'p1', number: CASE, client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -22,44 +19,10 @@ const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10
 const OLD = { ...BASE, requisitionType: 'rpv_federal', requisitionStatus: 'aguardando_deposito', economicValue: 45000 };
 const SUCCESS = { feeType: 'exito', feePercentage: 30 };
 const MIXED = { feeType: 'misto' };
-const PRO = { env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } };
 const installment = amount => [{ id: 'i1', amount, status: 'pendente', dueDate: '2099-07-01' }];
 
-/** "Novo lançamento" com o que a pessoa digita. */
-function launch(process, type, gross, percentage = '', store = null) {
-  const entry = financialEntry(process, store);
-  entry.fields.financialEntryBackdrop = { classList: { add() {}, remove() {}, contains: () => false }, addEventListener() {} };
-  entry.feature.openEntryModal();
-  entry.type({ finTypeSelect: type, finProcessSelect: 'p1', finGrossInput: gross, ...(percentage === '' ? {} : { finFeePctInput: percentage }) });
-  return entry;
-}
-const hint = entry => entry.fields.finFeePctHint.textContent;
 const expected = process => financialView([process]).expected;
-
-/** O gerador de documentos com este processo: o texto e o aviso ao lado dele. */
-function generate(process, type = 'prestacao_contas_rpv') {
-  const elements = Object.fromEntries(['docGenContactSelect', 'docGenProcessSelect', 'docGenPreviewText', 'docGenNotice'].map(id => [id, { value: '', textContent: '', hidden: true }]));
-  Object.assign(elements, { docGenTypeSelect: { value: type } });
-  elements.docGenProcessSelect.value = process?.id ?? '';
-  const feature = createDocumentsFeature({ store: { state: { contacts: [], processes: process ? [process] : [], settings: {}, terms: [] } }, documentRef: { getElementById: id => elements[id] || null }, windowRef: {}, showToast() {} });
-  assert.equal(feature.updatePreview(), true);
-  return { feature, elements, text: elements.docGenPreviewText.value, notice: elements.docGenNotice.hidden ? '' : elements.docGenNotice.textContent.replaceAll('\u00a0', ' ') };
-}
-/** Linhas 1 a 3 da prestação de contas: bruto, honorários e líquido. */
-const receipt = process => [...generate(process).text.matchAll(/^\d\. .*?\.{2,} (.*)$/gm)].map(([, value]) => value);
 const GAP = ['R$ 10.000,00', 'R$ [VALOR DOS HONORÁRIOS]', 'R$ [VALOR LÍQUIDO]'];
-
-/** Abre o formulário do processo no servidor de teste. `open` grava antes o processo pedido. */
-const withForm = run => scenario(async ({ context, people, read, write }) => {
-  const tab = () => openTab(people.titular, context.url);
-  await run({
-    read, write, tab,
-    open: async process => {
-      await write({ processes: [process] });
-      return processForm(await tab(), read).open('p1');
-    }
-  });
-}, ['gestor'], PRO);
 
 test('REV42D-OBS-01: a troca para misto mostra quanto o previsto passa a ser, no caminho do Financeiro ao recibo', async () => {
   await withForm(async ({ read, write, tab }) => {
@@ -128,7 +91,7 @@ test('REV42D-OBS-01: a conta do aviso é a do que será gravado, em qualquer ord
 test('REV42D-OBS-01: o recibo do misto mostra as partes, e o aviso sai com o documento', () => {
   const mixed = { ...REQUEST, ...MIXED, feePercentage: 30 };
   assert.deepEqual(receipt({ ...mixed, feeAmount: 1200 }), ['R$ 10.000,00', 'R$ 4.200,00 (R$ 1.200,00 + 30%)', 'R$ 5.800,00']);
-  assert.deepEqual(receipt({ ...mixed, feeAmount: 1200, feeMonthly: 800, feePercentage: 12.5 }), ['R$ 10.000,00', 'R$ 3.250,00 (R$ 1.200,00 + R$ 800,00 de mensalidade + 12.5%)', 'R$ 6.750,00']);
+  assert.deepEqual(receipt({ ...mixed, feeAmount: 1200, feeMonthly: 800, feePercentage: 12.5 }), ['R$ 10.000,00', 'R$ 3.250,00 (R$ 1.200,00 + R$ 800,00 de mensalidade + 12,5%)', 'R$ 6.750,00']);
   assert.match(generate({ ...mixed, feeAmount: 1200, feeMonthly: 800, feePercentage: 12.5 }).notice, /são R\$ 1\.200,00 \+ R\$ 800,00 de mensalidade \+ 12,5% de R\$ 10\.000,00\./);
   // Só há o que conferir quando o texto traz a soma de uma parte fixa com o êxito.
   const silent = [{ ...mixed }, { ...mixed, feePercentage: null, feeAmount: 1200 }, { ...mixed, feePercentage: 0, feeAmount: 1200 }, { ...mixed, feeAmount: 1200, feeStatus: 'quitado' }, { ...mixed, feeAmount: 1200, requisitionAmount: null }, { ...mixed, feeAmount: 1200, feeInstallments: installment(500) }, { ...REQUEST, ...SUCCESS, feeAmount: 1200 }, { ...REQUEST, feeType: 'fixo', feePercentage: 30, feeAmount: 1200 }];
@@ -136,10 +99,9 @@ test('REV42D-OBS-01: o recibo do misto mostra as partes, e o aviso sai com o doc
     assert.equal(generate(process).notice, '', JSON.stringify(process));
     assert.doesNotMatch(receipt(process)[1], /\+/, JSON.stringify(process));
   }
-  const { feature, elements } = generate({ ...mixed, feeAmount: 1200 });
+  const { choose, elements } = generate({ ...mixed, feeAmount: 1200 });
   assert.equal(elements.docGenNotice.hidden, false);
-  elements.docGenTypeSelect.value = 'procuracao';
-  feature.updatePreview();
+  choose('procuracao');
   assert.deepEqual([elements.docGenNotice.hidden, elements.docGenNotice.textContent], [true, ''], 'outro documento não leva o aviso');
   assert.equal(generate(null).notice, '');
 });
@@ -170,8 +132,8 @@ test('REV42D-OBS-02: o lançamento que muda o tipo diz o que substitui e o que d
     const entry = launch({ ...BASE, ...fees }, type, '10000', type === 'exito' ? '30' : '');
     assert.equal(hint(entry), `${type === 'exito' ? '' : 'Não se aplica a este tipo de lançamento. '}${text}`, JSON.stringify([fees, type]));
   }
-  // Com requisição, o êxito continua sendo o do percentual: só a parte fixa sai.
-  assert.equal(hint(launch({ ...REQUEST, feeType: 'misto', feeAmount: 1200, feePercentage: 20 }, 'exito', '1', '30')), `Vale o valor da requisição do processo (10000.00), e não a base digitada. Este lançamento substitui o valor fixo de 1200.00 e muda o tipo para Êxito. ${KEEP}`);
+  // Com requisição, o êxito continua sendo o do percentual: saem a parte fixa e, desde a 42F, o percentual anterior.
+  assert.equal(hint(launch({ ...REQUEST, feeType: 'misto', feeAmount: 1200, feePercentage: 20 }, 'exito', '1', '30')), `Vale o valor da requisição do processo (10000.00), e não a base digitada. Este lançamento substitui o valor fixo de 1200.00, troca o percentual de 20% por 30% e muda o tipo para Êxito. Para manter o que o processo já tem, edite-o.`);
   // Com parcelas, o previsto não muda, e o aviso não diz que muda.
   assert.equal(hint(launch({ ...BASE, feeType: 'mensal', feeMonthly: 800, feeInstallments: installment(500) }, 'exito', '10000', '30')), `Este lançamento muda o tipo para Êxito, e a mensalidade de 800.00 deixa de valer. O previsto continua sendo a soma das parcelas. ${KEEP}`);
 
