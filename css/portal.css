@@ -2550,6 +2550,10 @@ td small { color: var(--text-secondary); }
   border-radius: 10px;
 }
 
+/* Aviso vazio não ocupa uma célula da grade, mas continua na página para o leitor de tela. */
+.financial-entry-notice:empty,
+.doc-preview-notice:empty { position: absolute; }
+
 .ai-assistant-container,
 .ai-assistant-header,
 .ai-message,

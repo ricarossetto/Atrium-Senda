@@ -19,11 +19,11 @@ export function launch(process, type, gross, percentage = '', store = null) {
   return entry;
 }
 /** O que a pessoa lê no lançamento: o texto de apoio do percentual e, desde a 42I, o aviso em destaque junto da prévia. */
-export const hint = ({ fields }) => [fields.finFeePctHint.textContent, fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent].filter(Boolean).join(' ');
+export const hint = ({ fields }) => [fields.finFeePctHint.textContent, fields.finEntryNotice.textContent].filter(Boolean).join(' ');
 
 /** O gerador de documentos com estes processos. `choose` troca o modelo e o processo, como a pessoa faria, e diz o que está à vista. */
 export function documentGenerator(...processes) {
-  const elements = Object.fromEntries(['docGenContactSelect', 'docGenProcessSelect', 'docGenPreviewText', 'docGenNotice', 'docGenTypeSelect'].map(id => [id, { value: '', textContent: '', hidden: true }]));
+  const elements = Object.fromEntries(['docGenContactSelect', 'docGenProcessSelect', 'docGenPreviewText', 'docGenNotice', 'docGenTypeSelect'].map(id => [id, { value: '', textContent: '' }]));
   const feature = createDocumentsFeature({ store: { state: { contacts: [], processes, settings: {}, terms: [] } }, documentRef: { getElementById: id => elements[id] || null }, windowRef: {}, showToast() {} });
   return {
     elements,
@@ -31,7 +31,7 @@ export function documentGenerator(...processes) {
       elements.docGenTypeSelect.value = type;
       elements.docGenProcessSelect.value = id;
       const generated = feature.updatePreview();
-      return { generated, text: elements.docGenPreviewText.value, notice: elements.docGenNotice.hidden ? '' : elements.docGenNotice.textContent.replaceAll('\u00a0', ' ') };
+      return { generated, text: elements.docGenPreviewText.value, notice: elements.docGenNotice.textContent.replaceAll('\u00a0', ' ') };
     }
   };
 }

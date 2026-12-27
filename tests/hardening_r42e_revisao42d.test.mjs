@@ -100,9 +100,9 @@ test('REV42D-OBS-01: o recibo do misto mostra as partes, e o aviso sai com o doc
     assert.doesNotMatch(receipt(process)[1], /\+/, JSON.stringify(process));
   }
   const { choose, elements } = generate({ ...mixed, feeAmount: 1200 });
-  assert.equal(elements.docGenNotice.hidden, false);
+  assert.notEqual(elements.docGenNotice.textContent, '');
   choose('procuracao');
-  assert.deepEqual([elements.docGenNotice.hidden, elements.docGenNotice.textContent], [true, ''], 'outro documento não leva o aviso');
+  assert.equal(elements.docGenNotice.textContent, '', 'outro documento não leva o aviso');
   assert.equal(generate(null).notice, '');
 });
 

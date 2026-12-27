@@ -414,7 +414,8 @@ html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice {
   font-size: 13px;
   line-height: 1.5;
 }
-html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice[hidden] { display: none; }
+/* Vazio, o aviso não ocupa espaço, mas continua na página para o leitor de tela. */
+html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice:empty { position: absolute; padding: 0; border: 0; }
 html[data-ui="v2"] .doc-preview-label {
   position: absolute;
   width: 1px;

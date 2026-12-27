@@ -127,7 +127,7 @@ test('REV42E-OBS-04: o aviso do gerador não sobrevive ao documento de que ele f
       assert.match(choose(type).notice, /somado duas vezes/);
       const { generated, text, notice } = choose(...next);
       assert.equal(generated, next[0] === 'procuracao', next.join());
-      assert.deepEqual([Boolean(text), notice, elements.docGenNotice.textContent, elements.docGenNotice.hidden], [generated, '', '', true], `${type} → ${next}`);
+      assert.deepEqual([Boolean(text), notice, elements.docGenNotice.textContent], [generated, '', ''], `${type} → ${next}`);
     }
   }
 });

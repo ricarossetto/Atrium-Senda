@@ -660,6 +660,8 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
           });
         });
         const NOTICE = '[data-mixed-fees]';
+        /** A região está na árvore de acessibilidade, mesmo vazia: `getByRole` não encontra o que está oculto. */
+        const announced = selector => page.locator(selector).and(page.getByRole('status')).count();
 
         // Êxito sobre base estimada que vira misto: a consequência aparece em destaque antes de salvar.
         await openProcess(page, 'p1');
@@ -695,7 +697,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         assert.ok(area[0] >= 0 && area[1] >= 250, `${label}: o texto continua legível abaixo do aviso (${area})`);
         await shot('recibo-soma', '#docGenNotice');
         await page.selectOption('#docGenTypeSelect', 'procuracao');
-        assert.equal(await page.locator('#docGenNotice').isVisible(), false, `${label}: outro documento não leva o aviso`);
+        assert.deepEqual([await page.locator('#docGenNotice').isVisible(), await announced('#docGenNotice')], [false, 1], `${label}: outro documento não leva o aviso, e a região continua na página`);
         // O contrato soma as mesmas partes e pede a mesma conferência, também fora do texto.
         await page.selectOption('#docGenTypeSelect', 'contrato_honorarios');
         assert.match((await page.locator('#docGenPreviewText').inputValue()).replaceAll('\u00a0', ' '), /Honorários mistos no valor fixo de R\$ 3\.000,00, acrescidos de 30% sobre o êxito/, label);
@@ -741,6 +743,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         const { rows } = await financial(page);
         assert.match(rows.find(row => row.includes('Ana Teste')), /3\.255,00/, label);
         await page.locator('#newFinancialEntryButton').click();
+        assert.deepEqual([await page.locator('#finEntryNotice').isVisible(), await announced('#finEntryNotice')], [false, 1], `${label}: sem aviso, a região já está na página e não ocupa espaço`);
         await chooseLink(page, 'p3');
         for (const [type, expected] of [
           ['exito', /substitui o valor fixo de R\$ 1\.200,00, troca o percentual de 12,5% por 30% e muda o tipo para Êxito, e a mensalidade de R\$ 800,00 deixa de contar\. Para manter o que o processo já tem, edite-o\.$/],

@@ -186,9 +186,9 @@ export function createDocumentsFeature({
   /** O que quem emite precisa conferir antes de entregar o documento. Fica fora do texto, que o cliente assina. */
   function showNotice(text) {
     const notice = byId('docGenNotice');
-    if (!notice) return;
-    notice.textContent = keepAmountsTogether(text);
-    notice.hidden = !text;
+    const shown = keepAmountsTogether(text);
+    // Vazio, o aviso continua na página porque há leitores de tela que não anunciam região que estava oculta. Texto igual não é escrito de novo.
+    if (notice && notice.textContent !== shown) notice.textContent = shown;
   }
 
   function getOfficeIdentity() {

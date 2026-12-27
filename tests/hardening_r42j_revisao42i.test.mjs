@@ -4,16 +4,17 @@
  * Módulos reais, com dados sintéticos e sem rede externa. O que depende da tela está em `hardening_r41n_telas.test.mjs`.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { launch, receipt } from './r42e-fees.mjs';
+import { documentGenerator, launch, receipt } from './r42e-fees.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
 const REQUEST = { ...BASE, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
 const PARCELS = [{ id: 'i1', amount: 500, status: 'pendente', dueDate: '2099-07-01' }];
 
 /** O aviso em destaque do lançamento. */
-const notice = ({ fields }) => (fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent);
+const notice = ({ fields }) => fields.finEntryNotice.textContent;
 /** O lançamento como a pessoa o faz: tipo, processo, valor, percentual e, se ela mudar, a situação. */
 const record = (process, type, gross, { percentage = '', status = '' } = {}) => {
   const entry = launch(process, type, gross, percentage);
@@ -87,4 +88,35 @@ test('REV42I-OBS-01: mensalidade "Em dia" que deixa de estar gera aviso, e o avi
   const editing = launch(MONTHLY, 'mensal', '');
   editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
   assert.equal(notice(editing), '');
+});
+
+test('REV42I-OBS-02: a região do aviso fica sempre na página, vazia, sem ocupar espaço nas duas interfaces', () => {
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const css = name => readFileSync(new URL(`../css/${name}`, import.meta.url), 'utf8');
+  for (const [id, own, module] of [['finEntryNotice', 'financial-entry-notice', 'financial'], ['docGenNotice', 'doc-preview-notice', 'documents']]) {
+    // Sem `hidden` e sem nada dentro: um espaço já faria `:empty` falhar.
+    assert.match(page, new RegExp(`<p class="v2-inline-alert is-warning ${own}" id="${id}" role="status"></p>`));
+    const empty = [...`${css('portal.css')}\n${css(`views/ui-v2/${module}.css`)}`.matchAll(new RegExp(`[^{}]*\\.${own}:empty[^{}]*\\{([^}]*)\\}`, 'g'))].map(([, rules]) => rules);
+    assert.equal(empty.length, 2, `${id}: interface clássica e atual`);
+    for (const rules of empty) {
+      assert.match(rules, /position: absolute/, id);
+      assert.doesNotMatch(rules, /display|visibility/, `${id}: fora da tela, mas não da árvore de acessibilidade`);
+    }
+  }
+  // Os módulos não escondem a região.
+  const entry = record(MONTHLY, 'mensal', '900');
+  assert.notEqual(notice(entry), '');
+  entry.type({ finGrossInput: '800', finStatusSelect: 'em_dia' });
+  assert.deepEqual([notice(entry), entry.fields.finEntryNotice.hidden], ['', false]);
+  const generator = documentGenerator({ ...REQUEST, feeType: 'misto', feePercentage: 30, feeAmount: 3000 });
+  const region = generator.elements.docGenNotice;
+  assert.notEqual(generator.choose('contrato_honorarios').notice, '');
+  assert.equal(region.hidden, undefined);
+  // Gerar de novo o mesmo documento não escreve o mesmo aviso outra vez.
+  let [written, text] = [0, region.textContent];
+  Object.defineProperty(region, 'textContent', { get: () => text, set: value => { written += 1; text = value; } });
+  generator.choose('contrato_honorarios');
+  assert.equal(written, 0);
+  assert.equal(generator.choose('procuracao').notice, '');
+  assert.deepEqual([written, region.hidden], [1, undefined]);
 });

@@ -26,7 +26,7 @@ const NOT_APPLIED = 'Não se aplica a este tipo de lançamento.';
 const FROM_PROCESS = 'Valem os honorários já informados no processo. Para mudar, abra o processo.';
 const ONLY = { exito: 'O processo guarda um êxito só: para manter o atual, não salve este lançamento.', fixo: 'O processo guarda um valor fixo só: para manter o atual, não salve este lançamento.', mensal: 'O processo guarda uma mensalidade só: para manter a atual, não salve este lançamento.', rpv: 'O processo guarda uma requisição só: para manter a atual, não salve este lançamento.' };
 /** O aviso em destaque e o texto de apoio do percentual, cada um no seu lugar. */
-const shown = ({ fields }) => [fields.finEntryNotice.hidden ? '' : fields.finEntryNotice.textContent, fields.finFeePctHint.textContent];
+const shown = ({ fields }) => [fields.finEntryNotice.textContent, fields.finFeePctHint.textContent];
 
 test('REV42H-OBS-03: a troca aparece em aviso próprio, e o campo do percentual mantém o texto dele', () => {
   const success = { ...REQUEST, feeType: 'exito', feePercentage: 30 };
@@ -41,7 +41,6 @@ test('REV42H-OBS-03: a troca aparece em aviso próprio, e o campo do percentual 
   ]) {
     const entry = launch(process, type, typed);
     assert.deepEqual(shown(entry), [notice, support], JSON.stringify([type, typed]));
-    assert.equal(entry.fields.finEntryNotice.hidden, !notice);
   }
   // No êxito, a base que vale fica no campo do percentual, e a troca, no aviso.
   const exito = launch({ ...REQUEST, feeType: 'misto', feeAmount: 1200 }, 'exito', '1', '30');
@@ -68,7 +67,8 @@ test('REV42H-OBS-03: o leitor de tela é avisado uma vez por texto, pelo mesmo c
   const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const [entry, generator] = ['finEntryNotice', 'docGenNotice'].map(id => new RegExp(`<p class="([^"]*)" id="${id}"([^>]*)></p>`).exec(page));
   assert.deepEqual([entry[1].split(' ').slice(0, 2), entry[2]], [generator[1].split(' ').slice(0, 2), generator[2]]);
-  assert.match(entry[2], /role="status" hidden/);
+  // Desde a 42J, a região fica sempre na página, vazia: oculta, há leitores de tela que não anunciam o texto que surge nela.
+  assert.equal(entry[2], ' role="status"');
   // Dentro da prévia, antes dos números: no celular, ela fica presa ao pé do formulário, e o aviso vai junto.
   assert.match(page.slice(0, entry.index), /<div class="financial-entry-section is-preview"[^>]*>\s*<h4 id="finSectionPreview"[^\n]*<\/h4>\s*$/);
   assert.match(page.slice(entry.index + entry[0].length), /^\s*<div class="financial-entry-summary"/);
