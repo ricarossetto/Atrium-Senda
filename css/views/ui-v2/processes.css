@@ -1033,6 +1033,14 @@ html[data-ui="v2"] .process-form-section .form-grid {
    página para o leitor de tela anunciar o texto. */
 html[data-ui="v2"] .process-form-section .field:has(> .field-note) { align-self: start; }
 html[data-ui="v2"] .process-form-section .field-note:empty { position: absolute; }
+/* Aviso que pede uma decisão antes de salvar: sai do cinza das notas ao lado. */
+html[data-ui="v2"] .process-form-section .field-note[data-state="attention"] {
+  padding: var(--v2-space-2) var(--v2-space-3);
+  color: var(--v2-color-foreground);
+  background: color-mix(in srgb, var(--v2-color-warning) 7%, var(--v2-color-surface));
+  border: 1px solid color-mix(in srgb, var(--v2-color-warning) 38%, var(--v2-color-border));
+  border-radius: var(--v2-radius-sm);
+}
 
 @media (max-width: 1180px) and (min-width: 1024px) {
   html[data-ui="v2"] #processTable th:nth-child(4),

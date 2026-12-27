@@ -12,7 +12,8 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r42c.1';
+import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, expectedFees, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave, requisitionValueUnconfirmed, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
+import { keepAmountsTogether, mixedFeeParts, reais } from '../core/mixed-fees.js?v=3.6.1-r42e.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -29,6 +30,8 @@ function parseOptionalNumber(value, { percentage = false } = {}) {
   if (!Number.isFinite(number) || number < 0 || (percentage && number > 100)) return undefined;
   return number;
 }
+
+const FINANCE_AMOUNTS = Object.freeze(['feePercentage', 'feeAmount', 'feeMonthly', 'requisitionAmount']);
 
 /** Os valores de honorários e requisição do formulário, ou `null` se algum for inválido. */
 function parseFinanceAmounts(data) {
@@ -1807,17 +1810,20 @@ export function createProcessesFeature({
      * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. No misto, que soma os dois, ele contaria
      * duas vezes. Com o valor da requisição informado, só sai do campo o que é o percentual sobre ela. Sem ele, não há como
      * saber: o valor sai, e o aviso diz qual era. Volta se a pessoa desistir ou apagar o percentual, e o que ela digitar fica.
+     * Todo misto que soma parte fixa e êxito mostra a conta ao lado do campo, também ao reabrir o processo.
      */
     bindMixedFees(defaults) {
-      const [type, amount, percentage, requisition] = ['feeType', 'feeAmount', 'feePercentage', 'requisitionAmount'].map(name => byId(`field-${name}`));
-      if (!type || !amount || !percentage || defaults.feeType !== 'exito' || !(Number(amount.value) > 0)) return;
+      const field = name => byId(`field-${name}`);
+      const [type, amount, percentage, requisition] = ['feeType', 'feeAmount', 'feePercentage', 'requisitionAmount'].map(field);
+      if (!type || !amount || !percentage) return;
       const recorded = amount.value;
-      const value = `R$ ${Number(recorded).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const value = reais(recorded);
       const hint = ensureFieldHint(documentRef, amount, 'mixedFees');
       const oldRequisition = String(defaults.requisitionAmount ?? '').trim() ? 0 : Number(defaults.rpvAmount) || 0;
       const isShare = (gross, rate) => gross > 0 && rate > 0 && Math.abs(gross * rate / 100 - Number(recorded)) < 0.006;
       let removed = false;
-      let touched = false;
+      // Só o valor que veio de um processo de êxito pode ser o êxito calculado.
+      let touched = defaults.feeType !== 'exito' || !(Number(recorded) > 0);
       let changing = false;
       const change = next => {
         changing = true;
@@ -1825,31 +1831,51 @@ export function createProcessesFeature({
         amount.dispatchEvent?.(new Event('input', { bubbles: true }));
         changing = false;
       };
+      /** O processo como ficaria ao salvar agora: a conta do aviso é a que as telas vão mostrar. */
+      const planned = () => {
+        const shown = Object.fromEntries(['requisitionType', 'requisitionStatus', ...FINANCE_AMOUNTS].map(name => [name, field(name)])
+          .filter(([, element]) => element && !element.disabled).map(([name, element]) => [name, element.value]));
+        const process = { ...defaults, ...shown, ...parseFinanceAmounts(shown), feeType: type.value };
+        return { ...process, ...requisitionToSave(process, defaults) };
+      };
+      const describe = ({ calculated, remove, rate }) => {
+        const process = planned();
+        const success = successFees(process);
+        const parcels = Array.isArray(process.feeInstallments) && process.feeInstallments.length > 0;
+        const parts = mixedFeeParts(process).join(' + ');
+        const becomes = defaults.feeType === 'misto' ? 'é' : 'passa a';
+        const total = parcels ? 'O previsto continua sendo a soma das parcelas.'
+          : !success ? `Sem o valor da requisição, o percentual ainda não entra no previsto, que ${becomes} ${reais(expectedFees(process))}.`
+          : requisitionValueUnconfirmed(process) ? `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}, que pode ser o valor da causa. Confirme o valor da requisição.`
+          : `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}.`;
+        if (touched) return !parcels && success && Number(amount.value) > 0 ? [total] : [''];
+        if (!remove) return [`Mantivemos ${value} como parte fixa, porque não é ${String(rate).replace('.', ',')}% da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}apague o valor.`, true];
+        if (!calculated) return [`Retiramos ${value} deste campo, porque pode ser o êxito calculado. ${total} Se for a parte fixa, digite o valor de novo.`, true];
+        return success && !parcels ? [`Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`] : [`Retiramos ${value} deste campo: é o êxito calculado. ${total}`, true];
+      };
       const review = () => {
-        if (touched) return;
         const rate = Number(percentage.value);
         const gross = Number(requisition?.value) || oldRequisition;
         const sums = type.value === 'misto' && rate > 0;
         const calculated = isShare(gross, rate) || isShare(Number(defaults.requisitionAmount) || oldRequisition, Number(defaults.feePercentage));
         const remove = sums && (calculated || !(gross > 0));
-        if (remove !== removed) {
+        if (!touched && remove !== removed) {
           removed = remove;
           change(remove ? '' : recorded);
         }
         if (!hint) return;
-        hint.textContent = !sums ? ''
-          : !remove ? `Mantivemos ${value} como parte fixa, porque não é ${String(rate).replace('.', ',')}% da requisição. Se for o êxito, apague o valor.`
-          : calculated ? `Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`
-          : `Retiramos ${value} deste campo, porque pode ser o êxito calculado, que o percentual já soma. Se for a parte fixa, digite o valor de novo.`;
+        const [text, attention = false] = sums ? describe({ calculated, remove, rate }) : [''];
+        hint.textContent = keepAmountsTogether(text);
+        hint.dataset.state = attention ? 'attention' : '';
       };
       amount.addEventListener('input', () => {
         if (changing) return;
         touched = true;
-        if (hint) hint.textContent = '';
+        review();
       });
-      type.addEventListener('change', review);
-      percentage.addEventListener('input', review);
-      requisition?.addEventListener('input', review);
+      for (const element of [type, field('requisitionType'), field('requisitionStatus')]) element?.addEventListener('change', review);
+      for (const element of [percentage, requisition, field('feeMonthly')]) element?.addEventListener('input', review);
+      review();
     },
 
     updateCnjAssist() {
