@@ -65,7 +65,7 @@ function contractFeeType(process) {
  * êxito, e basta dizer isso no tipo: o valor fica, porque, sem requisição, é o único registro do êxito em reais, e apagá-lo
  * deixaria a cláusula do contrato incompleta. Com mensalidade, o processo continua misto, e é o valor que precisa sair.
  */
-const doubleCountNotice = (process, sum) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(process.feeAmount)} for o próprio êxito, ele está somado duas vezes: ${Number(process.feeMonthly) > 0 ? 'apague esse valor no processo' : 'mude o tipo do processo para Êxito'}.`;
+const doubleCountNotice = (process, sum) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(process.feeAmount)} for o próprio êxito, ele está somado duas vezes: ${doubleCountAdvice(process)}.`;
 
 /**
  * Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta.
@@ -1475,5 +1475,5 @@ ${id.lawyerOab} - ${id.officeName}`;
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { expectedFees, explainedByPercentage, hasNoFees, isUnsettledFee, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42f.2';
+import { doubleCountAdvice, keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42j.6';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;

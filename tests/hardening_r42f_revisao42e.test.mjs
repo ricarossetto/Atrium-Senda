@@ -52,7 +52,7 @@ test('REV42E-OBS-01: o contrato do misto também pede para conferir se a parte f
 
 test('REV42E-OBS-02: com a requisição só no campo antigo, o aviso segue o que será salvo e não se contradiz', async () => {
   await withForm(async ({ open }) => {
-    const KEPT = 'Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 6.600,00: R$ 3.000,00 + 30% de R$ 12.000,00. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: apague o valor.';
+    const KEPT = 'Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 6.600,00: R$ 3.000,00 + 30% de R$ 12.000,00. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: mude o tipo do processo para Êxito.';
     const REMOVED = 'Retiramos R$ 3.000,00 deste campo, porque pode ser o êxito calculado. Sem o valor da requisição, o percentual ainda não entra no previsto, que passa a R$ 0,00. Se for a parte fixa, digite o valor de novo.';
     for (const [withdraw, undo] of [[{ requisitionType: '' }, { requisitionType: 'rpv_federal' }], [{ requisitionAmount: '0' }, { requisitionAmount: '' }]]) {
       const label = JSON.stringify(withdraw);

@@ -37,7 +37,7 @@ test('REV42D-OBS-01: a troca para misto mostra quanto o previsto passa a ser, no
       assert.equal(first.feeAmount, 3000);
       await launch(first, 'rpv', gross, '', (await tab()).store).send();
       const form = processForm(await tab(), read).open('p1').set(MIXED);
-      assert.deepEqual(form.shown('feeAmount'), ['3000', `Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a ${totalText}: R$ 3.000,00 + 30% de ${grossText}. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: apague o valor.`]);
+      assert.deepEqual(form.shown('feeAmount'), ['3000', `Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a ${totalText}: R$ 3.000,00 + 30% de ${grossText}. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: mude o tipo do processo para Êxito.`]);
       assert.equal(form.highlighted('feeAmount'), true, 'o aviso tem destaque');
 
       // Salvar sem corrigir: o que a tela disse é o que fica, e o formulário, o recibo e o aviso dele mostram a soma.
@@ -77,7 +77,7 @@ test('REV42D-OBS-01: a conta do aviso é a do que será gravado, em qualquer ord
 
     // Com parcelas, todas as telas somam as parcelas, e o aviso não promete outra conta.
     const parcels = (await open({ ...REQUEST, ...SUCCESS, feeAmount: 1200, feeInstallments: installment(500) })).set(MIXED);
-    assert.deepEqual(parcels.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. O previsto continua sendo a soma das parcelas. Se R$ 1.200,00 for o êxito, apague o valor.']);
+    assert.deepEqual(parcels.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. O previsto continua sendo a soma das parcelas. Se R$ 1.200,00 for o êxito, mude o tipo do processo para Êxito.']);
     assert.equal(expected(await parcels.save()), '500.00');
 
     // Processo de outro tipo que vira misto, ou que já é: a conta aparece, sem destaque.

@@ -23,16 +23,16 @@ class Field {
   closest() { return { querySelector: () => this.hint || null, appendChild: hint => { this.hint = hint; } }; }
   /** O módulo avisa os ouvintes quando ele mesmo troca o valor. */
   dispatchEvent({ type }) { this.emit(type); }
-  emit(...types) { for (const [type, listener] of this.listeners) if (types.includes(type)) listener({ currentTarget: this }); }
+  emit(...types) { for (const [type, listener] of this.listeners) if (types.includes(type)) listener({ type, currentTarget: this }); }
 }
 
-/** `open(id)` abre o processo; `set` muda um campo como a pessoa mudaria; `save` grava de verdade e devolve o processo do servidor. */
-export function processForm(tab, read) {
+/** Os avisos saem sem a espera da digitação, salvo com `pause`. `open(id)` abre o processo; `set` muda um campo como a pessoa mudaria; `save` grava de verdade e devolve o processo do servidor. */
+export function processForm(tab, read, { pause = false } = {}) {
   let fields = {};
   let defaults = {};
   const toasts = [];
   const feature = createProcessesFeature({
-    store: tab.store,
+    store: tab.store, ...(pause ? {} : { later: write => { write(); } }),
     documentRef: { getElementById: id => (id.startsWith('field-') && id !== 'field-number' ? fields[id.slice(6)] || null : null), createElement: () => ({ dataset: {}, setAttribute() {}, textContent: '' }), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'v2' } } },
     normalizeText: value => String(value || '').toLowerCase(), escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0, sortRecords: records => records,
     updateTableSortHeaders() {}, showToast: (text, kind) => toasts.push([kind, text]), secureFetch: async () => ({ json: async () => ({}) }), getLinkedTasks: () => [], getLinkedIntimations: () => [], isTerminalStatus: () => false, exportJson() {},

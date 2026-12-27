@@ -1032,6 +1032,8 @@ html[data-ui="v2"] .process-form-section .form-grid {
 /* Notas de tamanhos diferentes lado a lado não esticam os campos. Aviso ainda vazio não ocupa espaço, mas continua na
    página para o leitor de tela anunciar o texto. */
 html[data-ui="v2"] .process-form-section .field:has(> .field-note) { align-self: start; }
+/* O aviso ao lado do valor da requisição também não estica o tipo dela, que não tem nota. */
+html[data-ui="v2"] .process-form-section .field:has(+ .field > [data-requisition-prevails]) { align-self: start; }
 html[data-ui="v2"] .process-form-section .field-note:empty { position: absolute; }
 /* Aviso que pede uma decisão antes de salvar: sai do cinza das notas ao lado. */
 html[data-ui="v2"] .process-form-section .field-note[data-state="attention"] {

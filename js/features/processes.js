@@ -13,7 +13,7 @@ import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } fro
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, expectedFees, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave, requisitionValueUnconfirmed, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
-import { keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42f.2';
+import { doubleCountAdvice, keepAmountsTogether, mixedFeeParts, percent, reais, requisitionPrevailsNotice } from '../core/mixed-fees.js?v=3.6.1-r42j.6';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -66,6 +66,28 @@ function ensureFieldHint(documentRef, field, key) {
     container.appendChild(hint);
   }
   return hint;
+}
+
+/** Espera do aviso de honorários enquanto a pessoa digita, a mesma do lançamento no Financeiro. */
+export const FEE_HINT_PAUSE = 600;
+
+/**
+ * Escreve um aviso que cita o que está sendo digitado. Durante a digitação, espera a pausa, para que o texto não mude a cada
+ * tecla nem se repita no leitor de tela. Uma escolha (tipo, situação) o atualiza na hora, e texto igual não é escrito de novo.
+ */
+function hintWriter(hint, later) {
+  let timer = null;
+  return ([text, attention = false], typing) => {
+    clearTimeout(timer);
+    const [content, state] = [keepAmountsTogether(text), attention ? 'attention' : ''];
+    if (hint.textContent === content && (hint.dataset.state || '') === state) return;
+    const write = () => {
+      hint.textContent = content;
+      hint.dataset.state = state;
+    };
+    if (typing) timer = later(write, FEE_HINT_PAUSE);
+    else write();
+  };
 }
 
 const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
@@ -130,6 +152,7 @@ export function createProcessesFeature({
   exportJson,
   onSyncEproc,
   confirmProcessDeletion = number => globalThis.prompt?.(`Para excluir o processo ${number}, digite o número completo:`) || '',
+  later = (write, pause) => setTimeout(write, pause),
   requestProcessReenable = () => globalThis.prompt?.('Digite o número CNJ cuja descoberta automática deve ser reativada:') || ''
 } = {}) {
   let initialized = false;
@@ -1733,6 +1756,7 @@ export function createProcessesFeature({
       if (!financeWriteBlock(windowRef)) {
         this.bindRequisitionStatus(defaults);
         this.bindMixedFees(defaults);
+        this.bindRequisitionPrevails(defaults);
       }
       // Sem nenhum campo que este perfil possa gravar, o formulário é só consulta.
       const submit = financeOnly && financeWriteBlock(windowRef) ? documentRef?.querySelector?.('#modalForm footer .button.gold') : null;
@@ -1809,6 +1833,33 @@ export function createProcessesFeature({
       for (const fee of fees) field(fee)?.addEventListener('input', reviewCharge);
     },
 
+    /** O processo como ficaria ao salvar agora: a conta dos avisos do formulário é a que as telas vão mostrar. */
+    plannedProcess(defaults) {
+      const shown = Object.fromEntries(['feeType', 'requisitionType', 'requisitionStatus', ...FINANCE_AMOUNTS].map(name => [name, byId(`field-${name}`)])
+        .filter(([, element]) => element && !element.disabled).map(([name, element]) => [name, element.value]));
+      const process = { ...defaults, ...shown, ...parseFinanceAmounts(shown) };
+      return { ...process, ...requisitionToSave(process, defaults) };
+    },
+
+    /**
+     * Informar a requisição de um processo que já tem êxito em valor muda o previsto: passa a valer o percentual sobre ela.
+     * O aviso ao lado do valor da requisição é o mesmo do Financeiro. Trocar o tipo dos honorários é outra decisão, já à vista.
+     */
+    bindRequisitionPrevails(defaults) {
+      const field = name => byId(`field-${name}`);
+      const [type, requisition] = ['feeType', 'requisitionAmount'].map(field);
+      const hint = type && ensureFieldHint(documentRef, requisition, 'requisitionPrevails');
+      if (!hint) return;
+      const initialType = type.value;
+      const show = hintWriter(hint, later);
+      const review = event => {
+        const text = type.value === initialType ? requisitionPrevailsNotice(defaults, this.plannedProcess(defaults)) : '';
+        show([text, Boolean(text)], event?.type === 'input');
+      };
+      for (const element of [type, field('requisitionType'), field('requisitionStatus')]) element?.addEventListener('change', review);
+      for (const element of [requisition, field('feePercentage'), field('feeAmount'), field('feeMonthly')]) element?.addEventListener('input', review);
+    },
+
     /**
      * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. No misto, que soma os dois, ele contaria
      * duas vezes. Com o valor da requisição informado, só sai do campo o que é o percentual sobre ela. Sem ele, não há como
@@ -1834,13 +1885,8 @@ export function createProcessesFeature({
         amount.dispatchEvent?.(new Event('input', { bubbles: true }));
         changing = false;
       };
-      /** O processo como ficaria ao salvar agora: a conta do aviso é a que as telas vão mostrar. */
-      const planned = () => {
-        const shown = Object.fromEntries(['requisitionType', 'requisitionStatus', ...FINANCE_AMOUNTS].map(name => [name, field(name)])
-          .filter(([, element]) => element && !element.disabled).map(([name, element]) => [name, element.value]));
-        const process = { ...defaults, ...shown, ...parseFinanceAmounts(shown), feeType: type.value };
-        return { ...process, ...requisitionToSave(process, defaults) };
-      };
+      const showHint = hint && hintWriter(hint, later);
+      const planned = () => this.plannedProcess(defaults);
       /** O valor que alguém informou na requisição, como ficaria ao salvar: retirá-la também tira o do campo antigo. */
       const informedRequisition = () => Number(String(requisition?.value ?? '').trim() || planned().rpvAmount) || 0;
       const describe = ({ calculated, remove, rate }) => {
@@ -1854,12 +1900,12 @@ export function createProcessesFeature({
           : requisitionValueUnconfirmed(process) ? `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}, que pode ser o valor da causa. Confirme o valor da requisição.`
           : `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}.`;
         if (touched) return !parcels && success && Number(amount.value) > 0 ? [total] : [''];
-        // Sem êxito na conta, nada está somado duas vezes, e apagar o valor zeraria o previsto.
-        if (!remove) return !success && !parcels ? [''] : [`Mantivemos ${value} como parte fixa, porque não é ${percent(rate)} da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}apague o valor.`, true];
+        // Sem êxito na conta, nada está somado duas vezes. O conselho é o mesmo do contrato e do recibo.
+        if (!remove) return !success && !parcels ? [''] : [`Mantivemos ${value} como parte fixa, porque não é ${percent(rate)} da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}${doubleCountAdvice(process)}.`, true];
         if (!calculated) return [`Retiramos ${value} deste campo, porque pode ser o êxito calculado. ${total} Se for a parte fixa, digite o valor de novo.`, true];
         return success && !parcels ? [`Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`] : [`Retiramos ${value} deste campo: é o êxito calculado. ${total}`, true];
       };
-      const review = () => {
+      const review = event => {
         const rate = Number(percentage.value);
         const gross = informedRequisition();
         const sums = type.value === 'misto' && rate > 0;
@@ -1869,15 +1915,12 @@ export function createProcessesFeature({
           removed = remove;
           change(remove ? '' : recorded);
         }
-        if (!hint) return;
-        const [text, attention = false] = sums ? describe({ calculated, remove, rate }) : [''];
-        hint.textContent = keepAmountsTogether(text);
-        hint.dataset.state = attention ? 'attention' : '';
+        showHint?.(sums ? describe({ calculated, remove, rate }) : [''], event?.type === 'input');
       };
-      amount.addEventListener('input', () => {
+      amount.addEventListener('input', event => {
         if (changing) return;
         touched = true;
-        review();
+        review(event);
       });
       for (const element of [type, field('requisitionType'), field('requisitionStatus')]) element?.addEventListener('change', review);
       for (const element of [percentage, requisition, field('feeMonthly')]) element?.addEventListener('input', review);

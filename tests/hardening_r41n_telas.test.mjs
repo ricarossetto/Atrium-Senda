@@ -579,11 +579,15 @@ test('REV42C-OBS-01 a OBS-03: o êxito pede a confirmação da requisição, o m
           assert.deepEqual(monthly, fixed, `${label}: o aviso não desalinha o campo vizinho`);
         }
         await shot('misto-retirado', NOTICE);
+        // O campo muda na hora, e o aviso, depois da pausa na digitação.
         await page.fill('#field-feePercentage', '');
+        assert.equal(await amount(), '1200', label);
+        await page.waitForTimeout(ENTRY_NOTICE_PAUSE + 200);
         assert.deepEqual([await amount(), await page.locator(NOTICE).textContent()], ['1200', ''], `${label}: sem percentual, o valor volta`);
         await page.fill('#field-feePercentage', '30');
         assert.equal(await amount(), '', label);
         await page.locator('#field-feeAmount').pressSequentially('1200');
+        await page.waitForTimeout(ENTRY_NOTICE_PAUSE + 200);
         assert.deepEqual([await amount(), await page.locator(NOTICE).textContent()], ['1200', ''], `${label}: o que a pessoa digita fica`);
         await saveForm(page);
 
@@ -677,7 +681,7 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         assert.equal(await page.locator(NOTICE).textContent(), '', label);
         await page.selectOption('#field-feeType', 'misto');
         const kept = await notice(NOTICE);
-        assert.match(kept.text, /O previsto passa a R\$ 6\.255,00: R\$ 3\.000,00 \+ 30% de R\$ 10\.850,00\. Se R\$ 3\.000,00 for o êxito, ele está somado duas vezes: apague o valor\.$/, label);
+        assert.match(kept.text, /O previsto passa a R\$ 6\.255,00: R\$ 3\.000,00 \+ 30% de R\$ 10\.850,00\. Se R\$ 3\.000,00 for o êxito, ele está somado duas vezes: mude o tipo do processo para Êxito\.$/, label);
         highlighted(kept, 'o aviso da troca');
         if (width > 600) {
           const [fixed, monthly] = await page.locator('#field-feeAmount, #field-feeMonthly').evaluateAll(fields => fields.map(field => field.getBoundingClientRect()).map(({ y, height }) => [Math.round(y), Math.round(height)]));
@@ -727,6 +731,32 @@ test('REV42D-OBS-01 a OBS-04: a soma do misto fica em destaque no formulário e 
         assert.match(await generate('contrato_honorarios', 'p1'), /Honorários contratuais de 30% \(quota litis\)/, label);
         assert.equal(await page.locator('#docGenNotice').isVisible(), false, label);
         await page.evaluate(() => window.portalApp.closeDocumentGenerator());
+
+        // Informar no processo a primeira requisição avisa, uma vez, o que o Financeiro avisaria.
+        await openProcess(page, 'p10');
+        const REQUISITION = '[data-requisition-prevails]';
+        assert.deepEqual([await page.locator(REQUISITION).evaluate(element => element.getBoundingClientRect().height), await announced(REQUISITION)], [0, 1], `${label}: a região vazia está na página e não ocupa espaço`);
+        await page.evaluate(selector => {
+          const region = document.querySelector(selector);
+          window.requisitionSaid = [];
+          new MutationObserver(() => window.requisitionSaid.push(region.textContent.replaceAll('\u00a0', ' '))).observe(region, { childList: true, characterData: true, subtree: true });
+        }, REQUISITION);
+        await page.locator('#field-requisitionAmount').pressSequentially('500', { delay: 120 });
+        assert.deepEqual(await page.evaluate(() => window.requisitionSaid), [], `${label}: nada durante a digitação`);
+        await page.waitForTimeout(ENTRY_NOTICE_PAUSE + 200);
+        const PREVAILS = 'O previsto passa a ser 30% da requisição: R$ 150,00, e não o êxito gravado de R$ 3.000,00.';
+        assert.deepEqual(await page.evaluate(() => window.requisitionSaid), [PREVAILS], label);
+        const prevails = await notice(REQUISITION);
+        assert.equal(prevails.text, PREVAILS, label);
+        highlighted(prevails, 'o aviso da requisição');
+        assert.equal(await page.locator(NOTICE).textContent(), '', `${label}: só um dos avisos`);
+        if (width > 600) {
+          const [type, value] = await page.locator('#field-requisitionType, #field-requisitionAmount').evaluateAll(fields => fields.map(field => field.getBoundingClientRect()).map(({ y, height }) => [y, height]));
+          // A lista tem dois pixels a menos de altura do que o campo de número, com ou sem aviso.
+          assert.ok(Math.abs(value[0] - type[0]) <= 2 && Math.abs(value[1] - type[1]) <= 3, `${label}: o aviso não desalinha nem estica o campo vizinho (${type} e ${value})`);
+        }
+        await shot('requisicao-no-processo', REQUISITION);
+        await closeForm(page);
 
         // Sem requisição, o aviso diz que o percentual ainda não entra no previsto.
         await openProcess(page, 'p2');

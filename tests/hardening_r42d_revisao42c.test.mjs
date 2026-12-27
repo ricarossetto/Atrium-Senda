@@ -128,7 +128,7 @@ test('REV42C-OBS-02: passar de êxito para misto só retira o que é êxito, diz
 
     const fixed = await open({ ...REQUEST, ...success, feeAmount: 1200 });
     fixed.set(mixed);
-    assert.deepEqual(fixed.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 4.200,00: R$ 1.200,00 + 30% de R$ 10.000,00. Se R$ 1.200,00 for o êxito, ele está somado duas vezes: apague o valor.']);
+    assert.deepEqual(fixed.shown('feeAmount'), ['1200', 'Mantivemos R$ 1.200,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 4.200,00: R$ 1.200,00 + 30% de R$ 10.000,00. Se R$ 1.200,00 for o êxito, ele está somado duas vezes: mude o tipo do processo para Êxito.']);
     const two = await fixed.save();
     assert.deepEqual([two.feeAmount, ...everyScreen(two)], [1200, ...all('4200.00')]);
 

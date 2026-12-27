@@ -10,8 +10,10 @@ import test from 'node:test';
 import { createContactsFeature } from '../js/features/contacts.js';
 import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
 import { createLeadsFeature } from '../js/features/leads.js';
+import { FEE_HINT_PAUSE } from '../js/features/processes.js';
+import { financialView, processForm } from './r41o-form.mjs';
 import { financialEntry } from './r42a-financial.mjs';
-import { documentGenerator, launch, receipt } from './r42e-fees.mjs';
+import { documentGenerator, launch, receipt, withForm } from './r42e-fees.mjs';
 import { directory, processList } from './r42i-list.mjs';
 
 const BASE = { id: 'p1', number: '5001111-04.2099.8.21.0001', client: 'Ana Teste', scope: 'office', assignmentStatus: 'assigned', judicialPhase: 'Conhecimento', feeStatus: 'pendente' };
@@ -332,4 +334,128 @@ test('REV42I-OBS-03: redesenhar a tela e voltar a ela mantêm a busca do Finance
   for (const id of ['financialSearch', 'contactSearch', 'leadSearch']) fields[id].value = 'Bia';
   App2.renderAll();
   assert.deepEqual(others, [[undefined]]);
+});
+
+/** O formulário do processo só com o que a tela mostra, sem gravar. */
+const shownForm = (process, options) => processForm({ store: { state: { processes: [structuredClone(process)], contacts: [], settings: {} } } }, null, options).open('p1');
+const SUCCESS = { ...BASE, feeType: 'exito', feePercentage: 30, feeAmount: 3000 };
+const TO_SUCCESS = 'mude o tipo do processo para Êxito.';
+const ERASE = 'apague esse valor no processo.';
+
+test('REV42I-OBS-04: a troca de êxito para misto dá o mesmo conselho do contrato e do recibo, e segui-lo desfaz a soma dupla', async () => {
+  const requested = { ...SUCCESS, ...REQUEST, requisitionAmount: 10850 };
+  const doubled = (advice, parts, total) => `Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a ${total}: ${parts}. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: ${advice}`;
+  for (const [process, advice, text] of [
+    [requested, TO_SUCCESS, doubled(TO_SUCCESS, 'R$ 3.000,00 + 30% de R$ 10.850,00', 'R$ 6.255,00')],
+    [{ ...requested, feeMonthly: 0 }, TO_SUCCESS, doubled(TO_SUCCESS, 'R$ 3.000,00 + 30% de R$ 10.850,00', 'R$ 6.255,00')],
+    [{ ...requested, feeMonthly: 400 }, ERASE, doubled(ERASE, 'R$ 3.000,00 + R$ 400,00 de mensalidade + 30% de R$ 10.850,00', 'R$ 6.655,00')],
+    [{ ...requested, feeInstallments: PARCELS }, TO_SUCCESS, `Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto continua sendo a soma das parcelas. Se R$ 3.000,00 for o êxito, ${TO_SUCCESS}`]
+  ]) {
+    const form = shownForm(process).set({ feeType: 'misto' });
+    assert.deepEqual([form.shown('feeAmount'), form.highlighted('feeAmount')], [['3000', text], true]);
+    // O contrato e o recibo do processo salvo assim terminam com o mesmo pedido.
+    const contract = documentGenerator({ ...process, feeType: 'misto' }).choose('contrato_honorarios').notice;
+    assert.ok(contract.endsWith(`ele está somado duas vezes: ${advice}`), contract);
+  }
+  // A mensalidade digitada na mesma edição muda o conselho; retirada, ele volta.
+  const typed = shownForm(requested).set({ feeType: 'misto', feeMonthly: 400 });
+  assert.ok(typed.shown('feeAmount')[1].endsWith(ERASE));
+  assert.ok(typed.set({ feeMonthly: '' }).shown('feeAmount')[1].endsWith(TO_SUCCESS));
+
+  // Seguir o conselho: o aviso sai, o previsto volta a ser só o êxito, e os dois documentos ficam completos.
+  await withForm(async ({ open }) => {
+    for (const [process, follow, fees, clause] of [
+      [requested, { feeType: 'exito' }, 'R$ 3.255,00 (30%)', /Honorários contratuais de 30% \(quota litis\)/],
+      [{ ...requested, feeMonthly: 400 }, { feeAmount: '' }, 'R$ 3.655,00 (R$ 400,00 de mensalidade + 30%)', /Honorários mistos no valor mensal de R\$ 400,00, acrescidos de 30%/]
+    ]) {
+      const form = await open(process);
+      form.set({ feeType: 'misto' }).set(follow);
+      assert.equal(form.highlighted('feeAmount'), false);
+      const saved = await form.save();
+      assert.equal(receipt(saved)[1], fees);
+      const contract = documentGenerator(saved).choose('contrato_honorarios');
+      assert.match(contract.text, clause);
+      assert.deepEqual([contract.notice, documentGenerator(saved).choose('prestacao_contas_rpv').notice], ['', '']);
+    }
+  });
+});
+
+const PREVAILS = 'O previsto passa a ser 30% da requisição: R$ 150,00, e não o êxito gravado de R$ 3.000,00.';
+
+test('REV42I-OBS-04: informar a requisição no processo avisa que o percentual sobre ela passa a valer, como no Financeiro', async () => {
+  await withForm(async ({ open }) => {
+    const form = (await open(SUCCESS)).set({ requisitionAmount: 500 });
+    assert.deepEqual([form.shown('requisitionAmount'), form.highlighted('requisitionAmount')], [['500', PREVAILS], true]);
+    assert.match(form.hintText('requisitionAmount'), /R\$\u00a0150,00/);
+    // Só informa: grava o mesmo de antes, e o previsto é o que o aviso disse.
+    const saved = await form.save();
+    assert.deepEqual([saved.feeType, saved.feeAmount, saved.feePercentage, saved.requisitionAmount, financialView([saved]).expected], ['exito', 3000, 30, 500, '150.00']);
+  });
+
+  const requisition = (process, values) => shownForm(process).set(values).shown('requisitionAmount')[1];
+  // Desfazer retira o aviso, por qualquer dos caminhos.
+  const form = shownForm(SUCCESS);
+  for (const undo of [{ requisitionAmount: '' }, { requisitionAmount: 10000 }, { feePercentage: '' }, { feePercentage: 0 }, { feeType: 'misto' }, { feeType: 'fixo' }]) {
+    assert.equal(form.set({ feeType: 'exito', feePercentage: 30, requisitionAmount: 500 }).shown('requisitionAmount')[1], PREVAILS, JSON.stringify(undo));
+    form.set(undo);
+    assert.deepEqual([form.shown('requisitionAmount')[1], form.highlighted('requisitionAmount')], ['', false], JSON.stringify(undo));
+  }
+  // O percentual que muda na mesma edição e o que só chega depois da requisição.
+  assert.equal(requisition(SUCCESS, { requisitionAmount: 500, feePercentage: '12.5' }), 'O previsto passa a ser 12,5% da requisição: R$ 62,50, e não o êxito gravado de R$ 3.000,00.');
+  assert.equal(requisition({ ...SUCCESS, feePercentage: null, requisitionAmount: 500 }, { feePercentage: 30 }), PREVAILS);
+  for (const [why, process, values] of [
+    ['o previsto não muda', SUCCESS, { requisitionAmount: 10000 }],
+    ['só o tipo da requisição, sem valor', SUCCESS, { requisitionType: 'rpv_federal' }],
+    ['o percentual já valia', { ...SUCCESS, ...REQUEST }, { requisitionAmount: 500 }],
+    ['valem as parcelas', { ...SUCCESS, feeInstallments: PARCELS }, { requisitionAmount: 500 }],
+    ['não havia honorário em valor', { ...SUCCESS, feeAmount: null }, { requisitionAmount: 500 }],
+    ['não há percentual', { ...SUCCESS, feePercentage: null }, { requisitionAmount: 500 }],
+    ['vale o valor fixo', { ...SUCCESS, feeType: 'fixo' }, { requisitionAmount: 500 }],
+    ['o misto soma', { ...SUCCESS, feeType: 'misto' }, { requisitionAmount: 500 }]
+  ]) assert.equal(requisition(process, values), '', why);
+  // Requisição antiga, de valor não confirmado, que passa a contar com o percentual: o valor pode ser o da causa.
+  assert.equal(requisition({ ...SUCCESS, feePercentage: null, economicValue: 500, requisitionStatus: 'aguardando_deposito' }, { feePercentage: 30 }), `${PREVAILS} O valor da requisição pode ser o da causa: confirme-o.`);
+});
+
+test('REV42I-OBS-04: o aviso da requisição é igual no formulário do processo e no Financeiro', () => {
+  let same = 0;
+  let shown = 0;
+  for (const feeType of ['exito', 'fixo', 'mensal', 'misto', 'horas', '']) for (const feeAmount of [null, 0, 3000]) for (const feeMonthly of [null, 800]) for (const feePercentage of [null, 0, 12.5, 30]) {
+    for (const extra of [{}, { feeInstallments: PARCELS }, { requisitionAmount: 700 }]) for (const gross of ['500', '10000']) {
+      const process = { ...BASE, feeType, feeAmount, feeMonthly, feePercentage, ...extra };
+      const inForm = shownForm(process).set({ requisitionAmount: gross }).shown('requisitionAmount')[1];
+      const inFinancial = notice(launch(process, 'rpv', gross)).replace(/(\d+)\.(\d\d)(?=[,.]?(?: |$))/g, (_, whole, cents) => `R$ ${Number(whole).toLocaleString('pt-BR')},${cents}`);
+      assert.equal(inForm, inFinancial.match(/O previsto passa a ser .*$/)?.[0] ?? '', JSON.stringify([process, gross]));
+      same += 1;
+      shown += Boolean(inForm);
+    }
+  }
+  assert.ok(same === 864 && shown > 20, `${shown} de ${same}`);
+});
+
+test('REV42I-OBS-04: os avisos do formulário esperam a pausa da digitação, e uma escolha os atualiza na hora', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const form = shownForm(SUCCESS, { pause: true });
+  const read = name => form.shown(name)[1];
+  // "1000" passa por três valores que dariam outros avisos.
+  for (const value of ['1', '10', '100', '1000']) {
+    form.set({ requisitionAmount: value });
+    t.mock.timers.tick(FEE_HINT_PAUSE - 1);
+    assert.equal(read('requisitionAmount'), '');
+  }
+  t.mock.timers.tick(1);
+  const thousand = 'O previsto passa a ser 30% da requisição: R$ 300,00, e não o êxito gravado de R$ 3.000,00.';
+  assert.equal(read('requisitionAmount'), thousand);
+  // A escolha vale na hora e dispensa o que estava à espera.
+  form.set({ requisitionAmount: '10850', feeType: 'misto' });
+  const mixed = `Mantivemos R$ 3.000,00 como parte fixa, porque não é 30% da requisição. O previsto passa a R$ 6.255,00: R$ 3.000,00 + 30% de R$ 10.850,00. Se R$ 3.000,00 for o êxito, ele está somado duas vezes: ${TO_SUCCESS}`;
+  assert.deepEqual([read('requisitionAmount'), read('feeAmount')], ['', mixed]);
+  t.mock.timers.tick(FEE_HINT_PAUSE);
+  assert.deepEqual([read('requisitionAmount'), read('feeAmount')], ['', mixed]);
+  // O aviso do misto também espera: a mensalidade digitada só muda o texto depois da pausa.
+  form.set({ feeMonthly: '4' }).set({ feeMonthly: '400' });
+  assert.equal(read('feeAmount'), mixed);
+  t.mock.timers.tick(FEE_HINT_PAUSE);
+  assert.match(read('feeAmount'), /R\$ 6\.655,00: R\$ 3\.000,00 \+ R\$ 400,00 de mensalidade .* apague esse valor no processo\.$/);
+  assert.equal(FEE_HINT_PAUSE, ENTRY_NOTICE_PAUSE);
 });
