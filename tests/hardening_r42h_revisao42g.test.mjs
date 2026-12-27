@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { expectedFees } from '../js/core/plan-access.js';
+import { createConfigurationFeature } from '../js/features/configuration.js';
+import { createProcessesFeature } from '../js/features/processes.js';
 import { editEntry } from './r42a-financial.mjs';
 import { generate, hint, launch, withForm } from './r42e-fees.mjs';
 
@@ -181,5 +183,44 @@ test('REV42G-OBS-03: com o valor da requisição não confirmado, o mesmo êxito
     assert.equal(hint(entry), `${base}${extra}`, gross);
     const saved = await entry.send();
     assert.deepEqual([saved.feeAmount, saved.feePercentage, saved.economicValue, saved.requisitionAmount], [feeAmount, 30, 45000, undefined], gross);
+  }
+});
+
+test('REV42G, fora do escopo: a comissão de parceria sai com vírgula nas Origens', () => {
+  const feature = createConfigurationFeature({ documentRef: { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: {} } }, store: { state: { configuration: {}, settings: {}, processes: [] } } });
+  feature.section = 'origins';
+  for (const [partnerCommission, text] of [[12.5, 'Parceria · 12,5%'], ['12.5', 'Parceria · 12,5%'], [10, 'Parceria · 10%'], [0, 'Parceria'], [null, 'Parceria']]) {
+    const row = feature.row({ name: 'Origem Teste', channelType: 'Parceria', partnerCommission }, 0);
+    assert.ok(row.includes(`<span>${text}</span>`), `${partnerCommission}: ${row}`);
+  }
+  assert.ok(feature.row({ name: 'Origem Teste', channelType: 'Parceria', partnerCommission: '<b>5</b>' }, 0).includes('&lt;b&gt;5&lt;/b&gt;%'), 'valor importado continua escapado');
+});
+
+/** Sessão da página durante um teste. `null`: `js/auth.js` não carregou. */
+function session(t, secureFetch) {
+  const { KellerAuth } = globalThis;
+  t.after(() => { globalThis.KellerAuth = KellerAuth; });
+  globalThis.KellerAuth = secureFetch ? { currentUser: {}, secureFetch } : undefined;
+}
+
+/** A lista clássica de processos, com o texto da busca e quantas vezes ela foi desenhada. */
+function classicList(...processes) {
+  const list = { drawn: 0, html: '', get rows() { return [...list.html.matchAll(/data-process-id="([^"]*)" tabindex/g)].map(([, id]) => id); } };
+  const body = { set innerHTML(html) { list.drawn += 1; list.html = html; }, querySelectorAll: () => [], querySelector: () => null };
+  list.feature = createProcessesFeature({
+    store: { state: { processes, contacts: [] } }, windowRef: {},
+    documentRef: { getElementById: id => (id === 'processTableBody' ? body : null), querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'classic' } } },
+    normalizeText: value => String(value || '').toLowerCase(), escapeHtml: String, formatDate: String, formatMinutes: String, totalTimeMinutes: () => 0,
+    sortRecords: records => records, updateTableSortHeaders() {}, showToast() {}, getLinkedTasks: () => [], getLinkedIntimations: () => [], isTerminalStatus: () => false
+  });
+  return list;
+}
+
+test('REV42G, fora do escopo: o valor dos honorários sai com duas casas na lista clássica de processos', t => {
+  session(t, async () => ({ ok: false, json: async () => ({}) }));
+  for (const [feeAmount, text] of [[1200.5, 'Valor: R$ 1.200,50'], [1200, 'Valor: R$ 1.200,00'], ['1200.5', 'Valor: R$ 1.200,50'], [33.36333, 'Valor: R$ 33,36'], [1234567.89, 'Valor: R$ 1.234.567,89']]) {
+    const list = classicList({ ...BASE, feeType: 'fixo', feeAmount });
+    list.feature.render();
+    assert.equal(/<span class="fee-chip fixo">([^<]*)/.exec(list.html)?.[1], text);
   }
 });

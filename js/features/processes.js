@@ -554,7 +554,7 @@ export function createProcessesFeature({
         const registeredDate = item.registeredAt || item.createdAt;
         let feeBadge = '';
         if (item.feeAmount && Number(item.feeAmount) > 0) {
-          feeBadge = `<span class="fee-chip fixo">Valor: R$ ${Number(item.feeAmount).toLocaleString('pt-BR')}</span>`;
+          feeBadge = `<span class="fee-chip fixo">Valor: ${reais(item.feeAmount)}</span>`;
         } else if (item.feePercentage && Number(item.feePercentage) > 0) {
           const feeStatusClass = ['quitado', 'repassado', 'em_dia'].includes(item.feeStatus) ? 'fee-status-paid' : item.feeStatus === 'pendente' ? 'fee-status-pending' : 'fee-status-waiting';
           feeBadge = `<span class="fee-chip ${escapeHtml(item.feeType || 'exito')}">${escapeHtml(percent(item.feePercentage))} êxito<span class="fee-status-badge ${feeStatusClass}">${escapeHtml(item.feeStatus || 'regular')}</span></span>`;

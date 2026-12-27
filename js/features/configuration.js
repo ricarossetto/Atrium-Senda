@@ -1546,7 +1546,7 @@ export function createConfigurationFeature({
         secondary = `${item.phase || 'Judicial'} · ${item.classification || 'Geral'}`;
         meta = `<small>${item.slaMaxDays ? `Alerta: ${escapeHtml(item.slaMaxDays)}d` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'origins') {
-        const commission = item.partnerCommission ? ` · ${item.partnerCommission}%` : '';
+        const commission = item.partnerCommission ? ` · ${String(item.partnerCommission).replace('.', ',')}%` : '';
         secondary = `${item.channelType || 'Geral'}${commission}`;
         meta = `<small>${escapeHtml(item.defaultAttendant ? 'Resp: ' + item.defaultAttendant : item.registeredAt || 'Ativo')}</small>`;
       } else if (effectiveSection === 'actionGroups') {
