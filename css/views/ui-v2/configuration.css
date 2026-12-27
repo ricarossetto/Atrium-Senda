@@ -798,7 +798,9 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
   }
   html[data-ui="v2"] #view-configuration > .interface-preference-card { order: 1; }
-  html[data-ui="v2"] #configurationMetrics { order: 3; grid-template-columns: repeat(5, minmax(110px, 1fr)); overflow-x: auto; padding-bottom: 2px; }
+  html[data-ui="v2"] #configurationMetrics { order: 3; }
+  /* Cinco contadores em três colunas: o último ocupa o espaço que sobra na linha. */
+  html[data-ui="v2"] #configurationMetrics > .configuration-metric:last-child:nth-child(3n + 2) { grid-column: span 2; }
   html[data-ui="v2"] #view-configuration .config-actions { order: 4; }
   html[data-ui="v2"] #view-configuration .config-catalog { order: 5; }
   html[data-ui="v2"] #view-configuration .configuration-device-prefs { order: 6; margin-top: 0; }

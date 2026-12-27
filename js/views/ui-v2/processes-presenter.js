@@ -766,7 +766,7 @@ export function renderInspector({ item, summary, escapeHtml, formatDate, formatM
   const number = item.number || item.protocol || 'Processo sem número';
   const secrecy = item.secrecy
     ? '<span class="process-secrecy"><span aria-hidden="true">●</span> Segredo de justiça</span>'
-    : '<span class="process-visibility">Consulta pública</span>';
+    : `<span class="process-visibility">${item.financeSummary ? 'Resumo financeiro' : 'Consulta pública'}</span>`;
   const needsEnrichment = isProcessEnrichmentCandidate(item, hasA1Certificate);
   const enrichmentFlag = needsEnrichment
     ? '<span class="process-enrichment-flag" title="Processo necessita de enriquecimento eproc (Segredo ou Cliente ausente)"><span aria-hidden="true">●</span> Enriquecimento eproc</span>'
@@ -799,7 +799,7 @@ export function renderInspector({ item, summary, escapeHtml, formatDate, formatM
     <div class="process-inspector-metrics">
       <button type="button" class="process-inspector-metric-link" data-process-tasks>${metric(summary.openTasks, 'Tarefas abertas', escapeHtml)}</button>
       ${metric(summary.linkedIntimations, 'Intimações vinculadas', escapeHtml)}
-      ${metric(formatMinutes(summary.timeMinutes), 'Tempo apontado', escapeHtml)}
+      ${metric(formatMinutes(summary.timeMinutes) || '0m', 'Tempo apontado', escapeHtml)}
       ${metric(summary.nextDeadline ? formatDate(summary.nextDeadline) : '—', 'Próximo prazo existente', escapeHtml)}
     </div>
     <div class="process-last-movement"><span>Último andamento</span><strong>${escapeHtml(item.lastMovement || 'Ainda não informado.')}</strong><small>${escapeHtml(formatDate(item.lastMovementAt))}</small></div>

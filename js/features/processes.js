@@ -569,7 +569,7 @@ export function createProcessesFeature({
         <tr data-process-id="${escapeHtml(item.id)}" tabindex="0">
           <td>
             <strong>${escapeHtml(item.number || item.protocol || 'Sem número')}</strong>
-            <small>${item.secrecy ? 'Segredo de justiça' : 'Consulta pública'}${item.caseFolder ? ` · ${escapeHtml(item.caseFolder)}` : ''}</small>
+            <small>${item.secrecy ? 'Segredo de justiça' : item.financeSummary ? 'Resumo financeiro' : 'Consulta pública'}${item.caseFolder ? ` · ${escapeHtml(item.caseFolder)}` : ''}</small>
             ${nbChip}
           </td>
           <td>
@@ -1652,7 +1652,7 @@ export function createProcessesFeature({
         <div class="process-summary-metrics">
           <div><strong>${summary.openTasks}</strong><span>Tarefas abertas</span></div>
           <div><strong>${summary.linkedIntimations}</strong><span>Intimações</span></div>
-          <div><strong>${escapeHtml(formatMinutes(summary.timeMinutes))}</strong><span>Tempo apontado</span></div>
+          <div><strong>${escapeHtml(formatMinutes(summary.timeMinutes) || '0m')}</strong><span>Tempo apontado</span></div>
           <div><strong>${summary.nextDeadline ? escapeHtml(formatDate(summary.nextDeadline)) : '—'}</strong><span>Próximo prazo</span></div>
         </div>
         <p><b>Último andamento:</b> ${escapeHtml(defaults.lastMovement || 'Ainda não informado.')} ${defaults.lastMovementAt ? `· ${escapeHtml(formatDate(defaults.lastMovementAt))}` : ''}</p>
