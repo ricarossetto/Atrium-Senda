@@ -80,6 +80,11 @@ export function requisitionGross(process) {
   return process.requisitionAmount ?? process.rpvAmount ?? (process.economicValueIsCaseValue === true ? 0 : process.economicValue) ?? 0;
 }
 
+/** O valor bruto que as telas mostram é o de `economicValue`, que pode ser o da causa: ninguém informou o da requisição. */
+export function requisitionValueUnconfirmed(process) {
+  return hasRequisition(process) && !informed(process, 'requisitionAmount') && !informed(process, 'rpvAmount') && Number(requisitionGross(process)) > 0;
+}
+
 /**
  * A edição mostra que `economicValue`, ainda sem a marca, é o valor da causa: a requisição tinha valor próprio, que foi
  * apagado, ou acaba de ser criada sem valor. `stored` é o processo como estava antes.
@@ -135,6 +140,15 @@ export function hasNoFees(process) {
   return !FEE_VALUES.some(field => informed(process, field));
 }
 
+/** Campo que guarda o valor informado de cada tipo de honorários. */
+export const FEE_FIELD = Object.freeze({ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' });
+const informedZero = (process, field) => informed(process, field) && Number(process[field]) === 0;
+
+/** Sem honorários a cobrar: nada foi informado, ou só valores zerados. O percentual, mesmo 0%, é uma escolha e não entra aqui. */
+export function hasNoCharge(process) {
+  return !informed(process, 'feePercentage') && ['feeAmount', 'feeMonthly'].every(field => !informed(process, field) || informedZero(process, field));
+}
+
 const moneyOf = value => { const number = Number(value); return Number.isFinite(number) && number > 0 ? number : 0; };
 const roundCents = value => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -145,23 +159,28 @@ export function successFees(process) {
 
 /**
  * Honorários previstos do processo. É a única conta: Financeiro, área de trabalho, painel do processo, ficha do contato e
- * prestação de contas a usam. O tipo escolhe o que vale primeiro, e o que não foi informado (ou é zero) dá lugar ao
- * seguinte: êxito, o percentual sobre a requisição; mensalidade, o valor mensal; os demais, o valor informado. O misto
- * soma as partes. Nada é suposto: sem honorários informados, zero.
+ * prestação de contas a usam. Vale primeiro o que é do próprio tipo: êxito, o percentual sobre a requisição ou o valor
+ * lançado; fixo, o valor; mensal, a mensalidade. Zero informado ali é zero, sem cobrança. O que não foi informado dá lugar
+ * ao seguinte: valor, percentual sobre a requisição, mensalidade. O misto soma as partes. Nada é suposto.
  */
 export function expectedFees(process) {
   const [amount, monthly, success] = [moneyOf(process?.feeAmount), moneyOf(process?.feeMonthly), successFees(process)];
   if (process?.feeType === 'misto') return roundCents(amount + monthly + success);
-  const order = process?.feeType === 'exito' ? [success, amount, monthly]
-    : process?.feeType === 'mensal' ? [monthly, amount, success]
-    : [amount, success, monthly];
-  return roundCents(order.find(value => value > 0) ?? 0);
+  const field = FEE_FIELD[process?.feeType];
+  const own = process?.feeType === 'exito' ? success || amount : field === 'feeMonthly' ? monthly : field ? amount : 0;
+  const waived = Boolean(field) && (informedZero(process, field) || (process.feeType === 'exito' && informedZero(process, 'feePercentage')));
+  return roundCents(own || waived ? own : amount || success || monthly);
 }
 
 /** O percentual muda os honorários previstos de uma requisição deste processo? Não muda quando valem os informados em valor. */
 export function percentageCounts(process) {
   const withRate = feePercentage => expectedFees({ ...process, requisitionType: '', requisitionAmount: 100, feePercentage });
-  return withRate(100) !== withRate(0);
+  return withRate(50) !== withRate(20);
+}
+
+/** O percentual, sozinho, explica os honorários previstos? Só então ele aparece ao lado do valor. */
+export function explainedByPercentage(process) {
+  return informed(process, 'feePercentage') && percentageCounts(process) && expectedFees(process) === successFees(process);
 }
 
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */

@@ -80,18 +80,31 @@ function contractFeeClause(process) {
 }
 
 /**
+ * O cliente pode já ter pago estes honorários fora da requisição: estão quitados, têm recebimento ou parcelas, ou são
+ * mensalidade em dia. O sistema não sabe se o pagamento saiu da própria requisição, e o recibo não pode descontar de novo.
+ */
+function mayBePaidApart(process) {
+  const list = field => (Array.isArray(process?.[field]) ? process[field] : []);
+  const monthly = Number(process?.feeMonthly);
+  const countsMonthly = monthly > 0 && expectedFees({ ...process, feeMonthly: monthly + 1 }) !== expectedFees(process);
+  return !isUnsettledFee(process?.feeStatus)
+    || (process?.feeStatus === 'em_dia' && countsMonthly)
+    || list('feeInstallments').length > 0
+    || list('receipts').some(receipt => receipt?.status !== 'estornado' && Number(receipt?.amount) > 0);
+}
+
+/**
  * Valores da prestação de contas, pela mesma conta dos honorários previstos. O cliente assina o recibo: valor que ninguém
- * informou fica como lacuna, e o valor da causa nunca entra como valor levantado.
+ * informou fica como lacuna, e o valor da causa nunca entra como valor levantado. Honorário em valor que pode já ter sido
+ * pago também fica como lacuna; o percentual sobre a requisição continua preenchido.
  */
 function rpvAccountability(process) {
   const requisition = { ...process, economicValue: null };
   const gross = Math.max(0, Number(requisitionGross(requisition)) || 0);
   const fee = expectedFees(requisition);
   const rate = isInformed(process?.feePercentage) ? Number(process.feePercentage) : null;
-  const onGross = rate !== null && percentageCounts(requisition);
-  // O percentual só acompanha o valor quando ele, sozinho, o explica.
-  const label = onGross && fee === successFees(requisition) ? ` (${rate}%)` : '';
-  const known = !hasNoFees(requisition) && !(onGross && rate > 0 && !gross);
+  const label = explainedByPercentage(requisition) ? ` (${rate}%)` : '';
+  const known = !hasNoFees(requisition) && !(rate > 0 && !gross && percentageCounts(requisition)) && Boolean(label || !mayBePaidApart(requisition));
   return {
     label,
     gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
@@ -1418,5 +1431,5 @@ ${id.lawyerOab} - ${id.officeName}`;
 }
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { expectedFees, hasNoFees, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42b.1';
+import { expectedFees, explainedByPercentage, hasNoFees, isUnsettledFee, percentageCounts, requisitionGross } from '../core/plan-access.js?v=3.6.1-r42b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
