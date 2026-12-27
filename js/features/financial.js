@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { financeEntryRefusal, hasRequisition, isProFeatureIncluded, requisitionGross } from '../core/plan-access.js?v=3.6.1-r41o.1';
+import { chargesFeesAgain, financeEntryRefusal, hasRequisition, isProFeatureIncluded, isUnsettledFee, requisitionGross } from '../core/plan-access.js?v=3.6.1-r41o.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -611,6 +611,7 @@ export function createFinancialFeature({
       byId('finDateInput').value = entry?.date || entry?.dueDate || '';
       this.updateModalSummary();
       byId('finStatusSelect').value = entry?.status || (type === 'rpv' ? owner.requisitionStatus : owner.feeStatus) || byId('finStatusSelect').value;
+      editingEntry.shownFees = { ...owner, feeStatus: byId('finStatusSelect').value };
       byId('finGrossInput').focus();
     },
 
@@ -922,8 +923,8 @@ export function createFinancialFeature({
         showToast?.('Tipo de lançamento financeiro não reconhecido.', 'error');
         return;
       }
-      // Sem requisição, "Pago e Repassado" só quitava os honorários: lançá-los como não quitados retira a quitação antiga.
-      if (['exito', 'fixo', 'mensal'].includes(entryType) && !isSettledFinancialStatus(status)
+      // Sem requisição, "Pago e Repassado" só quitava os honorários: lançá-los de novo ou mudá-los, sem quitar, retira a quitação antiga.
+      if (['exito', 'fixo', 'mensal'].includes(entryType) && (editingEntry ? chargesFeesAgain(editingEntry.shownFees, process) : isUnsettledFee(status))
         && isSettledFinancialStatus(process.requisitionStatus) && !hasRequisition(process)) process.requisitionStatus = '';
       process.updatedAt = new Date().toISOString();
       process.financialUpdatedAt = process.updatedAt;

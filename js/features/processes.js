@@ -12,7 +12,7 @@ import { refreshProcessTriage, processTriageBadge } from '../core/process-triage
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
-import { PROCESS_FINANCE_FORM_FIELDS, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r41o.1';
+import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave } from '../core/plan-access.js?v=3.6.1-r41o.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
@@ -1785,20 +1785,17 @@ export function createProcessesFeature({
       const feeStatus = field('feeStatus');
       if (recorded !== 'repassado' || oldRequisition || !feeStatus) return;
       // Aqui "Pago e Repassado" só quita os honorários. Cobrar de novo retira a quitação, à vista de quem edita; desfazer a devolve.
-      const fees = ['feeAmount', 'feeMonthly', 'feePercentage'].map(field).filter(Boolean);
-      const initialStatus = feeStatus.value;
-      const initialFees = fees.map(({ value }) => value);
+      const fees = ['feeAmount', 'feeMonthly', 'feePercentage'];
+      const shown = () => Object.fromEntries(['feeStatus', ...fees].map(name => [name, field(name)?.value]));
+      const initial = shown();
       let chosenByHand = false;
       reviewCharge = () => {
         if (present || chosenByHand) return;
-        const charged = feeStatus.value === initialStatus
-          ? feeStatus.value === 'pendente' && fees.some(({ value }, index) => value !== initialFees[index])
-          : !['quitado', 'repassado'].includes(feeStatus.value);
-        status.value = charged ? '' : recorded;
+        status.value = chargesFeesAgain(initial, shown()) ? '' : recorded;
       };
       status.addEventListener('change', () => { chosenByHand ||= !present; });
       feeStatus.addEventListener('change', reviewCharge);
-      for (const fee of fees) fee.addEventListener('input', reviewCharge);
+      for (const fee of fees) field(fee)?.addEventListener('input', reviewCharge);
     },
 
     updateCnjAssist() {

@@ -114,6 +114,21 @@ export function requisitionToSave(process, stored = {}) {
   return { requisitionStatus, ...withdrawn, ...moved, ...marked };
 }
 
+const FEE_VALUES = ['feePercentage', 'feeAmount', 'feeMonthly'];
+const sameValue = (left, right) => informed({ left }, 'left') === informed({ right }, 'right') && Number(left ?? '') === Number(right ?? '');
+
+/** Honorários com situação de cobrança (qualquer uma que não seja quitação). */
+export const isUnsettledFee = status => !['pago', 'quitado', 'repassado'].includes(status);
+
+/**
+ * A edição cobra os honorários de novo: mudou algum valor, ou a situação, e eles não estão quitados. Em processo sem
+ * requisição, isso retira a quitação que um "Pago e Repassado" antigo dava. A mesma regra vale no formulário e no Financeiro.
+ */
+export function chargesFeesAgain(before, after) {
+  return isUnsettledFee(after.feeStatus)
+    && (before.feeStatus !== after.feeStatus || FEE_VALUES.some(field => !sameValue(before[field], after[field])));
+}
+
 /** O processo sem os dados financeiros: o que já está no acervo continua como está. */
 export function withoutProcessFinance(process) {
   return Object.fromEntries(Object.entries(process).filter(([field]) => !PROCESS_FINANCE_FIELDS.includes(field)));
