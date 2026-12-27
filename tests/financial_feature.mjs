@@ -292,6 +292,13 @@ try {
   assert.equal(await page.locator('#financialTableBody tr').count(), 1);
   await page.locator('#financialSearch').fill('cliente honorario sintetico');
   assert.ok((await page.locator('#financialTableBody').textContent()).includes('HON-SINTETICO'));
+  // Recarregar os dados e voltar à tela mantêm o texto do campo, e a lista continua a que ele pede.
+  await page.locator('#financialFilters [data-fin-filter="all"]').click();
+  const searched = await page.locator('#financialTableBody tr').count();
+  for (const redraw of [() => window.portalApp.renderAll(), () => { window.portalApp.switchView('dashboard'); window.portalApp.switchView('financial'); }]) {
+    await page.evaluate(redraw);
+    assert.deepEqual([await page.locator('#financialSearch').inputValue(), await page.locator('#financialTableBody tr').count()], ['cliente honorario sintetico', searched]);
+  }
   await page.locator('#financialSearch').fill('busca financeira inexistente');
   assert.match(await page.locator('#financialTableBody').textContent(), /Nenhum lançamento financeiro ou requisição RPV localizada/);
   await page.locator('#financialSearch').fill('');

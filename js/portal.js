@@ -84,7 +84,7 @@ import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42j.2';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42j.3';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42j.5';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
 import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
@@ -1736,8 +1736,8 @@ function getAssistantContextSearchComponent() {
       if (view === 'kanban') this.renderKanban();
       if (view === 'processes') this.renderProcesses(document.getElementById('processSearch')?.value || '');
       if (view === 'contacts') this.renderContacts(document.getElementById('contactSearch')?.value || '');
-      if (view === 'leads') this.renderLeads();
-      if (view === 'financial') this.renderFinancial();
+      if (view === 'leads') this.renderLeads(document.getElementById('leadSearch')?.value || '');
+      if (view === 'financial') this.renderFinancial(document.getElementById('financialSearch')?.value || '');
       if (view === 'reports') this.renderReports();
       if (view === 'calculations') this.renderCalculations();
       if (view === 'documents') this.renderDocuments();
@@ -1784,9 +1784,10 @@ function getAssistantContextSearchComponent() {
       };
       const methods = ['renderOfficeIdentity', this.currentView === 'dashboard' ? 'renderDashboard' : 'renderDashboardMetrics'];
       if (viewRenderers[this.currentView]) methods.push(viewRenderers[this.currentView]);
+      const searchFields = { renderProcesses: 'processSearch', renderContacts: 'contactSearch', renderLeads: 'leadSearch', renderFinancial: 'financialSearch' };
       methods.forEach(method => {
-        // A lista de processos volta com o texto que está no campo de busca, como em `switchView`.
-        const query = method === 'renderProcesses' ? document.getElementById('processSearch')?.value || '' : undefined;
+        // Estas listas voltam com o texto que está no campo de busca, como em `switchView`.
+        const query = searchFields[method] ? document.getElementById(searchFields[method])?.value || '' : undefined;
         try { this[method]?.(query); } catch (error) { console.error(`Falha em ${method}:`, error); }
       });
     },

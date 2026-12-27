@@ -686,7 +686,7 @@ export function createFinancialFeature({
         store.audit('Despesa excluída', `${removed.description}: ${formatCurrency(removed.amount)}`, financeAuditTarget(editingEntry.ownerId));
         store.save();
         this.closeEntryModal();
-        this.render();
+        this.render(byId('financialSearch')?.value || '');
         renderDashboardFinancialWidgets?.();
         showToast?.('Despesa excluída.', 'success');
       } catch {
@@ -1033,7 +1033,7 @@ export function createFinancialFeature({
       store.audit(editingEntry ? 'Lançamento financeiro atualizado' : 'Lançamento financeiro registrado', `${officeEntry ? 'Escritório' : contact ? 'Contato' : process.number || process.client}: ${formatCurrency(entryType === 'exito' ? feeBase(process, grossAmount) : grossAmount)} (${status})`, financeAuditTarget(officeEntry ? 'office' : contact ? `contact:${contact.id}` : process.id));
       store.save();
       this.closeEntryModal();
-      this.render();
+      this.render(byId('financialSearch')?.value || '');
       renderDashboardFinancialWidgets?.();
       showToast?.('Lançamento financeiro salvo com sucesso!', 'success');
       } catch (error) {

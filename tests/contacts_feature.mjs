@@ -374,6 +374,9 @@ try {
   await page.locator('#view-contacts.active').waitFor();
   assert.equal(await page.locator('#contactSearch').inputValue(), 'Contato CRUD Fase 10');
   assert.equal(await page.locator(`#contactTableBody [data-contact-id="${created.id}"]`).count(), 1);
+  const searchedContacts = await page.locator('#contactTableBody [data-contact-id]').allTextContents();
+  await page.evaluate(() => window.portalApp.renderAll());
+  assert.deepEqual(await page.locator('#contactTableBody [data-contact-id]').allTextContents(), searchedContacts, 'recarregar os dados mantém a busca');
 
   const reauthenticatedOpenCount = await page.evaluate(() => {
     const app = window.portalApp;

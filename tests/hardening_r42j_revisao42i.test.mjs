@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { createContactsFeature } from '../js/features/contacts.js';
 import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
+import { createLeadsFeature } from '../js/features/leads.js';
+import { financialEntry } from './r42a-financial.mjs';
 import { documentGenerator, launch, receipt } from './r42e-fees.mjs';
 import { directory, processList } from './r42i-list.mjs';
 
@@ -250,4 +253,83 @@ test('REV42I-OBS-05: abrir o contato pela publicação também retira o texto da
   const feature = { setRoleFilter: role => calls.push(['papel', role]), selectContact: id => calls.push(['contato', id, search.value]) };
   openedFromPublication('onOpenContact', { document: documentWith({ contactSearch: search }), App, getContactsFeature: () => feature })({ id: 'c1' });
   assert.deepEqual(calls, [['tela', 'contacts', ''], ['papel', 'all'], ['lista', '', ''], ['contato', 'c1', '']]);
+});
+
+/** As três listas de verdade, com três registros cada, e o texto "Bia" no campo de busca de todas. */
+function searchedLists({ store: extra = {} } = {}) {
+  const people = [['p1', 'Ana Teste'], ['p2', 'Bia Teste'], ['p3', 'Caio Teste']];
+  const state = {
+    processes: people.map(([id, client]) => ({ ...BASE, id, number: id, client, feeType: 'fixo', feeAmount: 100 })),
+    contacts: people.map(([id, name]) => ({ id: id.replace('p', 'c'), name })),
+    leads: people.map(([id, client]) => ({ id: id.replace('p', 'l'), client, status: 'novo' })),
+    officeExpenses: [], audit: []
+  };
+  const store = { state, upsert() {}, save() {}, audit() {}, flushWithResult: async () => ({ ok: true, discardedCollections: [] }), ...extra };
+  const entry = financialEntry(null, store);
+  const field = () => ({ value: 'Bia', addEventListener() {} });
+  Object.assign(entry.fields, { financialSearch: field(), contactSearch: field(), leadSearch: field(), financialTableBody: { innerHTML: '' }, contactTableBody: { innerHTML: '' }, leadTableBody: { innerHTML: '', querySelectorAll: () => [] }, financialEntryBackdrop: { classList: { add() {}, remove() {}, contains: () => false }, addEventListener() {} } });
+  const documentRef = { getElementById: id => entry.fields[id] || null, querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: { ui: 'classic' } } };
+  const common = { store, documentRef, normalizeText: value => String(value || '').toLowerCase(), escapeHtml: value => String(value ?? ''), formatDate: String, formatCurrency: String, sortRecords: records => records, updateTableSortHeaders() {} };
+  const features = { financial: entry.feature, contacts: createContactsFeature(common), leads: createLeadsFeature(common) };
+  // Quem aparece em cada lista, pela coluna do nome.
+  const shown = view => people.map(([, name]) => name).filter(name => entry.fields[{ financial: 'financialTableBody', contacts: 'contactTableBody', leads: 'leadTableBody' }[view]].innerHTML.includes(name));
+  return { ...entry, store, features, shown };
+}
+const ALL = ['Ana Teste', 'Bia Teste', 'Caio Teste'];
+
+test('REV42I-OBS-03: salvar um lançamento e excluir uma despesa mantêm a busca do Financeiro', async () => {
+  const entry = searchedLists();
+  entry.feature.render('Bia');
+  assert.deepEqual(entry.shown('financial'), ['Bia Teste']);
+  entry.feature.openEntryModal();
+  entry.type({ finTypeSelect: 'fixo', finProcessSelect: 'p2', finGrossInput: '500' });
+  const saved = await entry.send();
+  assert.deepEqual([saved.id, entry.store.state.processes[1].feeAmount, entry.shown('financial')], ['p1', 500, ['Bia Teste']]);
+  assert.match(entry.fields.financialTableBody.innerHTML, /500\.00/, 'a lista foi redesenhada com o valor novo');
+
+  entry.store.state.processes[1].expenses = [{ id: 'e1', description: 'Preparo', amount: 40, status: 'pendente' }];
+  entry.feature.editRecord({ id: 'e1', processId: 'p2', kind: 'despesa' });
+  let drawn = 0;
+  const { render } = entry.feature;
+  entry.feature.render = function (...args) { drawn += 1; return render.apply(this, args); };
+  await entry.feature.deleteExpense();
+  assert.deepEqual([entry.store.state.processes[1].expenses, drawn, entry.shown('financial')], [[], 1, ['Bia Teste']]);
+
+  // Sem texto no campo, a lista volta inteira.
+  entry.fields.financialSearch.value = '';
+  entry.feature.openEntryModal();
+  entry.type({ finTypeSelect: 'fixo', finProcessSelect: 'p2', finGrossInput: '600' });
+  await entry.send();
+  assert.deepEqual(entry.shown('financial'), ALL);
+});
+
+test('REV42I-OBS-03: redesenhar a tela e voltar a ela mantêm a busca do Financeiro, de Contatos e de Atendimentos', () => {
+  const { fields, features, shown } = searchedLists();
+  const document = { getElementById: id => fields[id] ?? null, querySelectorAll: () => [] };
+  const other = new Proxy({}, { get: () => () => {} });
+  const App = fromPortal(/\n    (switchView\(view[\s\S]*?\n    \},\n)/, source => `{ ${source} ${/\n    (renderAll\(\) \{[\s\S]*?\n    \}),\n/.exec(portal)[1]} }`, {
+    document, window: { innerWidth: 1250, scrollTo() {}, location: {}, history: other }, reauthRunner: null, promptsFeature: null, getUiShellComponent: () => other, getProcessesFeature: () => other, getContactsFeature: () => other
+  });
+  const App2 = new Proxy(App, { get: (target, name) => target[name] ?? (() => {}) });
+  Object.assign(App, {
+    isStateReadyForRender: () => true,
+    renderFinancial: (query = '') => features.financial.render(query), renderContacts: (query = '') => features.contacts.render(query), renderLeads: (query = '') => features.leads.render(query)
+  });
+  for (const view of ['financial', 'contacts', 'leads']) {
+    const search = fields[`${{ financial: 'financial', contacts: 'contact', leads: 'lead' }[view]}Search`];
+    App.currentView = 'dashboard';
+    App2.switchView(view);
+    assert.deepEqual([App.currentView, shown(view)], [view, ['Bia Teste']], `${view}: ao entrar na tela`);
+    App2.renderAll();
+    assert.deepEqual(shown(view), ['Bia Teste'], `${view}: ao redesenhar`);
+    search.value = '';
+    App2.renderAll();
+    assert.deepEqual(shown(view), ALL, `${view}: sem texto`);
+  }
+  // O texto de uma lista não vai para as outras telas.
+  const others = [];
+  Object.assign(App, { currentView: 'documents', renderDocuments: (...args) => others.push(args) });
+  for (const id of ['financialSearch', 'contactSearch', 'leadSearch']) fields[id].value = 'Bia';
+  App2.renderAll();
+  assert.deepEqual(others, [[undefined]]);
 });

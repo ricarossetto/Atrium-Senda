@@ -193,6 +193,15 @@ try {
   await page.evaluate(() => window.Atrium.App.switchView('leads'));
   await page.locator('#view-leads.active').waitFor();
   assert.equal(await page.locator('#leadCount').textContent(), '5 atendimentos');
+  // Recarregar os dados e voltar à tela mantêm a busca.
+  await page.locator('#leadSearch').fill('atendimento que não existe');
+  assert.equal(await page.locator('#leadCount').textContent(), '0 atendimentos');
+  for (const redraw of [() => window.portalApp.renderAll(), () => { window.portalApp.switchView('dashboard'); window.portalApp.switchView('leads'); }]) {
+    await page.evaluate(redraw);
+    assert.equal(await page.locator('#leadCount').textContent(), '0 atendimentos');
+  }
+  await page.locator('#leadSearch').fill('');
+  assert.equal(await page.locator('#leadCount').textContent(), '5 atendimentos');
   await page.click('#themeToggleButton');
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(visualArtifactsDir, 'leads-desktop-dark.png'), fullPage: true });
