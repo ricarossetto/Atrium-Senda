@@ -107,6 +107,8 @@ button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 .hidden { display: none !important; }
+/* O `display` destas classes, às vezes com seletor de tela, venceria o atributo `hidden`. */
+:is(.button, .icon-button, .office-plan-badge)[hidden] { display: none !important; }
 .user-pref-select { font-size: 12px; padding: 4px 8px; border-radius: 6px; background: var(--bg-card); color: var(--ivory); border: 1px solid var(--line); }
 .mobile-only { display: none !important; }
 
