@@ -1,24 +1,27 @@
 /**
- * Lançamento no Financeiro para as suítes da rodada 42A, sem navegador: um processo, o formulário preenchido e a gravação
- * do próprio módulo. Devolve o processo como ficou.
+ * Lançamento no Financeiro para as suítes das rodadas 42A e 42B, sem navegador: um processo, o formulário preenchido e a
+ * gravação do próprio módulo. Devolve o processo como ficou.
  */
+import assert from 'node:assert/strict';
+
 import { createFinancialFeature } from '../js/features/financial.js';
 
 class Field {
-  constructor(value = '') { Object.assign(this, { value, dataset: {}, options: [], textContent: '' }); }
+  constructor(value = '') { Object.assign(this, { value, dataset: {}, options: [], textContent: '', disabled: false }); }
   /** Como na tela: ao trocar as opções de um `<select>`, a primeira fica escolhida. */
   set innerHTML(html) { this.value = /<option value="([^"]*)"/.exec(html)?.[1] ?? this.value; }
   focus() {}
   addEventListener() {}
 }
 
-function financialEntry(process) {
-  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finSumGross', 'finSumFee', 'finSumNet'].map(id => [id, new Field()]));
+export function financialEntry(process) {
+  const fields = Object.fromEntries(['finModalTitle', 'finProcessSelect', 'finLinkSearch', 'finTypeSelect', 'finStatusSelect', 'finGrossInput', 'finFeePctInput', 'finDescriptionInput', 'finDateInput', 'finGrossLabel', 'finFeePctHint', 'finSumGross', 'finSumFee', 'finSumNet'].map(id => [id, new Field()]));
   const toasts = [];
+  const opened = [];
   const store = { state: { processes: [structuredClone(process)], contacts: [], officeExpenses: [], audit: [] }, upsert() {}, save() {}, audit() {}, flushWithResult: async () => ({ ok: true, discardedCollections: [] }) };
   const feature = createFinancialFeature({
     store, documentRef: { getElementById: id => fields[id] || null, querySelectorAll: () => [], body: { style: {} }, documentElement: { dataset: {} } },
-    normalizeText: String, escapeHtml: String, formatCurrency: value => Number(value).toFixed(2), showToast: (text, kind) => toasts.push([kind, text])
+    normalizeText: String, escapeHtml: String, formatCurrency: value => Number(value).toFixed(2), showToast: (text, kind) => toasts.push([kind, text]), onOpenProcess: item => opened.push(item.id)
   });
   const submit = async values => {
     const { FormData } = globalThis;
@@ -28,7 +31,20 @@ function financialEntry(process) {
     if (last?.[0] !== 'success') throw new Error(`Lançamento recusado: ${last?.[1]}`);
     return store.state.processes[0];
   };
-  return { feature, fields, submit };
+  /** O que a pessoa faz na tela: escolhe, digita (só em campo ligado) e envia o que está à vista. */
+  const type = values => {
+    for (const [id, value] of Object.entries(values)) {
+      assert.equal(fields[id].disabled, false, `campo desligado: ${id}`);
+      fields[id].value = value;
+      feature.updateModalSummary();
+    }
+  };
+  const send = () => submit({
+    processId: fields.finProcessSelect.value, entryType: fields.finTypeSelect.value, status: fields.finStatusSelect.value, grossAmount: fields.finGrossInput.value,
+    feePercentage: fields.finFeePctInput.disabled ? null : fields.finFeePctInput.value
+  });
+  const preview = () => [fields.finSumFee.textContent, fields.finSumNet.textContent];
+  return { feature, fields, submit, type, send, preview, opened };
 }
 
 /** Lançamento novo. */
@@ -38,5 +54,5 @@ export const launch = (process, values) => financialEntry(process).submit({ proc
 export function editEntry(process, kind, changes = {}) {
   const { feature, fields, submit } = financialEntry(process);
   feature.editRecord({ processId: process.id, kind, gross: process.feeAmount ?? process.feeMonthly ?? process.requisitionAmount ?? 0 });
-  return submit({ processId: process.id, entryType: fields.finTypeSelect.value, status: fields.finStatusSelect.value, grossAmount: fields.finGrossInput.value, feePercentage: fields.finFeePctInput.value, ...changes });
+  return submit({ processId: process.id, entryType: fields.finTypeSelect.value, status: fields.finStatusSelect.value, grossAmount: fields.finGrossInput.value, feePercentage: fields.finFeePctInput.disabled ? null : fields.finFeePctInput.value, ...changes });
 }

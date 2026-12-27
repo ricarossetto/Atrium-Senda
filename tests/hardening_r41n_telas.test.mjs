@@ -2,7 +2,8 @@
  * Rodada 41N — o que só a tela mostra: requisição que não existe (R41M-F-01), botão escondido que aparecia (F-02), cor
  * do aviso no tema claro e contadores de Configurações (F-05). Da 41O, a retirada da requisição e a situação antiga que
  * travava o formulário (REV41N-OBS-01 e OBS-02). Da 42A, a requisição sem valor ou sem percentual e a cobrança com "Em
- * dia" (REV41O-OBS-01 a OBS-03). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
+ * dia" (REV41O-OBS-01 a OBS-03). Da 42B, a edição que grava o que mostra, a requisição que abre sem percentual e os
+ * documentos com lacuna (REV42A-OBS-01, OBS-05 e OBS-06). Com `ATRIUM_SCREENSHOT_DIR`, grava os prints desses casos.
  *
  * Servidor, sessão, formulário e gravação reais. Abre um Chromium só. Dados sintéticos, sem rede externa.
  */
@@ -261,6 +262,109 @@ test('REV41O-OBS-01 a OBS-03: requisição sem valor ou sem percentual mostra ze
         await page.evaluate(() => window.Atrium.Store.flush());
         const saved = Object.fromEntries((await read()).processes.map(item => [item.id, item]));
         assert.deepEqual([saved.p1.requisitionAmount, saved.p1.economicValue, saved.p2.requisitionStatus, saved.p3.feePercentage ?? null, saved.p4.feePercentage], [null, 45000, '', null, 20], label);
+      });
+    }
+  });
+});
+
+test('REV42A-OBS-01, OBS-05 e OBS-06: o Financeiro grava o que mostra, a requisição abre sem percentual e os documentos deixam lacuna', async () => {
+  const requested = { ...FIXED, feeType: '', feeAmount: null, feePercentage: 10, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  const monthly = { ...FIXED, id: 'p2', number: OWN_CASE, client: 'Bia Teste', feeType: 'mensal', feeMonthly: 300, feeAmount: 500 };
+  const success = { ...FIXED, id: 'p3', number: '5003333-35.2099.8.21.0001', client: 'Caio Teste', feeType: 'exito', feePercentage: 0, feeAmount: 500 };
+  const empty = { ...FIXED, id: 'p4', number: '5004444-02.2099.8.21.0001', client: 'Davi Teste', feeType: '', feeAmount: null };
+  const mixed = { ...FIXED, id: 'p5', number: '5005555-66.2099.8.21.0001', client: 'Eva Teste', feeType: 'misto', feeAmount: 1200, feeMonthly: 800, requisitionType: 'rpv_federal', requisitionAmount: 10000, requisitionStatus: 'aguardando_deposito' };
+  await withOffice(['financeiro'], { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }, async ({ people, read, write, context }) => {
+    for (const [mode, who, width, theme] of [['shadow', 'titular', 1250, 'light'], ['shadow', 'titular', 860, 'dark'], ['enforced', 'financeiro', 390, 'dark'], ['enforced', 'financeiro', 390, 'light']]) {
+      const res = await fetch(context.url('/api/office'), { method: 'PATCH', headers: { ...people.titular.headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ accessMode: mode }) });
+      assert.equal(res.status, 200, await res.clone().text());
+      await write({ processes: [requested, monthly, success, empty, mixed] });
+      const label = `${who} ${width}px ${theme}`;
+      const shot = (page, name) => screenshot(page, `r42b-${name}-${who}-${width}-${theme}`);
+      await withPage(context.server.baseUrl, people[who], { width, theme }, async page => {
+        const percentage = page.locator('#finFeePctInput');
+        const hint = page.locator('#finFeePctHint');
+        const total = () => page.locator('#finMetricHonorarios').textContent();
+        const preview = () => page.locator('#finSumFee, #finSumNet').allTextContents().then(texts => texts.map(text => text.replace('\u00a0', ' ')));
+        const edit = async id => {
+          await page.locator(`[data-financial-record="${id}"]:visible`).first().press('Enter');
+          await page.locator('#financialEntryBackdrop:not(.hidden)').waitFor();
+        };
+        const save = async () => {
+          await page.locator('#financialEntryForm button[type="submit"]').click();
+          await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
+        };
+        const fits = async () => assert.deepEqual(await page.evaluate(() => {
+          const dialog = document.querySelector('#financialEntryBackdrop .financial-entry-modal');
+          return [document.documentElement.scrollWidth <= innerWidth, dialog.scrollWidth <= dialog.clientWidth];
+        }), [true, true], `${label}: nada passa da largura`);
+        await financial(page);
+        assert.equal(await total(), 'R$\u00a03.800,00', `${label}: 1.000 + 300 + 500 + 2.000`);
+
+        await edit('p1');
+        assert.deepEqual([await percentage.isDisabled(), await percentage.inputValue()], [false, '10'], label);
+        await percentage.fill('20');
+        assert.deepEqual(await preview(), ['R$ 2.000,00', 'R$ 8.000,00'], label);
+        await save();
+        assert.equal(await total(), 'R$\u00a04.800,00', `${label}: o percentual novo vale`);
+
+        await edit('p2');
+        assert.deepEqual([await page.locator('#finGrossInput').inputValue(), await percentage.isDisabled(), await percentage.inputValue()], ['300', true, ''], label);
+        assert.equal(await page.locator('#finGrossLabel').textContent(), 'Valor dos honorários (R$)', label);
+        assert.deepEqual(await preview(), ['R$ 300,00', 'Não se aplica'], label);
+        await percentage.scrollIntoViewIfNeeded();
+        await fits();
+        await shot(page, 'mensal');
+        await save();
+        await edit('p3');
+        assert.deepEqual([await page.locator('#finGrossInput').inputValue(), await percentage.isDisabled(), await percentage.inputValue()], ['500', true, '0'], label);
+        await save();
+        assert.equal(await total(), 'R$\u00a04.800,00', `${label}: abrir e salvar não muda nada`);
+
+        await page.locator('#newFinancialEntryButton').click();
+        assert.deepEqual([await percentage.isDisabled(), await percentage.inputValue()], [false, ''], label);
+        const choose = async id => {
+          await page.locator('#finLinkSearch').fill('');
+          await page.locator('#finLinkSearch').click();
+          await page.locator(`#finLinkResults [data-identity="${id}"]`).click();
+        };
+        await choose('p5');
+        await page.fill('#finGrossInput', '10000');
+        assert.equal(await percentage.isDisabled(), true, `${label}: valem os honorários do processo`);
+        assert.match(await hint.textContent(), /abra o processo/, label);
+        assert.deepEqual(await preview(), ['R$ 2.000,00', 'R$ 8.000,00'], label);
+        await percentage.scrollIntoViewIfNeeded();
+        await fits();
+        await shot(page, 'percentual-do-processo');
+        await choose('p4');
+        assert.deepEqual([await percentage.isDisabled(), await percentage.inputValue()], [false, ''], label);
+        assert.match(await hint.textContent(), /em branco/, label);
+        assert.deepEqual(await preview(), ['R$ 0,00', 'R$ 10.000,00'], `${label}: 30% não é suposto`);
+        await shot(page, 'percentual-em-branco');
+        await save();
+        assert.equal(await total(), 'R$\u00a04.800,00', label);
+        const row = (await financial(page)).rows.find(text => text.includes('Davi Teste'));
+        assert.doesNotMatch(row, /%/, label);
+        await shot(page, 'financeiro');
+
+        await show(page, 'dashboard');
+        assert.equal(await page.locator('#widgetHonorariosPending').textContent(), 'R$\u00a04.800,00', `${label}: a área de trabalho mostra o mesmo total`);
+        await page.evaluate(() => window.Atrium.Store.flush());
+        const saved = Object.fromEntries((await read()).processes.map(item => [item.id, [item.feeType, item.feePercentage ?? null, item.feeAmount ?? null, item.feeMonthly ?? null, item.requisitionAmount ?? null]]));
+        assert.deepEqual(saved, { p1: ['', 20, null, null, 10000], p2: ['mensal', null, 500, 300, null], p3: ['exito', 0, 500, null, null], p4: ['', null, null, null, 10000], p5: ['misto', null, 1200, 800, 10000] }, label);
+
+        if (who !== 'titular') return;
+        const document = async (type, processId) => {
+          assert.equal(await page.evaluate(options => window.portalApp.openDocumentGenerator(options), { type, processId }), true, `${label}: ${type}`);
+          return page.locator('#docGenPreviewText').inputValue();
+        };
+        const blank = await document('prestacao_contas_rpv', 'p4');
+        assert.match(blank, /R\$ 10\.000,00\n.*R\$ \[VALOR DOS HONORÁRIOS\]\n.*R\$ \[VALOR LÍQUIDO\]/, label);
+        assert.doesNotMatch(blank, /30%|3\.000,00/, label);
+        await shot(page, 'prestacao-lacuna');
+        assert.match(await document('prestacao_contas_rpv', 'p5'), /R\$ 10\.000,00\n.*R\$ 2\.000,00\n.*R\$ 8\.000,00/, label);
+        assert.match(await document('contrato_honorarios', 'p2'), /Honorários mensais no valor de R\$ 300,00/, label);
+        assert.match(await document('contrato_honorarios', 'p4'), /Honorários contratuais de \[PERCENTUAL\]%/, label);
+        await page.evaluate(() => window.portalApp.closeDocumentGenerator());
       });
     }
   });
