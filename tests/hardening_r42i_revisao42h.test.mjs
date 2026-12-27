@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { expectedFees } from '../js/core/plan-access.js';
+import { createConfigurationFeature } from '../js/features/configuration.js';
+import { renderInspector } from '../js/views/ui-v2/processes-presenter.js';
 import { openTab } from './r40h-tab.mjs';
 import { scenario } from './r40i-office.mjs';
 import { financialView } from './r41o-form.mjs';
@@ -277,4 +279,22 @@ test('REV42H-OBS-01 e OBS-02: o aviso segue o que cada perfil vê, e o valor da 
       }
     });
   }, ['financeiro'], { env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+});
+
+test('REV42H-OBS-04: o painel do processo e a meta em Configurações mostram os valores com os centavos', () => {
+  const terms = item => {
+    const html = renderInspector({ item, summary: { openTasks: 0, linkedIntimations: 0, timeMinutes: 0 }, escapeHtml: String, formatDate: value => String(value || '—'), formatMinutes: String });
+    return html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+  };
+  const mixed = { ...BASE, feeType: 'misto', feePercentage: 12.5, feeAmount: 1200.5, feeMonthly: 800.1 };
+  const panel = terms(mixed);
+  assert.ok(panel.includes('|misto · 12,5% · R$ 1.200,50 · Mensal R$ 800,10 · pendente|'), panel);
+  assert.ok(panel.includes('|R$ 2.000,60|'), 'o mesmo formato do total');
+  assert.ok(terms({ ...mixed, feeAmount: 1200, feeMonthly: 1234567.89 }).includes('R$ 1.200,00 · Mensal R$ 1.234.567,89'));
+  assert.ok(terms({ ...mixed, feeAmount: '33.36333', feeMonthly: 0 }).includes('|misto · 12,5% · R$ 33,36 · pendente|'), 'zero continua fora da linha');
+
+  const feature = createConfigurationFeature({ documentRef: { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: {} } }, store: { state: { configuration: {}, settings: {}, processes: [] } } });
+  feature.section = 'goals';
+  const goal = financialGoal => />(\d+ fechamentos[^<]*)</.exec(feature.row({ group: 'Equipe Teste', monthlyClosings: 4, financialGoal }, 0))?.[1];
+  assert.deepEqual([50000.5, 50000, '1200.1', 0, null].map(goal), ['4 fechamentos · R$ 50.000,50', '4 fechamentos · R$ 50.000,00', '4 fechamentos · R$ 1.200,10', '4 fechamentos', '4 fechamentos']);
 });

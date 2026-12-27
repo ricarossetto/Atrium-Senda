@@ -1534,7 +1534,7 @@ export function createConfigurationFeature({
           meta = '<small>Meta não definida</small>';
         } else {
           const closings = item.monthlyClosings != null ? `${escapeHtml(item.monthlyClosings)} fechamentos` : '';
-          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR'))}` : '';
+          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}` : '';
           meta = `<span class="config-points">${closings}${fin}</span>`;
         }
       } else if (effectiveSection === 'actionTypes') {

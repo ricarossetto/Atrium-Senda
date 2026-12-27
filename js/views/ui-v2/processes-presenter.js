@@ -1246,8 +1246,8 @@ function feePresentation(item) {
   const values = [];
   if (item.feeType && item.feeType !== 'none') values.push(String(item.feeType));
   if (Number(item.feePercentage) > 0) values.push(`${Number(item.feePercentage).toLocaleString('pt-BR')}%`);
-  if (Number(item.feeAmount) > 0) values.push(`R$ ${Number(item.feeAmount).toLocaleString('pt-BR')}`);
-  if (Number(item.feeMonthly) > 0) values.push(`Mensal R$ ${Number(item.feeMonthly).toLocaleString('pt-BR')}`);
+  if (Number(item.feeAmount) > 0) values.push(formatFinancialValue(item.feeAmount));
+  if (Number(item.feeMonthly) > 0) values.push(`Mensal ${formatFinancialValue(item.feeMonthly)}`);
   if (item.feeStatus) values.push(String(item.feeStatus).replaceAll('_', ' '));
   return values.join(' · ');
 }
