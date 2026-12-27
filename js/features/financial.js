@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { chargesFeesAgain, expectedFees, financeEntryRefusal, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, sameValue } from '../core/plan-access.js?v=3.6.1-r42b.1';
+import { FEE_FIELD, chargesFeesAgain, expectedFees, explainedByPercentage, financeEntryRefusal, hasNoCharge, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, requisitionValueUnconfirmed, sameValue } from '../core/plan-access.js?v=3.6.1-r42b.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -64,6 +64,8 @@ export function createFinancialFeature({
   resetPanelSize = () => {}
 } = {}) {
   let editingEntry = null;
+  // Percentual que o formulário copiou de um processo, e de qual: não pode seguir para outro.
+  let copiedPercentage = null;
   let visibleRecords = [];
   let initialized = false;
   let financialFilter = 'all';
@@ -152,7 +154,11 @@ export function createFinancialFeature({
       });
       if (byId('financialEntryBackdrop')) byId('financialEntryBackdrop').onkeydown = event => this.handleEntryKeydown(event);
       byId('financialEntryForm')?.addEventListener('submit', event => this.handleEntrySubmit(event));
-      byId('finGrossInput')?.addEventListener('input', () => this.updateModalSummary());
+      byId('finGrossInput')?.addEventListener('input', () => {
+        // Digitar o valor também o informa, mesmo que seja igual ao que estava à vista.
+        if (editingEntry?.confirmsGross && byId('finGrossConfirmInput')) byId('finGrossConfirmInput').checked = true;
+        this.updateModalSummary();
+      });
       byId('finFeePctInput')?.addEventListener('input', () => this.updateModalSummary());
       byId('finTypeSelect')?.addEventListener('change', () => this.updateModalSummary());
       installPanelSizeToggle(byId('financialEntryBackdrop')?.querySelector?.('.financial-entry-modal'));
@@ -356,9 +362,7 @@ export function createFinancialFeature({
         if (hasRequisition(proc)) {
           rpvCount++;
           const gross = finiteAmount(requisitionGross(proc));
-          const hasFeePercentage = proc.feePercentage !== '' && proc.feePercentage !== null && proc.feePercentage !== undefined;
-          const feePct = hasFeePercentage ? finiteAmount(proc.feePercentage) : 0;
-          const requisitionLabel = hasFeePercentage ? `RPV / Alvará (${feePct}%)` : 'RPV / Alvará';
+          const requisitionLabel = explainedByPercentage(proc) ? `RPV / Alvará (${finiteAmount(proc.feePercentage)}%)` : 'RPV / Alvará';
           const feeAmount = expectedFees(proc);
           const netClient = Math.max(0, roundCents(gross - feeAmount));
           const rawRequisitionStatus = String(proc.requisitionStatus || '').trim();
@@ -602,7 +606,8 @@ export function createFinancialFeature({
         : type === 'exito' && !byValue ? finiteAmount(owner.feeAmount) * 100 / percentage
         : owner[feeField]));
       this.openEntryModal();
-      editingEntry = { ownerId, type, collection, id: entry?.id, byValue, gross, percentageLocked: byValue || (type === 'rpv' && !percentageCounts(owner)) };
+      editingEntry = { ownerId, type, collection, id: entry?.id, byValue, gross, percentageLocked: byValue || (type === 'rpv' && !percentageCounts(owner) && !hasNoCharge(owner)), confirmsGross: type === 'rpv' && requisitionValueUnconfirmed(owner) };
+      if (byId('finGrossConfirmField')) byId('finGrossConfirmField').hidden = !editingEntry.confirmsGross;
       byId('finModalTitle').textContent = 'Editar lançamento financeiro';
       byId('finProcessSelect').value = ownerId;
       const option = [...documentRef.querySelectorAll('#finLinkResults [data-combobox-option]')].find(o => o.dataset.identity === ownerId);
@@ -690,6 +695,8 @@ export function createFinancialFeature({
 
     openEntryModal() {
       editingEntry = null;
+      copiedPercentage = null;
+      if (byId('finGrossConfirmField')) byId('finGrossConfirmField').hidden = true;
       byId('financialEntryDelete')?.classList.add('hidden');
       for (const option of byId('finTypeSelect')?.options || []) option.disabled = false;
       if (byId('finModalTitle')) byId('finModalTitle').textContent = 'Novo lançamento';
@@ -779,6 +786,7 @@ export function createFinancialFeature({
       const isReceipt = entryType === 'recebimento';
       const isDetailEntry = isExpense || isInstallment || isReceipt;
       documentRef.querySelectorAll?.('.financial-detail-only').forEach(element => {
+        element.hidden = !isDetailEntry;
         element.style.display = isDetailEntry ? 'flex' : 'none';
       });
       const statusSelect = byId('finStatusSelect');
@@ -807,35 +815,42 @@ export function createFinancialFeature({
       // A prévia aplica o lançamento a uma cópia do processo e usa a mesma conta da lista.
       const draft = { ...owner };
       if (!isDetailEntry) applyFeeEntry(draft, { type: entryType, status: statusSelect?.value, gross, percentage: feePct >= 0 ? feePct : null }, editingEntry);
-      const fee = isDetailEntry ? 0 : isFeeValue ? gross : expectedFees(draft);
-      const net = Math.max(0, roundCents((hasRequisition(draft) ? finiteAmount(requisitionGross(draft)) : gross) - fee));
+      const fee = isDetailEntry ? 0 : expectedFees(draft);
+      // Com requisição, o bruto é o dela: em êxito, a base digitada não entra na conta.
+      const base = isDetailEntry || isFeeValue ? gross : feeBase(draft, gross);
+      const net = Math.max(0, roundCents(base - fee));
       const sumGross = byId('finSumGross');
       const sumFee = byId('finSumFee');
       const sumNet = byId('finSumNet');
-      if (sumGross) sumGross.textContent = formatCurrency(gross);
+      if (sumGross) sumGross.textContent = formatCurrency(base);
       if (sumFee) sumFee.textContent = isDetailEntry ? (isExpense ? 'Não se aplica' : formatCurrency(gross)) : formatCurrency(fee);
       if (sumNet) sumNet.textContent = isDetailEntry || isFeeValue ? 'Não se aplica' : formatCurrency(net);
     },
 
     /**
      * O percentual só pode ser escrito quando será gravado. No lançamento de requisição, abre em branco; o processo que já
-     * tem honorários mostra os dele, sem edição. Nenhum percentual é sugerido.
+     * tem honorários mostra os dele, sem edição. Nenhum percentual é sugerido, e o de um processo não segue para outro.
      */
     syncPercentageField(entryType, owner) {
       const field = byId('finFeePctInput');
       if (!field) return;
-      const wasLocked = Boolean(field.disabled);
       const applies = ['rpv', 'exito'].includes(entryType);
-      const fromProcess = editingEntry ? Boolean(editingEntry.percentageLocked) : entryType === 'rpv' && !hasNoFees(owner);
+      const fromProcess = editingEntry ? Boolean(editingEntry.percentageLocked) : entryType === 'rpv' && !hasNoCharge(owner);
       field.disabled = !applies || fromProcess;
       if (!applies) field.value = '';
       else if (!editingEntry && fromProcess) field.value = owner?.feePercentage ?? '';
-      else if (!editingEntry && wasLocked && entryType === 'rpv') field.value = '';
+      else if (copiedPercentage && copiedPercentage.id !== owner?.id && sameValue(copiedPercentage.value, field.value)) field.value = '';
+      if (!editingEntry && applies && fromProcess) copiedPercentage = { id: owner?.id, value: field.value };
+      else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
+      const requested = entryType === 'exito' && !editingEntry && hasRequisition(owner) ? finiteAmount(requisitionGross(owner)) : 0;
       const hint = byId('finFeePctHint');
       if (hint) hint.textContent = !applies ? 'Não se aplica a este tipo de lançamento.'
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
-        : entryType === 'rpv' ? 'Deixe em branco se não houver percentual.' : '';
+        : requested > 0 ? `Vale o valor da requisição do processo (${formatCurrency(requested)}), e não a base digitada.`
+        : entryType !== 'rpv' ? ''
+        : !hasNoFees(owner) && hasNoCharge(owner) ? 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.'
+        : 'Deixe em branco se não houver percentual.';
     },
 
     async handleEntrySubmit(event) {
@@ -908,7 +923,7 @@ export function createFinancialFeature({
           showToast?.('Informe o percentual explícito dos honorários de êxito.', 'error');
           return;
         }
-        applyFeeEntry(process, { type: entryType, status, gross: grossAmount, percentage: feePercentage }, editingEntry);
+        applyFeeEntry(process, { type: entryType, status, gross: grossAmount, percentage: feePercentage, confirmed: Boolean(editingEntry?.confirmsGross) && data.get('grossConfirmed') === 'true' }, editingEntry);
       } else if (entryType === 'despesa') {
         if (!description) {
           showToast?.('Descreva a despesa para facilitar a prestação de contas.', 'error');
@@ -979,7 +994,7 @@ export function createFinancialFeature({
         showToast?.(financeEntryRefusal('gravar'), 'error');
         return;
       }
-      store.audit(editingEntry ? 'Lançamento financeiro atualizado' : 'Lançamento financeiro registrado', `${officeEntry ? 'Escritório' : contact ? 'Contato' : process.number || process.client}: ${formatCurrency(grossAmount)} (${status})`, financeAuditTarget(officeEntry ? 'office' : contact ? `contact:${contact.id}` : process.id));
+      store.audit(editingEntry ? 'Lançamento financeiro atualizado' : 'Lançamento financeiro registrado', `${officeEntry ? 'Escritório' : contact ? 'Contato' : process.number || process.client}: ${formatCurrency(entryType === 'exito' ? feeBase(process, grossAmount) : grossAmount)} (${status})`, financeAuditTarget(officeEntry ? 'office' : contact ? `contact:${contact.id}` : process.id));
       store.save();
       this.closeEntryModal();
       this.render();
@@ -1019,22 +1034,28 @@ function isSettledFinancialStatus(status) {
   return ['pago', 'paga', 'quitado', 'repassado', 'recebido', 'reembolsado'].includes(String(status || '').toLowerCase());
 }
 
-/** Campo do processo que guarda o valor de cada tipo de honorários. */
-const FEE_FIELD = Object.freeze({ exito: 'feeAmount', fixo: 'feeAmount', mensal: 'feeMonthly' });
+/** Base do percentual: o valor da requisição, quando o processo tem uma com valor, ou o que foi digitado. */
+function feeBase(process, gross) {
+  return finiteAmount(requisitionGross(process)) || gross;
+}
 
 /**
  * Grava no processo um lançamento de requisição ou de honorários; a prévia usa a mesma função numa cópia. `editing` é o que a
  * tela mostrava ao abrir a edição: o que ninguém mudou fica como estava, e os honorários de outro tipo não são tocados.
+ * `confirmed`: a pessoa disse que o valor à vista, que veio de um cadastro antigo, é mesmo o da requisição.
  */
-function applyFeeEntry(process, { type, status, gross, percentage }, editing = null) {
+function applyFeeEntry(process, { type, status, gross, percentage, confirmed = false }, editing = null) {
   const sameGross = Boolean(editing) && sameValue(editing.gross, gross);
   const samePercentage = Boolean(editing) && (editing.percentageLocked || sameValue(editing.shownFees?.feePercentage, percentage));
   if (type === 'rpv') {
     process.requisitionStatus = status;
     // O valor que a tela só exibia pode ser o da causa (registro antigo): só é gravado se mudou, ou se a requisição deixaria de existir sem ele.
-    if (!sameGross || !hasRequisition(process)) process.requisitionAmount = gross;
+    if (!sameGross || confirmed || !hasRequisition(process)) process.requisitionAmount = gross;
     // Lançamento novo não troca os honorários que o processo já tem.
-    if (editing ? !samePercentage : percentage !== null && hasNoFees(process)) process.feePercentage = percentage;
+    if (editing ? samePercentage : percentage === null || !hasNoCharge(process)) return;
+    // O zero do próprio tipo dizia "sem cobrança"; com um percentual informado, deixa de dizer.
+    if (percentage > 0 && hasNoCharge(process) && ['fixo', 'mensal'].includes(process.feeType) && !hasNoFees(process)) process[FEE_FIELD[process.feeType]] = null;
+    process.feePercentage = percentage;
     return;
   }
   process.feeType = type;
@@ -1042,7 +1063,7 @@ function applyFeeEntry(process, { type, status, gross, percentage }, editing = n
   if (type !== 'exito' || editing?.byValue) { process[FEE_FIELD[type]] = gross; return; }
   if (sameGross && samePercentage) return;
   process.feePercentage = percentage;
-  process.feeAmount = roundCents(gross * finiteAmount(percentage) / 100);
+  process.feeAmount = roundCents(feeBase(process, gross) * finiteAmount(percentage) / 100);
 }
 
 function finiteAmount(value) {
