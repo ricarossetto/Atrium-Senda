@@ -1,6 +1,6 @@
-import { buildLegalTimeline } from './legal-timeline.js?v=3.6.1-r41o.1';
-import { requisitionGross } from './plan-access.js?v=3.6.1-r41o.1';
-import { normalizeProcessNumber } from './client-reconciliation.js?v=3.6.1-r41o.1';
+import { buildLegalTimeline } from './legal-timeline.js?v=3.6.1-r42a.1';
+import { requisitionGross } from './plan-access.js?v=3.6.1-r42a.1';
+import { normalizeProcessNumber } from './client-reconciliation.js?v=3.6.1-r42a.1';
 import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const TERMINAL_TASK_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada']);
