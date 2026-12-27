@@ -1029,6 +1029,11 @@ html[data-ui="v2"] .process-form-section .form-grid {
   gap: var(--v2-space-3);
 }
 
+/* Notas de tamanhos diferentes lado a lado não esticam os campos. Aviso ainda vazio não ocupa espaço, mas continua na
+   página para o leitor de tela anunciar o texto. */
+html[data-ui="v2"] .process-form-section .field:has(> .field-note) { align-self: start; }
+html[data-ui="v2"] .process-form-section .field-note:empty { position: absolute; }
+
 @media (max-width: 1180px) and (min-width: 1024px) {
   html[data-ui="v2"] #processTable th:nth-child(4),
   html[data-ui="v2"] #processTable td:nth-child(4) {

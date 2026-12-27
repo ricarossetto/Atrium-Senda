@@ -46,16 +46,18 @@ function processTotalPages(total, size) {
   return Math.max(1, Math.ceil((Number(total) || 0) / safeSize));
 }
 
-function ensureCnjHint(documentRef, field) {
+/** Aviso ao lado do campo, anunciado pelo leitor de tela. `key` é o nome em `dataset`. */
+function ensureFieldHint(documentRef, field, key) {
   if (!documentRef || !field) return null;
 
   const container = field.closest?.('.field') || field.parentElement;
   if (!container) return null;
-  let hint = container.querySelector('[data-cnj-hint]');
+  const attribute = `data-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
+  let hint = container.querySelector(`[${attribute}]`);
   if (!hint) {
     hint = documentRef.createElement('small');
     hint.className = 'field-note';
-    hint.dataset.cnjHint = '';
+    hint.dataset[key] = '';
     hint.setAttribute('role', 'status');
     hint.setAttribute('aria-live', 'polite');
     container.appendChild(hint);
@@ -1802,34 +1804,57 @@ export function createProcessesFeature({
     },
 
     /**
-     * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. Ao passar para o misto, que soma os
-     * dois, esse valor sai do campo, à vista de quem edita, e volta se a pessoa desistir. O que ela digitar fica.
+     * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. No misto, que soma os dois, ele contaria
+     * duas vezes. Com o valor da requisição informado, só sai do campo o que é o percentual sobre ela. Sem ele, não há como
+     * saber: o valor sai, e o aviso diz qual era. Volta se a pessoa desistir ou apagar o percentual, e o que ela digitar fica.
      */
     bindMixedFees(defaults) {
-      const [type, amount, percentage] = ['feeType', 'feeAmount', 'feePercentage'].map(name => byId(`field-${name}`));
+      const [type, amount, percentage, requisition] = ['feeType', 'feeAmount', 'feePercentage', 'requisitionAmount'].map(name => byId(`field-${name}`));
       if (!type || !amount || !percentage || defaults.feeType !== 'exito' || !(Number(amount.value) > 0)) return;
       const recorded = amount.value;
+      const value = `R$ ${Number(recorded).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const hint = ensureFieldHint(documentRef, amount, 'mixedFees');
+      const oldRequisition = String(defaults.requisitionAmount ?? '').trim() ? 0 : Number(defaults.rpvAmount) || 0;
+      const isShare = (gross, rate) => gross > 0 && rate > 0 && Math.abs(gross * rate / 100 - Number(recorded)) < 0.006;
       let removed = false;
-      const change = value => {
-        amount.value = value;
+      let touched = false;
+      let changing = false;
+      const change = next => {
+        changing = true;
+        amount.value = next;
         amount.dispatchEvent?.(new Event('input', { bubbles: true }));
+        changing = false;
       };
       const review = () => {
-        if (!removed && type.value === 'misto' && Number(percentage.value) > 0 && amount.value === recorded) {
-          removed = true;
-          change('');
-        } else if (removed && type.value !== 'misto') {
-          removed = false;
-          if (amount.value === '') change(recorded);
+        if (touched) return;
+        const rate = Number(percentage.value);
+        const gross = Number(requisition?.value) || oldRequisition;
+        const sums = type.value === 'misto' && rate > 0;
+        const calculated = isShare(gross, rate) || isShare(Number(defaults.requisitionAmount) || oldRequisition, Number(defaults.feePercentage));
+        const remove = sums && (calculated || !(gross > 0));
+        if (remove !== removed) {
+          removed = remove;
+          change(remove ? '' : recorded);
         }
+        if (!hint) return;
+        hint.textContent = !sums ? ''
+          : !remove ? `Mantivemos ${value} como parte fixa, porque não é ${String(rate).replace('.', ',')}% da requisição. Se for o êxito, apague o valor.`
+          : calculated ? `Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`
+          : `Retiramos ${value} deste campo, porque pode ser o êxito calculado, que o percentual já soma. Se for a parte fixa, digite o valor de novo.`;
       };
+      amount.addEventListener('input', () => {
+        if (changing) return;
+        touched = true;
+        if (hint) hint.textContent = '';
+      });
       type.addEventListener('change', review);
       percentage.addEventListener('input', review);
+      requisition?.addEventListener('input', review);
     },
 
     updateCnjAssist() {
       const numberField = byId('field-number');
-      const hint = ensureCnjHint(documentRef, numberField);
+      const hint = ensureFieldHint(documentRef, numberField, 'cnjHint');
       if (!numberField || !hint) return;
       hint.querySelector('[data-cnj-fix]')?.remove();
       const digits = cleanCnj(numberField.value);
