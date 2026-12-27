@@ -227,6 +227,11 @@ test('REV42B-OBS-06: o percentual de um processo não segue para outro', () => {
   typed.type({ finProcessSelect: 'p1', finTypeSelect: 'exito', finFeePctInput: '18' });
   typed.type({ finProcessSelect: 'p2' });
   assert.deepEqual(percentage(typed), ['18', false], 'o que a pessoa digitou fica');
+  typed.type({ finProcessSelect: 'p1', finTypeSelect: 'rpv' });
+  typed.type({ finTypeSelect: 'exito', finFeePctInput: '18' });
+  typed.type({ finFeePctInput: '25' });
+  typed.type({ finProcessSelect: 'p2' });
+  assert.deepEqual(percentage(typed), ['25', false], 'fica mesmo igual ao do outro processo');
 });
 
 test('REV42B-OBS-06: honorário de R$ 0,00 não trava o percentual da requisição nova', async () => {
@@ -273,6 +278,9 @@ test('REV42B-OBS-06: o valor à vista de uma requisição antiga pode ser confir
     assert.equal(openRow(saved).fields.finGrossConfirmField.hidden, true, 'depois de informado, a tela não pergunta mais');
   }
   for (const process of [REQUEST, { ...old, economicValueIsCaseValue: true }, { ...old, rpvAmount: 5000 }, { ...REQUEST, requisitionAmount: 0, economicValue: 30000 }]) assert.equal(openRow(process).fields.finGrossConfirmField.hidden, true, JSON.stringify(process));
+  const hidden = openRow({ ...old, rpvAmount: 5000 });
+  hidden.fields.finGrossConfirmInput.checked = true;
+  assert.equal((await hidden.send()).requisitionAmount, undefined, 'a confirmação só vale onde a tela pergunta');
   const fees = openRow({ ...BASE, feeType: 'fixo', feeAmount: 500 });
   assert.equal(fees.fields.finGrossConfirmField.hidden, true);
   assert.equal((await editEntry(REQUEST, 'rpv', { grossConfirmed: 'true', status: 'repassado' })).requisitionAmount, 10000);
