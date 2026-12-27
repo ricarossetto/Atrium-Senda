@@ -1,6 +1,16 @@
 // Google Agenda simulado para os testes: mesma forma de resposta da API real, em memória.
 import http from 'node:http';
 
+/** O Google devolve a hora sempre com o fuso, mesmo quando recebe a hora local e o nome do fuso. Aqui só há Brasília. */
+export function asGoogleReturns(event) {
+  const withOffset = moment => {
+    if (!moment?.dateTime || /(?:Z|[+-]\d{2}:\d{2})$/.test(moment.dateTime)) return moment;
+    if (moment.timeZone !== 'America/Sao_Paulo') throw new Error(`Hora sem fuso conhecido: ${JSON.stringify(moment)}`);
+    return { ...moment, dateTime: `${moment.dateTime}-03:00` };
+  };
+  return { ...event, start: withOffset(event.start), end: withOffset(event.end) };
+}
+
 export async function startFakeGoogleCalendar() {
   const events = new Map();
   const state = { sequence: 0, version: 0, revoked: [], failRefresh: false, rejectAccess: false, expireSyncToken: false, writes: [], accessTokens: 0 };
@@ -12,7 +22,7 @@ export async function startFakeGoogleCalendar() {
     events.set(id, event);
     return event;
   }
-  const publicEvent = ({ _version, ...event }) => event;
+  const publicEvent = ({ _version, ...event }) => asGoogleReturns(event);
   const reply = (res, status, body) => {
     res.writeHead(status, { 'Content-Type': 'application/json' });
     res.end(body === undefined ? '' : JSON.stringify(body));

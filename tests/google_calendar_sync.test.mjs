@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { postJson, startTestServer } from './helpers.mjs';
-import { startFakeGoogleCalendar } from './fake_google_calendar.mjs';
+import { asGoogleReturns, startFakeGoogleCalendar } from './fake_google_calendar.mjs';
 import { generateTotp } from '../lib/security.mjs';
 import { agendaFields, comparable, eventBody, fieldsFromEvent, isLockedAgenda, recordPatchFromEvent, taskFields } from '../lib/calendar-sync/google-calendar-mapping.mjs';
 
@@ -17,7 +17,7 @@ for (const record of [
   { title: 'Viagem', date: '2026-12-11', endDate: '2026-12-13' }
 ]) {
   const fields = agendaFields(record);
-  assert.equal(comparable(fieldsFromEvent(eventBody(fields, { key: 'k' }))), comparable(fields), record.title);
+  assert.equal(comparable(fieldsFromEvent(asGoogleReturns(eventBody(fields, { key: 'k' })))), comparable(fields), record.title);
 }
 assert.equal(fieldsFromEvent({ start: { dateTime: '2026-12-10T17:00:00Z' }, end: { dateTime: '2026-12-10T18:00:00Z' } }).time, '14:00', 'hora convertida para Brasília');
 assert.equal(agendaFields({ title: 'X', date: '2026-12-10', client: 'Y' }, { privacy: 'reduced' }).summary, 'Compromisso');
