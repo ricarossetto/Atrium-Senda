@@ -1147,6 +1147,7 @@ html[data-ui="v2"] .process-form-section .form-grid {
   html[data-ui="v2"] #processTable tbody tr:not(.process-empty-row) .process-cell-monitoring {
     grid-template-columns: minmax(max(76px, 26%), max-content) minmax(0, 1fr);
   }
+  html[data-ui="v2"] #processTable tbody tr:not(.process-empty-row) .process-cell-monitoring::before { text-align: left; }
 
   html[data-ui="v2"] #processTable .process-cell-monitoring {
     padding-bottom: var(--v2-space-3) !important;

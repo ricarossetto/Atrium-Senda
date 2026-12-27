@@ -468,6 +468,10 @@ html[data-ui="v2"] .global-search:focus-within {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-color-primary) 18%, transparent), var(--v2-shadow-slate);
 }
 
+/* O contorno do foco fica na caixa inteira; no campo ele aparecia repetido por dentro. */
+html[data-ui="v2"] .global-search:has(input:focus-visible) { outline: 2px solid var(--v2-color-focus); outline-offset: 0; box-shadow: var(--v2-shadow-slate); }
+html[data-ui="v2"] .global-search input:focus-visible { outline: 0 !important; }
+
 html[data-ui="v2"] .global-search input {
   min-width: 0;
   color: var(--v2-color-foreground) !important;

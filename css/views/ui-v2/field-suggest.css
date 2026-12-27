@@ -38,6 +38,9 @@ html[data-ui="v2"] .field-suggest strong { font-size: 13px; font-weight: 600; ov
 html[data-ui="v2"] .field-suggest small { color: var(--v2-color-muted-foreground); font-size: 12px; overflow-wrap: anywhere; }
 
 /* A lista nativa fica no formulário, fora de vista, e segue sendo a dona do valor. */
+/* O campo é a âncora dela. Sem isso, a lista escapa da área que rola, o cartão inteiro passa a rolar por dentro
+   e o título e o "Salvar" somem ao focar um campo. */
+html[data-ui="v2"] .modal .field:has(select.field-select-native) { position: relative; }
 html[data-ui="v2"] .modal .field select.field-select-native {
   position: absolute;
   width: 1px;
