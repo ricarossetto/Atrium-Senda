@@ -21,25 +21,25 @@ const clause = process => /pagará ao CONTRATADO:\n(.*)/.exec(contract(process).
 test('REV42F-OBS-01: quem segue o conselho do contrato fica com a cláusula completa', () => {
   const mixed = { ...REQUEST, feeType: 'misto', feePercentage: 30, feeAmount: 3000 };
   const ONLY_AMOUNT = 'apague esse valor no processo.';
-  const TYPE_TOO = 'apague esse valor no processo e mude o tipo para Êxito.';
+  const ONLY_TYPE = 'mude o tipo do processo para Êxito.';
   const SUCCESS = 'Honorários contratuais de 30% (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.';
   const cases = [
-    [mixed, TYPE_TOO, SUCCESS],
-    [{ ...mixed, requisitionType: '', requisitionAmount: null, requisitionStatus: '' }, TYPE_TOO, SUCCESS],
-    // Mensalidade de R$ 0,00 não é parte fixa: sem mudar o tipo, a cláusula cobraria "valor mensal de R$ 0,00".
-    [{ ...mixed, feeMonthly: 0 }, TYPE_TOO, SUCCESS],
-    [{ ...mixed, feeType: '', feeMonthly: 0 }, TYPE_TOO, SUCCESS],
-    // Com mensalidade, o processo continua misto; sem tipo, a cláusula já segue os valores que restam.
+    [mixed, ONLY_TYPE, SUCCESS],
+    [{ ...mixed, requisitionType: '', requisitionAmount: null, requisitionStatus: '' }, ONLY_TYPE, SUCCESS],
+    // Mensalidade de R$ 0,00 não é parte fixa.
+    [{ ...mixed, feeMonthly: 0 }, ONLY_TYPE, SUCCESS],
+    [{ ...mixed, feeType: '', feeMonthly: 0 }, ONLY_TYPE, SUCCESS],
+    [{ ...mixed, feeType: '' }, ONLY_TYPE, SUCCESS],
+    // Com mensalidade, o processo continua misto: o valor é que precisa sair.
     [{ ...mixed, feeMonthly: 800 }, ONLY_AMOUNT, 'Honorários mistos no valor mensal de R$ 800,00, acrescidos de 30% sobre o êxito econômico auferido.'],
-    [{ ...mixed, feeType: '', feeMonthly: 800 }, ONLY_AMOUNT, 'Honorários mistos no valor mensal de R$ 800,00, acrescidos de 30% sobre o êxito econômico auferido.'],
-    [{ ...mixed, feeType: '' }, ONLY_AMOUNT, SUCCESS]
+    [{ ...mixed, feeType: '', feeMonthly: 800 }, ONLY_AMOUNT, 'Honorários mistos no valor mensal de R$ 800,00, acrescidos de 30% sobre o êxito econômico auferido.']
   ];
   for (const [process, advice, after] of cases) {
     const label = JSON.stringify([process.feeType, process.feeMonthly ?? null, process.requisitionType]);
     const { notice } = contract(process);
     assert.ok(notice.endsWith(`Se R$ 3.000,00 for o próprio êxito, ele está somado duas vezes: ${advice}`), `${label}: ${notice}`);
     // O que a pessoa faz ao seguir o conselho, ao pé da letra.
-    const followed = { ...process, feeAmount: null, ...(advice === TYPE_TOO ? { feeType: 'exito' } : {}) };
+    const followed = { ...process, ...(advice === ONLY_TYPE ? { feeType: 'exito' } : { feeAmount: null }) };
     assert.equal(clause(followed), after, label);
     assert.equal(contract(followed).notice, '', label);
   }
