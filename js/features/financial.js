@@ -1,5 +1,5 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
-import { FEE_FIELD, chargesFeesAgain, expectedFees, explainedByPercentage, financeEntryRefusal, hasNoCharge, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, requisitionValueUnconfirmed, sameValue } from '../core/plan-access.js?v=3.6.1-r42c.1';
+import { FEE_FIELD, chargesFeesAgain, expectedFees, explainedByPercentage, financeEntryRefusal, hasNoCharge, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, requisitionValueUnconfirmed, sameValue, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r41j.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
@@ -844,24 +844,13 @@ export function createFinancialFeature({
       if (!editingEntry && applies && fromProcess) copiedPercentage = { id: owner?.id, value: field.value };
       else if (!applies || copiedPercentage?.id !== owner?.id || !sameValue(copiedPercentage?.value, field.value)) copiedPercentage = null;
       const hint = byId('finFeePctHint');
-      if (hint) hint.textContent = !applies ? 'Não se aplica a este tipo de lançamento.'
+      const replacement = editingEntry ? '' : replacementHint(owner, entryType, formatCurrency);
+      if (hint) hint.textContent = !applies ? ['Não se aplica a este tipo de lançamento.', replacement].filter(Boolean).join(' ')
         : editingEntry?.byValue ? 'Este lançamento tem só o valor. Para informar o percentual, abra o processo.'
         : fromProcess ? 'Valem os honorários já informados no processo. Para mudar, abra o processo.'
-        : entryType === 'exito' ? editingEntry ? '' : this.successHint(owner)
+        : entryType === 'exito' ? editingEntry ? '' : [successBaseHint(owner, formatCurrency), replacement].filter(Boolean).join(' ')
         : !hasNoFees(owner) && hasNoCharge(owner) ? 'O processo tem honorários de R$ 0,00. Se você informar um percentual, ele passa a valer.'
         : 'Deixe em branco se não houver percentual.';
-    },
-
-    /** O que a pessoa precisa saber ao lançar êxito: qual base vale e o que o lançamento substitui no processo. */
-    successHint(owner) {
-      const requested = finiteAmount(requisitionGross(owner));
-      const replaced = ['misto', 'fixo'].includes(owner?.feeType) ? finiteAmount(owner.feeAmount) : 0;
-      return [
-        !requested ? ''
-          : requisitionValueUnconfirmed(owner) ? `Vale a base digitada. O valor da requisição (${formatCurrency(requested)}) pode ser o da causa: abra o lançamento da requisição e confirme. Até lá, os totais continuam calculados sobre ele.`
-          : `Vale o valor da requisição do processo (${formatCurrency(requested)}), e não a base digitada.`,
-        replaced > 0 ? `Este lançamento substitui o valor fixo de ${formatCurrency(replaced)} e muda o tipo para Êxito. Para manter os dois, edite o processo.` : ''
-      ].filter(Boolean).join(' ');
     },
 
     async handleEntrySubmit(event) {
@@ -1043,6 +1032,41 @@ function allowedFinancialStatuses(entryType) {
 
 function isSettledFinancialStatus(status) {
   return ['pago', 'paga', 'quitado', 'repassado', 'recebido', 'reembolsado'].includes(String(status || '').toLowerCase());
+}
+
+/** Qual base vale ao lançar êxito em processo que tem requisição. */
+function successBaseHint(owner, formatCurrency) {
+  const requested = finiteAmount(requisitionGross(owner));
+  if (!requested) return '';
+  return requisitionValueUnconfirmed(owner)
+    ? `Vale a base digitada. O valor da requisição (${formatCurrency(requested)}) pode ser o da causa: abra o lançamento da requisição e confirme. Até lá, os totais continuam calculados sobre ele.`
+    : `Vale o valor da requisição do processo (${formatCurrency(requested)}), e não a base digitada.`;
+}
+
+const FEE_TYPE_NAMES = Object.freeze({ exito: 'Êxito', fixo: 'Fixo', mensal: 'Mensal' });
+
+/**
+ * O lançamento de honorários grava um campo e muda o tipo do processo. Se isso troca um valor que ele já tinha, ou faz algum
+ * deixar de contar no previsto, a pessoa precisa saber antes de salvar.
+ */
+function replacementHint(owner, entryType, formatCurrency) {
+  const written = FEE_FIELD[entryType];
+  if (!owner || !written || owner.feeType === entryType) return '';
+  const names = { feeAmount: owner.feeType === 'exito' ? 'o êxito' : 'o valor fixo', feeMonthly: 'a mensalidade' };
+  const named = field => `${names[field]} de ${formatCurrency(finiteAmount(owner[field]))}`;
+  const counts = field => finiteAmount(owner[field]) > 0 && expectedFees({ ...owner, [field]: Number(owner[field]) + 1 }) !== expectedFees(owner);
+  const success = percentageCounts(owner) ? successFees(owner) : 0;
+  // Em processo de êxito com requisição, o valor gravado é só uma cópia do que o percentual já calcula.
+  const replaced = finiteAmount(owner[written]) > 0 && !(success && owner.feeType === 'exito' && written === 'feeAmount') ? named(written) : '';
+  const dropped = ['feeAmount', 'feeMonthly'].filter(field => field !== written && counts(field)).map(named);
+  if (success && entryType !== 'exito') dropped.push(`o êxito de ${formatCurrency(success)}`);
+  if (!replaced && !dropped.length) return '';
+  const parcels = Array.isArray(owner.feeInstallments) && owner.feeInstallments.length > 0;
+  return [
+    `Este lançamento ${replaced ? `substitui ${replaced} e ` : ''}muda o tipo para ${FEE_TYPE_NAMES[entryType]}${dropped.length ? `, e ${dropped.join(' e ')} ${dropped.length > 1 ? 'deixam' : 'deixa'} de ${parcels ? 'valer' : 'contar'}` : ''}.`,
+    parcels ? 'O previsto continua sendo a soma das parcelas.' : '',
+    `Para manter ${(replaced ? 1 : 0) + dropped.length > 1 ? 'tudo' : 'os dois'}, edite o processo.`
+  ].filter(Boolean).join(' ');
 }
 
 /** Base do percentual: o valor que alguém informou na requisição ou, sem ele, o que foi digitado. O valor da causa nunca é a base. */
