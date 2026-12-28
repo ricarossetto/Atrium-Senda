@@ -1,4 +1,5 @@
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../../js/core/contact-identity.js';
+import { todayIsoInSaoPaulo } from '../../lib/core/strict-date.mjs';
 import {
   readResponseJsonWithLimit,
   readResponseTextWithLimit,
@@ -801,7 +802,7 @@ function partyContact(party, { alias, normalizedNumber, now, portal, contactRole
     relatedProcessNumbers: [normalizedNumber],
     monitoredTermIds: uniqueStrings(monitoredTermIds),
     ...(relationship ? { relationshipProvenance: { ...relationship, source: portal.name || 'DataJud/CNJ', collectedAt: now } } : {}),
-    registeredAt: now.slice(0, 10),
+    registeredAt: todayIsoInSaoPaulo(now),
     collectedAt: now
   };
 }

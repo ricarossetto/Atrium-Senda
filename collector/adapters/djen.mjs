@@ -1,5 +1,6 @@
 import { mergeExternalContacts, mergeExternalProcesses } from './datajud.mjs';
 import { derivePublicationDate } from '../../lib/core/business-days.mjs';
+import { todayIsoInSaoPaulo } from '../../lib/core/strict-date.mjs';
 
 import { readResponseJsonWithLimit, DEFAULT_MAX_HTTP_BODY_BYTES } from '../../lib/core/http-body-limit.mjs';
 import { normalizeBounded } from '../../lib/bounded-normalize.mjs';
@@ -310,7 +311,7 @@ export function appendDjenItem(item, portal, config, target, options = {}) {
         source: portal.name || 'DJEN/CNJ',
         collectedAt: now
       },
-      registeredAt: publishedAt || now.slice(0, 10),
+      registeredAt: publishedAt || todayIsoInSaoPaulo(now),
       collectedAt: now
     };
   });

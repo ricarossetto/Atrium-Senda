@@ -73,7 +73,7 @@ Transição e audit são gravados atomicamente; metadados contraditórios são r
 ### Fallback de data no coletor
 
 - Quando a fonte não traz data reconhecível, o coletor grava o dia civil de `America/Sao_Paulo` (`saoPauloDateOnly` de `lib/publications/publication-funnel-weekly.mjs`), nunca o dia UTC, em `publishedAt`/`lastMovementAt` das notificações e intimações do eproc, dos processos e intimações do agente e dos processos e intimações do PJe. A data de fonte válida continua prevalecendo. Cobertura: `tests/collector_date_fallback.test.mjs`.
-- O cadastro de contatos do DJEN e do DataJud (`registeredAt`) não alimenta a coorte do funil e não faz parte deste fallback.
+- O cadastro de contatos (`registeredAt`) do DJEN, do DataJud e da varredura do eproc com Certificado A1 grava o dia civil de `America/Sao_Paulo` pelo helper de referência `todayIsoInSaoPaulo` de `lib/core/strict-date.mjs` (o mesmo usado pela importação de planilha pelo servidor, em `lib/spreadsheet-import.mjs`); no DJEN, a data de publicação derivada da fonte continua prevalecendo. Esse campo é de cadastro e exibição: não alimenta a coorte do funil nem altera prazo, publicação, tratamento ou ciência. Cobertura: `tests/collector_date_fallback.test.mjs`.
 
 ### Advogados citados e vínculo por OAB (DJEN)
 
