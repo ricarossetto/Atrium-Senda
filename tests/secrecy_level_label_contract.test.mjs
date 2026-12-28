@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord, selectedContextHasSecretRecord } from '../lib/ai-context.mjs';
+import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord, isTruthySecrecyFlag, selectedContextHasSecretRecord } from '../lib/ai-context.mjs';
 import { isPublicationRestricted, isPublicationRestrictedIn } from '../lib/publications/publication-workflow.mjs';
 import { publicationHasRestrictedOrPrivateContent } from '../lib/email/email-service.mjs';
+import { NotificationService } from '../lib/notifications/notification-service.mjs';
+import { computeMergePlan } from '../lib/publications/intimation-merge-engine.mjs';
+import { buildBulletinContext } from '../lib/notifications/helpers-bulletin-cadence.mjs';
+import { renderPublicationDigest } from '../lib/notifications/templates/email-templates.mjs';
 
 // Contrato de rótulos textuais de nível de sigilo (R52B-REV-01, R53B-REV-01 e R53B-REV-02):
 // nível zero por extenso não restringe; negação só vale quando explícita e delimitada;
@@ -176,5 +180,97 @@ assert.equal(hasPositiveSecrecyLevel(positiveWithAccents), true, 'Rótulo positi
 const elapsedMs = performance.now() - startedAt;
 assert.ok(elapsedMs < 250, `Normalização de rótulo com 40 mil acentos levou ${Math.round(elapsedMs)} ms.`);
 console.log('[OK] 5. Rótulo textual com acentos longos permanece classificado e com custo limitado.');
+
+// R58B-01: notificação e fusão leem as flags de sigilo pela mesma regra do núcleo.
+// Matriz de 4 campos x 25 valores + domicilioMeta.segredoJustica, sem divergência em nenhum sentido.
+const SECRECY_FLAG_FIELDS = ['restricted', 'segredoJustica', 'secrecy', 'isSecret'];
+const SECRECY_FLAG_VALUES = [
+  true, false, 1, 0, 2, -1, 1.5, 'true', 'false', '1', '0', 'yes', 'on', 'sim', 'no', 'off',
+  ' 1 ', ' 0 ', 'true ', '', null, undefined, 'TRUE', 'Yes', '__proto__'
+];
+const EXPECTED_TRUE_VALUES = [true, 1, 2, 1.5, 'true', 'true ', '1', 'yes', 'on', 'sim', ' 1 ', 'TRUE', 'Yes'];
+const EXPECTED_FALSE_VALUES = [false, 0, -1, 'false', '0', 'no', 'off', ' 0 ', '', null, undefined, '__proto__'];
+assert.equal(EXPECTED_TRUE_VALUES.every(value => isTruthySecrecyFlag(value)), true, 'Valores realmente positivos continuam restritos.');
+assert.equal(EXPECTED_FALSE_VALUES.every(value => !isTruthySecrecyFlag(value)), true, 'Valores falsos, negativos e textuais falsos não restringem.');
+
+const notificationService = new NotificationService({ db: { recordEvent: () => ({ isNew: true }) }, provider: {} });
+const flagLabel = value => value === undefined ? 'undefined' : JSON.stringify(value);
+let flagMatrixChecks = 0;
+for (const field of SECRECY_FLAG_FIELDS) {
+  for (const value of SECRECY_FLAG_VALUES) {
+    const expected = EXPECTED_TRUE_VALUES.includes(value);
+    const record = {
+      id: `pub-flag-${field}`,
+      externalId: `djen:flag-${field}`,
+      text: 'Teor sintetico flags de sigilo',
+      process: '5000000-00.2026.8.21.0000',
+      [field]: value
+    };
+    assert.equal(isTruthySecrecyFlag(value), expected, `Regra do núcleo para ${field}=${flagLabel(value)}.`);
+    assert.equal(isSecretOrRestrictedRecord(record), expected, `Núcleo classifica ${field}=${flagLabel(value)}.`);
+    assert.equal(isPublicationRestricted(record), expected, `Publicação classifica ${field}=${flagLabel(value)}.`);
+    assert.equal(isPublicationRestrictedIn([], record), expected, `Publicação no acervo classifica ${field}=${flagLabel(value)}.`);
+    assert.equal(publicationHasRestrictedOrPrivateContent(record), expected, `E-mail classifica ${field}=${flagLabel(value)}.`);
+
+    let publicationEvent = null;
+    notificationService.db = { recordEvent: event => { publicationEvent = event; return { isNew: true }; } };
+    await notificationService.onNewPublications('ws-contrato', [record]);
+    assert.equal(publicationEvent?.payload?.restricted, expected, `Notificação de publicação classifica ${field}=${flagLabel(value)}.`);
+
+    let hearingEvent = null;
+    notificationService.db = { recordEvent: event => { hearingEvent = event; return { isNew: true }; } };
+    await notificationService.onNewHearings('ws-contrato', [{ ...record, id: `hearing-flag-${field}`, date: '2026-12-30', time: '10:00' }]);
+    assert.equal(hearingEvent?.payload?.restricted, expected, `Notificação de audiência classifica ${field}=${flagLabel(value)}.`);
+
+    const keeper = { id: 'keeper-flag', externalId: 'djen:keeper-flag', text: 'Keeper sintetico', process: record.process, treatmentStatus: 'untreated', [field]: value };
+    const loser = { id: 'loser-flag', externalId: 'djen:loser-flag', text: 'Loser sintetico', process: record.process, treatmentStatus: 'untreated', [field]: value };
+    const plan = computeMergePlan(keeper, loser);
+    assert.equal(plan.mergeable, true, `Fusão elegível para ${field}=${flagLabel(value)}.`);
+    assert.equal(plan.merged?.restricted === true, expected, `Fusão classifica ${field}=${flagLabel(value)}.`);
+    assert.equal(plan.merged?.[field] === true, expected, `Fusão preserva/normaliza ${field}=${flagLabel(value)} sem super-restrição.`);
+    flagMatrixChecks++;
+  }
+}
+
+for (const value of SECRECY_FLAG_VALUES) {
+  const expected = EXPECTED_TRUE_VALUES.includes(value);
+  const record = { id: 'pub-flag-domicilio', externalId: 'djen:flag-domicilio', text: 'Teor sintetico domicilio', domicilioMeta: { segredoJustica: value } };
+  assert.equal(isSecretOrRestrictedRecord(record), expected, `Núcleo classifica domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+  assert.equal(isPublicationRestricted(record), expected, `Publicação classifica domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+  assert.equal(publicationHasRestrictedOrPrivateContent(record), expected, `E-mail classifica domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+
+  let publicationEvent = null;
+  notificationService.db = { recordEvent: event => { publicationEvent = event; return { isNew: true }; } };
+  await notificationService.onNewPublications('ws-contrato', [record]);
+  assert.equal(publicationEvent?.payload?.restricted, expected, `Notificação classifica domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+
+  const keeper = { id: 'keeper-domicilio', externalId: 'djen:keeper-domicilio', text: 'Keeper sintetico', treatmentStatus: 'untreated', domicilioMeta: { segredoJustica: value } };
+  const loser = { id: 'loser-domicilio', externalId: 'djen:loser-domicilio', text: 'Loser sintetico', treatmentStatus: 'untreated', domicilioMeta: { segredoJustica: value } };
+  const plan = computeMergePlan(keeper, loser);
+  assert.equal(plan.mergeable, true, `Fusão elegível para domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+  assert.equal(plan.merged?.restricted === true, expected, `Fusão classifica domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+  assert.equal(plan.merged?.domicilioMeta?.segredoJustica === true, expected, `Fusão preserva/normaliza domicilioMeta.segredoJustica=${flagLabel(value)}.`);
+  flagMatrixChecks++;
+}
+assert.equal(flagMatrixChecks, SECRECY_FLAG_FIELDS.length * SECRECY_FLAG_VALUES.length + SECRECY_FLAG_VALUES.length, 'Matriz completa conferida.');
+
+// Boletim e modelo de e-mail também leem as flags pela mesma regra do núcleo.
+for (const value of SECRECY_FLAG_VALUES) {
+  const expected = EXPECTED_TRUE_VALUES.includes(value);
+  const state = {
+    processes: [{ id: 'proc-boletim', number: '5000001-00.2026.8.21.0000', scope: 'office' }],
+    tasks: [{ id: 'task-boletim', title: 'Tarefa sintetica', deadline: '2026-12-29', process: '5000001-00.2026.8.21.0000', segredoJustica: value }]
+  };
+  const context = buildBulletinContext(state, '2026-12-29');
+  assert.equal(context.deadlines[0]?.restricted, expected, `Boletim classifica segredoJustica=${flagLabel(value)}.`);
+  assert.equal(context.deadlines[0]?.segredoJustica, expected, `Boletim projeta segredoJustica=${flagLabel(value)}.`);
+  const digest = renderPublicationDigest({
+    publications: [{ id: 'pub-boletim-flag', process: 'Processo sintetico', text: 'TEOR DIGESTO SINTETICO', segredoJustica: value }],
+    syncCompletedAt: '2026-12-29T12:00:00Z'
+  });
+  assert.equal(/Publicação com acesso restrito/.test(digest.html), expected, `E-mail do boletim classifica segredoJustica=${flagLabel(value)}.`);
+  assert.equal(/TEOR DIGESTO SINTETICO/.test(digest.html + digest.text), !expected, `E-mail do boletim redige segredoJustica=${flagLabel(value)}.`);
+}
+console.log(`[OK] 6. Paridade de flags de sigilo entre núcleo, notificação, boletim e fusão em ${flagMatrixChecks} casos (0 divergências).`);
 
 console.log('\n[PASS] Contrato de rótulos textuais de nível de sigilo validado.\n');
