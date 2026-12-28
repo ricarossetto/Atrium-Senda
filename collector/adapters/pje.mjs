@@ -1,4 +1,5 @@
 import { looksLikeSecrecySignal } from '../../lib/judicial/secrecy-signal.mjs';
+import { saoPauloDateOnly } from '../../lib/publications/publication-funnel-weekly.mjs';
 
 const PROCESS_RE = /\b\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\b/;
 const DATE_RE = /\b(\d{2})\/(\d{2})\/(\d{4})\b/;
@@ -33,7 +34,7 @@ export async function collectPje(page, portal, config, target) {
         court: portal.court || portal.name,
         secrecy: looksLikeSecrecySignal(line),
         lastMovement: line.slice(0, 2_000),
-        lastMovementAt: parseBrazilianDate(line) || now.slice(0, 10),
+        lastMovementAt: parseBrazilianDate(line) || saoPauloDateOnly(now),
         monitoring: 'active',
         source: portal.name,
         collectedAt: now
@@ -44,7 +45,7 @@ export async function collectPje(page, portal, config, target) {
     if (!/intima[cç][aã]o|cita[cç][aã]o|notifica[cç][aã]o|expediente|prazo|pendente\s+de\s+ci[eê]ncia|pendente\s+de\s+manifesta[cç][aã]o/i.test(line)) continue;
     const externalId = `${portal.id}:intimation:${process}:${stableHash(line)}`;
     const pendingScience = /pendente\s+de\s+ci[eê]ncia|apenas\s+pendentes\s+de\s+ci[eê]ncia/i.test(line);
-    const publishedAt = parseBrazilianDate(line) || now.slice(0, 10);
+    const publishedAt = parseBrazilianDate(line) || saoPauloDateOnly(now);
     target.intimations.push({
       id: externalId,
       externalId,

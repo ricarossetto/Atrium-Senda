@@ -17,6 +17,7 @@ import { authStateRequiresHumanAction, classifyJudicialAuthState, findAuthentica
 import { resolveAgentWorkspace } from '../lib/collectors/collector-context.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
 import { normalizeBounded } from '../lib/bounded-normalize.mjs';
+import { saoPauloDateOnly } from '../lib/publications/publication-funnel-weekly.mjs';
 
 let cachedChromium = null;
 async function loadChromium() {
@@ -657,7 +658,7 @@ function appendEprocNotifications(rows, portal, target, pending) {
   const now = new Date().toISOString();
   const term = configuredTermLabel();
   for (const row of rows) {
-    const publishedAt = parseBrazilianDate(row.sentAt) || now.slice(0, 10);
+    const publishedAt = parseBrazilianDate(row.sentAt) || saoPauloDateOnly(now);
     const startsAt = parseBrazilianDate(row.startsAt);
     const deadline = parseBrazilianDate(row.deadlineAt);
     const parties = sanitizeEprocParties(row.processDetails, row.process);
@@ -736,7 +737,7 @@ function collectProcesses(lines, portal, target) {
       id: `${portal.id}:process:${number}`, externalId: `${portal.id}:process:${number}`, number,
       client: inferClient(text, number), court: portal.name,
       secrecy: looksLikeSecrecySignal(text),
-      lastMovement: text.slice(0, 500), lastMovementAt: parseBrazilianDate(text) || now.slice(0, 10), monitoring: 'active'
+      lastMovement: text.slice(0, 500), lastMovementAt: parseBrazilianDate(text) || saoPauloDateOnly(now), monitoring: 'active'
     });
   }
 }
@@ -751,7 +752,7 @@ function collectIntimations(lines, portal, target) {
     target.intimations.push({
       id: externalId, externalId, source: portal.name, status: 'nova', unread: true,
       title: text.slice(0, 180), process, client: '', court: portal.name,
-      publishedAt: parseBrazilianDate(text) || now.slice(0, 10), text, term, createdAt: now
+      publishedAt: parseBrazilianDate(text) || saoPauloDateOnly(now), text, term, createdAt: now
     });
   }
 }

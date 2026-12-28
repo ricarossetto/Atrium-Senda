@@ -70,6 +70,11 @@ Transição e audit são gravados atomicamente; metadados contraditórios são r
 - A identidade de fusão usa a data da fonte (`disponibilizadoEm`, com fallback para `publishedAt`), preservando chaves existentes; a migração `v11→v12` (`migrate11To12`) separa os campos nos registros DJEN anteriores, sem tocar em eproc/PJe/INPI.
 - Nenhum prazo é criado ou alterado por essa derivação (ver `human-deadline-policy.md`).
 
+### Fallback de data no coletor
+
+- Quando a fonte não traz data reconhecível, o coletor grava o dia civil de `America/Sao_Paulo` (`saoPauloDateOnly` de `lib/publications/publication-funnel-weekly.mjs`), nunca o dia UTC, em `publishedAt`/`lastMovementAt` das notificações e intimações do eproc, dos processos e intimações do agente e dos processos e intimações do PJe. A data de fonte válida continua prevalecendo. Cobertura: `tests/collector_date_fallback.test.mjs`.
+- O cadastro de contatos do DJEN e do DataJud (`registeredAt`) não alimenta a coorte do funil e não faz parte deste fallback.
+
 ### Advogados citados e vínculo por OAB (DJEN)
 
 - O DJEN declara os advogados destinatários (`destinatarioadvogados`); o ATRIUM persiste somente o que a fonte declara em `publicationLawyers` (nome, OAB, UF; deduplicado e limitado) e o rótulo legível `lawyers`, usado na leitura e no e-mail. Advogado nunca é inferido de partes ou de texto livre.
@@ -115,7 +120,7 @@ Transição e audit são gravados atomicamente; metadados contraditórios são r
 
 ## Relevant tests
 
-`tests/publications_treatment.mjs`, `tests/publications_feature.mjs`, `tests/publication_task_linking.mjs`, `tests/ui_v2_publications.mjs`, `tests/publication_link_search.mjs`, `tests/decision_html_and_access_key.mjs`, `tests/intimation-merge-engine.mjs`, `tests/publication-merge-wiring.mjs`, `tests/publication-merge-backfill.mjs`.
+`tests/publications_treatment.mjs`, `tests/publications_feature.mjs`, `tests/publication_task_linking.mjs`, `tests/ui_v2_publications.mjs`, `tests/publication_link_search.mjs`, `tests/decision_html_and_access_key.mjs`, `tests/intimation-merge-engine.mjs`, `tests/publication-merge-wiring.mjs`, `tests/publication-merge-backfill.mjs`, `tests/publication-funnel-weekly.test.mjs` e `tests/collector_date_fallback.test.mjs`.
 
 ### Leitura contextual de vínculos
 

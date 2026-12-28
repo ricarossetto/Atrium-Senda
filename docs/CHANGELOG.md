@@ -67,6 +67,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Atendimentos em telas de largura média**: os nomes das etapas não ficam mais sobre os números, e os títulos da lista não se encostam.
 - **Formulários**: em Compromisso, “Salvar” fica à vista sem rolar. Em Processo, passar de um campo a outro não desloca mais o título e o botão para fora da tela.
 - **Textos e detalhes**: as etiquetas de prazo e de audiência ficam legíveis no tema claro; pontos usam vírgula decimal; Documentos mostra a data no formato brasileiro e “Visualizar”; o Diagnóstico informa a versão instalada; a confirmação de identidade tem o botão “Confirmar”; e a exportação da auditoria aparece só para quem pode usá-la.
+- **Coleta sem data da fonte**: quando o portal não informa uma data reconhecível, a data gravada para publicações, intimações e andamentos passa a ser o dia civil de Brasília, e não o dia UTC seguinte. Entre 21h e 23h59 de Brasília, um registro podia ficar um dia adiantado e cair na semana seguinte do funil semanal; a data informada pela fonte válida continua prevalecendo. Vale para as notificações e intimações do eproc, para processos e intimações do coletor e para processos e intimações do PJe.
 
 ### Segurança
 
