@@ -15,6 +15,7 @@ Preservar a lista de Processos como leitura densa da carteira, com busca, ordena
 - Existe uma única feature funcional de Processos; trocar apresentação não altera dados, revision ou regras.
 - Busca e ordenação são locais e não fazem requests; abrir o inspector não consulta TJRS (TJRS somente por ação explícita).
 - O contador informa o total do recorte (`N de M processos` com busca, `M processos` sem busca).
+- Abrir um processo pelo painel, por uma tarefa ou por uma publicação limpa a busca anterior, para que ele continue na lista no próximo redesenho; a busca global continua preenchendo o campo de propósito. Cobertura: `tests/hardening_r42k_revisao42j.test.mjs` e `tests/cross_module_navigation.mjs`.
 
 ### Paginação da lista (apresentação)
 
@@ -46,4 +47,4 @@ A lista mostra somente metadados já disponíveis no Store autenticado. Chave de
 
 ## Relevant tests
 
-`tests/processes_feature.mjs`, `tests/ui_v2_processes.mjs`, `tests/ui_v2_processes_accessibility.mjs`, `tests/visual_ui_v2_processes.mjs`, `tests/ui_v2_processes_pagination.mjs` e `tests/process_manual_movement.mjs`.
+`tests/processes_feature.mjs`, `tests/ui_v2_processes.mjs`, `tests/ui_v2_processes_accessibility.mjs`, `tests/visual_ui_v2_processes.mjs`, `tests/ui_v2_processes_pagination.mjs`, `tests/process_manual_movement.mjs` e `tests/hardening_r42k_revisao42j.test.mjs`.

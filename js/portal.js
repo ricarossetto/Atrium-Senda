@@ -97,7 +97,7 @@ import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
 import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42j.6';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42k.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
@@ -479,7 +479,9 @@ function getAssistantContextSearchComponent() {
       getFieldOptions: name => fieldContextOptions(name, { state: Store.state, teamMembers: fieldTeamMembers }),
       onFieldContextOpen: () => { refreshFieldTeamMembers(); },
       onModeChange: modalMode => {
+        const previousMode = App.modalMode?.mode;
         App.modalMode = modalMode;
+        if (previousMode === 'process' && modalMode?.mode !== 'process') getProcessesFeature().cancelProcessFormHints();
         if (modalMode?.mode !== 'reauth') {
           reauthRunner?.cancelPrompt();
         }
@@ -2402,6 +2404,8 @@ function getAssistantContextSearchComponent() {
         : (Store.state.processes || []).find(p => String(p.id) === String(processOrId))
           || findLinkedProcess(Store.state.processes, { process: processOrId }, { anyCollection: true });
       if (!process) return false;
+      // A lista abre inteira. O texto de uma busca anterior sai do campo: o próximo redesenho o aplicaria e tiraria o processo dela.
+      clearSearchField('processSearch');
       this.switchView('processes');
       return getProcessesFeature().openDetails(process);
     },

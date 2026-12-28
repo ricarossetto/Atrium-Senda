@@ -77,8 +77,13 @@ export const FEE_HINT_PAUSE = 600;
  */
 function hintWriter(hint, later) {
   let timer = null;
-  return ([text, attention = false], typing) => {
+  const cancel = () => {
     clearTimeout(timer);
+    timer = null;
+  };
+  const show = ([text, attention = false], typing) => {
+    clearTimeout(timer);
+    timer = null;
     const [content, state] = [keepAmountsTogether(text), attention ? 'attention' : ''];
     if (hint.textContent === content && (hint.dataset.state || '') === state) return;
     const write = () => {
@@ -88,6 +93,8 @@ function hintWriter(hint, later) {
     if (typing) timer = later(write, FEE_HINT_PAUSE);
     else write();
   };
+  show.cancel = cancel;
+  return show;
 }
 
 const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
@@ -163,6 +170,10 @@ export function createProcessesFeature({
   let pendingTjrsDraft = null;
   let pendingTjrsAppliedFields = new Map();
   let pendingAccessKeyProcess = null;
+  let processFormHintCancels = [];
+  const clearProcessFormHints = () => {
+    for (const cancel of processFormHintCancels.splice(0)) cancel();
+  };
   const processAccessKeys = new Map();
   // Chaves legadas já migradas ao cofre nesta sessão; evita POST repetido.
   const migratedAccessKeyProcesses = new Set();
@@ -1666,7 +1677,12 @@ export function createProcessesFeature({
       button.addEventListener('click', () => { void this.saveProcessAccess(item); });
     },
 
+    cancelProcessFormHints() {
+      clearProcessFormHints();
+    },
+
     openProcessModal(defaults = {}) {
+      clearProcessFormHints();
       void refreshTeamDirectory();
       pendingTjrsDraft = null;
       pendingTjrsAppliedFields = new Map();
@@ -1852,6 +1868,7 @@ export function createProcessesFeature({
       if (!hint) return;
       const initialType = type.value;
       const show = hintWriter(hint, later);
+      processFormHintCancels.push(show.cancel);
       const review = event => {
         const text = type.value === initialType ? requisitionPrevailsNotice(defaults, this.plannedProcess(defaults)) : '';
         show([text, Boolean(text)], event?.type === 'input');
@@ -1886,6 +1903,7 @@ export function createProcessesFeature({
         changing = false;
       };
       const showHint = hint && hintWriter(hint, later);
+      if (showHint) processFormHintCancels.push(showHint.cancel);
       const planned = () => this.plannedProcess(defaults);
       /** O valor que alguém informou na requisição, como ficaria ao salvar: retirá-la também tira o do campo antigo. */
       const informedRequisition = () => Number(String(requisition?.value ?? '').trim() || planned().rpvAmount) || 0;

@@ -1,5 +1,6 @@
 import './fixtures/omni-network.mjs';
 import assert from 'node:assert/strict';
+import { FEE_HINT_PAUSE } from '../js/features/processes.js';
 import { prepareUiV2Page, startUiV2Session, switchUiV2View } from './ui_v2_helpers.mjs';
 
 console.log('\nATRIUM — NAVEGAÇÃO CANÔNICA ENTRE MÓDULOS');
@@ -118,6 +119,48 @@ try {
   await switchUiV2View(page, 'contacts');
   await page.locator('[data-contact-id="nav-contact"]').click();
   await page.locator('[data-contact-inspector-close]').click();
+  await switchUiV2View(page, 'dashboard');
+
+  // O processo aberto pelo painel ou por uma tarefa limpa a busca anterior e continua na lista após o redesenho.
+  await page.evaluate(() => {
+    const store = window.Atrium.Store;
+    store.state.processes.push(
+      { id: 'qa-ana', number: '5000000-00.2026.8.21.0001', client: 'Ana Teste', feeType: 'exito', feePercentage: 30, feeAmount: 3000, feeStatus: 'pendente' },
+      { id: 'qa-bia', number: '5000000-00.2026.8.21.0002', client: 'Bia Teste', feeStatus: 'pendente' }
+    );
+    window.Atrium.App.renderAll();
+  });
+  await switchUiV2View(page, 'processes');
+  await page.locator('#processSearch').fill('Bia');
+  await page.waitForFunction(() => document.querySelectorAll('#processTableBody [data-process-id]').length === 1 && document.querySelector('#processTableBody [data-process-id="qa-bia"]'));
+  assert.deepEqual([await page.locator('#processSearch').inputValue(), await page.locator('#processTableBody [data-process-id="qa-ana"]').count()], ['Bia', 0]);
+  await page.evaluate(() => window.Atrium.App.openProcess('qa-ana'));
+  await page.locator('#processInspectorBackdrop:not(.hidden)').waitFor();
+  assert.equal(await page.locator('#processInspectorTitle').textContent(), '5000000-00.2026.8.21.0001');
+  assert.equal(await page.locator('#processSearch').inputValue(), '');
+  await page.evaluate(() => window.Atrium.App.renderAll());
+  assert.deepEqual([await page.locator('#processSearch').inputValue(), await page.locator('#processTableBody [data-process-id="qa-ana"]').count()], ['', 1]);
+  // A busca global continua preenchendo o campo de propósito ao escolher um processo.
+  await page.evaluate(() => window.Atrium.App.handleGlobalSearchSelection({ target: 'process', id: 'qa-ana' }));
+  await page.waitForFunction(() => document.querySelector('#processSearch').value === '5000000-00.2026.8.21.0001');
+  await page.locator('#processInspectorBackdrop:not(.hidden)').waitFor();
+  await page.locator('#processInspectorClose').click();
+  await page.evaluate(() => { document.getElementById('processSearch').value = ''; window.Atrium.App.renderAll(); });
+
+  // Fechar o formulário do processo descarta o aviso que ainda esperava a pausa da digitação.
+  await page.evaluate(() => window.Atrium.App.openProcessModal(window.Atrium.Store.state.processes.find(item => item.id === 'qa-ana')));
+  await page.locator('#modalBackdrop[data-modal-mode="process"]:not(.hidden) #modalForm').waitFor();
+  await page.evaluate(() => {
+    const field = document.getElementById('field-requisitionAmount');
+    field.value = '500';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const pendingHint = () => page.locator('[data-requisition-prevails]').evaluate(node => [node.textContent, node.dataset.state || '']);
+  assert.deepEqual(await pendingHint(), ['', '']);
+  await page.evaluate(() => window.Atrium.App.closeModal());
+  await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(FEE_HINT_PAUSE + 250);
+  assert.deepEqual(await pendingHint(), ['', ''], 'o aviso pendente não pode ser escrito depois de fechar o formulário');
   await switchUiV2View(page, 'dashboard');
 
   await page.locator('[data-activity-key="task:nav-task"] [data-activity-open]').click();
