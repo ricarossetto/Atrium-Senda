@@ -74,7 +74,7 @@ Esta matriz documenta o diagnóstico factual de cada suíte de teste do ATRIUM, 
 
 ## 5. Suítes que podem abrir navegador (Chromium)
 
-Além das suítes que importam diretamente o Playwright ou os helpers de navegador, `tests/pje-api-http.mjs` também pode abrir Chromium headless. O caso T7 aciona `POST /api/integrations/judicial/pje/sync` com `runtime: 'server'`, e o servidor executa o pipeline real do PJe (`openPjeBrowserSession` em `server.mjs` → `lib/judicial/pje/runtime/server-host.mjs`), que carrega o Playwright e lança `chrome-headless-shell` quando o portal chega ao navegador.
+Além das suítes que importam diretamente o Playwright ou os helpers de navegador, `tests/pje-api-http.mjs` também pode abrir Chromium headless. O bloco T4 aciona `POST /api/integrations/judicial/pje/sync` com `runtime: 'server'` (`tests/pje-api-http.mjs:112` e `117`), e o servidor executa o pipeline real do PJe (`openPjeBrowserSession` em `server.mjs` → `lib/judicial/pje/runtime/server-host.mjs`), que carrega o Playwright e lança `chrome-headless-shell` quando o portal chega ao navegador; o bloco T7 apenas aguarda e valida o job real.
 
 - Trate `tests/pje-api-http.mjs` no conjunto de suítes que podem abrir navegador, nunca como suíte estritamente livre de navegador.
 - Respeite o limite de no máximo 1 Chromium por vez e os limites operacionais da varredura (memória disponível >= 3 GB e disco livre >= 20 GB).

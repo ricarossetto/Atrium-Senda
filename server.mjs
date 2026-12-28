@@ -19,7 +19,6 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
-import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
@@ -31,7 +30,7 @@ import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
 import { preserveCanonicalTreatment } from './lib/publications/treatment-authority.mjs';
 import { collectDjen } from './collector/adapters/djen.mjs';
-import { collectDatajud, mergeExternalContactRecord, mergeExternalContacts, mergeExternalProcessRecord, mergeExternalProcesses } from './collector/adapters/datajud.mjs';
+import { collectDatajud, mergeExternalContacts, mergeExternalProcesses } from './collector/adapters/datajud.mjs';
 import { JudicialOrchestrator } from './lib/judicial/orchestrator.mjs';
 import { EmailService, maskEmail } from './lib/email/email-service.mjs';
 import {
@@ -154,7 +153,13 @@ import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSumma
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
 import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
-import { mergeExternalIntimations, mergeRecordsByIdentity, normalizeExternalIntimationRecord } from './lib/publications/intimation-merge.mjs';
+import { mergeExternalIntimations, mergeRecordsByIdentity } from './lib/publications/intimation-merge.mjs';
+import {
+  normalizeExternalContactsForGate,
+  normalizeExternalIntimationsForGate,
+  normalizeExternalProcessesForGate,
+  resolveExternalCollection
+} from './lib/publications/external-collection-gate.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
@@ -4656,20 +4661,6 @@ async function buildDigestContext(workspaceId) {
   return { agendaToday: agendaFor(today), agendaTomorrow: agendaFor(tomorrow), deadlines };
 }
 
-const normalizeExternalIntimationsForGate = list => (Array.isArray(list) ? list : []).map(normalizeExternalIntimationRecord);
-const normalizeExternalProcessesForGate = list => (Array.isArray(list) ? list : []).map(record => mergeExternalProcessRecord(null, record));
-const normalizeExternalContactsForGate = list => (Array.isArray(list) ? list : []).map(record => mergeExternalContactRecord(null, record));
-
-function externalCollectionHasChanges(currentList = [], incomingList = [], mergedList = null, normalize = list => list) {
-  if (!incomingList.length) return false;
-  const merged = mergedList || mergeRecordsByIdentity(currentList, incomingList);
-  // Compara o estado oficial e o resultado efetivo do merge depois da mesma normalização
-  // (campos padrão que os helpers acrescentam sempre, como contactRole/source/aliases):
-  // replay idêntico de registro legado não grava nem altera a revisão só para normalizar,
-  // e qualquer mudança real do merge (alias novo, campo atualizado, entrada nova) permanece.
-  return !isDeepStrictEqual(normalize(currentList), normalize(merged));
-}
-
 /**
  * Fonte de verdade: grava as coleções externas coletadas (publicações, processos e
  * contatos) no estado oficial do workspace dentro da fila de mutações do app-state.
@@ -4689,28 +4680,40 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
     const currentIntimations = sanitizeArray(current.state.intimations, 100_000);
     const currentProcesses = sanitizeArray(current.state.processes, 100_000);
     const currentContacts = sanitizeArray(current.state.contacts, 100_000);
-    const nextIntimations = incomingIntimations.length
-      ? mergeExternalIntimations(currentIntimations, incomingIntimations)
-      : currentIntimations;
-    const nextProcesses = incomingProcesses.length
-      ? mergeExternalProcesses(currentProcesses, incomingProcesses)
-      : currentProcesses;
-    const nextContacts = incomingContacts.length
-      ? mergeExternalContacts(currentContacts, incomingContacts)
-      : currentContacts;
-    const changed = externalCollectionHasChanges(currentIntimations, incomingIntimations, nextIntimations, normalizeExternalIntimationsForGate)
-      || externalCollectionHasChanges(currentProcesses, incomingProcesses, nextProcesses, normalizeExternalProcessesForGate)
-      || externalCollectionHasChanges(currentContacts, incomingContacts, nextContacts, normalizeExternalContactsForGate);
+    const intimationsResult = resolveExternalCollection(
+      currentIntimations,
+      incomingIntimations,
+      mergeExternalIntimations,
+      normalizeExternalIntimationsForGate
+    );
+    const processesResult = resolveExternalCollection(
+      currentProcesses,
+      incomingProcesses,
+      mergeExternalProcesses,
+      normalizeExternalProcessesForGate
+    );
+    const contactsResult = resolveExternalCollection(
+      currentContacts,
+      incomingContacts,
+      mergeExternalContacts,
+      normalizeExternalContactsForGate
+    );
+    const changed = intimationsResult.changed || processesResult.changed || contactsResult.changed;
     const next = {
       ...current.state,
-      intimations: nextIntimations,
-      processes: nextProcesses,
-      contacts: nextContacts
+      intimations: intimationsResult.next,
+      processes: processesResult.next,
+      contacts: contactsResult.next
     };
-    // Gate de novidade e custo: coleção sem entrada não roda merge nem normalização (o
-    // estado oficial já está consolidado e não há o que gravar). Com entrada, o merge roda
-    // uma vez e o resultado é comparado ao estado atual após a mesma normalização; replay
-    // idêntico de registro legado não grava só para normalizar, e mudança real continua gravando.
+    // Gate de novidade e custo: coleção sem entrada não roda merge nem normalização e
+    // preserva exatamente o estado atual; coleção cujo gate não viu novidade também é
+    // preservada exatamente, mesmo em gravação mista provocada por outra coleção. Com
+    // entrada, o merge roda uma vez e o resultado é comparado ao estado atual após a mesma
+    // normalização: replay idêntico de registro legado não grava só para normalizar, e
+    // mudança real (inclusive uniformização de formato do número do processo) continua
+    // gravando. A consolidação lateral de contatos duplicados e de captureSuppressed só
+    // ocorre quando a coleção tem entrada; com entrada vazia o estado é mantido como está
+    // (mudança documentada em specs/publication-treatment.md).
     if (!changed) return { persisted: false, reason: 'NO_CHANGES', ...(listStored ? { stored: [] } : {}) };
     const mergeOutcome = mergeDuplicateIntimationsIntoState(next, {
       actor: 'Sincronização',

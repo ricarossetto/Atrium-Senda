@@ -22,9 +22,15 @@ import { todayIsoInSaoPaulo } from '../lib/core/strict-date.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
 import { collectPje } from '../collector/adapters/pje.mjs';
 import { appendDjenItem } from '../collector/adapters/djen.mjs';
-import { collectDatajud } from '../collector/adapters/datajud.mjs';
+import { collectDatajud, mergeExternalContacts, mergeExternalProcesses } from '../collector/adapters/datajud.mjs';
 import { sweepAndEnrichProcessesWithA1 } from '../lib/judicial/eproc-a1-downloader.mjs';
 import { mergeExternalIntimations, mergeRecordsByIdentity } from '../lib/publications/intimation-merge.mjs';
+import {
+  normalizeExternalContactsForGate,
+  normalizeExternalIntimationsForGate,
+  normalizeExternalProcessesForGate,
+  resolveExternalCollection
+} from '../lib/publications/external-collection-gate.mjs';
 import { createTasksFeature } from '../js/features/tasks.js';
 
 const FIXED_NOW = '2026-12-28T02:30:00.000Z';
@@ -639,4 +645,171 @@ test('R47D-REV-03: casamento por alias e upsertExternalTask aplicam a mesma regr
     assert.equal(merged.responsible, 'Advogada Teste');
     assert.equal(merged.completedAt, '2026-12-28T12:00:00.000Z');
   }
+});
+
+test('R48C-REV-03: deadlineConflict tem a mesma paridade entre merge por alias e upsertExternalTask', () => {
+  const upsertTask = (existing, incomingFields) => {
+    const store = {
+      state: { tasks: [structuredClone(existing)], audit: [], configuration: { taskDefinitions: [] } },
+      upsert(collection, record, key = 'id') {
+        const list = this.state[collection] || (this.state[collection] = []);
+        const index = list.findIndex(item => item[key] === record[key]);
+        if (index >= 0) list[index] = { ...list[index], ...record };
+        else list.unshift(record);
+        return record;
+      },
+      save() {},
+      audit() {}
+    };
+    const feature = createTasksFeature({
+      store,
+      documentRef: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+      windowRef: { clearInterval() {}, setInterval: () => 0 },
+      navigatorRef: {},
+      isTerminalStatus: () => false,
+      showToast() {}
+    });
+    return feature.upsertExternalTask({ ...incomingFields, id: existing.id, externalId: existing.externalId }, 'externalId');
+  };
+  const mergeAliasTask = (existing, incomingFields) => {
+    const merged = mergeRecordsByIdentity([structuredClone(existing)], [{
+      ...incomingFields,
+      id: 'task:novo',
+      externalId: 'task:novo',
+      sourceAliases: [existing.id]
+    }]);
+    assert.equal(merged.length, 1, 'casamento por alias mantém um registro');
+    return merged[0];
+  };
+  const currentConflict = { source: 'eproc', sourceValue: '2026-09-20', humanValue: '2026-10-02', mode: 'auto' };
+  const newConflict = { source: 'pje', sourceValue: '2026-11-01', humanValue: '2026-10-02', mode: 'manual' };
+  const base = {
+    id: 'task:legado', externalId: 'task:legado', title: 'Tarefa legada',
+    status: 'triagem', deadline: '2027-01-20', responsible: 'Advogada Teste'
+  };
+  const scenarios = [
+    { name: 'null remove o aviso atual', existing: { ...base, deadlineConflict: currentConflict }, incoming: { deadlineConflict: null }, expected: undefined },
+    { name: 'string vazia preserva o aviso atual', existing: { ...base, deadlineConflict: currentConflict }, incoming: { deadlineConflict: '' }, expected: currentConflict },
+    { name: 'false preserva o aviso atual', existing: { ...base, deadlineConflict: currentConflict }, incoming: { deadlineConflict: false }, expected: currentConflict },
+    { name: 'objeto substitui o aviso atual', existing: { ...base, deadlineConflict: currentConflict }, incoming: { deadlineConflict: newConflict }, expected: newConflict },
+    { name: 'campo ausente preserva o aviso atual', existing: { ...base, deadlineConflict: currentConflict }, incoming: {}, expected: currentConflict },
+    { name: 'null sem aviso atual não cria campo', existing: base, incoming: { deadlineConflict: null }, expected: undefined },
+    { name: 'string vazia sem aviso atual não cria campo', existing: base, incoming: { deadlineConflict: '' }, expected: undefined },
+    { name: 'false sem aviso atual não cria campo', existing: base, incoming: { deadlineConflict: false }, expected: undefined }
+  ];
+  for (const scenario of scenarios) {
+    const merged = mergeAliasTask(scenario.existing, scenario.incoming);
+    const upserted = upsertTask(scenario.existing, scenario.incoming);
+    const mergedHas = Object.hasOwn(merged, 'deadlineConflict');
+    const upsertedHas = Object.hasOwn(upserted, 'deadlineConflict');
+    assert.equal(mergedHas, upsertedHas, `${scenario.name}: presença de deadlineConflict em paridade`);
+    assert.equal(mergedHas, scenario.expected !== undefined, `${scenario.name}: presença esperada no merge`);
+    assert.deepEqual(merged.deadlineConflict, upserted.deadlineConflict, `${scenario.name}: valor de deadlineConflict em paridade`);
+    assert.deepEqual(merged.deadlineConflict, scenario.expected, `${scenario.name}: valor esperado`);
+  }
+});
+
+test('R48C-REV-01: coleção sem novidade preserva o estado exato e entrada vazia não consolida lateralmente', () => {
+  const legacyProcess = { id: 'proc-legado-r48c', number: '5067890-12.2026.8.21.0009' };
+  const currentProcesses = [legacyProcess];
+  const replayProcesses = resolveExternalCollection(
+    currentProcesses,
+    [{ ...legacyProcess }],
+    mergeExternalProcesses,
+    normalizeExternalProcessesForGate
+  );
+  assert.equal(replayProcesses.changed, false, 'replay de processo legado sem novidade não é gravado');
+  assert.strictEqual(replayProcesses.next, currentProcesses, 'sem novidade, preserva exatamente a lista atual');
+  assert.equal(Object.hasOwn(replayProcesses.next[0], 'source'), false, 'processo legado não ganha source padrão em gravação mista');
+  assert.equal(Object.hasOwn(replayProcesses.next[0], 'monitoredTermIds'), false, 'processo legado não ganha monitoredTermIds padrão em gravação mista');
+
+  const currentContacts = [{ id: 'contato-legado-r48c', name: 'Contato Legado Teste' }];
+  const realContactChange = resolveExternalCollection(
+    currentContacts,
+    [{ id: 'contato-legado-r48c', name: 'Contato Legado Teste', email: 'contato.legado@example.test' }],
+    mergeExternalContacts,
+    normalizeExternalContactsForGate
+  );
+  assert.equal(realContactChange.changed, true, 'mudança real em contato é gravada na gravação mista');
+  assert.equal(realContactChange.next[0].email, 'contato.legado@example.test');
+  assert.equal(replayProcesses.changed, false, 'gate do processo continua sem novidade na mesma gravação mista');
+
+  const duplicateContacts = [
+    { id: 'contato-dup-r48c', name: 'Contato Duplicado A' },
+    { id: 'contato-dup-r48c', name: 'Contato Duplicado B', email: 'duplicado@example.test' }
+  ];
+  const emptyContacts = resolveExternalCollection(duplicateContacts, [], mergeExternalContacts, normalizeExternalContactsForGate);
+  assert.equal(emptyContacts.changed, false, 'entrada vazia de contatos não grava');
+  assert.strictEqual(emptyContacts.next, duplicateContacts, 'entrada vazia preserva exatamente a lista de contatos');
+  assert.equal(emptyContacts.next.length, 2, 'entrada vazia não deduplica contatos com id repetido (comportamento documentado)');
+  const contactsWithInput = resolveExternalCollection(
+    duplicateContacts,
+    [{ id: 'contato-novo-r48c', name: 'Contato Novo Teste' }],
+    mergeExternalContacts,
+    normalizeExternalContactsForGate
+  );
+  assert.equal(contactsWithInput.changed, true, 'com entrada, a coleção de contatos consolida e grava');
+  assert.equal(contactsWithInput.next.filter(item => item.id === 'contato-dup-r48c').length, 1, 'com entrada, contatos com id repetido são deduplicados');
+
+  const suppressedA = { id: 'int:suprimida-a', captureSuppressed: true };
+  const liveIntimation = { id: 'int:viva-r48c', title: 'Intimação viva' };
+  const suppressedB = { id: 'int:suprimida-b', captureSuppressed: true };
+  const suppressedDuplicate = { id: 'int:suprimida-a', captureSuppressed: true, note: 'duplicada' };
+  const currentIntimations = [suppressedA, liveIntimation, suppressedB, suppressedDuplicate];
+  const emptyIntimations = resolveExternalCollection(currentIntimations, [], mergeExternalIntimations, normalizeExternalIntimationsForGate);
+  assert.equal(emptyIntimations.changed, false, 'entrada vazia de intimações não grava');
+  assert.strictEqual(emptyIntimations.next, currentIntimations, 'entrada vazia preserva exatamente a lista de intimações');
+  assert.deepEqual(
+    emptyIntimations.next.map(item => item.id),
+    ['int:suprimida-a', 'int:viva-r48c', 'int:suprimida-b', 'int:suprimida-a'],
+    'entrada vazia mantém ordem e duplicatas de captureSuppressed (comportamento documentado)'
+  );
+  const intimationsWithInput = resolveExternalCollection(
+    currentIntimations,
+    [{ id: 'int:nova-r48c', title: 'Intimação nova' }],
+    mergeExternalIntimations,
+    normalizeExternalIntimationsForGate
+  );
+  assert.equal(intimationsWithInput.changed, true, 'com entrada, a coleção de intimações consolida e grava');
+  assert.deepEqual(
+    intimationsWithInput.next.map(item => item.id),
+    ['int:nova-r48c', 'int:viva-r48c', 'int:suprimida-a', 'int:suprimida-b'],
+    'com entrada, captureSuppressed é reordenado e deduplicado'
+  );
+});
+
+test('R48C-REV-02: uniformização de formato do número do processo é mudança real e dígitos diferentes continuam detectados', () => {
+  const rawNumber = '50678901220268210009';
+  const formattedNumber = '5067890-12.2026.8.21.0009';
+  const currentRaw = [{ id: 'proc-cru-r48c', number: rawNumber }];
+  const incomingFormatted = [{ id: 'proc-cru-r48c', number: formattedNumber }];
+  const unified = resolveExternalCollection(currentRaw, incomingFormatted, mergeExternalProcesses, normalizeExternalProcessesForGate);
+  assert.equal(unified.changed, true, 'dígitos crus no estado oficial vs número formatado recebido é mudança real de formato');
+  assert.equal(unified.next[0].number, formattedNumber, 'uniformização do formato é persistida');
+
+  const currentFormatted = [{ id: 'proc-cru-r48c', number: formattedNumber }];
+  const replayFormatted = resolveExternalCollection(currentFormatted, incomingFormatted, mergeExternalProcesses, normalizeExternalProcessesForGate);
+  assert.equal(replayFormatted.changed, false, 'mesmo número já no formato CNJ é equivalente semântico e não grava');
+  assert.strictEqual(replayFormatted.next, currentFormatted, 'replay no formato CNJ preserva exatamente a lista atual');
+
+  const rawReplay = resolveExternalCollection(
+    currentRaw,
+    [{ id: 'proc-cru-r48c', number: rawNumber }],
+    mergeExternalProcesses,
+    normalizeExternalProcessesForGate
+  );
+  assert.equal(rawReplay.changed, true, 'dígitos crus repetidos ainda uniformizam o formato uma vez');
+  assert.equal(rawReplay.next[0].number, formattedNumber);
+
+  const differentDigits = resolveExternalCollection(
+    currentFormatted,
+    [{ id: 'proc-outro-r48c', number: '5067891-12.2026.8.21.0009' }],
+    mergeExternalProcesses,
+    normalizeExternalProcessesForGate
+  );
+  assert.equal(differentDigits.changed, true, 'dígitos diferentes continuam sendo detectados');
+  assert.ok(
+    differentDigits.next.some(item => item.number === '5067891-12.2026.8.21.0009'),
+    'processo com dígitos diferentes entra no resultado'
+  );
 });

@@ -22,8 +22,14 @@ const OTHER_ID = 'int:eproc-teste:deadline:revisao47c-outro';
 const LEGACY_CONTACT_ID = 'contato-legado-r47d';
 const LEGACY_PROCESS_ID = 'proc-legado-r47d';
 const LEGACY_PROCESS_NUMBER = '5067890-12.2026.8.21.0009';
+const RAW_PROCESS_ID = 'proc-cru-r49a';
+const RAW_PROCESS_NUMBER = '50678901220268210010';
+const RAW_PROCESS_FORMATTED = '5067890-12.2026.8.21.0010';
+const DIFFERENT_PROCESS_ID = 'proc-outro-r49a';
+const DIFFERENT_PROCESS_NUMBER = '5067891-12.2026.8.21.0009';
 const LEGACY_CONTACT = { id: LEGACY_CONTACT_ID, name: 'Contato Legado Teste' };
 const LEGACY_PROCESS = { id: LEGACY_PROCESS_ID, number: LEGACY_PROCESS_NUMBER };
+const RAW_PROCESS = { id: RAW_PROCESS_ID, number: RAW_PROCESS_NUMBER };
 const ADMIN_PASSWORD = 'Admin-Password-Alias-Stability-12345!';
 
 const server = await startTestServer({
@@ -79,7 +85,7 @@ try {
         updatedAt: '2026-12-28T02:10:00.000Z'
       }],
       tasks: [],
-      processes: [LEGACY_PROCESS],
+      processes: [LEGACY_PROCESS, RAW_PROCESS],
       contacts: [LEGACY_CONTACT],
       settings: {}
     },
@@ -92,10 +98,16 @@ try {
   assert.equal(seeded.state.contacts[0].id, LEGACY_CONTACT_ID);
   assert.equal(Object.hasOwn(seeded.state.contacts[0], 'contactRole'), false, 'contato legado começa sem contactRole normalizado');
   assert.equal(Object.hasOwn(seeded.state.contacts[0], 'monitoredTermIds'), false, 'contato legado começa sem monitoredTermIds normalizado');
-  assert.equal(seeded.state.processes.length, 1, 'processo legado mínimo persiste no acervo');
-  assert.equal(seeded.state.processes[0].id, LEGACY_PROCESS_ID);
-  assert.equal(Object.hasOwn(seeded.state.processes[0], 'source'), false, 'processo legado começa sem source normalizada');
-  assert.equal(Object.hasOwn(seeded.state.processes[0], 'monitoredTermIds'), false, 'processo legado começa sem monitoredTermIds normalizado');
+  assert.equal(seeded.state.processes.length, 2, 'processo legado mínimo e processo com dígitos crus persistem no acervo');
+  const seededLegacyProcess = seeded.state.processes.find(item => item.id === LEGACY_PROCESS_ID);
+  assert.equal(seededLegacyProcess?.id, LEGACY_PROCESS_ID);
+  assert.equal(Object.hasOwn(seededLegacyProcess, 'source'), false, 'processo legado começa sem source normalizada');
+  assert.equal(Object.hasOwn(seededLegacyProcess, 'monitoredTermIds'), false, 'processo legado começa sem monitoredTermIds normalizado');
+  assert.equal(
+    seeded.state.processes.find(item => item.id === RAW_PROCESS_ID)?.number,
+    RAW_PROCESS_NUMBER,
+    'processo semeado mantém o número em dígitos crus'
+  );
 
   const newIntimation = {
     id: NEW_ID,
@@ -150,6 +162,64 @@ try {
   assert.deepEqual(afterSecond.state.processes, afterFirst.state.processes, 'replay de processo legado não grava só para normalizar');
   assert.equal(Object.hasOwn(afterSecond.state.contacts[0], 'contactRole'), false, 'contato legado não recebe campo padrão em replay');
   assert.equal(Object.hasOwn(afterSecond.state.processes[0], 'monitoredTermIds'), false, 'processo legado não recebe campo padrão em replay');
+
+  // 2b. Gravação mista (R48C-REV-01): mudança real no contato + replay legado do processo.
+  // A coleção cujo gate não viu novidade preserva exatamente o estado atual.
+  const mixedRes = await postJson(`${server.baseUrl}/api/ingest`, {
+    contacts: [{ ...LEGACY_CONTACT, email: 'contato.legado@example.test' }],
+    processes: [LEGACY_PROCESS]
+  }, { Authorization: `Bearer ${server.collectorToken}` });
+  assert.equal(mixedRes.status, 200, `ingest da gravação mista deve ser aceito (HTTP ${mixedRes.status})`);
+  const syncMixed = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
+  assert.equal(syncMixed.status, 200, `sync da gravação mista deve concluir (HTTP ${syncMixed.status})`);
+  const afterMixed = await readOfficialEnvelope();
+  assert.notEqual(afterMixed.revision, afterSecond.revision, 'mudança real em contato grava mesmo com replay legado de processo');
+  const mixedContact = afterMixed.state.contacts.find(item => item.id === LEGACY_CONTACT_ID);
+  assert.equal(mixedContact?.email, 'contato.legado@example.test', 'campo novo do contato é persistido na gravação mista');
+  const mixedProcess = afterMixed.state.processes.find(item => item.id === LEGACY_PROCESS_ID);
+  assert.equal(mixedProcess?.court, undefined, 'processo sem mudança não ganha campo novo na gravação mista');
+  assert.equal(Object.hasOwn(mixedProcess, 'source'), false, 'processo sem novidade não ganha source padrão só por outra coleção ter mudado');
+  assert.equal(Object.hasOwn(mixedProcess, 'monitoredTermIds'), false, 'processo sem novidade não ganha monitoredTermIds padrão só por outra coleção ter mudado');
+  assert.deepEqual(afterMixed.state.processes, afterSecond.state.processes, 'coleção cujo gate não viu novidade preserva exatamente o estado atual');
+
+  // 2c. Uniformização do formato do número do processo (R48C-REV-02): dígitos crus no
+  // estado oficial vs número CNJ recebido com os mesmos dígitos é mudança real de formato.
+  const formatRes = await postJson(`${server.baseUrl}/api/ingest`, {
+    processes: [{ id: RAW_PROCESS_ID, number: RAW_PROCESS_FORMATTED }]
+  }, { Authorization: `Bearer ${server.collectorToken}` });
+  assert.equal(formatRes.status, 200, `ingest da uniformização de formato deve ser aceito (HTTP ${formatRes.status})`);
+  const syncFormat = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
+  assert.equal(syncFormat.status, 200, `sync da uniformização de formato deve concluir (HTTP ${syncFormat.status})`);
+  const afterFormat = await readOfficialEnvelope();
+  assert.notEqual(afterFormat.revision, afterMixed.revision, 'uniformização do formato do número grava e incrementa a revisão');
+  assert.equal(
+    afterFormat.state.processes.find(item => item.id === RAW_PROCESS_ID)?.number,
+    RAW_PROCESS_FORMATTED,
+    'número do processo passa ao formato CNJ'
+  );
+
+  // 2d. Replay do mesmo número já no formato CNJ não grava; dígitos diferentes gravam.
+  const replayFormatRes = await postJson(`${server.baseUrl}/api/ingest`, {
+    processes: [{ id: RAW_PROCESS_ID, number: RAW_PROCESS_FORMATTED }]
+  }, { Authorization: `Bearer ${server.collectorToken}` });
+  assert.equal(replayFormatRes.status, 200, `ingest do replay no formato CNJ deve ser aceito (HTTP ${replayFormatRes.status})`);
+  const syncReplayFormat = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
+  assert.equal(syncReplayFormat.status, 200, `sync do replay no formato CNJ deve concluir (HTTP ${syncReplayFormat.status})`);
+  const afterReplayFormat = await readOfficialEnvelope();
+  assert.equal(afterReplayFormat.revision, afterFormat.revision, 'mesmos dígitos já no formato CNJ não alteram a revisão');
+  assert.deepEqual(afterReplayFormat.state.processes, afterFormat.state.processes, 'replay no formato CNJ preserva o estado');
+  const differentDigitsRes = await postJson(`${server.baseUrl}/api/ingest`, {
+    processes: [{ id: DIFFERENT_PROCESS_ID, number: DIFFERENT_PROCESS_NUMBER }]
+  }, { Authorization: `Bearer ${server.collectorToken}` });
+  assert.equal(differentDigitsRes.status, 200, `ingest de processo com dígitos diferentes deve ser aceito (HTTP ${differentDigitsRes.status})`);
+  const syncDifferentDigits = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
+  assert.equal(syncDifferentDigits.status, 200, `sync de processo com dígitos diferentes deve concluir (HTTP ${syncDifferentDigits.status})`);
+  const afterDifferentDigits = await readOfficialEnvelope();
+  assert.notEqual(afterDifferentDigits.revision, afterReplayFormat.revision, 'dígitos diferentes continuam detectados e gravam');
+  assert.ok(
+    afterDifferentDigits.state.processes.some(item => item.id === DIFFERENT_PROCESS_ID),
+    'processo com dígitos diferentes é persistido'
+  );
 
   // 3. Mudança real (publicação atualizada + entrada nova) ainda grava e incrementa.
   const ingestChangeRes = await postJson(`${server.baseUrl}/api/ingest`, {
