@@ -125,6 +125,21 @@ try {
   assert.equal(publicationHasRestrictedOrPrivateContent({ ...publicPublication, nivelSigilo: 0 }), false, 'Nível zero continua público.');
   assert.equal(publicationHasRestrictedOrPrivateContent(publicPublication), false, 'Publicação pública continua não restrita.');
 
+  // Rótulo textual de nível zero (R52B-REV-01): "Sem Sigilo (Nível 0)" não restringe.
+  const zeroLabelPublication = {
+    ...publicPublication,
+    id: 'pub-politica-nivel-zero-rotulo-unit',
+    process: '5000000-18.2026.8.21.0001',
+    text: 'TEOR_NIVEL_ZERO_ROTULO_SINTETICO_POLITICA_UNIT',
+    nivelSigilo: 'Sem Sigilo (Nível 0)'
+  };
+  assert.equal(publicationHasRestrictedOrPrivateContent(zeroLabelPublication), false, 'Rótulo textual de nível zero não deve ser sinalizado.');
+  assert.equal(isPublicationRestricted(zeroLabelPublication), false, 'Classificação do produto também reconhece o rótulo textual de nível zero.');
+  assert.equal(publicationHasRestrictedOrPrivateContent({ ...publicPublication, nivelSigilo: 'Nível 0' }), false, 'Rótulo "Nível 0" continua público.');
+  const zeroLabelResult = await service.sendPublicationEmail({ recipient: 'destino@example.test', publication: zeroLabelPublication });
+  assert.equal(zeroLabelResult.contentPolicy, MANUAL_EMAIL_CONTENT_POLICY);
+  assert.equal(zeroLabelResult.includesRestrictedContent, false, 'Rótulo textual de nível zero não deve ser sinalizado na resposta individual.');
+
   const taggedProcess = { id: 'proc-tag-unit', number: '5000000-16.2026.8.21.0001', scope: 'office', tags: ['eproc', 'segredo-de-justica'] };
   const linkedTaggedPublication = { ...publicPublication, id: 'pub-politica-tag-processo-unit', process: taggedProcess.number };
   assert.equal(isPublicationRestrictedIn([taggedProcess], linkedTaggedPublication), true, 'Processo vinculado só com a tag segredo-de-justica deve restringir.');
@@ -238,6 +253,15 @@ try {
       publishedAt: '2026-12-20'
     },
     {
+      id: 'pub-politica-nivel-zero-rotulo',
+      process: '5000000-18.2026.8.21.0001',
+      court: 'TJRS — 1ª Vara Cível',
+      client: 'Cliente Teste',
+      text: 'TEOR_NIVEL_ZERO_ROTULO_SINTETICO_POLITICA_HTTP',
+      nivelSigilo: 'Nível 0',
+      publishedAt: '2026-12-20'
+    },
+    {
       id: 'pub-politica-tag-processo',
       process: '5000000-16.2026.8.21.0001',
       processId: 'proc-politica-tag',
@@ -303,6 +327,15 @@ try {
   body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.includesRestrictedContent, true, 'Nível de sigilo textual deve ser sinalizado.');
+
+  response = await postJson(`${server.baseUrl}/api/intimations/email`, {
+    publicationId: 'pub-politica-nivel-zero-rotulo',
+    recipient: 'destino.nivel.zero@example.test'
+  }, headers);
+  body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.contentPolicy, MANUAL_EMAIL_CONTENT_POLICY);
+  assert.equal(body.includesRestrictedContent, false, 'Rótulo textual de nível zero não deve ser sinalizado no HTTP.');
 
   response = await postJson(`${server.baseUrl}/api/intimations/email`, {
     publicationId: 'pub-politica-tag-processo',

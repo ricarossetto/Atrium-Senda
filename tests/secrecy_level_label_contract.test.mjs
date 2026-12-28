@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord } from '../lib/ai-context.mjs';
+import { isPublicationRestricted, isPublicationRestrictedIn } from '../lib/publications/publication-workflow.mjs';
+import { publicationHasRestrictedOrPrivateContent } from '../lib/email/email-service.mjs';
+
+// Contrato de rótulos textuais de nível de sigilo (R52B-REV-01):
+// nível zero por extenso não restringe; rótulos positivos e casos numéricos
+// permanecem iguais. Fixtures 100% sintéticas.
+
+console.log('\n=== Rótulos textuais de nível de sigilo (R52B-REV-01) ===\n');
+
+const ZERO_LEVEL_LABELS = [
+  'Sem Sigilo (Nível 0)',
+  'Sem sigilo (Nivel 0)',
+  'SEM SIGILO (NIVEL 0)',
+  'Sem Sigilo (NÍVEL 0)',
+  'Nível 0',
+  'nivel 0',
+  'NÍVEL 0',
+  'Nível de sigilo: 0 (Público)',
+  'Nível de Sigilo: 0',
+  'Sigilo: 0',
+  'Sigilo: Não',
+  'Sigilo: Nao',
+  'Sem Sigilo',
+  '(Nível 0)',
+  'Processo não sigiloso'
+];
+
+const POSITIVE_LEVEL_LABELS = [
+  'Segredo de Justiça (Nível 1)',
+  'Segredo de Justica (Nivel 2)',
+  'Nível 1',
+  'nivel 2',
+  'NÍVEL 3',
+  'Nível de sigilo: 1',
+  'Nível de Sigilo: 2',
+  'Sigilo: Sim',
+  'Sigilo: S',
+  'Segredo de Justiça',
+  'Restrito',
+  'Manual'
+];
+
+const FALSY_STRINGS = [
+  '', 'false', 'FALSE', '0', '00', '00.0', 'nao', 'não', 'NAO', 'no', 'off', 'none', 'publico', 'público', 'Público', 'PÚBLICO'
+];
+
+for (const label of ZERO_LEVEL_LABELS) {
+  assert.equal(hasPositiveSecrecyLevel(label), false, `Rótulo zero deve ser falso: ${label}`);
+  const record = { id: 'proc-rotulo-zero', nivelSigilo: label };
+  assert.equal(isSecretOrRestrictedRecord(record), false, `Registro com rótulo zero não pode ser restrito: ${label}`);
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-rotulo-zero-secrecy', secrecyLevel: label }), false, `secrecyLevel zero não pode restringir: ${label}`);
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-rotulo-zero-dom', domicilioMeta: { nivelSigilo: label } }), false, `domicilioMeta zero não pode restringir: ${label}`);
+  assert.equal(isPublicationRestricted(record), false, `Publicação com rótulo zero não pode ser restrita: ${label}`);
+  assert.equal(publicationHasRestrictedOrPrivateContent(record), false, `Cálculo informativo do e-mail deve ignorar rótulo zero: ${label}`);
+}
+
+for (const label of POSITIVE_LEVEL_LABELS) {
+  assert.equal(hasPositiveSecrecyLevel(label), true, `Rótulo positivo deve ser verdadeiro: ${label}`);
+  const record = { id: 'proc-rotulo-positivo', nivelSigilo: label };
+  assert.equal(isSecretOrRestrictedRecord(record), true, `Registro com rótulo positivo deve ser restrito: ${label}`);
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-rotulo-positivo-secrecy', secrecyLevel: label }), true, `secrecyLevel positivo deve restringir: ${label}`);
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-rotulo-positivo-dom', domicilioMeta: { nivelSigilo: label } }), true, `domicilioMeta positivo deve restringir: ${label}`);
+  assert.equal(isPublicationRestricted(record), true, `Publicação com rótulo positivo deve ser restrita: ${label}`);
+  assert.equal(publicationHasRestrictedOrPrivateContent(record), true, `Cálculo informativo do e-mail deve sinalizar rótulo positivo: ${label}`);
+}
+console.log('[OK] 1. Rótulos textuais de nível zero e positivos conferem nos quatro consumidores.');
+
+// Casos numéricos, booleanos, nulos e strings falsas continuam com o comportamento anterior.
+for (const falsy of [null, undefined, false, 0, -1, '', '   ', ...FALSY_STRINGS]) {
+  assert.equal(hasPositiveSecrecyLevel(falsy), false, `Valor deve permanecer falso: ${String(falsy)}`);
+}
+for (const truthy of [true, 1, 2, 3, 2.5, '1', '2', '2.5']) {
+  assert.equal(hasPositiveSecrecyLevel(truthy), true, `Valor deve permanecer verdadeiro: ${String(truthy)}`);
+}
+assert.equal(hasPositiveSecrecyLevel([]), false, 'Entrada não textual com Number 0 permanece falsa.');
+assert.equal(hasPositiveSecrecyLevel({ marcador: 'sintetico' }), true, 'Objeto não textual não vazio permanece conservadoramente positivo.');
+for (const zero of [0, '0', '00', null, '', false]) {
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-num-zero', nivelSigilo: zero }), false, `Nível numérico/falso não restringe: ${String(zero)}`);
+}
+for (const positive of [1, 2, 3, '1', '2']) {
+  assert.equal(isSecretOrRestrictedRecord({ id: 'proc-num-positivo', nivelSigilo: positive }), true, `Nível numérico positivo restringe: ${String(positive)}`);
+  assert.equal(isPublicationRestricted({ id: 'pub-num-positivo', nivelSigilo: positive }), true, `Publicação numérica positiva restringe: ${String(positive)}`);
+  assert.equal(publicationHasRestrictedOrPrivateContent({ id: 'pub-num-positivo', nivelSigilo: positive }), true, `E-mail numérico positivo sinaliza: ${String(positive)}`);
+}
+console.log('[OK] 2. Casos numéricos, booleanos, nulos, strings falsas e entradas não textuais preservados.');
+
+// Processo vinculado: rótulo zero não restringe; positivo restringe; flags e tag seguem iguais.
+const basePublication = {
+  id: 'pub-rotulo',
+  process: '5000000-20.2026.8.21.0001',
+  text: 'TEOR_SINTETICO_ROTULO_SIGILO'
+};
+const zeroProcess = { id: 'proc-vinculado-zero', number: basePublication.process, scope: 'office', nivelSigilo: 'Sem Sigilo (Nível 0)' };
+const positiveProcess = { id: 'proc-vinculado-positivo', number: basePublication.process, scope: 'office', nivelSigilo: 'Segredo de Justiça (Nível 1)' };
+assert.equal(isPublicationRestricted(basePublication, zeroProcess), false, 'Processo vinculado com rótulo zero não restringe.');
+assert.equal(isPublicationRestrictedIn([zeroProcess], basePublication), false, 'Acervo com processo de rótulo zero não restringe.');
+assert.equal(isPublicationRestricted(basePublication, positiveProcess), true, 'Processo vinculado com rótulo positivo restringe.');
+assert.equal(isPublicationRestrictedIn([positiveProcess], basePublication), true, 'Acervo com processo de rótulo positivo restringe.');
+assert.equal(isPublicationRestricted({ ...basePublication, nivelSigilo: 'Nível 0' }, positiveProcess), true, 'Sigilo do processo vinculado prevalece sobre rótulo zero da publicação.');
+assert.equal(isPublicationRestricted({ ...basePublication, tags: ['segredo-de-justica'] }), true, 'Tag segredo-de-justica continua restringindo.');
+assert.equal(isPublicationRestricted({ ...basePublication, secrecy: 'false', restricted: 'false', segredoJustica: 'false' }), false, 'Flags textuais falsas continuam não restritas.');
+assert.equal(isPublicationRestricted({ ...basePublication, secrecy: 'true' }), true, 'Flag textual verdadeira continua restrita.');
+assert.equal(publicationHasRestrictedOrPrivateContent({ ...basePublication, scope: 'private' }), true, 'Escopo privado continua sinalizado independentemente do nível.');
+console.log('[OK] 3. Processo vinculado, flags, tag e escopo privado preservados.');
+
+console.log('\n[PASS] Contrato de rótulos textuais de nível de sigilo validado.\n');
