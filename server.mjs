@@ -153,7 +153,7 @@ import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSumma
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
 import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
-import { mergeExternalIntimations, mergeRecordsByIdentity, recordIdentityKeys } from './lib/publications/intimation-merge.mjs';
+import { mergeExternalIntimations, mergeRecordsByIdentity } from './lib/publications/intimation-merge.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
@@ -4655,18 +4655,14 @@ async function buildDigestContext(workspaceId) {
   return { agendaToday: agendaFor(today), agendaTomorrow: agendaFor(tomorrow), deadlines };
 }
 
-function externalCollectionHasChanges(currentList = [], incomingList = []) {
+function externalCollectionHasChanges(currentList = [], incomingList = [], mergedList = null) {
   if (!incomingList.length) return false;
-  const byIdentity = new Map();
-  for (const item of currentList) {
-    for (const key of recordIdentityKeys(item)) if (!byIdentity.has(key)) byIdentity.set(key, item);
-  }
-  for (const incoming of incomingList) {
-    const currentItem = recordIdentityKeys(incoming).map(key => byIdentity.get(key)).find(Boolean);
-    if (!currentItem) return true;
-    if (JSON.stringify(currentItem) !== JSON.stringify(incoming)) return true;
-  }
-  return false;
+  const merged = mergedList || mergeRecordsByIdentity(currentList, incomingList);
+  // Compara o resultado efetivo do merge com o estado oficial, e não o JSON bruto da
+  // entrada: um replay do mesmo item por alias (IDs e aliases em posições trocadas)
+  // produz o mesmo registro oficial e não pode gravar nem alterar a revisão. Qualquer
+  // mudança real (alias novo absorvido, campo atualizado, entrada nova) permanece.
+  return JSON.stringify(currentList) !== JSON.stringify(merged);
 }
 
 /**
@@ -4688,14 +4684,17 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
     const currentIntimations = sanitizeArray(current.state.intimations, 100_000);
     const currentProcesses = sanitizeArray(current.state.processes, 100_000);
     const currentContacts = sanitizeArray(current.state.contacts, 100_000);
-    const changed = externalCollectionHasChanges(currentIntimations, incomingIntimations)
-      || externalCollectionHasChanges(currentProcesses, incomingProcesses)
-      || externalCollectionHasChanges(currentContacts, incomingContacts);
+    const nextIntimations = mergeExternalIntimations(currentIntimations, incomingIntimations);
+    const nextProcesses = mergeExternalProcesses(currentProcesses, incomingProcesses);
+    const nextContacts = mergeExternalContacts(currentContacts, incomingContacts);
+    const changed = externalCollectionHasChanges(currentIntimations, incomingIntimations, nextIntimations)
+      || externalCollectionHasChanges(currentProcesses, incomingProcesses, nextProcesses)
+      || externalCollectionHasChanges(currentContacts, incomingContacts, nextContacts);
     const next = {
       ...current.state,
-      intimations: mergeExternalIntimations(currentIntimations, incomingIntimations),
-      processes: mergeExternalProcesses(currentProcesses, incomingProcesses),
-      contacts: mergeExternalContacts(currentContacts, incomingContacts)
+      intimations: nextIntimations,
+      processes: nextProcesses,
+      contacts: nextContacts
     };
     // Gate de custo: sem novidade coletada não há par novo a fundir (o estado oficial já
     // é mantido sem duplicatas vivas). Evita varredura de identidade em sync sem novidade.

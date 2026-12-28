@@ -23,7 +23,10 @@ const PASSWORD = 'Senha-Seguranca-R8B-2026!';
 // Instante fixo (domingo 20/12/2026 23h30 em São Paulo; segunda 21/12/2026 02h30 UTC).
 // Congelado no servidor via preload só para `new Date()` sem argumentos: o dia UTC já é
 // segunda (semana seguinte), enquanto o dia civil de São Paulo ainda é domingo (W51).
-// `Date.now()` continua real para TOTP/sessão do servidor de teste.
+// `Date.now()` continua real para TOTP/sessão do servidor de teste. Nuance registrada
+// na revisão 47B: o preload separa as duas fontes de relógio (`new Date()` congelado ×
+// `Date.now()` real); qualquer código futuro que misture ambas para expiração fica
+// sensível a essa diferença, por isso TOTP/sessão continuam usando `Date.now()` real.
 const FIXED_NOW = '2026-12-21T02:30:00.000Z';
 const FIXED_NOW_MS = Date.parse(FIXED_NOW);
 const FIXED_CLOCK_PRELOAD = `--import=data:text/javascript,${encodeURIComponent(

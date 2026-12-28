@@ -383,6 +383,20 @@ test('R43B-OBS-03: notificação do eproc sem data de fonte reconhece o ID legad
     assert.equal(mergedTasks[0].id, legacyTask.id, 'o ID da tarefa já persistida permanece');
     assert.equal(mergedTasks[0].sourceDeadline, deadline, 'o prazo da fonte permanece na tarefa');
 
+    // Linha pending=true: o ID e o alias usam o prefixo pending em intimação e tarefa.
+    const pendingTarget = { intimations: [], tasks: [] };
+    agent.appendEprocNotifications([{ ...row, startsAt: '21/12/2026' }], portal, pendingTarget, true);
+    const pendingIntimation = pendingTarget.intimations[0];
+    const pendingTask = pendingTarget.tasks[0];
+    const pendingBase = `${portal.id}:pending:${CNJ_A}:${agent.hash(`${row.event}:${SP_DAY}:${deadline}`)}`;
+    const pendingLegacyBase = `${portal.id}:pending:${CNJ_A}:${agent.hash(`${row.event}:${UTC_DAY}:${deadline}`)}`;
+    assert.ok(pendingIntimation, 'a linha pendente deve gerar intimação');
+    assert.ok(pendingTask, 'a linha pendente deve gerar tarefa');
+    assert.equal(pendingIntimation.id, `int:${pendingBase}`, 'ID da intimação pendente usa o prefixo pending');
+    assert.deepEqual(pendingIntimation.sourceAliases, [`int:${pendingLegacyBase}`], 'alias da intimação pendente usa o prefixo pending');
+    assert.equal(pendingTask.id, `task:${pendingBase}`, 'ID da tarefa pendente usa o prefixo pending');
+    assert.deepEqual(pendingTask.sourceAliases, [`task:${pendingLegacyBase}`], 'alias da tarefa pendente usa o prefixo pending');
+
     // Data de fonte real: continua sem alias e com o mesmo ID de antes.
     const realRow = {
       ...row, process: CNJ_B, sentAt: SOURCE_DATE_TEXT, deadlineAt: '25/12/2026'
@@ -411,17 +425,137 @@ test('R43B-OBS-03: notificação do eproc sem data de fonte reconhece o ID legad
   }
 });
 
-test('todayIsoInSaoPaulo: entrada inválida, null, undefined explícito e string vazia retornam vazio', () => {
+test('todayIsoInSaoPaulo: entrada inválida, null, undefined explícito e string vazia retornam vazio', t => {
   assert.equal(todayIsoInSaoPaulo(null), '', 'null não pode virar época');
   assert.equal(todayIsoInSaoPaulo(undefined), '', 'undefined explícito retorna vazio');
   assert.equal(todayIsoInSaoPaulo(''), '', 'string vazia retorna vazio');
   assert.equal(todayIsoInSaoPaulo('   '), '', 'string só com espaços retorna vazio');
   assert.equal(todayIsoInSaoPaulo('texto-invalido'), '', 'texto inválido não cai no relógio atual');
   assert.equal(todayIsoInSaoPaulo('2026-13-01'), '', 'mês inválido não cai no relógio atual');
+  assert.equal(todayIsoInSaoPaulo('2026-02-31'), '', 'data impossível não vira março');
+  assert.equal(todayIsoInSaoPaulo('2026-04-31'), '', 'data impossível não vira abril');
+  assert.equal(todayIsoInSaoPaulo('2026-12-28'), '2026-12-27', 'texto só-data é meia-noite UTC e cai no dia civil anterior em São Paulo');
+  assert.equal(todayIsoInSaoPaulo('2024-02-29'), '2024-02-28', '29/02 válido segue a mesma regra de meia-noite UTC');
   assert.equal(todayIsoInSaoPaulo(new Date('data-invalida')), '', 'Date inválido não cai no relógio atual');
   assert.equal(todayIsoInSaoPaulo(FIXED_NOW), SP_DAY);
   assert.equal(todayIsoInSaoPaulo(new Date(FIXED_NOW)), SP_DAY);
-  const current = todayIsoInSaoPaulo();
-  assert.match(current, /^\d{4}-\d{2}-\d{2}$/, 'sem argumento continua usando o relógio atual');
-  assert.equal(current, todayIsoInSaoPaulo(new Date()), 'sem argumento e Date atual convergem');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(FIXED_NOW) });
+  try {
+    const current = todayIsoInSaoPaulo();
+    assert.equal(current, SP_DAY, 'sem argumento usa o relógio atual no instante fixo');
+    assert.equal(current, todayIsoInSaoPaulo(new Date()), 'sem argumento e Date atual convergem no mesmo instante');
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test('R47B-REV-02: casamento direto e por alias preservam e unem sourceAliases sem duplicatas', () => {
+  const directIntimations = mergeExternalIntimations(
+    [{
+      id: 'int:eproc:revisao', externalId: 'int:eproc:revisao', title: 'Intimação original',
+      sourceAliases: ['a', 'b'], treatmentStatus: 'in_review', deadline: '2027-01-25', deadlineSource: 'eproc'
+    }],
+    [{ id: 'int:eproc:revisao', externalId: 'int:eproc:revisao', title: 'Intimação atualizada', sourceAliases: ['c', 'b'] }]
+  );
+  assert.equal(directIntimations.length, 1);
+  assert.deepEqual(directIntimations[0].sourceAliases, ['a', 'b', 'c'], 'casamento direto preserva existentes e acrescenta novos aliases');
+  assert.equal(directIntimations[0].title, 'Intimação atualizada');
+  assert.equal(directIntimations[0].treatmentStatus, 'in_review');
+  assert.equal(directIntimations[0].deadline, '2027-01-25');
+
+  const directLegacy = mergeExternalIntimations(
+    [{
+      id: 'int:eproc:mesmo', externalId: 'int:eproc:mesmo',
+      sourceAliases: ['djen:777'], treatmentStatus: 'treated', deadline: '2027-02-01'
+    }],
+    [{ id: 'int:eproc:mesmo', externalId: 'int:eproc:mesmo', sourceAliases: ['int:eproc:legacy'] }]
+  );
+  assert.deepEqual(directLegacy[0].sourceAliases, ['djen:777', 'int:eproc:legacy'], 'alias DJEN e alias legado convivem no casamento direto');
+  assert.equal(directLegacy[0].treatmentStatus, 'treated');
+  assert.equal(directLegacy[0].deadline, '2027-02-01');
+
+  const aliasIntimations = mergeExternalIntimations(
+    [{
+      id: 'int:eproc:legado', externalId: 'int:eproc:legado',
+      sourceAliases: ['int:eproc:antigo'], treatmentStatus: 'in_review'
+    }],
+    [{
+      id: 'int:eproc:novo', externalId: 'int:eproc:novo',
+      sourceAliases: ['int:eproc:legado', 'int:eproc:extra']
+    }]
+  );
+  assert.equal(aliasIntimations.length, 1);
+  assert.equal(aliasIntimations[0].id, 'int:eproc:legado');
+  assert.deepEqual(
+    aliasIntimations[0].sourceAliases,
+    ['int:eproc:antigo', 'int:eproc:extra', 'int:eproc:novo'],
+    'casamento por alias preserva existentes, ignora o ID primário e acrescenta novos sem duplicar'
+  );
+  assert.equal(aliasIntimations[0].treatmentStatus, 'in_review');
+
+  const directTasks = mergeRecordsByIdentity(
+    [{
+      id: 'task:revisao', externalId: 'task:revisao', title: 'Tarefa original',
+      sourceAliases: ['task:antiga'], status: 'triagem', deadline: '2027-01-25', responsible: 'Advogada Teste'
+    }],
+    [{ id: 'task:revisao', externalId: 'task:revisao', title: 'Tarefa atualizada', sourceAliases: ['task:nova'] }]
+  );
+  assert.equal(directTasks.length, 1);
+  assert.deepEqual(directTasks[0].sourceAliases, ['task:antiga', 'task:nova'], 'casamento direto de tarefas une aliases');
+  assert.equal(directTasks[0].title, 'Tarefa atualizada');
+
+  const aliasTasks = mergeRecordsByIdentity(
+    [{
+      id: 'task:legada', externalId: 'task:legada', title: 'Tarefa legada',
+      sourceAliases: ['task:antiga'], status: 'triagem'
+    }],
+    [{ id: 'task:nova', externalId: 'task:nova', title: 'Tarefa nova', sourceAliases: ['task:legada', 'task:extra'] }]
+  );
+  assert.equal(aliasTasks.length, 1);
+  assert.equal(aliasTasks[0].id, 'task:legada');
+  assert.deepEqual(aliasTasks[0].sourceAliases, ['task:antiga', 'task:extra', 'task:nova'], 'casamento por alias de tarefas une aliases');
+});
+
+test('R47B-REV-03: casamento por alias de tarefa protege curadoria humana e conclusão', () => {
+  const legacyTask = {
+    id: 'task:legada', externalId: 'task:legada', title: 'Tarefa legada',
+    status: 'concluida', deadline: '2027-01-25', responsible: 'Advogada Teste',
+    completedAt: '2026-12-28T12:00:00.000Z', sourceDeadline: '2027-01-25'
+  };
+  const incomingTask = {
+    id: 'task:nova', externalId: 'task:nova', title: 'Tarefa nova',
+    sourceAliases: ['task:legada'], status: 'triagem', deadline: '', responsible: 'Outra Pessoa',
+    completedAt: '2026-12-29T12:00:00.000Z', sourceDeadline: '2027-01-25'
+  };
+  const merged = mergeRecordsByIdentity([legacyTask], [incomingTask]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, 'task:legada', 'ID persistido permanece');
+  assert.equal(merged[0].status, 'concluida', 'status humano não é sobrescrito pela coleta');
+  assert.equal(merged[0].deadline, '2027-01-25', 'prazo humano não é apagado pela coleta');
+  assert.equal(merged[0].responsible, 'Advogada Teste', 'responsável humano permanece');
+  assert.equal(merged[0].completedAt, '2026-12-28T12:00:00.000Z', 'completedAt permanece coerente com a conclusão');
+  assert.ok(merged[0].sourceAliases?.includes('task:nova'), 'ID novo fica como alias');
+  assert.equal(merged[0].title, 'Tarefa nova', 'campos de conteúdo continuam atualizando');
+});
+
+test('R47B-REV-04: casamento por alias resolve para o keeper quando o perdedor aparece antes', () => {
+  const loser = {
+    id: 'eproc:old', externalId: 'eproc:old', mergedInto: 'eproc:new:vivo',
+    sourceAliases: ['legado'], title: 'Perdedor'
+  };
+  const keeper = {
+    id: 'eproc:new:vivo', externalId: 'eproc:new:vivo', title: 'Keeper', treatmentStatus: 'in_review'
+  };
+  const incoming = {
+    id: 'eproc:fresh', externalId: 'eproc:fresh', sourceAliases: ['legado'],
+    title: 'Novo', treatmentStatus: 'untreated'
+  };
+  const merged = mergeExternalIntimations([loser, keeper], [incoming]);
+  assert.equal(merged.length, 2, 'entrada nova não cria terceiro registro');
+  const keeperAfter = merged.find(item => item.id === 'eproc:new:vivo');
+  assert.equal(keeperAfter?.title, 'Novo', 'atualização cai no keeper vivo');
+  assert.equal(keeperAfter?.treatmentStatus, 'in_review', 'tratamento do keeper permanece');
+  assert.ok(keeperAfter?.sourceAliases?.includes('eproc:fresh'), 'ID novo vira alias do keeper');
+  const loserAfter = merged.find(item => item.id === 'eproc:old');
+  assert.equal(loserAfter?.title, 'Perdedor', 'registro perdedor não é alterado');
 });
