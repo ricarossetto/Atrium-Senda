@@ -25,6 +25,7 @@ import { appendDjenItem } from '../collector/adapters/djen.mjs';
 import { collectDatajud } from '../collector/adapters/datajud.mjs';
 import { sweepAndEnrichProcessesWithA1 } from '../lib/judicial/eproc-a1-downloader.mjs';
 import { mergeExternalIntimations, mergeRecordsByIdentity } from '../lib/publications/intimation-merge.mjs';
+import { createTasksFeature } from '../js/features/tasks.js';
 
 const FIXED_NOW = '2026-12-28T02:30:00.000Z';
 const SP_DAY = '2026-12-27';
@@ -558,4 +559,84 @@ test('R47B-REV-04: casamento por alias resolve para o keeper quando o perdedor a
   assert.ok(keeperAfter?.sourceAliases?.includes('eproc:fresh'), 'ID novo vira alias do keeper');
   const loserAfter = merged.find(item => item.id === 'eproc:old');
   assert.equal(loserAfter?.title, 'Perdedor', 'registro perdedor não é alterado');
+});
+
+test('R47D-REV-03: casamento por alias e upsertExternalTask aplicam a mesma regra de prazo da fonte', () => {
+  const upsertTask = (existing, incomingFields) => {
+    const store = {
+      state: { tasks: [structuredClone(existing)], audit: [], configuration: { taskDefinitions: [] } },
+      upsert(collection, record, key = 'id') {
+        const list = this.state[collection] || (this.state[collection] = []);
+        const index = list.findIndex(item => item[key] === record[key]);
+        if (index >= 0) list[index] = { ...list[index], ...record };
+        else list.unshift(record);
+        return record;
+      },
+      save() {},
+      audit() {}
+    };
+    const feature = createTasksFeature({
+      store,
+      documentRef: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+      windowRef: { clearInterval() {}, setInterval: () => 0 },
+      navigatorRef: {},
+      isTerminalStatus: () => false,
+      showToast() {}
+    });
+    return feature.upsertExternalTask({ ...incomingFields, id: existing.id, externalId: existing.externalId }, 'externalId');
+  };
+  const mergeAliasTask = (existing, incomingFields) => {
+    const merged = mergeRecordsByIdentity([structuredClone(existing)], [{
+      ...incomingFields,
+      id: 'task:novo',
+      externalId: 'task:novo',
+      sourceAliases: [existing.id]
+    }]);
+    assert.equal(merged.length, 1, 'casamento por alias mantém um registro');
+    return merged[0];
+  };
+  const base = {
+    id: 'task:legado', externalId: 'task:legado', title: 'Tarefa legada',
+    status: 'concluida', deadline: '2027-01-20', responsible: 'Advogada Teste',
+    completedAt: '2026-12-28T12:00:00.000Z'
+  };
+  const cases = [
+    {
+      name: 'tarefa legada só com sourceDeadline e entrada legada equivalente',
+      existing: { ...base, sourceDeadline: '2027-01-20' },
+      incoming: { title: 'Tarefa nova', status: 'triagem', responsible: 'Outra Pessoa', completedAt: '2026-12-29T12:00:00.000Z', deadline: '2027-02-10', sourceDeadline: '2027-02-10' },
+      expectedDeadline: '2027-01-20'
+    },
+    {
+      name: 'tarefa legada só com sourceDeadline e entrada com sourceReportedDeadlineAt',
+      existing: { ...base, sourceDeadline: '2027-01-20' },
+      incoming: { title: 'Tarefa nova', status: 'triagem', responsible: 'Outra Pessoa', completedAt: '2026-12-29T12:00:00.000Z', deadline: '2027-02-10', sourceReportedDeadlineAt: '2027-02-10' },
+      expectedDeadline: '2027-01-20'
+    },
+    {
+      name: 'prazo declarado pela fonte com sourceReportedDeadlineAt acompanha a atualização',
+      existing: { ...base, sourceReportedDeadlineAt: '2027-01-20', deadlineSource: 'eproc' },
+      incoming: { title: 'Tarefa nova', status: 'triagem', responsible: 'Outra Pessoa', completedAt: '2026-12-29T12:00:00.000Z', deadline: '2027-02-10', sourceReportedDeadlineAt: '2027-02-10', deadlineSource: 'eproc' },
+      expectedDeadline: '2027-02-10'
+    },
+    {
+      name: 'prazo humano divergente nunca é sobrescrito pela fonte',
+      existing: { ...base, deadline: '2027-01-25', sourceReportedDeadlineAt: '2027-01-20' },
+      incoming: { title: 'Tarefa nova', status: 'triagem', responsible: 'Outra Pessoa', completedAt: '2026-12-29T12:00:00.000Z', deadline: '2027-02-10', sourceReportedDeadlineAt: '2027-02-10' },
+      expectedDeadline: '2027-01-25'
+    }
+  ];
+  for (const scenario of cases) {
+    const merged = mergeAliasTask(scenario.existing, scenario.incoming);
+    const upserted = upsertTask(scenario.existing, scenario.incoming);
+    assert.equal(merged.deadline, scenario.expectedDeadline, `${scenario.name}: merge por alias`);
+    assert.equal(upserted.deadline, scenario.expectedDeadline, `${scenario.name}: upsertExternalTask`);
+    assert.equal(merged.deadline, upserted.deadline, `${scenario.name}: paridade de prazo entre merge e upsert`);
+    for (const field of ['status', 'responsible', 'completedAt']) {
+      assert.equal(merged[field], upserted[field], `${scenario.name}: paridade de ${field}`);
+    }
+    assert.equal(merged.status, 'concluida');
+    assert.equal(merged.responsible, 'Advogada Teste');
+    assert.equal(merged.completedAt, '2026-12-28T12:00:00.000Z');
+  }
 });

@@ -19,6 +19,11 @@ const CNJ = '5067890-12.2026.8.21.0007';
 const LEGACY_ID = 'int:eproc-teste:deadline:revisao47c-legado';
 const NEW_ID = 'int:eproc-teste:deadline:revisao47c-novo';
 const OTHER_ID = 'int:eproc-teste:deadline:revisao47c-outro';
+const LEGACY_CONTACT_ID = 'contato-legado-r47d';
+const LEGACY_PROCESS_ID = 'proc-legado-r47d';
+const LEGACY_PROCESS_NUMBER = '5067890-12.2026.8.21.0009';
+const LEGACY_CONTACT = { id: LEGACY_CONTACT_ID, name: 'Contato Legado Teste' };
+const LEGACY_PROCESS = { id: LEGACY_PROCESS_ID, number: LEGACY_PROCESS_NUMBER };
 const ADMIN_PASSWORD = 'Admin-Password-Alias-Stability-12345!';
 
 const server = await startTestServer({
@@ -74,8 +79,8 @@ try {
         updatedAt: '2026-12-28T02:10:00.000Z'
       }],
       tasks: [],
-      processes: [],
-      contacts: [],
+      processes: [LEGACY_PROCESS],
+      contacts: [LEGACY_CONTACT],
       settings: {}
     },
     revision: null
@@ -83,6 +88,14 @@ try {
   assert.equal(seedRes.status, 200, `seed oficial deve gravar (HTTP ${seedRes.status})`);
   const seeded = await readOfficialEnvelope();
   assert.equal(seeded.state.intimations.length, 1);
+  assert.equal(seeded.state.contacts.length, 1, 'contato legado mínimo persiste no acervo');
+  assert.equal(seeded.state.contacts[0].id, LEGACY_CONTACT_ID);
+  assert.equal(Object.hasOwn(seeded.state.contacts[0], 'contactRole'), false, 'contato legado começa sem contactRole normalizado');
+  assert.equal(Object.hasOwn(seeded.state.contacts[0], 'monitoredTermIds'), false, 'contato legado começa sem monitoredTermIds normalizado');
+  assert.equal(seeded.state.processes.length, 1, 'processo legado mínimo persiste no acervo');
+  assert.equal(seeded.state.processes[0].id, LEGACY_PROCESS_ID);
+  assert.equal(Object.hasOwn(seeded.state.processes[0], 'source'), false, 'processo legado começa sem source normalizada');
+  assert.equal(Object.hasOwn(seeded.state.processes[0], 'monitoredTermIds'), false, 'processo legado começa sem monitoredTermIds normalizado');
 
   const newIntimation = {
     id: NEW_ID,
@@ -121,12 +134,22 @@ try {
   assert.equal(officialRecord.deadline, '2027-01-25', 'prazo existente permanece');
   assert.equal(officialRecord.deadlineSource, 'eproc', 'origem do prazo existente permanece');
 
-  // 2. Replay sem novidade: mesmo estado oficial e mesma revisão.
+  // 2. Replay sem novidade: mesmo estado oficial e mesma revisão, inclusive para
+  // contato e processo legados que os helpers normalizariam ao fundir (R47D-REV-01).
+  const replayLegacyRes = await postJson(`${server.baseUrl}/api/ingest`, {
+    contacts: [LEGACY_CONTACT],
+    processes: [LEGACY_PROCESS]
+  }, { Authorization: `Bearer ${server.collectorToken}` });
+  assert.equal(replayLegacyRes.status, 200, `ingest do replay legado deve ser aceito (HTTP ${replayLegacyRes.status})`);
   const sync2 = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
   assert.equal(sync2.status, 200, `segundo sync deve concluir (HTTP ${sync2.status})`);
   const afterSecond = await readOfficialEnvelope();
   assert.equal(afterSecond.revision, afterFirst.revision, 'replay por alias sem novidade não altera a revisão');
   assert.deepEqual(afterSecond.state.intimations, afterFirst.state.intimations, 'replay por alias sem novidade não grava mudança');
+  assert.deepEqual(afterSecond.state.contacts, afterFirst.state.contacts, 'replay de contato legado não grava só para normalizar');
+  assert.deepEqual(afterSecond.state.processes, afterFirst.state.processes, 'replay de processo legado não grava só para normalizar');
+  assert.equal(Object.hasOwn(afterSecond.state.contacts[0], 'contactRole'), false, 'contato legado não recebe campo padrão em replay');
+  assert.equal(Object.hasOwn(afterSecond.state.processes[0], 'monitoredTermIds'), false, 'processo legado não recebe campo padrão em replay');
 
   // 3. Mudança real (publicação atualizada + entrada nova) ainda grava e incrementa.
   const ingestChangeRes = await postJson(`${server.baseUrl}/api/ingest`, {
@@ -147,7 +170,9 @@ try {
         processNumber: '5067890-12.2026.8.21.0008',
         publishedAt: '2026-12-26'
       }
-    ]
+    ],
+    contacts: [{ ...LEGACY_CONTACT, source: 'DJEN', monitoredTermIds: ['termo-r47d'] }],
+    processes: [{ ...LEGACY_PROCESS, court: 'TJRS' }]
   }, { Authorization: `Bearer ${server.collectorToken}` });
   assert.equal(ingestChangeRes.status, 200, `ingest de mudança real deve ser aceito (HTTP ${ingestChangeRes.status})`);
   const sync3 = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
@@ -162,8 +187,13 @@ try {
   assert.equal(updatedLegacy?.treatmentStatus, 'in_review', 'tratamento humano continua preservado na mudança real');
   assert.equal(updatedLegacy?.deadline, '2027-01-25', 'prazo humano continua preservado na mudança real');
   assert.ok(added, 'entrada nova é gravada no estado oficial');
+  const updatedContact = afterThird.state.contacts.find(item => item.id === LEGACY_CONTACT_ID);
+  const updatedProcess = afterThird.state.processes.find(item => item.id === LEGACY_PROCESS_ID);
+  assert.equal(updatedContact?.source, 'DJEN', 'mudança real de contato legado continua gravando');
+  assert.deepEqual(updatedContact?.monitoredTermIds, ['termo-r47d'], 'termo novo do contato legado é persistido');
+  assert.equal(updatedProcess?.court, 'TJRS', 'mudança real de processo legado continua gravando');
 
-  console.log('✓ Sync: replay por alias mantém revisão estável e mudança real continua gravando.');
+  console.log('✓ Sync: replay por alias e de contato/processo legado mantém revisão estável e mudança real continua gravando.');
 } finally {
   await server.stop();
 }

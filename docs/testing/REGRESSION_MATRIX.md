@@ -69,3 +69,13 @@ Esta matriz documenta o diagnóstico factual de cada suíte de teste do ATRIUM, 
 1. **Proibição de Asserções Fictícias**: É terminantemente vedado substituir asserções reais por `assert.ok(true)` ou remover blocos de teste para produzir aprovação artificial.
 2. **Reprodução Obrigatória**: Toda falha identificada deve ser reproduzida isoladamente antes de qualquer tentativa de correção.
 3. **Validação Cruzada no Browser**: Alterações que afetam componentes visuais exigem execução no Playwright com viewport de Desktop e Mobile antes do encerramento da suíte.
+
+---
+
+## 5. Suítes que podem abrir navegador (Chromium)
+
+Além das suítes que importam diretamente o Playwright ou os helpers de navegador, `tests/pje-api-http.mjs` também pode abrir Chromium headless. O caso T7 aciona `POST /api/integrations/judicial/pje/sync` com `runtime: 'server'`, e o servidor executa o pipeline real do PJe (`openPjeBrowserSession` em `server.mjs` → `lib/judicial/pje/runtime/server-host.mjs`), que carrega o Playwright e lança `chrome-headless-shell` quando o portal chega ao navegador.
+
+- Trate `tests/pje-api-http.mjs` no conjunto de suítes que podem abrir navegador, nunca como suíte estritamente livre de navegador.
+- Respeite o limite de no máximo 1 Chromium por vez e os limites operacionais da varredura (memória disponível >= 3 GB e disco livre >= 20 GB).
+- O comportamento do teste não foi alterado para esconder o job real: o registro serve para classificar corretamente a suíte em varreduras e execuções futuras. O inventário nominal das suítes de navegador não vive neste repositório; a contagem de referência e o critério de recorte ficam em `docs/development/BETA_READINESS.md`.
