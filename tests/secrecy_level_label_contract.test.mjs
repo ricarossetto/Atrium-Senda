@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord } from '../lib/ai-context.mjs';
+import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord, selectedContextHasSecretRecord } from '../lib/ai-context.mjs';
 import { isPublicationRestricted, isPublicationRestrictedIn } from '../lib/publications/publication-workflow.mjs';
 import { publicationHasRestrictedOrPrivateContent } from '../lib/email/email-service.mjs';
 
@@ -127,5 +127,42 @@ assert.equal(isPublicationRestricted({ ...basePublication, secrecy: 'false', res
 assert.equal(isPublicationRestricted({ ...basePublication, secrecy: 'true' }), true, 'Flag textual verdadeira continua restrita.');
 assert.equal(publicationHasRestrictedOrPrivateContent({ ...basePublication, scope: 'private' }), true, 'Escopo privado continua sinalizado independentemente do nível.');
 console.log('[OK] 3. Processo vinculado, flags, tag e escopo privado preservados.');
+
+// R55B-01: flag booleana persistida como número 1 ou texto afirmativo (yes/on) restringe
+// nos mesmos consumidores que a flag booleana. Falsos, vazios, nulos e negativas seguem falsos.
+const TRUE_FLAGS = [true, 1, 2, '1', 'true', 'TRUE', 'sim', 'SIM', 'yes', 'YES', 'Yes', 'on', 'ON', ' on '];
+const FALSE_FLAGS = [false, 0, -1, '', '   ', null, undefined, '0', 'false', 'FALSE', 'nao', 'não', 'no', 'off', 'none', 'público'];
+const FLAG_RECORDS = [
+  ['restricted', flag => ({ id: 'proc-flag-restricted', restricted: flag })],
+  ['segredoJustica', flag => ({ id: 'proc-flag-segredo', segredoJustica: flag })],
+  ['secrecy', flag => ({ id: 'proc-flag-secrecy', secrecy: flag })],
+  ['isSecret', flag => ({ id: 'proc-flag-issecret', isSecret: flag })],
+  ['domicilioMeta.segredoJustica', flag => ({ id: 'proc-flag-domicilio', domicilioMeta: { segredoJustica: flag } })]
+];
+
+for (const [field, makeRecord] of FLAG_RECORDS) {
+  for (const flag of TRUE_FLAGS) {
+    const record = makeRecord(flag);
+    assert.equal(isSecretOrRestrictedRecord(record), true, `Flag afirmativa deve restringir (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(isPublicationRestricted(record), true, `Publicação com flag afirmativa deve ser restrita (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(isPublicationRestrictedIn([], record), true, `Acervo com publicação de flag afirmativa deve ser restrito (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(publicationHasRestrictedOrPrivateContent(record), true, `E-mail com flag afirmativa deve sinalizar (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(selectedContextHasSecretRecord({ intimation: record }, {}), true, `Contexto com flag afirmativa deve ser secreto (${field}=${JSON.stringify(flag)}).`);
+  }
+  for (const flag of FALSE_FLAGS) {
+    const record = makeRecord(flag);
+    assert.equal(isSecretOrRestrictedRecord(record), false, `Flag falsa não pode restringir (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(isPublicationRestricted(record), false, `Publicação com flag falsa não pode ser restrita (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(isPublicationRestrictedIn([], record), false, `Acervo com publicação de flag falsa não pode ser restrito (${field}=${JSON.stringify(flag)}).`);
+    assert.equal(publicationHasRestrictedOrPrivateContent(record), false, `E-mail com flag falsa não pode sinalizar (${field}=${JSON.stringify(flag)}).`);
+  }
+}
+
+const numericFlagProcess = { id: 'proc-flag-numerica', number: basePublication.process, scope: 'office', segredoJustica: 1 };
+assert.equal(isPublicationRestricted(basePublication, numericFlagProcess), true, 'Processo vinculado com segredoJustica numérico 1 restringe.');
+assert.equal(isPublicationRestrictedIn([numericFlagProcess], basePublication), true, 'Acervo com processo de segredoJustica numérico 1 restringe.');
+assert.equal(isSecretOrRestrictedRecord({ id: 'pub-flag-num', segredoJustica: 1 }), true, 'Registro persistido com segredoJustica: 1 deve ser restrito.');
+assert.equal(publicationHasRestrictedOrPrivateContent({ ...basePublication, segredoJustica: 1 }), true, 'E-mail de publicação com segredoJustica: 1 deve sinalizar conteúdo restrito.');
+console.log('[OK] 4. Flags afirmativas numéricas/textuais restringem e falsas/negativas continuam liberadas.');
 
 console.log('\n[PASS] Contrato de rótulos textuais de nível de sigilo validado.\n');

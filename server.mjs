@@ -5249,7 +5249,7 @@ function isProcessAllowedForSession(session, state, process) {
 function isPrivilegedRole(role) {
   return role === 'master_admin' || role === 'admin';
 }
-function assertAdmin(req, requireCsrf = false, customMessage = 'Você não possui permissão para administrar a integração de e-mail.') {
+function assertAdmin(req, requireCsrf = false, customMessage = 'Apenas administradores podem executar esta ação.') {
   const session = assertAuthenticated(req, requireCsrf);
   if (!isPrivilegedRole(session.role)) {
     throw Object.assign(new Error(customMessage), { statusCode: 403 });
@@ -6829,7 +6829,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/register') {
       // Sem step-up por body.password: aqui a senha do body pertence ao NOVO usuario.
-      const session = assertAdmin(req, true);
+      const session = assertAdmin(req, true, 'Apenas administradores podem cadastrar integrantes.');
       if (!['master_admin', 'admin'].includes(session.role)) throw Object.assign(new Error('Apenas administradores podem cadastrar integrantes.'), { statusCode: 403 });
       const body = await readJson(req);
       // Ordem do contrato: 400 (papel/tipo/permissão inválidos) antes de 409 (escalonamento).
