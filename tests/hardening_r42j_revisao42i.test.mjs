@@ -7,10 +7,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { createConfigurationFeature } from '../js/features/configuration.js';
 import { createContactsFeature } from '../js/features/contacts.js';
 import { ENTRY_NOTICE_PAUSE } from '../js/features/financial.js';
 import { createLeadsFeature } from '../js/features/leads.js';
 import { FEE_HINT_PAUSE } from '../js/features/processes.js';
+import { renderInspector } from '../js/views/ui-v2/processes-presenter.js';
 import { financialView, processForm } from './r41o-form.mjs';
 import { financialEntry } from './r42a-financial.mjs';
 import { documentGenerator, launch, receipt, withForm } from './r42e-fees.mjs';
@@ -95,6 +97,14 @@ test('REV42I-OBS-01: mensalidade "Em dia" que deixa de estar gera aviso, e o avi
   const editing = launch(MONTHLY, 'mensal', '');
   editing.feature.editRecord({ processId: 'p1', kind: 'rpv' });
   assert.equal(notice(editing), '');
+});
+
+test('REV42I-OBS-01: lançar êxito ou valor fixo sobre a mensalidade "Em dia" avisa só da troca, porque a situação do novo honorário é outra', () => {
+  for (const [type, gross, options] of [['fixo', '1200', {}], ['exito', '10000', { percentage: '30' }]]) {
+    const shown = notice(record(MONTHLY, type, gross, options));
+    assert.match(shown, /a mensalidade de 800\.00 deixa de contar\./, type);
+    assert.doesNotMatch(shown, /Em dia|prestação de contas/, type);
+  }
 });
 
 test('REV42I-OBS-02: a região do aviso fica sempre na página, vazia, sem ocupar espaço nas duas interfaces', () => {
@@ -411,7 +421,9 @@ test('REV42I-OBS-04: informar a requisição no processo avisa que o percentual 
     ['não havia honorário em valor', { ...SUCCESS, feeAmount: null }, { requisitionAmount: 500 }],
     ['não há percentual', { ...SUCCESS, feePercentage: null }, { requisitionAmount: 500 }],
     ['vale o valor fixo', { ...SUCCESS, feeType: 'fixo' }, { requisitionAmount: 500 }],
-    ['o misto soma', { ...SUCCESS, feeType: 'misto' }, { requisitionAmount: 500 }]
+    ['o misto soma', { ...SUCCESS, feeType: 'misto' }, { requisitionAmount: 500 }],
+    ['apagar o êxito não faz valer o percentual sem requisição', SUCCESS, { feeAmount: '' }],
+    ['o fixo que vira êxito na mesma edição não era êxito gravado', { ...SUCCESS, feeType: 'fixo' }, { feeType: 'exito', requisitionAmount: 500 }]
   ]) assert.equal(requisition(process, values), '', why);
   // Requisição antiga, de valor não confirmado, que passa a contar com o percentual: o valor pode ser o da causa.
   assert.equal(requisition({ ...SUCCESS, feePercentage: null, economicValue: 500, requisitionStatus: 'aguardando_deposito' }, { feePercentage: 30 }), `${PREVAILS} O valor da requisição pode ser o da causa: confirme-o.`);
@@ -457,5 +469,43 @@ test('REV42I-OBS-04: os avisos do formulário esperam a pausa da digitação, e 
   assert.equal(read('feeAmount'), mixed);
   t.mock.timers.tick(FEE_HINT_PAUSE);
   assert.match(read('feeAmount'), /R\$ 6\.655,00: R\$ 3\.000,00 \+ R\$ 400,00 de mensalidade .* apague esse valor no processo\.$/);
+  // Texto igual não é escrito de novo: escolher a situação da requisição não muda a conta.
+  const region = form.region('feeAmount');
+  const said = [];
+  let text = region.textContent;
+  Object.defineProperty(region, 'textContent', { get: () => text, set: value => { said.push(value); text = value; } });
+  form.set({ requisitionStatus: 'disponivel_saque' }).set({ requisitionAmount: '10850.00' });
+  t.mock.timers.tick(FEE_HINT_PAUSE);
+  assert.deepEqual(said, []);
+  form.set({ feeMonthly: '500' });
+  t.mock.timers.tick(FEE_HINT_PAUSE);
+  assert.equal(said.length, 1);
   assert.equal(FEE_HINT_PAUSE, ENTRY_NOTICE_PAUSE);
+});
+
+test('Lacunas da revisão da 42I: valor zero no painel do processo, centavos arredondados na meta e parcelas no "Pago e Repassado" antigo', async () => {
+  const line = item => {
+    const html = renderInspector({ item: { ...BASE, ...item }, summary: { openTasks: 0, linkedIntimations: 0, timeMinutes: 0 }, escapeHtml: String, formatDate: value => String(value || '—'), formatMinutes: String });
+    return /Honorários cadastrados(?:<[^>]*>|\s)*([^<]*)</.exec(html)?.[1];
+  };
+  // Zero não é valor cadastrado: a linha mostra o tipo e a situação, sem "R$ 0,00".
+  for (const zero of [0, '0', '0.00', null, '', undefined]) {
+    assert.equal(line({ feeType: 'fixo', feeAmount: zero }), 'fixo · pendente', `valor fixo ${JSON.stringify(zero)}`);
+    assert.equal(line({ feeType: 'mensal', feeMonthly: zero }), 'mensal · pendente', `mensalidade ${JSON.stringify(zero)}`);
+    assert.equal(line({ feeType: 'exito', feePercentage: zero }), 'exito · pendente', `percentual ${JSON.stringify(zero)}`);
+  }
+  assert.equal(line({ feeType: 'fixo', feeAmount: 0.01 }), 'fixo · R$ 0,01 · pendente');
+
+  // A meta com mais de dois decimais aparece com dois, arredondada.
+  const feature = createConfigurationFeature({ documentRef: { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null, documentElement: { dataset: {} } }, store: { state: { configuration: {}, settings: {}, processes: [] } } });
+  feature.section = 'goals';
+  const goal = financialGoal => />(\d+ fechamentos[^<]*)</.exec(feature.row({ group: 'Equipe Teste', monthlyClosings: 4, financialGoal }, 0))?.[1];
+  assert.deepEqual([1200.456, '1200.454', 1200.999, 1234567.891].map(goal), ['1.200,46', '1.200,45', '1.201,00', '1.234.567,89'].map(value => `4 fechamentos · R$ ${value}`));
+
+  // Sem requisição, quem perde a quitação são os honorários. As parcelas continuam somando o mesmo, e o aviso não muda.
+  const old = { ...BASE, feeType: 'fixo', feeAmount: 1200, requisitionStatus: 'repassado', feeInstallments: PARCELS };
+  const entry = record(old, 'rpv', '10000');
+  assert.equal(notice(entry), 'Com este lançamento, os honorários deixam de constar como quitados. Se já foram pagos, marque "Quitado" na situação deles, no processo.');
+  const saved = await entry.send();
+  assert.deepEqual([old, saved].map(process => financialView([process]).expected), ['500.00', '500.00']);
 });

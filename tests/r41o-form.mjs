@@ -62,6 +62,8 @@ export function processForm(tab, read, { pause = false } = {}) {
     shown: name => [fields[name].value, (fields[name].hint?.textContent ?? '').replaceAll('\u00a0', ' ')],
     /** O texto do aviso, com os espaços que a tela usa. */
     hintText: name => fields[name].hint?.textContent ?? '',
+    /** A região do aviso, para contar o que o leitor de tela receberia. */
+    region: name => fields[name].hint,
     /** O aviso ao lado do campo está em destaque? */
     highlighted: name => fields[name].hint?.dataset.state === 'attention',
     async save() {
