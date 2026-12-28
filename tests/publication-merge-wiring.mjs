@@ -507,7 +507,7 @@ try {
   assert.match(serverSource, /mergeDuplicateIntimationsIntoState\(next/, 'persistência oficial deve fundir duplicatas antes de salvar');
   assert.match(serverSource, /const publicState = withoutMergedIntimationAliases\(redactEprocSecrets/, 'envelope público deve filtrar aliases');
   assert.match(serverSource, /state: publicState/, 'envelope público deve usar publicState filtrado na resposta READY');
-  assert.match(serverSource, /const canonicalPublication = resolveIntimationAlias\(intimations, publicationId\)/, 'envio individual deve resolver alias');
+  assert.match(serverSource, /const officialPublication = resolveIntimationAlias\(intimations, publicationId\)/, 'envio individual deve resolver alias');
   assert.match(serverSource, /publicationsById.get\(id\) \|\| resolveIntimationAlias\(intimations, id\)/, 'boletim deve resolver alias');
 
   // 15. Save do sweep eproc/PJe passa pelo fluxo oficial compartilhado e o digest usa

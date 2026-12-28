@@ -32,7 +32,7 @@ import { preserveCanonicalTreatment } from './lib/publications/treatment-authori
 import { collectDjen } from './collector/adapters/djen.mjs';
 import { collectDatajud, mergeExternalContacts, mergeExternalProcesses } from './collector/adapters/datajud.mjs';
 import { JudicialOrchestrator } from './lib/judicial/orchestrator.mjs';
-import { EmailService, maskEmail } from './lib/email/email-service.mjs';
+import { EmailService, MANUAL_EMAIL_CONTENT_POLICY, maskEmail, publicationHasRestrictedOrPrivateContent } from './lib/email/email-service.mjs';
 import {
   assertDocumentOwner,
   decodeDocumentPayload,
@@ -5223,6 +5223,11 @@ function isPublicationAllowedForSession(session, state, publication) {
   );
 }
 
+function publicationEmailIncludesRestrictedContent(state, publication) {
+  return publicationHasRestrictedOrPrivateContent(publication)
+    || isPublicationRestrictedIn(state?.processes, publication);
+}
+
 function isTaskAllowedForSession(session, state, task) {
   return isRecordAllowedForSession(
     session,
@@ -7973,34 +7978,42 @@ const server = http.createServer(async (req, res) => {
       const envelope = await readAppStateEnvelope();
       const state = envelope.state || {};
       const intimations = Array.isArray(state.intimations) ? state.intimations : [];
-      const canonicalPublication = resolveIntimationAlias(intimations, publicationId);
+      const officialPublication = resolveIntimationAlias(intimations, publicationId);
 
-      if (!canonicalPublication) {
+      if (!officialPublication) {
         throw Object.assign(new Error('Publicação não localizada no acervo do escritório.'), { statusCode: 404 });
       }
 
-            if (!canSessionAccessPublication(session, state, canonicalPublication)) {
+            if (!canSessionAccessPublication(session, state, officialPublication)) {
         throw Object.assign(new Error('Publicação não localizada no acervo do escritório.'), { statusCode: 404 });
       }
 
       const maskedRecipient = maskEmail(recipient);
-      const procRef = canonicalPublication.process || canonicalPublication.number || canonicalPublication.id;
+      const procRef = officialPublication.process || officialPublication.number || officialPublication.id;
+      const includesRestrictedContent = publicationEmailIncludesRestrictedContent(state, officialPublication);
 
       try {
         const { value: result, replayed } = await publicationEmailRequests({
           scope: session.workspaceId,
           key: readIdempotencyKey(req),
-          fingerprint: `publicacao:${canonicalPublication.id}:${recipient}`,
-          operation: () => emailService.sendPublicationEmail({
-            recipient,
-            publication: canonicalPublication
-          })
+          fingerprint: `publicacao:${officialPublication.id}:${recipient}`,
+          operation: async () => {
+            const sent = await emailService.sendPublicationEmail({
+              recipient,
+              publication: officialPublication
+            });
+            return {
+              ...sent,
+              contentPolicy: MANUAL_EMAIL_CONTENT_POLICY,
+              includesRestrictedContent: includesRestrictedContent || sent.includesRestrictedContent === true
+            };
+          }
         });
         if (replayed) return json(res, 200, result);
-        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
+        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username, [['publication', officialPublication.id || officialPublication.externalId]]);
         return json(res, 200, result);
       } catch (err) {
-        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
+        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username, [['publication', officialPublication.id || officialPublication.externalId]]);
         throw err;
       }
     }
@@ -8013,7 +8026,7 @@ const server = http.createServer(async (req, res) => {
       const rawPublicationIds = body.publicationIds;
       const maskedRecipient = maskEmail(recipient);
       let publicationIds = [];
-      let canonicalPublications = [];
+      let officialPublications = [];
       let state = {};
 
       try {
@@ -8045,28 +8058,36 @@ const server = http.createServer(async (req, res) => {
           throw Object.assign(new Error('Uma ou mais publicações não estão acessíveis.'), { statusCode: 404 });
         }
         const seenPublications = new Set();
-        canonicalPublications = resolvedPublications.filter(publication => {
+        officialPublications = resolvedPublications.filter(publication => {
           const key = String(publication.id || publication.externalId || '');
           if (!key || seenPublications.has(key)) return false;
           seenPublications.add(key);
           return true;
         });
+        const includesRestrictedContent = officialPublications.some(publication => publicationEmailIncludesRestrictedContent(state, publication));
 
         const { value: result, replayed } = await publicationEmailRequests({
           scope: session.workspaceId,
           key: readIdempotencyKey(req),
           fingerprint: `boletim:${publicationIds.join(',')}:${recipient}`,
-          operation: () => emailService.sendPublicationsDigestEmail({
-            recipient,
-            publications: canonicalPublications
-          })
+          operation: async () => {
+            const sent = await emailService.sendPublicationsDigestEmail({
+              recipient,
+              publications: officialPublications
+            });
+            return {
+              ...sent,
+              contentPolicy: MANUAL_EMAIL_CONTENT_POLICY,
+              includesRestrictedContent: includesRestrictedContent || sent.includesRestrictedContent === true
+            };
+          }
         });
         if (replayed) return json(res, 200, result);
-        await auditPublicationBatch('Boletim de publicações enviado por e-mail', canonicalPublications, `para ${maskedRecipient}`, session, state);
+        await auditPublicationBatch('Boletim de publicações enviado por e-mail', officialPublications, `para ${maskedRecipient}`, session, state);
         return json(res, 200, result);
       } catch (err) {
         const attemptedCount = publicationIds.length || (Array.isArray(rawPublicationIds) ? rawPublicationIds.length : 0);
-        const resolved = canonicalPublications.filter(Boolean);
+        const resolved = officialPublications.filter(Boolean);
         if (resolved.length) await auditPublicationBatch('Falha ao enviar boletim de publicações', resolved, `para ${maskedRecipient} — solicitação recusada`, session, state);
         else await appendServerAudit('Falha ao enviar boletim de publicações', `${attemptedCount} publicações para ${maskedRecipient} — solicitação recusada`, session.displayName || session.username, [['office', 'boletim']]);
         throw err;

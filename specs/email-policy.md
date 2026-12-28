@@ -37,6 +37,13 @@ Garantir a separação entre e-mail judicial manual e notificações operacionai
 - O envio exclusivamente manual de publicações exige ação humana explícita, admin/master_admin e CSRF.
 - Cada notificação usa um destinatário, sem `To`/`Cc` compartilhado e sem attachment automático.
 
+### Envio manual de conteúdo judicial completo (CURRENT — decisão R51B-P4-02)
+
+- O envio manual de publicação — individual (`POST /api/intimations/email`, alias `POST /api/publications/email`) e lote (`POST /api/publications/email/batch`) — é ação humana explícita de `admin`/`master_admin`, com CSRF, IDs resolvidos no backend e verificação de acesso (`canSessionAccessPublication`). Não é automação, scheduler nem envio avulso de evento operacional.
+- A política vigente mantém o envio manual do conteúdo oficial completo da publicação acessível ao ator, inclusive teor integral, processo, cliente e tribunal, **sem aplicar a redação do boletim automático**. Publicação com sigilo (`secrecy`/`restricted`/`segredoJustica`/`isSecret`, nível de sigilo ou sigilo do processo vinculado) ou de escopo privado (`scope: private`, `privateOwnerUserId`, `captureSuppressed`) só é enviada quando a verificação de acesso da rota a permite ao ator; publicação privada de outro membro continua respondendo `404`.
+- Como o envio manual não redige publicação restrita/privada, a interface exibe um aviso de política nos dois modais (publicação individual e boletim manual) antes do envio, e a resposta de ambos os fluxos inclui `contentPolicy: 'manual-full-official'` e `includesRestrictedContent: true|false` para sinalizar quando o conteúdo enviado é restrito ou privado. O aviso e os campos de resposta são informativos e não alteram o conteúdo enviado, o prazo, o tratamento, a ciência ou a tarefa.
+- Cobertura: `tests/manual_publication_email_policy.test.mjs`.
+
 ## Conclusão de tarefa — digest das 19h (CURRENT — 6.45.3)
 
 - Evento `TASK_COMPLETED` e digest `TASK_COMPLETED_DIGEST` são **separados** dos boletins operacionais de publicações.
@@ -124,4 +131,4 @@ Configuração/receivers ficam no serviço cifrado; envio não cria agenda autom
 
 ## Relevant tests
 
-`tests/email_service.mjs`, `tests/email_integration_feature.mjs`, `tests/ui_v2_email_calendar_integrations.mjs`, `tests/integration_comments_layout.mjs`, `tests/publications_feature.mjs`, `tests/password_recovery.mjs`, `tests/notification-email-visual.mjs`, `tests/notification-audience.test.mjs`, `tests/notification-settings-http.test.mjs`, `tests/notification-bulletin-scheduler.test.mjs` e `tests/notification-*.test.mjs`. Registro em `tests/run-all.mjs` não executa automaticamente testes nesta preparação; suíte global e CI não foram habilitados/executados.
+`tests/email_service.mjs`, `tests/email_integration_feature.mjs`, `tests/manual_publication_email_policy.test.mjs`, `tests/ui_v2_email_calendar_integrations.mjs`, `tests/integration_comments_layout.mjs`, `tests/publications_feature.mjs`, `tests/password_recovery.mjs`, `tests/notification-email-visual.mjs`, `tests/notification-audience.test.mjs`, `tests/notification-settings-http.test.mjs`, `tests/notification-bulletin-scheduler.test.mjs` e `tests/notification-*.test.mjs`. Registro em `tests/run-all.mjs` não executa automaticamente testes nesta preparação; suíte global e CI não foram habilitados/executados.

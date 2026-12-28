@@ -465,7 +465,7 @@ Rotas novas usam sessão autenticada, CSRF em mutação e verificação de permi
 
 | Rota | Situação | Uso |
 |---|---|---|
-| `GET /api/office` | **existente** (`lib/http/office-routes.mjs:20-29`) | perfil do escritório, membros, equipes, papel atual e permissões da sessão |
+| `GET /api/office` | **existente** (`lib/http/office-routes.mjs:20-29`) | perfil do escritório, diretório completo de membros (`publicUser`), equipes, papel atual e permissões da sessão |
 | `PATCH /api/office` | **existente** (`lib/http/office-routes.mjs:30-43`) | modo de acesso (`shadow`/`enforced`) e política `privateMonitoring` |
 | `GET /api/office/members` | **futura** (Lote B) | diretório com papel, equipes, status e carga; hoje os membros vêm em `GET /api/office` |
 | `PATCH /api/office/members/:id` | **existente** (`lib/http/office-routes.mjs:157-179`) | papel, tipo, equipes e status; recusa **409** para o titular |
@@ -480,6 +480,13 @@ Rotas novas usam sessão autenticada, CSRF em mutação e verificação de permi
 | `GET/PATCH /api/office/monitoring` | **futura** (Lote D) | OABs do escritório; hoje a OAB é editada como termo em `appState.terms` e não existe `officeOabs` |
 | `GET/PATCH /api/me/private-monitoring` | **futura** (Lote D) | OABs privadas do próprio membro. Nenhuma rota `/api/me/*` existe hoje |
 | `GET /api/office/access-audit` | **futura** (Lote D) | auditoria de acesso paginada. Os eventos já são gravados; falta só a consulta |
+
+### Diretório de membros em `GET /api/office` e `GET /api/auth/users` (CURRENT — decisão R51B-P4-03)
+
+- `GET /api/office` devolve `profile`, `members`, `teams`, `currentRole` e `permissions`. `members` é o diretório completo de `security.publicUser` do workspace — `id`, `username`, `displayName`, `email`, `phone`, `avatar`, `oab`, `oabUf`, `judicialMonitoringEnabled`, `role`, `officeRoleId`, `memberKind`, `permissions`, `permissionOverrides`, `teamIds`, `isPrincipal`, `status`, `mfaEnabled` e `createdAt` — para qualquer membro autenticado do mesmo workspace. `GET /api/auth/users` expõe o mesmo diretório (`users` e `currentRole`) e é a fonte usada pela UI de atribuição, envolvidos, tarefas e Configurações.
+- O contrato atual não é escalada de privilégio: os campos são somente leitura e mutações do escritório continuam exigindo `office.manage`/`members.manage`/`roles.manage`/`teams.manage` e CSRF quando aplicável; `publicUser` nunca inclui hash de senha, salt, segredo TOTP, códigos de recuperação ou token de sessão.
+- A UI precisa desse diretório para exibir nome, avatar, OAB e equipe dos envolvidos, filtrar membros ativos na atribuição de processos/tarefas/publicações e mostrar o painel do escritório em modo consulta; o cartão de integrante em Configurações também usa o diretório de `/api/auth/users` (`specs/multi-workspace-cloud.md`).
+- **Decisão de produto pendente (Ricardo)**: se perfis sem `members.manage` devem receber apenas identificação/atribuição (por exemplo, sem `email`, `phone`, `status` ou `mfaEnabled`), a mudança exige recorte coordenado de `GET /api/office` e `GET /api/auth/users` e ajuste dos consumidores da UI (que usam `status`, `email`, `role`, `avatar`, `oab`/`oabUf` e `teamIds`). Enquanto não houver decisão, o contrato atual permanece documentado e não deve ser quebrado por mudança isolada em uma das rotas. Cobertura do contrato atual: `tests/office_directory_contract.test.mjs`.
 
 Contratos de erro:
 

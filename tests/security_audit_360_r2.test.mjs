@@ -9,6 +9,11 @@ import { SecurityManager, generateTotp } from '../lib/security.mjs';
 import { sanitizeDocumentForClient, sanitizeDocumentsForClient } from '../lib/documents/document-metadata.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
+// O bloco 2 valida GET /api/documents (Documentos é recurso Pro). A execução direta
+// fora de tests/run-all.mjs não herda NODE_ENV=test/ATRIUM_TEST_MODE=1; sem o
+// desbloqueio explícito o servidor sobe a edição Basic e responde 402 nesse gate.
+const PRO_DEV_ENV = { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' };
+
 console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + localPath ===\n');
 
 // ---------------------------------------------------------------------------
@@ -49,6 +54,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
 {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'atrium-sec-r2-localpath-'));
   const sharedEnv = {
+    ...PRO_DEV_ENV,
     AUTH_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
     AUTH_SESSION_SECRET: randomBytes(48).toString('base64url')
   };
@@ -177,7 +183,7 @@ console.log('\n=== AUDITORIA SEGURANCA 360 RODADA 2: withReauth OFFBOARD + local
 // ---------------------------------------------------------------------------
 {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'atrium-sec-r2-offboard-ui-'));
-  const server = await startTestServer({ dataDirectory: dataDir });
+  const server = await startTestServer({ dataDirectory: dataDir, env: PRO_DEV_ENV });
   const browser = await chromium.launch({ headless: true });
   const principalPassword = 'Senha-Titular-UI-2026!';
   const associatePassword = 'Senha-Associada-UI-2026!';

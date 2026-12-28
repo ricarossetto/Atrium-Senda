@@ -6,6 +6,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Corrigido
 
+- **Teste de segurança da Rodada 360 (2)**: `tests/security_audit_360_r2.test.mjs` declara explicitamente o ambiente Pro-dev (`ATRIUM_SENDA_UNLOCK_PRO_DEV=1`) exigido pelo bloco de Documentos (`GET /api/documents`), sem depender de `tests/run-all.mjs`; a suíte continua classificada como suíte de navegador pelo bloco Playwright do desligamento em `docs/testing/REGRESSION_MATRIX.md`.
 - **Atualização de versões anteriores**: dados gravados pelas versões 3.0 a 3.6 com textos longos, situações antigas de lead ou valores fora do formato atual abrem normalmente. O valor anterior é preservado e o ajuste fica registrado na auditoria.
 - **Cópias de segurança**: a restauração aceita estados grandes, registra autoria na auditoria e pede confirmação antes de gravar uma cópia vazia durante a recuperação.
 - **Arquivo de contas danificado**: itens inválidos não impedem mais a partida. Se as contas existirem sem a configuração concluída, o ATRIUM para e preserva o arquivo.
@@ -77,6 +78,8 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Segurança
 
+- **Envio manual de publicação por e-mail**: mantém o conteúdo oficial completo, inclusive o teor integral de publicações restritas ou privadas acessíveis ao administrador, como ação humana explícita de `admin`/`master_admin` com CSRF; a política fica explícita em `specs/email-policy.md`, nos dois modais de envio manual e na resposta das rotas individuais e de lote (`contentPolicy: 'manual-full-official'` e `includesRestrictedContent`), sem alterar o conteúdo enviado, o prazo, o tratamento ou a ciência.
+- **Diretório de membros**: documentado que `GET /api/office` e `GET /api/auth/users` devolvem o diretório completo de `publicUser` a qualquer membro autenticado do mesmo workspace, sem escalada de escrita; uma eventual minimização para perfis sem `members.manage` fica registrada como decisão de produto pendente em `specs/office-teams-access.md`.
 - **Ocorrência de série particular**: a ocorrência editada continua particular mesmo depois de retirar o cliente e o processo. As que versões anteriores gravaram como do escritório deixam de aparecer para a equipe, inclusive quando a série só é particular pela publicação.
 - **Série que a pessoa não acessa**: com o acesso restrito por processo, quem não vê uma série de compromissos não consegue mais cancelar nem alterar um dia dela na agenda dos outros. A tela avisa que nada foi salvo.
 - **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
