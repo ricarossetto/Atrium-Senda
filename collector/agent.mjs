@@ -658,19 +658,30 @@ function appendEprocNotifications(rows, portal, target, pending) {
   const now = new Date().toISOString();
   const term = configuredTermLabel();
   for (const row of rows) {
-    const publishedAt = parseBrazilianDate(row.sentAt) || saoPauloDateOnly(now);
+    const sourcePublishedAt = parseBrazilianDate(row.sentAt);
+    const publishedAt = sourcePublishedAt || saoPauloDateOnly(now);
     const startsAt = parseBrazilianDate(row.startsAt);
     const deadline = parseBrazilianDate(row.deadlineAt);
     const parties = sanitizeEprocParties(row.processDetails, row.process);
     const externalId = `${portal.id}:${pending ? 'pending' : 'deadline'}:${row.process}:${hash(`${row.event}:${publishedAt}:${deadline}`)}`;
+    // R43B-OBS-03: linha sem data de fonte coletada entre 21h e 23h59 BRT tinha o hash
+    // calculado com o dia UTC de coleta no fallback antigo. O ID legado fica como alias
+    // para o merge reconhecer o registro já persistido sem duplicar; data de fonte real
+    // mantém exatamente o ID e o formato anteriores.
+    const legacyPublishedAt = sourcePublishedAt || now.slice(0, 10);
+    const legacyExternalId = legacyPublishedAt === publishedAt
+      ? ''
+      : `${portal.id}:${pending ? 'pending' : 'deadline'}:${row.process}:${hash(`${row.event}:${legacyPublishedAt}:${deadline}`)}`;
     const description = normalizeLine([row.className, row.subject, parties, pending ? row.startsAt : `Prazo de ${startsAt || '—'} a ${deadline || '—'}`].filter(Boolean).join(' · '));
     target.intimations.push({
       id: `int:${externalId}`, externalId: `int:${externalId}`, source: portal.name, status: 'nova', unread: true,
+      ...(legacyExternalId ? { sourceAliases: [`int:${legacyExternalId}`] } : {}),
       title: row.event, process: row.process, client: parties, court: portal.court || portal.name,
       publishedAt, text: description, term, createdAt: now, sourceDeadline: deadline || '', publicationStatus: pending ? row.startsAt : ''
     });
     target.tasks.push({
       id: `task:${externalId}`, externalId: `task:${externalId}`,
+      ...(legacyExternalId ? { sourceAliases: [`task:${legacyExternalId}`] } : {}),
       title: pending ? 'Acompanhar publicação no DJEN' : row.event, description,
       status: pending ? 'aguardando' : 'triagem', source: portal.name, client: parties, process: row.process,
       deadline: '', sourceDeadline: deadline || '', priority: 'normal',

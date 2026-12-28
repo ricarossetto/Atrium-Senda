@@ -16,9 +16,19 @@ import { DocumentIntelligenceService } from '../lib/documents/document-intellige
 import { auditLegacyHtmSheet } from '../lib/calc/civel-htm-import.mjs';
 import { buildCivelCsv } from '../js/views/ui-v2/calculations-civel-suite.js';
 import { buildProductivityCsv } from '../js/core/task-performance.js';
+import { saoPauloDateOnly } from '../lib/publications/publication-funnel-weekly.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PASSWORD = 'Senha-Seguranca-R8B-2026!';
+// Instante fixo (domingo 20/12/2026 23h30 em São Paulo; segunda 21/12/2026 02h30 UTC).
+// Congelado no servidor via preload só para `new Date()` sem argumentos: o dia UTC já é
+// segunda (semana seguinte), enquanto o dia civil de São Paulo ainda é domingo (W51).
+// `Date.now()` continua real para TOTP/sessão do servidor de teste.
+const FIXED_NOW = '2026-12-21T02:30:00.000Z';
+const FIXED_NOW_MS = Date.parse(FIXED_NOW);
+const FIXED_CLOCK_PRELOAD = `--import=data:text/javascript,${encodeURIComponent(
+  `const Real=Date;const fixed=${FIXED_NOW_MS};globalThis.Date=class extends Real{constructor(...args){super(...(args.length?args:[fixed]))}static now(){return Real.now()}};`
+)}`;
 
 const SPECIAL_PRIVATE_IPV6 = [
   '64:ff9b::7f00:1',
@@ -385,7 +395,8 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
   const server = await startTestServer({
     env: {
       BETA_DISABLE_AUTOMATIONS: 'true',
-      ATRIUM_SENDA_UNLOCK_PRO_DEV: '1'
+      ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, FIXED_CLOCK_PRELOAD].filter(Boolean).join(' ')
     }
   });
   t.after(async () => {
@@ -446,7 +457,11 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
   assert.equal(stateAfterCal.state?.settings?.calendarUrl || '', '', 'calendarUrl não pode ser salvo após rejeição');
 
   // Seed estado sintético com processos, publicações e regras financeiras
-  const nowIso = new Date().toISOString();
+  const nowIso = FIXED_NOW;
+  const todaySaoPaulo = saoPauloDateOnly(nowIso);
+  assert.equal(todaySaoPaulo, '2026-12-20', 'o instante fixo ainda é domingo 20/12 em São Paulo');
+  assert.equal(nowIso.slice(0, 10), '2026-12-21', 'o mesmo instante já é segunda 21/12 em UTC');
+  assert.notEqual(todaySaoPaulo, nowIso.slice(0, 10), 'o teste prova a diferença entre dia civil de São Paulo e dia UTC');
   const baseState = structuredClone(stateAfterCal.state || {});
   baseState.processes = [
     {
@@ -478,8 +493,8 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
       processNumber: '5000001-11.2026.8.21.0001',
       title: 'Intimação Escritório 1',
       text: 'Texto sintético 1.',
-      date: nowIso.slice(0, 10),
-      publishedAt: nowIso.slice(0, 10),
+      date: todaySaoPaulo,
+      publishedAt: todaySaoPaulo,
       createdAt: nowIso,
       treatmentStatus: 'untreated',
       unread: true
@@ -491,8 +506,8 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
       processNumber: '5000002-22.2026.8.21.0001',
       title: 'Intimação Compartilhada 1',
       text: 'Texto sintético 2.',
-      date: nowIso.slice(0, 10),
-      publishedAt: nowIso.slice(0, 10),
+      date: todaySaoPaulo,
+      publishedAt: todaySaoPaulo,
       createdAt: nowIso,
       treatmentStatus: 'untreated',
       unread: true
@@ -506,8 +521,8 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
       text: 'Texto privado sintético.',
       scope: 'private',
       privateOwnerUserId: master.id,
-      date: nowIso.slice(0, 10),
-      publishedAt: nowIso.slice(0, 10),
+      date: todaySaoPaulo,
+      publishedAt: todaySaoPaulo,
       createdAt: nowIso,
       treatmentStatus: 'untreated',
       unread: true
@@ -784,6 +799,7 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     headers: { Cookie: secretary.cookie }
   })).json();
 
+  assert.equal(funnelMaster.current.week, '2026-W51', 'a semana corrente é a de domingo 20/12 em São Paulo');
   assert.equal(funnelMaster.current.received, 2, 'Titular vê as 2 publicações de escritório (privada fora do funil)');
   assert.equal(funnelMaster.weeks.some(w => w.week === '2026-W37' && w.received === 42), true, 'Titular preserva histórico global de semanas');
   assert.equal(funnelAssoc.current.received, 1, 'Em enforced, associado vê apenas a publicação do processo ao qual tem acesso');

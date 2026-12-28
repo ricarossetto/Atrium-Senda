@@ -24,6 +24,7 @@ import { collectPje } from '../collector/adapters/pje.mjs';
 import { appendDjenItem } from '../collector/adapters/djen.mjs';
 import { collectDatajud } from '../collector/adapters/datajud.mjs';
 import { sweepAndEnrichProcessesWithA1 } from '../lib/judicial/eproc-a1-downloader.mjs';
+import { mergeExternalIntimations, mergeRecordsByIdentity } from '../lib/publications/intimation-merge.mjs';
 
 const FIXED_NOW = '2026-12-28T02:30:00.000Z';
 const SP_DAY = '2026-12-27';
@@ -65,7 +66,7 @@ const agentScope = {
 
 const agent = new Function(
   ...Object.keys(agentScope),
-  `${agentDeclarations}\nreturn { parseBrazilianDate, appendEprocNotifications, collectProcesses, collectIntimations };`
+  `${agentDeclarations}\nreturn { parseBrazilianDate, hash, appendEprocNotifications, collectProcesses, collectIntimations };`
 )(...Object.values(agentScope));
 
 test('R43A-OBS-01: coletor importa saoPauloDateOnly do módulo oficial do funil semanal', () => {
@@ -311,4 +312,116 @@ test('R43B-OBS-01: registeredAt de contatos DJEN, DataJud e eproc A1 usa o dia c
     t.mock.timers.reset();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('R43B-OBS-03: notificação do eproc sem data de fonte reconhece o ID legado no merge sem duplicar', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(FIXED_NOW) });
+  try {
+    const portal = { id: 'eproc-teste', name: 'eproc Teste', court: 'Tribunal Teste' };
+    const deadline = '2027-01-20';
+    const row = {
+      process: CNJ_A, processDetails: `${CNJ_A} Cliente Teste`, className: 'Procedimento', subject: 'Teste',
+      event: 'Intimação sem data de fonte', sentAt: 'sem data', startsAt: '', deadlineAt: '20/01/2027'
+    };
+    const target = { intimations: [], tasks: [] };
+    agent.appendEprocNotifications([row], portal, target, false);
+    const collectedIntimation = target.intimations[0];
+    const collectedTask = target.tasks[0];
+    assert.ok(collectedIntimation, 'a linha do eproc deve gerar intimação');
+    assert.ok(collectedTask, 'a linha do eproc deve gerar tarefa');
+    assert.equal(collectedIntimation.publishedAt, SP_DAY, 'a notificação nova grava o dia civil de São Paulo');
+
+    // Registro persistido antes da correção (fallback antigo pelo dia UTC de coleta).
+    const legacyBase = `${portal.id}:deadline:${CNJ_A}:${agent.hash(`${row.event}:${UTC_DAY}:${deadline}`)}`;
+    assert.notEqual(
+      collectedIntimation.externalId,
+      `int:${legacyBase}`,
+      'o cenário reproduz a troca de ID entre o fallback antigo (UTC) e o novo (São Paulo)'
+    );
+    const legacyIntimation = {
+      ...collectedIntimation,
+      id: `int:${legacyBase}`,
+      externalId: `int:${legacyBase}`,
+      publishedAt: UTC_DAY,
+      createdAt: '2026-12-28T02:10:00.000Z',
+      treatmentStatus: 'in_review',
+      unread: false,
+      deadline: '2027-01-25',
+      deadlineSource: 'eproc',
+      sourceDeadline: deadline
+    };
+    delete legacyIntimation.sourceAliases;
+
+    const merged = mergeExternalIntimations([legacyIntimation], [collectedIntimation]);
+    assert.equal(merged.length, 1, 'o merge por identidade reconhece ID novo e ID legado sem duplicar o registro');
+    assert.ok(
+      Array.isArray(collectedIntimation.sourceAliases) && collectedIntimation.sourceAliases.includes(`int:${legacyBase}`),
+      'o coletor guarda o ID legado como alias quando o fallback muda de dia'
+    );
+    assert.equal(merged[0].id, legacyIntimation.id, 'o ID já persistido permanece');
+    assert.equal(merged[0].externalId, legacyIntimation.externalId, 'o externalId já persistido permanece');
+    assert.equal(merged[0].treatmentStatus, 'in_review', 'o tratamento existente não é perdido');
+    assert.equal(merged[0].deadline, '2027-01-25', 'o prazo existente não é perdido');
+    assert.equal(merged[0].deadlineSource, 'eproc', 'a origem do prazo existente não é perdida');
+    assert.equal(merged[0].publishedAt, SP_DAY, 'a data de publicação é atualizada para o dia civil de São Paulo');
+    assert.ok(merged[0].sourceAliases?.includes(collectedIntimation.externalId), 'o ID novo fica registrado como alias');
+
+    const legacyTask = {
+      ...collectedTask,
+      id: `task:${legacyBase}`,
+      externalId: `task:${legacyBase}`,
+      createdAt: '2026-12-28T02:10:00.000Z',
+      sourceDeadline: deadline
+    };
+    delete legacyTask.sourceAliases;
+    const mergedTasks = mergeRecordsByIdentity([legacyTask], [collectedTask]);
+    assert.equal(mergedTasks.length, 1, 'a tarefa vinculada não duplica no merge por identidade');
+    assert.ok(
+      Array.isArray(collectedTask.sourceAliases) && collectedTask.sourceAliases.includes(`task:${legacyBase}`),
+      'a tarefa do eproc também guarda o ID legado como alias'
+    );
+    assert.equal(mergedTasks[0].id, legacyTask.id, 'o ID da tarefa já persistida permanece');
+    assert.equal(mergedTasks[0].sourceDeadline, deadline, 'o prazo da fonte permanece na tarefa');
+
+    // Data de fonte real: continua sem alias e com o mesmo ID de antes.
+    const realRow = {
+      ...row, process: CNJ_B, sentAt: SOURCE_DATE_TEXT, deadlineAt: '25/12/2026'
+    };
+    const realTarget = { intimations: [], tasks: [] };
+    agent.appendEprocNotifications([realRow], portal, realTarget, false);
+    const realIntimation = realTarget.intimations[0];
+    const realBase = `${portal.id}:deadline:${CNJ_B}:${agent.hash(`${realRow.event}:${SOURCE_DAY}:2026-12-25`)}`;
+    assert.equal(realIntimation.publishedAt, SOURCE_DAY, 'a data da fonte válida continua prevalecendo');
+    assert.equal(realIntimation.externalId, `int:${realBase}`, 'linha com data de fonte real mantém o ID calculado pela data da fonte');
+    assert.equal(realIntimation.sourceAliases, undefined, 'linha com data de fonte real não ganha alias de fallback');
+    const mergedReal = mergeExternalIntimations(
+      [{ ...realIntimation, treatmentStatus: 'treated', deadline: '2026-12-30', deadlineSource: 'eproc' }],
+      [realIntimation]
+    );
+    assert.equal(mergedReal.length, 1);
+    assert.equal(mergedReal[0].treatmentStatus, 'treated');
+    assert.equal(mergedReal[0].publishedAt, SOURCE_DAY);
+
+    const otherRealTarget = { intimations: [], tasks: [] };
+    agent.appendEprocNotifications([{ ...realRow, sentAt: '19/12/2026' }], portal, otherRealTarget, false);
+    const mergedDifferentDates = mergeExternalIntimations([realIntimation], [otherRealTarget.intimations[0]]);
+    assert.equal(mergedDifferentDates.length, 2, 'datas de fonte reais diferentes não viram alias uma da outra');
+  } finally {
+    t.mock.timers.reset();
+  }
+});
+
+test('todayIsoInSaoPaulo: entrada inválida, null, undefined explícito e string vazia retornam vazio', () => {
+  assert.equal(todayIsoInSaoPaulo(null), '', 'null não pode virar época');
+  assert.equal(todayIsoInSaoPaulo(undefined), '', 'undefined explícito retorna vazio');
+  assert.equal(todayIsoInSaoPaulo(''), '', 'string vazia retorna vazio');
+  assert.equal(todayIsoInSaoPaulo('   '), '', 'string só com espaços retorna vazio');
+  assert.equal(todayIsoInSaoPaulo('texto-invalido'), '', 'texto inválido não cai no relógio atual');
+  assert.equal(todayIsoInSaoPaulo('2026-13-01'), '', 'mês inválido não cai no relógio atual');
+  assert.equal(todayIsoInSaoPaulo(new Date('data-invalida')), '', 'Date inválido não cai no relógio atual');
+  assert.equal(todayIsoInSaoPaulo(FIXED_NOW), SP_DAY);
+  assert.equal(todayIsoInSaoPaulo(new Date(FIXED_NOW)), SP_DAY);
+  const current = todayIsoInSaoPaulo();
+  assert.match(current, /^\d{4}-\d{2}-\d{2}$/, 'sem argumento continua usando o relógio atual');
+  assert.equal(current, todayIsoInSaoPaulo(new Date()), 'sem argumento e Date atual convergem');
 });

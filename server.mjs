@@ -153,7 +153,7 @@ import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSumma
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
 import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
-import { mergeExternalIntimations } from './lib/publications/intimation-merge.mjs';
+import { mergeExternalIntimations, mergeRecordsByIdentity, recordIdentityKeys } from './lib/publications/intimation-merge.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
@@ -4657,10 +4657,12 @@ async function buildDigestContext(workspaceId) {
 
 function externalCollectionHasChanges(currentList = [], incomingList = []) {
   if (!incomingList.length) return false;
-  const byIdentity = new Map(currentList.map(item => [item?.externalId ?? item?.id, item]));
+  const byIdentity = new Map();
+  for (const item of currentList) {
+    for (const key of recordIdentityKeys(item)) if (!byIdentity.has(key)) byIdentity.set(key, item);
+  }
   for (const incoming of incomingList) {
-    const identity = incoming?.externalId ?? incoming?.id;
-    const currentItem = byIdentity.get(identity);
+    const currentItem = recordIdentityKeys(incoming).map(key => byIdentity.get(key)).find(Boolean);
     if (!currentItem) return true;
     if (JSON.stringify(currentItem) !== JSON.stringify(incoming)) return true;
   }
@@ -4984,12 +4986,7 @@ function extractOabAndUf(term, fallbackReg = '') {
 }
 
 function mergeBy(left = [], right = [], key = 'externalId') {
-  const result = [...left];
-  for (const record of right) {
-    const value = record?.[key] ?? record?.id; const index = result.findIndex(item => (item?.[key] ?? item?.id) === value);
-    if (index >= 0) result[index] = { ...result[index], ...record }; else result.unshift(record);
-  }
-  return result;
+  return mergeRecordsByIdentity(left, right, key);
 }
 
 function withoutMergedIntimationAliases(state) {
