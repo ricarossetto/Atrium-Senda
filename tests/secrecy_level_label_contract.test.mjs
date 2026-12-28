@@ -165,4 +165,16 @@ assert.equal(isSecretOrRestrictedRecord({ id: 'pub-flag-num', segredoJustica: 1 
 assert.equal(publicationHasRestrictedOrPrivateContent({ ...basePublication, segredoJustica: 1 }), true, 'E-mail de publicação com segredoJustica: 1 deve sinalizar conteúdo restrito.');
 console.log('[OK] 4. Flags afirmativas numéricas/textuais restringem e falsas/negativas continuam liberadas.');
 
+// R56B: a normalização do rótulo textual passa pelo limite de marcas (bounded-normalize),
+// então uma sequência longa de acentos não degrada o custo nem altera a classificação.
+const longAccents = '\u0301\u0316'.repeat(20_000);
+const zeroWithAccents = `Sem Sigilo (Nível 0)${longAccents}`;
+const positiveWithAccents = `Segredo de Justiça (Nível 1)${longAccents}`;
+const startedAt = performance.now();
+assert.equal(hasPositiveSecrecyLevel(zeroWithAccents), false, 'Rótulo zero com acentos longos continua falso.');
+assert.equal(hasPositiveSecrecyLevel(positiveWithAccents), true, 'Rótulo positivo com acentos longos continua verdadeiro.');
+const elapsedMs = performance.now() - startedAt;
+assert.ok(elapsedMs < 250, `Normalização de rótulo com 40 mil acentos levou ${Math.round(elapsedMs)} ms.`);
+console.log('[OK] 5. Rótulo textual com acentos longos permanece classificado e com custo limitado.');
+
 console.log('\n[PASS] Contrato de rótulos textuais de nível de sigilo validado.\n');
