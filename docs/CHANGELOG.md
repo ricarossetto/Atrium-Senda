@@ -6,6 +6,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Corrigido
 
+- **Contrato do diretório de membros**: `tests/office_directory_contract.test.mjs` passa a exigir `judicialMonitoringEnabled`, e `security.publicUser` normaliza o campo como booleano para que ele conste também no JSON de membros cadastrados sem escolha explícita de monitoramento.
 - **Teste de segurança da Rodada 360 (2)**: `tests/security_audit_360_r2.test.mjs` declara explicitamente o ambiente Pro-dev (`ATRIUM_SENDA_UNLOCK_PRO_DEV=1`) exigido pelo bloco de Documentos (`GET /api/documents`), sem depender de `tests/run-all.mjs`; a suíte continua classificada como suíte de navegador pelo bloco Playwright do desligamento em `docs/testing/REGRESSION_MATRIX.md`.
 - **Atualização de versões anteriores**: dados gravados pelas versões 3.0 a 3.6 com textos longos, situações antigas de lead ou valores fora do formato atual abrem normalmente. O valor anterior é preservado e o ajuste fica registrado na auditoria.
 - **Cópias de segurança**: a restauração aceita estados grandes, registra autoria na auditoria e pede confirmação antes de gravar uma cópia vazia durante a recuperação.
@@ -78,6 +79,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 
 ### Segurança
 
+- **Classificação de restrição de publicação**: o cálculo informativo do e-mail manual e a classificação compartilhada de publicação restrita passam a reconhecer nível de sigilo textual não numérico (como “Segredo de Justiça (Nível 1)”) e a tag `segredo-de-justica` no próprio registro ou no processo vinculado, alinhados a `isSecretOrRestrictedRecord`; publicações públicas e nível zero continuam não restritos.
 - **Envio manual de publicação por e-mail**: mantém o conteúdo oficial completo, inclusive o teor integral de publicações restritas ou privadas acessíveis ao administrador, como ação humana explícita de `admin`/`master_admin` com CSRF; a política fica explícita em `specs/email-policy.md`, nos dois modais de envio manual e na resposta das rotas individuais e de lote (`contentPolicy: 'manual-full-official'` e `includesRestrictedContent`), sem alterar o conteúdo enviado, o prazo, o tratamento ou a ciência.
 - **Diretório de membros**: documentado que `GET /api/office` e `GET /api/auth/users` devolvem o diretório completo de `publicUser` a qualquer membro autenticado do mesmo workspace, sem escalada de escrita; uma eventual minimização para perfis sem `members.manage` fica registrada como decisão de produto pendente em `specs/office-teams-access.md`.
 - **Ocorrência de série particular**: a ocorrência editada continua particular mesmo depois de retirar o cliente e o processo. As que versões anteriores gravaram como do escritório deixam de aparecer para a equipe, inclusive quando a série só é particular pela publicação.

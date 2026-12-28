@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SecurityManager } from '../lib/security.mjs';
-import { EmailService, MANUAL_EMAIL_CONTENT_POLICY } from '../lib/email/email-service.mjs';
+import { EmailService, MANUAL_EMAIL_CONTENT_POLICY, publicationHasRestrictedOrPrivateContent } from '../lib/email/email-service.mjs';
+import { isPublicationRestricted, isPublicationRestrictedIn } from '../lib/publications/publication-workflow.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
 // Contrato do envio manual de publicação por e-mail (R51B-P4-02):
@@ -108,6 +109,33 @@ try {
   assert(digestResult.emailText.includes('TEOR_SIGILOSO_SINTETICO_POLITICA_UNIT'));
   assert(digestResult.emailText.includes('TEOR_PRIVADO_SINTETICO_POLITICA_UNIT'));
   assert(digestResult.emailHtml.includes('TEOR_SIGILOSO_SINTETICO_POLITICA_UNIT'));
+
+  // Bordas de restrição (R51D-REV-02): nível textual não numérico e tag do processo vinculado.
+  const textualLevelPublication = {
+    ...publicPublication,
+    id: 'pub-politica-nivel-textual-unit',
+    process: '5000000-15.2026.8.21.0001',
+    text: 'TEOR_NIVEL_TEXTUAL_SINTETICO_POLITICA_UNIT',
+    nivelSigilo: 'Segredo de Justiça (Nível 1)'
+  };
+  assert.equal(publicationHasRestrictedOrPrivateContent(textualLevelPublication), true, 'Nível de sigilo textual deve ser sinalizado.');
+  assert.equal(isPublicationRestricted(textualLevelPublication), true, 'Classificação do produto também reconhece o nível textual.');
+  const textualLevelResult = await service.sendPublicationEmail({ recipient: 'destino@example.test', publication: textualLevelPublication });
+  assert.equal(textualLevelResult.includesRestrictedContent, true, 'Nível de sigilo textual deve ser sinalizado na resposta individual.');
+  assert.equal(publicationHasRestrictedOrPrivateContent({ ...publicPublication, nivelSigilo: 0 }), false, 'Nível zero continua público.');
+  assert.equal(publicationHasRestrictedOrPrivateContent(publicPublication), false, 'Publicação pública continua não restrita.');
+
+  const taggedProcess = { id: 'proc-tag-unit', number: '5000000-16.2026.8.21.0001', scope: 'office', tags: ['eproc', 'segredo-de-justica'] };
+  const linkedTaggedPublication = { ...publicPublication, id: 'pub-politica-tag-processo-unit', process: taggedProcess.number };
+  assert.equal(isPublicationRestrictedIn([taggedProcess], linkedTaggedPublication), true, 'Processo vinculado só com a tag segredo-de-justica deve restringir.');
+  assert.equal(isPublicationRestricted(linkedTaggedPublication, taggedProcess), true, 'Classificação do produto reconhece a tag do processo.');
+  const openProcess = { ...taggedProcess, id: 'proc-aberto-unit', number: '5000000-17.2026.8.21.0001', tags: ['eproc'] };
+  assert.equal(isPublicationRestrictedIn([openProcess], { ...publicPublication, process: openProcess.number }), false, 'Processo público vinculado continua não restrito.');
+  const textualDigest = await service.sendPublicationsDigestEmail({
+    recipient: 'destino@example.test',
+    publications: [textualLevelPublication, publicPublication]
+  });
+  assert.equal(textualDigest.includesRestrictedContent, true, 'Lote com nível textual deve ser sinalizado.');
   console.log('[OK] 2. EmailService preserva teor completo e sinaliza contentPolicy/includesRestrictedContent.');
 } finally {
   await rm(unitDir, { recursive: true, force: true });
@@ -149,7 +177,8 @@ try {
   const state = statePayload.state || {};
   state.processes = [
     ...(Array.isArray(state.processes) ? state.processes : []),
-    { id: 'proc-politica-sigilo', number: '5000000-13.2026.8.21.0001', client: 'Cliente Teste', secrecy: true }
+    { id: 'proc-politica-sigilo', number: '5000000-13.2026.8.21.0001', client: 'Cliente Teste', secrecy: true },
+    { id: 'proc-politica-tag', number: '5000000-16.2026.8.21.0001', client: 'Cliente Teste', tags: ['eproc', 'segredo-de-justica'] }
   ];
   state.intimations = [
     ...(Array.isArray(state.intimations) ? state.intimations : []),
@@ -197,6 +226,24 @@ try {
       court: 'TJRS — 1ª Vara Cível',
       client: 'Cliente Teste',
       text: 'TEOR_SIGILO_PROCESSO_SINTETICO_POLITICA_HTTP',
+      publishedAt: '2026-12-20'
+    },
+    {
+      id: 'pub-politica-nivel-textual',
+      process: '5000000-15.2026.8.21.0001',
+      court: 'TJRS — 1ª Vara Cível',
+      client: 'Cliente Teste',
+      text: 'TEOR_NIVEL_TEXTUAL_SINTETICO_POLITICA_HTTP',
+      nivelSigilo: 'Segredo de Justiça (Nível 1)',
+      publishedAt: '2026-12-20'
+    },
+    {
+      id: 'pub-politica-tag-processo',
+      process: '5000000-16.2026.8.21.0001',
+      processId: 'proc-politica-tag',
+      court: 'TJRS — 1ª Vara Cível',
+      client: 'Cliente Teste',
+      text: 'TEOR_TAG_PROCESSO_SINTETICO_POLITICA_HTTP',
       publishedAt: '2026-12-20'
     }
   ];
@@ -248,6 +295,22 @@ try {
   body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
   assert.equal(body.includesRestrictedContent, true, 'Sigilo do processo vinculado deve ser sinalizado.');
+
+  response = await postJson(`${server.baseUrl}/api/intimations/email`, {
+    publicationId: 'pub-politica-nivel-textual',
+    recipient: 'destino.nivel.textual@example.test'
+  }, headers);
+  body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.includesRestrictedContent, true, 'Nível de sigilo textual deve ser sinalizado.');
+
+  response = await postJson(`${server.baseUrl}/api/intimations/email`, {
+    publicationId: 'pub-politica-tag-processo',
+    recipient: 'destino.tag.processo@example.test'
+  }, headers);
+  body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.includesRestrictedContent, true, 'Processo vinculado marcado só com a tag segredo-de-justica deve ser sinalizado.');
 
   // Privada de outro membro continua negada (404) nas duas rotas.
   response = await postJson(`${server.baseUrl}/api/intimations/email`, {

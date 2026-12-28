@@ -16,8 +16,8 @@ const PASSWORD = 'Senha-Diretorio-Contrato-2026!';
 const MEMBER_PASSWORD = 'Senha-Membro-Diretorio-2026!';
 const EXPECTED_MEMBER_FIELDS = [
   'id', 'username', 'displayName', 'email', 'phone', 'avatar', 'oab', 'oabUf',
-  'role', 'officeRoleId', 'memberKind', 'permissions', 'permissionOverrides',
-  'teamIds', 'isPrincipal', 'status', 'mfaEnabled', 'createdAt'
+  'judicialMonitoringEnabled', 'role', 'officeRoleId', 'memberKind', 'permissions',
+  'permissionOverrides', 'teamIds', 'isPrincipal', 'status', 'mfaEnabled', 'createdAt'
 ];
 const FORBIDDEN_MEMBER_FIELDS = [
   'passwordHash', 'salt', 'encryptedTotp', 'recoveryHashes', 'sessionToken', 'csrfToken'
@@ -105,6 +105,7 @@ try {
     assert.equal(typeof self.phone, 'string');
     assert.equal(typeof self.status, 'string');
     assert.equal(typeof self.mfaEnabled, 'boolean');
+    assert.equal(typeof self.judicialMonitoringEnabled, 'boolean');
     for (const forbidden of FORBIDDEN_MEMBER_FIELDS) {
       assert.equal(Object.hasOwn(self, forbidden), false, `${label}: campo de segredo não pode vazar: ${forbidden}.`);
     }
