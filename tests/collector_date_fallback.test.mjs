@@ -709,6 +709,84 @@ test('R48C-REV-03: deadlineConflict tem a mesma paridade entre merge por alias e
   }
 });
 
+test('R49B-REV-02: registro mínimo com deadlineConflict tem paridade entre merge direto/alias e upsertExternalTask', () => {
+  const upsertTask = (existing, incomingFields) => {
+    const store = {
+      state: { tasks: [structuredClone(existing)], audit: [], configuration: { taskDefinitions: [] } },
+      upsert(collection, record, key = 'id') {
+        const list = this.state[collection] || (this.state[collection] = []);
+        const index = list.findIndex(item => item[key] === record[key]);
+        if (index >= 0) list[index] = { ...list[index], ...record };
+        else list.unshift(record);
+        return record;
+      },
+      save() {},
+      audit() {}
+    };
+    const feature = createTasksFeature({
+      store,
+      documentRef: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+      windowRef: { clearInterval() {}, setInterval: () => 0 },
+      navigatorRef: {},
+      isTerminalStatus: () => false,
+      showToast() {}
+    });
+    return feature.upsertExternalTask({ ...incomingFields, id: existing.id, externalId: existing.externalId }, 'externalId');
+  };
+  const mergeDirect = (existing, incomingFields) => {
+    const merged = mergeRecordsByIdentity([structuredClone(existing)], [{
+      ...incomingFields,
+      id: existing.id,
+      externalId: existing.externalId
+    }]);
+    assert.equal(merged.length, 1, 'casamento direto mantém um registro');
+    return merged[0];
+  };
+  const mergeAlias = (existing, incomingFields) => {
+    const merged = mergeRecordsByIdentity([structuredClone(existing)], [{
+      ...incomingFields,
+      id: 'alias-minimo-r50a',
+      externalId: 'alias-minimo-r50a',
+      sourceAliases: [existing.id]
+    }]);
+    assert.equal(merged.length, 1, 'casamento por alias mantém um registro');
+    return merged[0];
+  };
+  const currentConflict = { source: 'eproc', sourceValue: '2026-09-20', humanValue: '2026-10-02', mode: 'auto' };
+  const newConflict = { source: 'pje', sourceValue: '2026-11-01', humanValue: '2026-10-02', mode: 'manual' };
+  // Sem prefixo task:, sem sourceDeadline/responsible/completedAt e sem par status+deadline.
+  const minimal = { id: 'registro-minimo-r50a', externalId: 'registro-minimo-r50a', title: 'Registro mínimo' };
+  const minimalWithConflict = { ...minimal, deadlineConflict: currentConflict };
+  const scenarios = [
+    { name: 'null remove o aviso atual', existing: minimalWithConflict, incoming: { deadlineConflict: null }, expected: undefined },
+    { name: 'string vazia preserva o aviso atual', existing: minimalWithConflict, incoming: { deadlineConflict: '' }, expected: currentConflict },
+    { name: 'false preserva o aviso atual', existing: minimalWithConflict, incoming: { deadlineConflict: false }, expected: currentConflict },
+    { name: 'objeto substitui o aviso atual', existing: minimalWithConflict, incoming: { deadlineConflict: newConflict }, expected: newConflict },
+    { name: 'campo ausente preserva o aviso atual', existing: minimalWithConflict, incoming: {}, expected: currentConflict },
+    { name: 'null sem aviso atual não cria campo', existing: minimal, incoming: { deadlineConflict: null }, expected: undefined },
+    { name: 'string vazia sem aviso atual não cria campo', existing: minimal, incoming: { deadlineConflict: '' }, expected: undefined },
+    { name: 'false sem aviso atual não cria campo', existing: minimal, incoming: { deadlineConflict: false }, expected: undefined },
+    { name: 'objeto sem aviso atual cria campo', existing: minimal, incoming: { deadlineConflict: newConflict }, expected: newConflict },
+    { name: 'campo ausente sem aviso atual não cria campo', existing: minimal, incoming: {}, expected: undefined }
+  ];
+  for (const scenario of scenarios) {
+    const upserted = upsertTask(scenario.existing, scenario.incoming);
+    for (const [mode, mergeFn] of [['direto', mergeDirect], ['alias', mergeAlias]]) {
+      const merged = mergeFn(scenario.existing, scenario.incoming);
+      const mergedHas = Object.hasOwn(merged, 'deadlineConflict');
+      const upsertedHas = Object.hasOwn(upserted, 'deadlineConflict');
+      assert.equal(mergedHas, upsertedHas, `${scenario.name} [${mode}]: presença de deadlineConflict em paridade`);
+      assert.equal(mergedHas, scenario.expected !== undefined, `${scenario.name} [${mode}]: presença esperada no merge`);
+      assert.deepEqual(merged.deadlineConflict, upserted.deadlineConflict, `${scenario.name} [${mode}]: valor de deadlineConflict em paridade`);
+      assert.deepEqual(merged.deadlineConflict, scenario.expected, `${scenario.name} [${mode}]: valor esperado`);
+    }
+  }
+  const eventRecord = { id: 'evento-r50a', title: 'Evento sintético', date: '2026-12-28' };
+  const mergedEvent = mergeRecordsByIdentity([eventRecord], [{ id: 'evento-r50a', title: 'Evento atualizado' }])[0];
+  assert.equal(Object.hasOwn(mergedEvent, 'deadlineConflict'), false, 'registro que não é tarefa e não traz deadlineConflict não ganha o campo');
+  assert.equal(mergedEvent.date, '2026-12-28', 'registro que não é tarefa preserva os demais campos');
+});
+
 test('R48C-REV-01: coleção sem novidade preserva o estado exato e entrada vazia não consolida lateralmente', () => {
   const legacyProcess = { id: 'proc-legado-r48c', number: '5067890-12.2026.8.21.0009' };
   const currentProcesses = [legacyProcess];

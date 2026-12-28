@@ -1,5 +1,6 @@
-// Esta suíte aciona o job real do PJe (T7) no servidor e pode abrir Chromium
-// headless via Playwright (`openPjeBrowserSession` em server.mjs →
+// Esta suíte cria o job real do PJe no servidor pelo POST de sync do bloco T4
+// e aguarda/valida esse job no bloco T7; pode abrir Chromium headless via
+// Playwright (`openPjeBrowserSession` em server.mjs →
 // lib/judicial/pje/runtime/server-host.mjs). Trate-a no conjunto de suítes que
 // podem abrir navegador, com no máximo 1 Chromium por vez.
 // Ver docs/testing/REGRESSION_MATRIX.md, seção 5.
