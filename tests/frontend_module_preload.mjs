@@ -24,7 +24,7 @@ for (const dependency of ['../portal.js', '../core/environment-badge.js']) {
   );
 }
 
-for (const asset of ['js/app/bootstrap.js', 'js/portal.js']) {
+for (const asset of ['js/app/bootstrap.js', 'js/portal.js', 'js/core/environment-badge.js']) {
   assert.ok(manifest.assets[`${asset}|${version}`], `${asset} precisa constar no manifesto de versões`);
 }
 

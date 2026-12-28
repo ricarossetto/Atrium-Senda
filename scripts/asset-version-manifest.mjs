@@ -22,6 +22,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifestPath = path.join(root, 'asset-version-manifest.json');
+// Cadeia de entrada coberta pelo contrato de versões: a chave asset|versão precisa
+// existir no manifesto na verificação. Outros assets novos seguem aceitos como `fresh`
+// e são registrados por `--write` após o bump, como antes.
+export const REQUIRED_MANIFEST_ASSETS = Object.freeze([
+  'js/app/bootstrap.js',
+  'js/portal.js',
+  'js/core/environment-badge.js'
+]);
 // Aceita caminho relativo (`./views/x.js`) ou a partir da raiz do projeto (`js/x.js`), com
 // `?v=`; URLs absolutas (http/https) ficam de fora porque o `:` não entra na classe.
 const VERSIONED = /["'(`]((?:\.{0,2}\/)?[\w@.\-/]+\.(?:js|css|svg))\?v=([0-9][0-9A-Za-z.\-]*)(?:#[^"'`)]*)?["'`)]/g;
@@ -111,6 +119,7 @@ export async function checkAssetVersions({ write = false } = {}) {
   const next = { version: 1, generatedAt: new Date().toISOString(), assets: {} };
   const stale = [];
   const fresh = [];
+  const missing = [];
   for (const reference of references) {
     const key = `${reference.asset}|${reference.version}`;
     const hash = await hashOf(reference.file);
@@ -118,17 +127,18 @@ export async function checkAssetVersions({ write = false } = {}) {
     const recorded = manifest.assets?.[key];
     if (!recorded) {
       fresh.push(key);
+      if (REQUIRED_MANIFEST_ASSETS.includes(reference.asset)) missing.push(key);
       continue;
     }
     if (recorded !== hash) stale.push({ key, asset: reference.asset, version: reference.version, sources: [...new Set(reference.sources)] });
   }
   if (write && stale.length > 0) {
-    return { references: references.length, fresh, stale, manifestPath, written: false };
+    return { references: references.length, fresh, stale, missing, manifestPath, written: false };
   }
   if (write) {
     await writeFile(manifestPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
   }
-  return { references: references.length, fresh, stale, manifestPath, written: Boolean(write) };
+  return { references: references.length, fresh, stale, missing, manifestPath, written: Boolean(write) };
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
@@ -146,12 +156,21 @@ if (invokedDirectly) {
     }
     process.exit(1);
   }
+  let failed = false;
   if (result.stale.length > 0) {
     console.error('[asset-versions] FALHA: asset mudou sem rebumpar o ?v= (o navegador continuaria servindo a cópia antiga):');
     for (const item of result.stale) {
       console.error(`  - ${item.asset} continua em ?v=${item.version} (importado por ${item.sources.join(', ')}) — rebumpe para a versão do próximo release`);
     }
-    process.exit(1);
+    failed = true;
   }
+  if (result.missing.length > 0) {
+    console.error('[asset-versions] FALHA: módulo da cadeia de entrada sem chave no manifesto de versões:');
+    for (const key of result.missing) {
+      console.error(`  - ${key} — rode node scripts/asset-version-manifest.mjs --write após o bump para registrar a versão`);
+    }
+    failed = true;
+  }
+  if (failed) process.exit(1);
   console.log(`[asset-versions] OK: ${result.references} referências versionadas, ${result.fresh.length} novas, nenhuma mudança sem bump.`);
 }
