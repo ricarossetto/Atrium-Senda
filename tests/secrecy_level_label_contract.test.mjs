@@ -3,11 +3,12 @@ import { hasPositiveSecrecyLevel, isSecretOrRestrictedRecord } from '../lib/ai-c
 import { isPublicationRestricted, isPublicationRestrictedIn } from '../lib/publications/publication-workflow.mjs';
 import { publicationHasRestrictedOrPrivateContent } from '../lib/email/email-service.mjs';
 
-// Contrato de rótulos textuais de nível de sigilo (R52B-REV-01):
-// nível zero por extenso não restringe; rótulos positivos e casos numéricos
-// permanecem iguais. Fixtures 100% sintéticas.
+// Contrato de rótulos textuais de nível de sigilo (R52B-REV-01, R53B-REV-01 e R53B-REV-02):
+// nível zero por extenso não restringe; negação só vale quando explícita e delimitada;
+// estado desconhecido e rótulos compostos com termo positivo seguem conservadores;
+// rótulos positivos e casos numéricos permanecem iguais. Fixtures 100% sintéticas.
 
-console.log('\n=== Rótulos textuais de nível de sigilo (R52B-REV-01) ===\n');
+console.log('\n=== Rótulos textuais de nível de sigilo (R52B-REV-01/R53B-REV-01/R53B-REV-02) ===\n');
 
 const ZERO_LEVEL_LABELS = [
   'Sem Sigilo (Nível 0)',
@@ -22,6 +23,9 @@ const ZERO_LEVEL_LABELS = [
   'Sigilo: 0',
   'Sigilo: Não',
   'Sigilo: Nao',
+  'Sigilo: Não.',
+  'Sigilo: Nenhum',
+  'Sigilo: Zero',
   'Sem Sigilo',
   '(Nível 0)',
   'Processo não sigiloso'
@@ -35,11 +39,26 @@ const POSITIVE_LEVEL_LABELS = [
   'NÍVEL 3',
   'Nível de sigilo: 1',
   'Nível de Sigilo: 2',
+  'Nível 10',
+  'Nível 01',
   'Sigilo: Sim',
   'Sigilo: S',
   'Segredo de Justiça',
   'Restrito',
-  'Manual'
+  'Manual',
+  // R53B-REV-01: ausência/desconhecimento permanece conservadoramente positivo.
+  'Sigilo: não informado',
+  'Nível de sigilo não informado',
+  'Sigilo não declarado',
+  'Sigilo: não aplicável',
+  'Sigilo não consta',
+  // R53B-REV-02: token numérico incompleto e rótulo composto com termo positivo.
+  'Nível 0.5',
+  'Nível 0,5',
+  'Nível 0/2',
+  'Segredo de Justiça (Nível 0)',
+  'Sigilo 0 - Segredo de Justiça',
+  'Sem Sigilo (Nível 0) - Restrito'
 ];
 
 const FALSY_STRINGS = [
@@ -71,9 +90,13 @@ console.log('[OK] 1. Rótulos textuais de nível zero e positivos conferem nos q
 for (const falsy of [null, undefined, false, 0, -1, '', '   ', ...FALSY_STRINGS]) {
   assert.equal(hasPositiveSecrecyLevel(falsy), false, `Valor deve permanecer falso: ${String(falsy)}`);
 }
-for (const truthy of [true, 1, 2, 3, 2.5, '1', '2', '2.5']) {
+for (const truthy of [true, 1, 2, 3, 2.5, '1', '2', '2.5', '0.5']) {
   assert.equal(hasPositiveSecrecyLevel(truthy), true, `Valor deve permanecer verdadeiro: ${String(truthy)}`);
 }
+assert.equal(hasPositiveSecrecyLevel('0.5'), true, 'String numérica fracionária 0.5 continua positiva por Number.');
+assert.equal(isSecretOrRestrictedRecord({ id: 'proc-num-fracionario', nivelSigilo: '0.5' }), true, 'Nível numérico fracionário textual 0.5 restringe.');
+assert.equal(isPublicationRestricted({ id: 'pub-num-fracionario', nivelSigilo: '0.5' }), true, 'Publicação com nível numérico fracionário 0.5 restringe.');
+assert.equal(publicationHasRestrictedOrPrivateContent({ id: 'pub-num-fracionario', nivelSigilo: '0.5' }), true, 'E-mail com nível numérico fracionário 0.5 sinaliza.');
 assert.equal(hasPositiveSecrecyLevel([]), false, 'Entrada não textual com Number 0 permanece falsa.');
 assert.equal(hasPositiveSecrecyLevel({ marcador: 'sintetico' }), true, 'Objeto não textual não vazio permanece conservadoramente positivo.');
 for (const zero of [0, '0', '00', null, '', false]) {
