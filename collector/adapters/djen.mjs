@@ -137,19 +137,25 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
       break;
     }
     if (count === null) {
-      const parsedCount = Number(payload.count);
-      count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
+      // Sem count oficial confiável, não há como confirmar a última página:
+      // a coleta para na primeira página e é declarada parcial (nunca complete:true).
+      const rawCount = Object.prototype.hasOwnProperty.call(payload, 'count') ? payload.count : undefined;
+      const parsedCount = (typeof rawCount === 'number' || (typeof rawCount === 'string' && rawCount.trim() !== ''))
+        ? Number(rawCount)
+        : Number.NaN;
+      if (Number.isFinite(parsedCount) && parsedCount >= 0) count = Math.trunc(parsedCount);
     }
     const pageItems = Array.isArray(payload.items) ? payload.items.filter(validDjenItem) : [];
 
     if (!pageItems.length) {
+      if (count === null) break;
       if (items.length >= count) {
         if (typeof onProgress === 'function') {
           try { onProgress({ page: pagina, items: items.length, total: count, status: 'done' }); } catch {}
         }
         break;
       }
-      if (pageRetries >= 2) return { items, count, complete: false };
+      if (pageRetries >= 2) return { items, count: count ?? 0, complete: false };
       pageRetries += 1;
       pagina -= 1;
       await sleep(750 * pageRetries);
@@ -163,6 +169,7 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     if (typeof onProgress === 'function') {
       try { onProgress({ page: pagina, items: items.length, total: count, status: 'received' }); } catch {}
     }
+    if (count === null) break;
     if (items.length >= count) break;
     // Orçamento de quota esgotado: encerra a paginação e a coleta é marcada
     // como parcial no resultado (o termo entra na fila de falhas para retry).
@@ -170,7 +177,7 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     await sleep(Number(portal.requestSpacingMs || 400));
   }
 
-  return { items, count: count || 0, complete: items.length >= (count || 0) };
+  return { items, count: count ?? 0, complete: count !== null && items.length >= count };
 }
 
 export function decodeHtmlEntities(value) {
@@ -221,7 +228,8 @@ export function appendDjenItem(item, portal, config, target, options = {}) {
   const hasHtml = /<[a-z][^>]*>/i.test(rawHtml);
   const recipientRecords = Array.isArray(item.destinatarios) ? item.destinatarios.filter(value => normalizeText(value?.nome)) : [];
   const recipients = recipientRecords.map(value => normalizeText(value?.nome)).join(' · ');
-  const availableAt = String(item.data_disponibilizacao || item.dataDisponibilizacao || '').slice(0, 10);
+  const availableAtRaw = String(item.data_disponibilizacao || item.dataDisponibilizacao || '').trim().slice(0, 10);
+  const availableAt = normalizeDateOnly(availableAtRaw) || '';
   const derived = derivePublicationDate(availableAt);
   const publishedAt = derived.publishedAt || availableAt;
   const communicationType = normalizeText(item.tipoComunicacao || 'Publicação judicial');

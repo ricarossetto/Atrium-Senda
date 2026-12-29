@@ -207,7 +207,7 @@ console.log('[C6] Normalizador: contrato oficial e referências de prazo/ciênci
   assert.match(withoutNumber.externalId, /^domicilio:fp:[0-9a-f]{32}$/);
   assert.equal(withoutNumber.externalId, repeated.externalId, 'Identidade sem número oficial é determinística.');
 
-  const batch = normalizeDomicilioBatch([raw, { numeroComunicacao: '556' }, null], { collectedAt: '2026-09-16T12:00:00.000Z' });
+  const batch = normalizeDomicilioBatch([raw, { numeroComunicacao: '556', dataComunicacao: '2026-09-16' }, null], { collectedAt: '2026-09-16T12:00:00.000Z' });
   assert.equal(batch.intimations.length, 2);
   assert.equal(batch.resumo.normalizadas, 2);
   assert.equal(batch.resumo.ignoradas, 1);

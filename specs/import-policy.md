@@ -85,6 +85,9 @@ Nome/tamanho/tipo e conteúdo são validados; dados externos não viram HTML exe
 
 Erro de parsing/validação/flush mantém estado anterior e não mostra falso sucesso; conflitos permanecem explícitos. A mensagem da biblioteca de planilhas nunca chega à pessoa: arquivo ilegível ou HTML sem tabela recebe orientação em português.
 
+- **Base64 e conteúdo reconhecível:** base64 fora do formato padrão é recusado com `400` (`SPREADSHEET_INVALID_BASE64`) antes da leitura; texto sem tabela reconhecida e sem linhas de dados também recebe `400` em português. CSV/XLSX válidos continuam aceitos, inclusive arquivo válido só com cabeçalho (`totalRows: 0`).
+- **Datas e CNJ:** a planilha exige data de calendário real em `dd/mm/aaaa` ou ISO (hora opcional válida); texto como `30/08/2026 lixo` é ilegível e gera aviso, sem virar data. Número de processo com quantidade errada de dígitos antes do hífen (ex.: `12345678-90...`) não é mutado: é preservado como informado, com aviso, e não é tratado como CNJ válido; o XLS do eproc recusa a linha com CNJ malformado. Datas de estado inválidas em processos, contatos e publicações são recusadas por `validateAppState`; a tolerância legada de tarefa/agenda gravada permanece. Cobertura: `tests/hardening_r59c_r59b.test.mjs`.
+
 Sem nenhum registro para importar, a confirmação fica desligada e a revisão mostra só o motivo. Se todos forem ignorados ao gravar, nada é anunciado como concluído e a auditoria não registra importação.
 
 ## Persistence semantics
