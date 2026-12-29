@@ -76,6 +76,7 @@ import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_IN
 import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-export-route.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
+import { transferMemberWork } from './lib/office/member-offboarding.mjs';
 import { applyAuditScopes, auditRecords, auditTarget, groupIdsByAuditScope } from './lib/office/audit-scope.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections, suppressionAccess } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
@@ -459,7 +460,7 @@ function workspaceDataDirectory(workspaceId = currentWorkspaceId()) {
 function appStateFile() { return path.join(workspaceDataDirectory(), 'app-state.json'); }
 function runtimeFile() { return path.join(workspaceDataDirectory(), 'runtime.json'); }
 function migrationsDirectory() { return path.join(workspaceDataDirectory(), 'migrations', 'pre-migration'); }
-function recoveryDirectory() { return path.join(workspaceDataDirectory(), 'recovery'); }
+function recoveryDirectory(workspaceId = currentWorkspaceId()) { return path.join(workspaceDataDirectory(workspaceId), 'recovery'); }
 function aiSecretsFile() { return path.join(workspaceDataDirectory(), 'ai-secrets.json'); }
 function jevSecretsFile() { return path.join(workspaceDataDirectory(), 'jev-secrets.json'); }
 function readJevApiKeyFromEnv() { return String(process.env.JEV_API_KEY || process.env.CMD_API_KEY || '').trim(); }
@@ -6898,7 +6899,28 @@ const server = http.createServer(async (req, res) => {
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode excluir usuários.'), { statusCode: 403 });
       const body = await readJson(req);
       await assertReauthentication(req, body, session);
-      const result = await security.deleteUser(body.userId, session.workspaceId);
+      const target = security.listUsers(session.workspaceId)
+        .find(member => member.id === String(body.userId || '') || member.username === String(body.userId || ''));
+      if (!target) throw Object.assign(new Error('Usuário não localizado.'), { statusCode: 404 });
+      if (isOfficePrincipalMember(target)) throw principalProtectionError();
+      const teams = security.listTeams(session.workspaceId);
+      const result = await enqueueAppStateMutation(async () => {
+        const envelope = await readAppStateEnvelope();
+        if (envelope.state) {
+          // A rota não recebe substituto: limpa os vínculos como o desligamento sem
+          // transferência, para nenhum processo, tarefa ou equipe guardar ID removido.
+          transferMemberWork(envelope.state, {
+            target,
+            replacement: null,
+            teams,
+            actorId: session.id || session.username || '',
+            now: new Date()
+          });
+          envelope.state.updatedAt = new Date().toISOString();
+          await saveAppStateDirectUnlocked(envelope.state, envelope.revision || null);
+        }
+        return security.deleteUser(target.id, session.workspaceId);
+      });
       await appendServerAudit('Usuário excluído', `ID: ${body.userId}`, session.username);
       return json(res, 200, result);
     }

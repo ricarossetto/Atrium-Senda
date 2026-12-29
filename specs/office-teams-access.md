@@ -346,9 +346,9 @@ Implementação 6.45.3:
 ### Ciclo de vida
 
 - Desativar membro: bloqueia login, preserva autoria histórica, retira de equipes ativas e mantém registros.
-- Remover membro: exige `members.manage`, step-up/CSRF e plano de transferência de processos/tarefas; nunca apaga autoria.
+- Remover membro: exige `members.manage`, step-up/CSRF e plano de transferência de processos/tarefas; nunca apaga autoria. A exclusão legada `POST /api/auth/users/delete` (administrador principal + step-up) limpa os vínculos de processos, tarefas, equipes e termos privados do usuário removido, sem substituto, para não deixar IDs órfãos.
 - Último gestor ativo não pode ser removido, rebaixado ou desativado. O titular não pode ser desativado, removido nem rebaixado por nenhum caminho — diretório (`PATCH /api/office/members/:id`), desligamento (`/offboard`), gestão de usuários (`POST /api/admin/users/role`, `/api/auth/users/manage`) ou auto-exclusão (`POST /api/auth/profile/delete`). A recusa é **409** com a mensagem de proteção do titular (`lib/office/role-catalog.mjs`, `PRINCIPAL_PROTECTION_MESSAGE`), aplicada pelo predicado `assertPrincipalMutationAllowed`. A transferência de titularidade é escopo separado e **ainda não está disponível**. Quem virou administrador só pelo papel de gestão (cadastro, convite ou carga da conta) não herda a titularidade quando o titular tenta excluir a própria conta: a tentativa continua recebendo 409.
-- Offboarding: lista processos/tarefas do membro; gestor escolhe novos responsáveis/equipes; a transferência é auditada e o membro perde acesso ao concluir. **CURRENT** (`lib/http/office-routes.mjs:110-156`): protege o titular (`:120`) e o último gestor (`:121-122`), transfere `responsibleUserIds`/`assigneeUserId`/`followerUserIds` (`:125-152`), desativa preservando autoria (`:153`) e grava auditoria (`:154`). A UI fica em `js/features/configuration.js:426,587-591`.
+- Offboarding: lista processos/tarefas do membro; gestor escolhe novos responsáveis/equipes; a transferência é auditada e o membro perde acesso ao concluir. **CURRENT** (`lib/http/office-routes.mjs` e `lib/office/member-offboarding.mjs`): protege o titular e o último gestor, transfere `responsibleUserIds`/`assigneeUserId`/`followerUserIds` e também processos cujo acesso vem de equipe(s) do alvo (atribuindo o substituto e liberando equipes que ficariam vazias, sem tocar em equipes compartilhadas nem em processos privados), desativa preservando autoria e grava auditoria. A UI fica em `js/features/configuration.js`.
 - Toda mudança de papel, equipe, concessão ou status entra na auditoria com ator, alvo e antes/depois, sem PII desnecessária. **CURRENT:** os eventos são gravados em `lib/http/office-routes.mjs:56,67,89,99,106,154,177,185,212` e `lib/http/process-access-routes.mjs:95-99,128`; a consulta paginada (`GET /api/office/access-audit`) está no Lote D.
 
 ## Monitoramento por OAB e escopo privado
@@ -472,8 +472,8 @@ Rotas novas usam sessão autenticada, CSRF em mutação e verificação de permi
 | `POST /api/office/members/:id/offboard` | **existente** (`lib/http/office-routes.mjs:110-156`) | plano de transferência e desligamento; recusa **409** para o titular |
 | `GET/POST/PATCH/DELETE /api/office/roles` | **futura** (Lote B) | papéis e catálogo de permissões; hoje o catálogo é fixo em `lib/office/role-catalog.mjs` |
 | `GET/POST /api/office/teams` e `PATCH/DELETE /api/office/teams/:id` | **existente** (`lib/http/office-routes.mjs:44-54,116-130`) | equipes, líder e membros |
-| `GET/POST/DELETE /api/auth/invitations` | **existente** (`lib/http/invitation-routes.mjs:6-11`) | convites e status de entrega. A rota vive em `/api/auth/invitations`; `/api/office/invitations` não existe |
-| `POST /api/auth/invitations/resend` | **existente** | novo token e novo envio |
+| `POST /api/auth/register` + `POST /api/auth/register/verify` | **existente** (`server.mjs`) | cadastro direto de membro pelo administrador e ativação com TOTP (`skipMfa` apenas no fluxo de instalação/teste previsto no contrato). Substitui os antigos convites por e-mail/link; não existe `/api/auth/invitations` (404/405) nem `lib/http/invitation-routes.mjs` |
+| Métodos internos de convite (`createTeamInvitation`, `validateTeamInvitation`, `acceptTeamInvitation`, `revokeTeamInvitation`, `resendTeamInvitation`) | **legado interno sem rota HTTP** (`lib/security.mjs`) | mantidos para compatibilidade e testes unitários; não há superfície HTTP nem envio de convite nesta edição |
 | `PATCH /api/processes/:id/assignment` | **existente** (`server.mjs:5701`, `lib/http/process-access-routes.mjs:49-130`) | equipe(s), responsáveis e status de atribuição, com revisão otimista. O método é `PATCH`; a versão anterior desta spec grafava `POST` |
 | `POST /api/processes/:id/access-grants` | **existente** (`server.mjs:5702`) | concessão individual com motivo/validade |
 | `DELETE /api/processes/:id/access-grants/:userId` | **existente** (`handleProcessAccessRevoke`) | revogação |
@@ -564,7 +564,7 @@ A gestão precisa sair do control plane e ficar encontrável. **Estado atual (3.
 
 ## Critérios de aceite
 
-1. Gestor consegue convidar por e-mail e por link, com papel e equipe iniciais; o convite aceito cria o membro com o papel/equipe corretos.
+1. Gestor consegue cadastrar o membro por `POST /api/auth/register` e ativar em `/register/verify`, com papel e equipe iniciais; o cadastro direto substitui os antigos convites por e-mail/link.
 2. Associado vê apenas processos, tarefas, publicações, contatos e agenda dos processos atribuídos. No financeiro, vê os lançamentos dos processos que pode acessar e os próprios lançamentos sem vínculo; os demais não aparecem, e o merge do cliente não os reintroduz. Gravar lançamento exige `finance.write` ou `office.manage` (`canWriteFinancial`); quem não grava mantém a versão oficial no flush.
 3. Gestor vê o escritório inteiro e consegue atribuir equipe, responsáveis e concessões.
 4. Atribuir uma equipe concede acesso aos membros ativos; remover a equipe revoga na próxima requisição.
@@ -589,7 +589,7 @@ Existentes que cobrem o domínio (nomes reais em 3.0.0):
 
 - `tests/office_access_resolver.test.mjs` — matriz do resolvedor de acesso.
 - `tests/office_teams_http.test.mjs` — CRUD de equipes, vínculo de membros e `409 TEAM_IN_USE` na exclusão de equipe atribuída.
-- `tests/office_invite_email.test.mjs` — convite por e-mail e link manual (substitui o nome original `office_invitations_email`).
+- `tests/hardening_r30_websec_migrations_scripts.test.mjs` e `tests/hardening_r36_collectors_docs_dav_mcp.test.mjs` — métodos internos legados de convite (criação, aceite, reserva, revogação e bloqueio em escritório suspenso), sem rota HTTP.
 - `tests/office_access_http.test.mjs` — atribuição HTTP e revisão otimista (substitui o nome original `process_assignment_http`).
 - `tests/office_monitoring_scope.test.mjs` — deduplicação do escopo privado (cobre o que a lista original chamava de `private_monitoring_dedup`).
 - `tests/private_scope_write_isolation.test.mjs` — isolamento de escrita do escopo privado.
