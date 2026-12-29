@@ -18,6 +18,7 @@ import { resolveAgentWorkspace } from '../lib/collectors/collector-context.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
 import { normalizeBounded } from '../lib/bounded-normalize.mjs';
 import { saoPauloDateOnly } from '../lib/publications/publication-funnel-weekly.mjs';
+import { parseStrictDateOnly } from '../lib/core/strict-date.mjs';
 
 let cachedChromium = null;
 async function loadChromium() {
@@ -623,6 +624,7 @@ async function collectEprocProcessPages(page, portal) {
       delete row.secrecyTitle;
       delete row.rowText;
       row.lastMovementAt = parseBrazilianDate(row.lastMovementAt);
+      row.filedAt = parseStrictDateOnly(row.filedAt);
     }
     collected.push(...rows);
     if (pageIndex + 1 >= totalPages) break;

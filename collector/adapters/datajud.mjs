@@ -1,6 +1,8 @@
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../../js/core/contact-identity.js';
 import { todayIsoInSaoPaulo } from '../../lib/core/strict-date.mjs';
 import { isValidCalendarDate } from '../../lib/core/strict-date.mjs';
+import { parseStrictDateOnly } from '../../lib/core/strict-date.mjs';
+import { isValidCalendarIsoDate } from '../../lib/state-record-rules.mjs';
 import {
   readResponseJsonWithLimit,
   readResponseTextWithLimit,
@@ -698,6 +700,12 @@ export function mergeExternalProcessRecord(existing, incoming) {
     }
   }
 
+  // Coletor antigo ou runtime legado podia guardar a Distribuição em DD/MM/AAAA; a
+  // gravação oficial valida ISO, então converte a data legítima sem mexer em ISO válido.
+  if (typeof merged.filedAt === 'string' && merged.filedAt.trim() && !isValidCalendarIsoDate(merged.filedAt)) {
+    const filedAtIso = parseStrictDateOnly(merged.filedAt);
+    if (filedAtIso) merged.filedAt = filedAtIso;
+  }
   const canonicalNumber = formatProcessNumber(external.number || current.number);
   if (canonicalNumber) merged.number = canonicalNumber;
   merged.source = mergeSources(current.source, external.source);

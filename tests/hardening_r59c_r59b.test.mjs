@@ -3,7 +3,9 @@
  * 100% Node puro, sem navegador, dados sintéticos, sem rede externa.
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,10 +18,13 @@ import { mergePjeInventoryIntoState } from '../lib/judicial/pje/sync/ingest-inve
 import { buildEprocReportBaseline, mergeEprocReportInventory, normalizeReportRecord } from '../lib/judicial/eproc/sync/report-sync.mjs';
 import { collectDatajud, mergeExternalContacts } from '../collector/adapters/datajud.mjs';
 import { appendDjenItem, collectDjen } from '../collector/adapters/djen.mjs';
+import { parseStrictDateOnly } from '../lib/core/strict-date.mjs';
+import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
+import { generateTotp, SecurityManager } from '../lib/security.mjs';
 import { parseUploadedSpreadsheet } from '../lib/spreadsheet-import.mjs';
 import { readImportedSpreadsheetJson } from '../lib/spreadsheet-process.mjs';
 import { parseEprocDeadlinesXls, parseEprocProcessReportXls } from '../lib/judicial/eproc/importers/spreadsheet-importer.mjs';
-import { CURRENT_SCHEMA_VERSION, CorruptedStateError, validateAppState } from '../lib/state-migrations.mjs';
+import { CURRENT_SCHEMA_VERSION, CorruptedStateError, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
 const CNJ = '5000306-11.2026.8.21.0001';
@@ -74,6 +79,69 @@ const syntheticCapture = () => ({
   status: 'ok',
   items: [{ numeroComunicacao: 'R59C-1', numero_processo: CNJ_DIGITS, datadisponibilizacao: '2026-09-20', tipoDocumento: 'Intimação', texto: 'Teor sintético.' }]
 });
+
+/** Declaração da função como está em `collector/agent.mjs`, para exercitar o coletor sem abrir navegador. */
+function collectorFunctionSource(source, name) {
+  const single = new RegExp(`\\n(?:async\\s+)?function ${name}\\([^\\n]*\\) \\{[^\\n]*\\}\\n`).exec(source);
+  if (single) return single[0];
+  const multiline = new RegExp(`\\n(?:async\\s+)?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`).exec(source);
+  assert.ok(multiline, `função ${name} não encontrada em collector/agent.mjs`);
+  return multiline[0];
+}
+
+/** Executa `collectEprocProcessPages` sobre uma tabela sintética do painel eproc (célula 9 = Distribuição). */
+async function collectSyntheticEprocRows() {
+  const agentSource = readFileSync(new URL('../collector/agent.mjs', import.meta.url), 'utf8');
+  const declarations = ['parseBrazilianDate', 'uniqueBy', 'collectEprocProcessPages']
+    .map(name => collectorFunctionSource(agentSource, name)).join('\n');
+  const agent = new Function(
+    'DATE_RE', 'parseStrictDateOnly', 'looksLikeSecrecySignal',
+    `${declarations}\nreturn { collectEprocProcessPages };`
+  )(/\b(\d{2})\/(\d{2})\/(\d{4})\b/, parseStrictDateOnly, looksLikeSecrecySignal);
+  const headers = ['Número Processo', 'Classe', 'Autor', 'Réu', 'Localização', 'Assunto', 'Último Evento', 'Data', 'Distribuição', 'Valor'];
+  const dataRows = [
+    ['', CNJ, 'PROCEDIMENTO COMUM', 'Cliente Teste A', 'Parte Teste A', '1ª Vara Sintética', 'Assunto A', 'Despacho A', '10/09/2026', '05/01/2024', 'R$ 1.000,00'],
+    ['', '5009876-54.2024.4.04.7200', 'PROCEDIMENTO COMUM', 'Cliente Teste B', 'Parte Teste B', '1ª Vara Sintética', 'Assunto B', 'Despacho B', '12/09/2026', '2024-03-15', 'R$ 2.000,00'],
+    ['', '5001111-22.2024.4.04.7300', 'PROCEDIMENTO COMUM', 'Cliente Teste C', 'Parte Teste C', '1ª Vara Sintética', 'Assunto C', 'Despacho C', '13/09/2026', '31/02/2026', 'R$ 3.000,00']
+  ];
+  const table = {
+    querySelectorAll: selector => (selector === 'th' ? headers.map(text => ({ textContent: text })) : []),
+    rows: [
+      { cells: headers.map(text => ({ innerText: text })) },
+      ...dataRows.map(cells => ({
+        cells: cells.map(text => ({ innerText: text })),
+        querySelectorAll: () => [],
+        innerText: cells.join(' ')
+      }))
+    ]
+  };
+  const page = {
+    locator: selector => {
+      if (selector === 'table') return { evaluateAll: async (fn, metadata) => fn([table], metadata) };
+      return { count: async () => 0 };
+    }
+  };
+  return agent.collectEprocProcessPages(page, { id: 'eproc-teste', name: 'eproc Teste', court: 'TJRS' });
+}
+
+async function setupOfficeAdmin(baseUrl) {
+  const setupRes = await postJson(`${baseUrl}/api/auth/setup`, {
+    username: 'advogada.teste',
+    displayName: 'Advogada Teste',
+    email: 'advogada.teste@example.test',
+    password: 'Senha-Teste-R59D-2026!'
+  });
+  assert.equal(setupRes.status, 200);
+  const setup = await setupRes.json();
+  const verifyRes = await postJson(`${baseUrl}/api/auth/setup/verify`, {
+    setupToken: setup.setupToken,
+    code: generateTotp(setup.manualSecret)
+  });
+  assert.equal(verifyRes.status, 200);
+  const verified = await verifyRes.json();
+  const cookie = verifyRes.headers.get('set-cookie').split(';')[0];
+  return { cookie, authHeaders: { Cookie: cookie, 'X-CSRF-Token': verified.csrfToken } };
+}
 
 test('R59B-01/02: falha de persistência do Domicílio não marca captura nem reduz a janela; lote inválido não persiste', async () => {
   const server = await startTestServer({ env: { BETA_DISABLE_AUTOMATIONS: 'true' } });
@@ -449,4 +517,181 @@ test('R59B-09: homônimos sem documento não se fundem por nome; contato compart
     [{ id: 'z2', name: 'Pessoa Teste', externalId: 'datajud:party:1', relatedProcessNumbers: ['B'] }]
   );
   assert.equal(sameExternalId.length, 1);
+});
+
+test('REV59C-01: coletor eproc normaliza Distribuição para ISO e estado schema 13 legado converte filedAt BR sem isolar', async () => {
+  const rows = await collectSyntheticEprocRows();
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].filedAt, '2024-01-05', 'Distribuição DD/MM/AAAA vira ISO no coletor');
+  assert.equal(rows[0].lastMovementAt, '2026-09-10');
+  assert.equal(rows[1].filedAt, '2024-03-15', 'Distribuição que já está ISO é preservada');
+  assert.equal(rows[2].filedAt, null, 'Distribuição inválida não vira data e fica nula');
+  assert.doesNotThrow(() => validateAppState(baseState({ processes: rows })), 'processo do coletor passa na validação estrita');
+
+  const legacy = {
+    ...baseState({
+      schemaVersion: 13,
+      dataVersion: 13,
+      processes: [
+        { id: 'eproc:legado', number: CNJ, filedAt: '05/01/2024', lastMovementAt: '2026-09-10' },
+        { id: 'eproc:valido', number: '5009876-54.2024.4.04.7200', filedAt: '2024-02-29', lastMovementAt: '2026-09-12' }
+      ]
+    })
+  };
+  const migrated = runStateMigrations(legacy, 'r59d');
+  assert.equal(migrated.state.processes.length, 2, 'processo legítimo com filedAt BR não sai do acervo ativo');
+  assert.equal(migrated.isolatedRecords.length, 0);
+  const converted = migrated.state.processes.find(proc => proc.id === 'eproc:legado');
+  assert.equal(converted.filedAt, '2024-01-05');
+  assert.equal(converted.legacyFiledAt, '05/01/2024', 'valor original preservado no próprio registro');
+  assert.equal(converted.lastMovementAt, '2026-09-10');
+  assert.ok(migrated.adjustments.some(item => item.collection === 'processes' && item.id === 'eproc:legado' && item.field === 'filedAt'));
+  const valid = migrated.state.processes.find(proc => proc.id === 'eproc:valido');
+  assert.equal(valid.filedAt, '2024-02-29', 'estado já em ISO não regride');
+  assert.equal(valid.legacyFiledAt, undefined);
+  assert.doesNotThrow(() => validateAppState(migrated.state, CURRENT_SCHEMA_VERSION));
+
+  const reopened = runStateMigrations(structuredClone(migrated.state), 'r59d');
+  assert.equal(reopened.isolatedRecords.length, 0);
+  assert.deepEqual(reopened.state.processes, migrated.state.processes, 'reabrir estado válido não altera processos');
+  assert.deepEqual(reopened.adjustments, []);
+
+  for (const filedAt of ['31/02/2026', '2024-13-99']) {
+    assert.throws(
+      () => validateAppState(baseState({ processes: [{ id: 'eproc:invalido', number: CNJ, filedAt }] })),
+      CorruptedStateError,
+      `validateAppState deve recusar filedAt=${filedAt}`
+    );
+    const isolated = runStateMigrations(baseState({
+      schemaVersion: 13,
+      dataVersion: 13,
+      processes: [{ id: 'eproc:invalido', number: CNJ, filedAt }]
+    }), 'r59d');
+    assert.equal(isolated.state.processes.length, 0, `data realmente inválida (${filedAt}) não é convertida`);
+    assert.equal(isolated.isolatedRecords.length, 1);
+  }
+});
+
+test('REV59C-01: POST /api/state e /api/sync persistem processo eproc legítimo do coletor', async () => {
+  const encryptionKey = randomBytes(32).toString('base64');
+  const sessionSecret = randomBytes(48).toString('base64url');
+  const server = await startTestServer({
+    env: {
+      AUTH_ENCRYPTION_KEY: encryptionKey,
+      AUTH_SESSION_SECRET: sessionSecret,
+      BETA_DISABLE_AUTOMATIONS: 'true'
+    }
+  });
+  try {
+    const { cookie, authHeaders } = await setupOfficeAdmin(server.baseUrl);
+    const seedRes = await postJson(`${server.baseUrl}/api/state`, { state: baseState(), revision: null }, authHeaders);
+    assert.equal(seedRes.status, 200);
+    const current = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json();
+    const rows = await collectSyntheticEprocRows();
+
+    const stateRes = await postJson(`${server.baseUrl}/api/state`, {
+      state: { ...current.state, processes: [rows[0]] },
+      revision: current.revision
+    }, authHeaders);
+    assert.equal(stateRes.status, 200, `POST /api/state: ${await stateRes.clone().text()}`);
+
+    const ingestRes = await postJson(`${server.baseUrl}/api/ingest`, {
+      processes: [
+        rows[1],
+        { id: 'eproc:runtime-legado', externalId: 'eproc:runtime-legado', number: '5001111-22.2024.4.04.7300', filedAt: '10/01/2024', lastMovementAt: '2026-09-13', source: 'eproc-teste', client: 'Cliente Teste C' }
+      ]
+    }, { Authorization: `Bearer ${server.collectorToken}` });
+    assert.equal(ingestRes.status, 200);
+    const syncRes = await postJson(`${server.baseUrl}/api/sync`, {}, authHeaders);
+    assert.equal(syncRes.status, 200);
+
+    const security = new SecurityManager({ dataDirectory: server.dataDirectory, sessionSecret, encryptionKey });
+    const envelope = JSON.parse(await readFile(path.join(server.dataDirectory, 'app-state.json'), 'utf8'));
+    const officialState = JSON.parse(security.decrypt(envelope.encrypted));
+    const byNumber = number => officialState.processes.find(proc => String(proc.number || '').replace(/\D/g, '') === number.replace(/\D/g, ''));
+    const savedA = byNumber(CNJ);
+    const savedB = byNumber('5009876-54.2024.4.04.7200');
+    const savedC = byNumber('5001111-22.2024.4.04.7300');
+    assert.equal(savedA?.filedAt, '2024-01-05', 'POST /api/state persiste o processo do coletor');
+    assert.equal(savedB?.filedAt, '2024-03-15', '/api/sync persiste o processo do agente');
+    assert.equal(savedC?.filedAt, '2024-01-10', 'runtime legado com filedAt BR é convertido no /api/sync');
+  } finally {
+    await server.stop();
+  }
+});
+
+test('REV59C-02: criação de processo no relatório eproc usa datas saneadas', () => {
+  const state = { processes: [] };
+  const record = normalizeReportRecord({
+    cnj: CNJ_DIGITS,
+    number: CNJ,
+    lastEvent: 'Evento sintético',
+    lastEventAt: 'invalid',
+    actionClass: 'Classe Teste',
+    judicialUnit: 'Vara Teste',
+    caseValue: ''
+  }, 'eproc-teste');
+  mergeEprocReportInventory(state, { portalId: 'eproc-teste', portalLabel: 'TJRS Teste', records: [record], collectedAt: '2026-12-21T10:00:00Z' });
+  const created = state.processes[0];
+  assert.equal(created.eprocReport.lastEventAt, null);
+  assert.equal(created.lastEventAt, null);
+  assert.equal(created.lastMovementAt, null);
+  assert.doesNotThrow(() => validateAppState(baseState({ processes: state.processes })));
+
+  const calendarState = { processes: [] };
+  const calendarRecord = normalizeReportRecord({
+    cnj: '50011112220244047300',
+    number: '5001111-22.2024.4.04.7300',
+    lastEvent: 'Evento sintético',
+    lastEventAt: '2026-02-31',
+    actionClass: 'Classe Teste',
+    judicialUnit: 'Vara Teste',
+    caseValue: ''
+  }, 'eproc-teste');
+  mergeEprocReportInventory(calendarState, { portalId: 'eproc-teste', portalLabel: 'TJRS Teste', records: [calendarRecord], collectedAt: '2026-12-21T10:00:00Z' });
+  assert.equal(calendarState.processes[0].lastEventAt, null, 'data impossível não entra no processo novo');
+  assert.equal(calendarState.processes[0].lastMovementAt, null);
+  assert.equal(calendarState.processes[0].eprocReport.lastEventAt, null);
+  assert.doesNotThrow(() => validateAppState(baseState({ processes: calendarState.processes })));
+});
+
+test('REV59C-03: planilha avisa CNJ com prefixo curto e XLS do eproc recusa a linha', async () => {
+  const short = '123456-90.2026.8.21.0001';
+  const parsed = await parseUploadedSpreadsheet({ filename: 'cnj-curto.csv', content: `Número do Processo;Cliente\n${short};Cliente Teste` });
+  assert.equal(parsed.processes.length, 1);
+  assert.equal(parsed.processes[0].number, short, 'número preservado sem mutação');
+  assert.equal(parsed.processes[0].id.startsWith('proc-import-'), true, 'não é tratado como CNJ válido');
+  assert.match(parsed.notices.join(' '), /CNJ inválido/);
+
+  const valid = await parseUploadedSpreadsheet({
+    filename: 'cnj-ok.csv',
+    content: `Número do Processo;Cliente\n${CNJ};Cliente Teste\n${CNJ_DIGITS};Cliente Teste Dois`
+  });
+  assert.equal(valid.processes.length, 2);
+  assert.equal(valid.processes[0].number, CNJ, 'CNJ formal válido não quebra');
+  assert.equal(valid.processes[1].number, CNJ_DIGITS, '20 dígitos crus continuam aceitos');
+  assert.doesNotMatch(valid.notices.join(' '), /CNJ inválido/);
+
+  const long = '12345678-90.2026.8.21.0001';
+  const reportBook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(reportBook, XLSX.utils.aoa_to_sheet([
+    ['Processo', 'Classe', 'Autor', 'Último Evento', 'Data/Hora'],
+    [short, 'Classe A', 'Autor Teste', 'Mov A', '17/08/2026 10:00:00'],
+    [long, 'Classe B', 'Autor Teste', 'Mov B', '17/08/2026 10:00:00'],
+    [CNJ, 'Classe C', 'Autor Teste', 'Mov C', '17/08/2026 10:00:00']
+  ]), 'Dados');
+  const report = parseEprocProcessReportXls(Buffer.from(XLSX.write(reportBook, { type: 'buffer', bookType: 'biff8' })), { portalId: 'eproc-teste' });
+  assert.equal(report.length, 1);
+  assert.equal(report[0].cnj, CNJ_DIGITS);
+
+  const deadlineBook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(deadlineBook, XLSX.utils.aoa_to_sheet([
+    ['Processo', 'Órgão', 'Partes', 'Classe', 'Assunto', 'Evento e Prazo', 'Envio', 'Início', 'Final'],
+    [short, '1ª Vara', 'Autor x Réu', 'Classe', 'Assunto', '10 dias', '01/08/2026', '02/08/2026', '20/08/2026'],
+    [long, '1ª Vara', 'Autor x Réu', 'Classe', 'Assunto', '10 dias', '01/08/2026', '02/08/2026', '20/08/2026'],
+    [CNJ, '1ª Vara', 'Autor x Réu', 'Classe', 'Assunto', '10 dias', '01/08/2026', '02/08/2026', '20/08/2026']
+  ]), 'Prazos');
+  const deadlines = parseEprocDeadlinesXls(Buffer.from(XLSX.write(deadlineBook, { type: 'buffer', bookType: 'biff8' })), { portalId: 'eproc-teste' });
+  assert.equal(deadlines.length, 1);
+  assert.equal(deadlines[0].cnj, CNJ_DIGITS);
 });
