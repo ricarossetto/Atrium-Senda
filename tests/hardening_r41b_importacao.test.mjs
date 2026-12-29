@@ -927,7 +927,7 @@ const REVIEW_41G = [
   ['Cliente;Telefone;RG;CPF;Órgão;Celular;E-mail', `Ana Teste;5190003;x;${ANA_CPF};SSP;5190001;ana@example.test`, { ...ALL, city: 'SSP' }, ['Telefone', 'RG']],
   // Com telefone ou nome entre os dois, ou com o RG depois de outra coluna, o órgão tem os próprios dados.
   ...['RG;WhatsApp;Órgão', 'RG;Esposa;Órgão', 'Órgão;Profissão;RG'].map(middle => [
-    `Cliente;Telefone;${middle};Celular;E-mail`, `Ana Teste;5190001;${middle.split(';').map(title => ({ Órgão: 'INSS', WhatsApp: '5190003' })[title] || 'x').join(';')};5190002;bia@example.test`, { mobile: '5190001', city: 'INSS' }, [...middle.split(';').filter(title => title !== 'Órgão'), 'Celular', 'E-mail'], { fora: [['E-mail', 'Órgão']] }
+    `Cliente;Telefone;${middle};Celular;E-mail`, `Ana Teste;5190001;${middle.split(';').map(title => ({ Órgão: 'INSS', WhatsApp: '5190003' })[title] || 'x').join(';')};5190002;bia@example.test`, { mobile: '5190001', city: 'INSS' }, [...middle.split(';').filter(title => title !== 'Órgão'), 'Celular', 'E-mail'], { fora: middle === 'Órgão;Profissão;RG' ? [['E-mail', 'Órgão'], ['Profissão', 'Órgão']] : [['E-mail', 'Órgão']] }
   ]),
   ['Órgão;RG;Telefone;E-mail;Cliente;Celular', 'INSS;x;5190002;bia@example.test;Ana Teste;5190001', { mobile: '5190001', city: 'INSS' }, ['RG', 'Telefone', 'E-mail'], { fora: [['E-mail', 'Órgão']] }],
   ['Órgão;RG;Telefone;Cliente;Celular;E-mail', 'INSS;x;5190002;Ana Teste;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test', city: 'INSS' }, ['RG', 'Telefone']],

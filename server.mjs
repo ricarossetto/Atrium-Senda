@@ -1192,7 +1192,14 @@ const handleInpiRequest = createInpiHttpHandler({
     if (envelope?.state) await saveAppStateDirect(envelope.state, envelope.revision || null);
   },
   readJson,
-  json
+  json,
+  getMonitoringPreference: session => {
+    const wsId = session?.workspaceId || currentWorkspaceId();
+    const workspaceMonitoringPreference = typeof security.workspaceJudicialMonitoringEnabled === 'function'
+      ? security.workspaceJudicialMonitoringEnabled(wsId)
+      : undefined;
+    return workspaceMonitoringPreference ?? session?.judicialMonitoringEnabled;
+  }
 });
 async function syncActiveInpiToState(state, { scan = false } = {}) {
   if (!state || !inpiService.isSourceActive(state)) {
