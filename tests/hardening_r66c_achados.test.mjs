@@ -279,3 +279,85 @@ test('R66B-NEW-04: data ISO de tarefa/agenda valida data e hora reais e rejeita 
   assert.equal(impossibleMomentProblem('tasks', task('2099-02-28')), null, 'data only válida permanece aceita');
   assert.equal(impossibleMomentProblem('tasks', task('2099-02-28T25:99:99'), { deadline: '2099-02-28T25:99:99' }), null, 'valor já gravado continua legível');
 });
+
+test('R66C-REV-02: recorrência na borda 9999-12-31 não gira nem gera data inválida', () => {
+  const started = performance.now();
+  assert.deepEqual(expandOccurrences({ frequency: 'daily' }, { startDate: '9999-12-31', from: '9999-12-31', to: '9999-12-31' }), ['9999-12-31']);
+  assert.deepEqual(expandOccurrences({ frequency: 'daily' }, { startDate: '9999-12-30', from: '9999-12-30', to: '9999-12-31' }), ['9999-12-30', '9999-12-31']);
+  for (const frequency of ['weekly', 'monthly', 'yearly']) {
+    assert.deepEqual(expandOccurrences({ frequency }, { startDate: '9999-12-31', from: '9999-12-31', to: '9999-12-31' }), ['9999-12-31'], frequency);
+  }
+  const materialized = materializeSeries({
+    id: 'serie-9999', title: 'Série 9999', date: '9999-12-31',
+    recurrence: { rule: { frequency: 'daily' }, seriesId: 'serie-9999', startDate: '9999-12-31' }
+  }, { from: '9999-12-31', to: '9999-12-31' });
+  assert.deepEqual(materialized.map(item => item.id), ['serie-9999::9999-12-31']);
+  const longWindow = expandOccurrences({ frequency: 'daily' }, { startDate: '2010-01-01', from: '9999-12-01', to: '9999-12-31' });
+  assert.equal(longWindow.length, 31);
+  assert.equal(longWindow.at(-1), '9999-12-31');
+  const openEnded = expandOccurrences({ frequency: 'daily' }, { startDate: '9999-12-31' });
+  assert.deepEqual(openEnded, ['9999-12-31']);
+  for (const value of [...longWindow, ...openEnded]) assert.match(value, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(expandOccurrences({ frequency: 'monthly' }, { startDate: '9999-01-31', from: '9999-12-31', to: '9999-12-31' }), ['9999-12-31']);
+  assert.deepEqual(expandOccurrences({ frequency: 'yearly' }, { startDate: '9999-01-31', from: '9999-12-31', to: '9999-12-31' }), []);
+  assert.ok(performance.now() - started < 1000, 'borda 9999 responde sem laço');
+});
+
+test('R66C-REV-03: processo sigiloso vinculado restringe conclusão de tarefa e audiência por processId', async () => {
+  const WS_REV = 'ws-r66c-rev';
+  const users = [{ id: 'u-admin', username: 'admin', displayName: 'Admin Teste', email: 'admin@example.test', role: 'admin', status: 'active' }];
+  const variants = [
+    ['nivelSigilo', { nivelSigilo: 1 }],
+    ['secrecyLevel', { secrecyLevel: 'Segredo de Justiça (Nível 1)' }],
+    ['secrecy', { secrecy: true }],
+    ['segredoJustica', { segredoJustica: true }],
+    ['tag', { tags: 'segredo-de-justica' }]
+  ];
+  for (const [label, extra] of variants) {
+    const db = new NotificationDatabase({ inMemory: true });
+    try {
+      db.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+      const provider = { getFromAddress: () => 'teste@example.test', checkBudget: () => ({ allowed: true }), sendEmail: async () => ({ providerMessageId: 'sintetica' }) };
+      const service = new NotificationService({ db, provider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => users }, logger: { warn() {} } });
+      const proc = { id: 'proc-s', number: CNJ, scope: 'office', responsibleUserIds: ['u-admin'], ...extra };
+      await service.onTasksCompleted(WS_REV, [{ id: 't1', title: 'TAREFA_SIGILOSA', process: CNJ, client: 'CLIENTE_SIGILOSO', status: 'concluida', completedAt: '2026-12-29T12:00:00Z', scope: 'office' }], { processes: [proc] });
+      const taskEvent = JSON.parse(db.db.prepare("SELECT payload FROM notification_events WHERE event_type = 'TASK_COMPLETED'").get().payload);
+      assert.equal(taskEvent.restricted, true, `conclusão restringe por ${label}`);
+      assert.equal(taskEvent.process, '', `conclusão redige processo por ${label}`);
+      const inbox = service.listTaskCompletionInbox(WS_REV, { id: 'u-admin', username: 'admin', role: 'admin' });
+      assert.equal(inbox[0]?.title, 'Tarefa com acesso restrito', `inbox redige título por ${label}`);
+      assert.equal(inbox[0]?.process, '', `inbox redige processo por ${label}`);
+      await service.dispatchTaskCompletionDigest(WS_REV, users, {}, { now: new Date('2026-12-29T22:00:00Z') });
+      const outbox = db.db.prepare("SELECT payload FROM notification_outbox WHERE event_type = 'TASK_COMPLETED_DIGEST'").get().payload;
+      for (const sensitive of ['TAREFA_SIGILOSA', 'CLIENTE_SIGILOSO', CNJ]) assert.equal(outbox.includes(sensitive), false, `outbox de conclusão não contém ${sensitive} (${label})`);
+
+      const state = { processes: [proc], agenda: [{ id: 'a1', title: 'AUD_SIGILO_VINC', processId: 'proc-s', date: '2026-12-29', time: '10:00', scope: 'office' }] };
+      await service.onNewHearings(WS_REV, [state.agenda[0]]);
+      const hearingEvent = JSON.parse(db.db.prepare("SELECT payload FROM notification_events WHERE event_type = 'HEARING_NEW'").get().payload);
+      assert.equal(hearingEvent.processId, 'proc-s', `payload da audiência preserva processId (${label})`);
+      db.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+      await service.dispatchScheduledBulletins(WS_REV, users, state, { now: new Date('2026-12-29T15:00:00Z') });
+      const row = db.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+      const bulletin = db.getOutboxItemById(row.id).payload;
+      const blob = JSON.stringify(bulletin);
+      assert.equal(blob.includes('AUD_SIGILO_VINC'), false, `boletim não vaza título da audiência (${label})`);
+      assert.match(bulletin.html, /Compromisso com acesso restrito/, `boletim redige audiência (${label})`);
+    } finally {
+      db.close();
+    }
+  }
+
+  // Exceção: processo particular restricted do próprio dono não redige a tarefa privada do dono.
+  const recorded = [];
+  const stub = Object.create(NotificationService.prototype);
+  stub.db = { recordEvent: event => { recorded.push(event); return { isNew: true }; }, purgeTaskCompletionEvents() {} };
+  stub.getWorkspaceUsers = async () => users;
+  const ownerProc = { id: 'p-dona', number: CNJ, scope: 'private', privateOwnerUserId: 'dona', restricted: true };
+  await stub.onTasksCompleted(WS_REV, [{ id: 't-priv', title: 'TAREFA_PRIVADA_DONA', process: CNJ, status: 'concluida', completedAt: '2026-12-29T12:00:00Z', scope: 'private', privateOwnerUserId: 'dona' }], { processes: [ownerProc] });
+  assert.equal(recorded[0].payload.restricted, false, 'particular do dono não redige tarefa privada do dono');
+  assert.equal(recorded[0].payload.title, 'TAREFA_PRIVADA_DONA');
+  recorded.length = 0;
+  await stub.onTasksCompleted(WS_REV, [{ id: 't-livre', title: 'TAREFA_LIVRE', process: CNJ, status: 'concluida', completedAt: '2026-12-29T12:00:00Z', scope: 'office' }], { processes: [{ id: 'proc-livre', number: CNJ, scope: 'office' }] });
+  assert.equal(recorded[0].payload.restricted, false, 'processo do escritório sem sigilo não redige');
+  assert.equal(recorded[0].payload.title, 'TAREFA_LIVRE');
+});
