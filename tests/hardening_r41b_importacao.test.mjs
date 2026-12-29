@@ -27,9 +27,9 @@ const people = ({ contacts }) => contacts.map(({ name, document, mobile }) => [n
 
 test('R39F-F-06 e R41A-P3-01: planilha só de contatos não cria processo nem tarefa', async () => {
   const official = await read('Nome;CPF/CNPJ;Telefone / WhatsApp;E-mail;Cidade;Estado;Profissão', 'Ana Teste;000.000.001-91;(51) 90000-0001;ana@example.test;Porto Alegre;RS;Dentista', 'Bia Teste;000.000.002-72;(51) 90000-0002;bia@example.test;Canoas;RS;Aposentada');
-  assert.deepEqual([official.processes, official.tasks, official.notices], [[], [], []]);
-  assert.deepEqual(official.contacts.map(item => [item.name, item.document, item.mobile, item.email, item.city]), [
-    ['Ana Teste', '000.000.001-91', '(51) 90000-0001', 'ana@example.test', 'Porto Alegre'], ['Bia Teste', '000.000.002-72', '(51) 90000-0002', 'bia@example.test', 'Canoas']
+  assert.deepEqual([official.processes, official.tasks, official.notices, official.unusedColumns], [[], [], [], []]);
+  assert.deepEqual(official.contacts.map(item => [item.name, item.document, item.mobile, item.email, item.city, item.state, item.profession]), [
+    ['Ana Teste', '000.000.001-91', '(51) 90000-0001', 'ana@example.test', 'Porto Alegre', 'RS', 'Dentista'], ['Bia Teste', '000.000.002-72', '(51) 90000-0002', 'bia@example.test', 'Canoas', 'RS', 'Aposentada']
   ]);
   for (const column of ['Cidade', 'Etapa', 'Fase', 'Assunto', 'Número', 'Protocolo', 'Título de eleitor', 'Título', 'Atividade', 'Prazo', 'Vencimento', 'Classe']) {
     for (const value of ['123', 'Valor Teste', '10/01/2099']) {

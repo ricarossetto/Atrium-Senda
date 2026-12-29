@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-28T10:32:57.084Z",
+  "generatedAt": "2026-12-29T04:38:52.717Z",
   "assets": {
     "assets/icons/atrium-logo-light.svg|3.5.0": "8ca4879d91c16b93",
     "assets/icons/atrium-logo.svg|3.5.0": "57aefeb535bb88fe",
@@ -47,8 +47,8 @@
     "css/views/ui-v2/tokens.css|3.5.1-ui.1": "8e8fd48b09c95a8f",
     "css/views/ui-v2/totp-guide.css|3.5.0": "523bdbd873e31905",
     "js/app/boot-guard.js|3.5.0": "3c38e2a91a6f4643",
-    "js/app/bootstrap.js|3.6.1-r44b.1": "feca91e0aae54657",
-    "js/auth.js|3.6.1-r41j.1": "0523a44bf51e48b4",
+    "js/app/bootstrap.js|3.6.1-r61b.1": "d36df62ce8f841f1",
+    "js/auth.js|3.6.1-r61b.1": "c2a999df4b5399f1",
     "js/components/field-suggest.js|3.5.0": "208da1a4f6d90577",
     "js/components/global-search.js|3.6.1-r42c.1": "1ee18a670b02ccbd",
     "js/components/landing.js|3.5.0": "ba77a7bcbbadbabb",
@@ -145,7 +145,7 @@
     "js/features/tasks.js|3.6.1-r42i.7": "8be26641efdac663",
     "js/jsqr.js|3.5.0": "bc40c8a15196236b",
     "js/office-data.js|3.5.0": "9106b22759504d7d",
-    "js/portal.js|3.6.1-r44b.1": "2fd136317324198b",
+    "js/portal.js|3.6.1-r61b.1": "0cf6c3f9363f97db",
     "js/prompts-data.js|3.5.0": "93a3b5e7a2d71934",
     "js/runtime-config.js|3.5.0": "78134f5278af8d68",
     "js/skills-data.js|3.5.0": "f67a9f30a030cab6",

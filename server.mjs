@@ -9576,6 +9576,29 @@ Diretrizes essenciais:
       // silenciosos no servidor (07h/12h/19h BRT) e não passam por esta rota.
       const syncTrigger = 'manual';
       const wsId = currentWorkspaceId();
+      const syncRequestTrigger = String(req.headers['x-atrium-sync-trigger'] || '').trim().toLowerCase();
+      const firstAccessSync = syncRequestTrigger === 'first-access';
+      const workspaceMonitoringPreference = typeof security.workspaceJudicialMonitoringEnabled === 'function'
+        ? security.workspaceJudicialMonitoringEnabled(wsId)
+        : undefined;
+      const monitoringPreference = workspaceMonitoringPreference ?? syncSession.judicialMonitoringEnabled;
+      // O primeiro acesso automático depende da escolha do onboarding persistida
+      // no perfil: sem monitoramento aceito, nenhuma coleta (DJEN/INPI) é iniciada.
+      if (firstAccessSync && monitoringPreference !== true) {
+        return json(res, 200, {
+          ok: true,
+          skipped: true,
+          reason: 'monitoring-disabled',
+          message: 'O monitoramento automático está desativado. Nenhuma busca foi iniciada.',
+          imported: 0,
+          events: [],
+          tasks: [],
+          intimations: [],
+          processes: [],
+          contacts: [],
+          sources: []
+        });
+      }
       const judicialOrch = await judicialOrchestratorForCurrentWorkspace();
       const existingStatus = judicialOrch.getEprocSyncJobStatus(wsId);
 
@@ -9653,7 +9676,13 @@ Diretrizes essenciais:
         const envelope = await readAppStateEnvelope();
         if (envelope?.state) appState = envelope.state;
       } catch { /* sem estado salvo */ }
-      if (appState && inpiService.isSourceActive(appState)) {
+      // Workspace sem monitoramento automático só consulta a RPI quando a fonte
+      // INPI foi habilitada explicitamente no estado; o padrão legado não dispara o scanner.
+      const monitoringOptedOut = monitoringPreference === false;
+      const inpiExplicitlyEnabled = Array.isArray(appState?.sources)
+        && appState.sources.some(item => item?.id === 'inpi-rpi' && item?.active === true);
+      const inpiAllowedForSync = !monitoringOptedOut || inpiExplicitlyEnabled;
+      if (inpiAllowedForSync && appState && inpiService.isSourceActive(appState)) {
         try {
           // A ação manual consulta a RPI ativa; ciclos automáticos apenas
           // reconciliam o dashboard já coletado e preservam a cadência semanal.
@@ -9736,7 +9765,7 @@ Diretrizes essenciais:
           if (index >= 0) sources[index] = { ...sources[index], ...record };
           else sources.push(record);
         };
-        if (appState && inpiService.isSourceActive(appState)) {
+        if (inpiAllowedForSync && appState && inpiService.isSourceActive(appState)) {
           const inpiAdded = Number(inpiSyncResult?.added || inpiSyncResult?.syncedToIntimations || 0);
           setSource(['inpi-rpi'], {
             id: 'inpi-rpi',

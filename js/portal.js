@@ -1488,12 +1488,12 @@ function getAssistantContextSearchComponent() {
       this.checkA1Onboarding();
       this.checkSetupWizard();
       installGlobalErrorReporting();
-      // Sincronização automática: apenas no primeiro acesso (conta recém-criada).
+      // Sincronização automática: apenas no primeiro acesso com monitoramento aceito.
       // Os ciclos seguintes são silenciosos no servidor (07h/19h BRT) ou por ação
       // explícita no botão Sincronizar. Recarregar a página nunca sincroniza.
       if (stateReady && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
         window.sessionStorage.removeItem('atrium_initial_sync_pending');
-        void this.runFirstSync();
+        if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled === true) void this.runFirstSync();
       }
 
       const initialFromPath = viewFromPathname(window.location.pathname);
@@ -3082,10 +3082,11 @@ function getAssistantContextSearchComponent() {
     // andamento e o resultado real (publicações encontradas, nenhuma ou falha); vale só
     // nesta sessão e não muda a regra de quando a coleta roda.
     async runFirstSync() {
+      if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled !== true) return;
       this.firstSync = { status: 'running' };
       this.renderDashboard?.();
       let ok = false;
-      try { ok = await this.syncAll({ silent: false, trigger: 'manual' }); } catch { ok = false; }
+      try { ok = await this.syncAll({ silent: false, trigger: 'first-access' }); } catch { ok = false; }
       this.firstSync = ok === false ? { status: 'failed', message: '' } : { status: 'done' };
       this.renderDashboard?.();
     },
@@ -3604,7 +3605,7 @@ function getAssistantContextSearchComponent() {
           App.syncViewUrl(App.currentView);
           if (App.isStateReadyForRender() && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
             window.sessionStorage.removeItem('atrium_initial_sync_pending');
-            void App.runFirstSync();
+            if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled === true) void App.runFirstSync();
           }
           return;
         }
