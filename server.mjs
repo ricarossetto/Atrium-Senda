@@ -5698,6 +5698,27 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null, { allowLegac
     } catch (error) {
       throw invalidBackup(`O estado contido no backup não pôde ser migrado: ${error.message}`);
     }
+  } else {
+    try {
+      validateAppState(restoredState, CURRENT_SCHEMA_VERSION);
+    } catch (error) {
+      if (error instanceof FutureSchemaError) throw error;
+      // Schema corrente com registro que a abertura tolera (ex.: data de processo em
+      // DD/MM/AAAA convertida para ISO com legacy<Campo>): aplica a mesma normalização
+      // tolerante do boot/import-legacy. Registro sem conserto possível continua
+      // recusando o backup inteiro, sem restauração parcial de acervo corrompido.
+      let migration = null;
+      try {
+        migration = runStateMigrations(restoredState, APP_VERSION);
+      } catch {
+        migration = null;
+      }
+      if (!migration || (migration.isolatedRecords || []).length > 0) {
+        throw invalidBackup(`O estado contido no backup é inválido: ${error.message}`);
+      }
+      restoredState = migration.state;
+      isolatedRecords = migration.isolatedRecords;
+    }
   }
 
   try {
