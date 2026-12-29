@@ -464,3 +464,92 @@ test('R66D-REV-03: recorrência mensal e anual preserva anos 0001–0099 e a bor
     ['9999-12-01']
   );
 });
+
+async function dispatchPublicationAndReadOutbox(ws, processes, intimations) {
+  const db = new NotificationDatabase({ inMemory: true });
+  try {
+    db.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+    const service = new NotificationService({ db, provider: stubProvider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => ADMIN_USERS }, logger: { warn() {} } });
+    await service.onNewPublications(ws, intimations);
+    db.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+    await service.dispatchScheduledBulletins(ws, ADMIN_USERS, { processes, intimations, agenda: [] }, { now: new Date('2026-12-29T15:00:00Z') });
+    const row = db.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+    return db.getOutboxItemById(row.id).payload;
+  } finally {
+    db.close();
+  }
+}
+
+test('R66E-REV-01: outbox e aviso mínimo de publicação restrita não carregam CNJ/processId/proveniência', async () => {
+  const secretProc = { id: 'proc-s', number: CNJ, scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 1 };
+  const secretPub = {
+    id: 'pub1', externalId: 'ext1', process: CNJ, processId: 'proc-s', scope: 'office',
+    court: 'TJRS', county: 'COMARCA_SIGILOSA', courtUnit: 'VARA_SIGILOSA', actionClass: 'CLASSE_SIGILOSA', term: 'TERMO_SIGILOSO',
+    text: 'TEOR_SIGILOSO_PUB', fullText: 'INTEGRA_SIGILOSA_PUB', client: 'CLIENTE_SIGILOSO_PUB'
+  };
+  const secretPayload = await dispatchPublicationAndReadOutbox('ws-r66e-pub', [secretProc], [secretPub]);
+  const secretBlob = JSON.stringify(secretPayload);
+  for (const sensitive of ['TEOR_SIGILOSO_PUB', 'INTEGRA_SIGILOSA_PUB', 'CLIENTE_SIGILOSO_PUB', 'CLASSE_SIGILOSA', 'TERMO_SIGILOSO', CNJ, 'proc-s', 'COMARCA_SIGILOSA', 'VARA_SIGILOSA', 'TJRS']) {
+    assert.equal(secretBlob.includes(sensitive), false, `outbox restrito não contém ${sensitive}`);
+  }
+  const secretEvent = secretPayload.events.find(event => event.event_type === 'PUBLICATION_NEW');
+  assert.equal(secretEvent.payload.id, 'pub1');
+  assert.equal(secretEvent.payload.externalId, 'ext1');
+  assert.equal(secretEvent.payload.restricted, true);
+  assert.equal(secretEvent.payload.process, undefined);
+  assert.equal(secretEvent.payload.processId, undefined);
+  assert.match(secretPayload.html, /Publicação com acesso restrito/);
+  assert.match(secretPayload.text, /Publicação com acesso restrito/);
+
+  const openProc = { id: 'proc-aberto', number: '5001111-00.2026.8.21.0002', scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 0 };
+  const openPub = {
+    id: 'pub2', externalId: 'ext2', process: openProc.number, processId: 'proc-aberto', scope: 'office',
+    court: 'TJRS', county: 'COMARCA_ABERTA', text: 'TEOR_ABERTO_PUB', fullText: 'INTEGRA_ABERTA_PUB'
+  };
+  const openPayload = await dispatchPublicationAndReadOutbox('ws-r66e-pub-open', [openProc], [openPub]);
+  const openBlob = JSON.stringify(openPayload);
+  for (const expected of [openProc.number, 'proc-aberto', 'COMARCA_ABERTA', 'TEOR_ABERTO_PUB', 'INTEGRA_ABERTA_PUB', 'ext2']) {
+    assert.equal(openBlob.includes(expected), true, `outbox não restrito preserva ${expected}`);
+  }
+});
+
+test('R66E-REV-02: outbox de movimento restrito redige link/url/route e preserva o não restrito', async () => {
+  const restrictedLink = 'https://example.test/mov/LINK_SIGILOSO_PATH';
+  const db = new NotificationDatabase({ inMemory: true });
+  try {
+    db.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+    const service = new NotificationService({ db, provider: stubProvider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => ADMIN_USERS }, logger: { warn() {} } });
+    const secretProc = { id: 'proc-s', number: CNJ, scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 1 };
+    await service.onNewMovements('ws-r66e-mov-link', [{ process: CNJ, processId: 'proc-s', date: '2026-12-29', description: 'ANDAMENTO_SIGILOSO', source: 'PJe', link: restrictedLink }], { processes: [secretProc] });
+    db.db.prepare("UPDATE notification_events SET payload = json_set(payload, '$.url', ?) WHERE event_type = 'MOVEMENT_NEW'").run(restrictedLink);
+    db.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+    await service.dispatchScheduledBulletins('ws-r66e-mov-link', ADMIN_USERS, { processes: [secretProc], agenda: [] }, { now: new Date('2026-12-29T15:00:00Z') });
+    const row = db.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+    const payload = db.getOutboxItemById(row.id).payload;
+    const blob = JSON.stringify(payload);
+    for (const sensitive of ['LINK_SIGILOSO_PATH', CNJ, 'proc-s', 'ANDAMENTO_SIGILOSO']) assert.equal(blob.includes(sensitive), false, `outbox restrito de movimento não contém ${sensitive}`);
+    const movementEvent = payload.events.find(event => event.event_type === 'MOVEMENT_NEW');
+    assert.equal(movementEvent.payload.link, '');
+    assert.equal(movementEvent.payload.url, '');
+    assert.equal(movementEvent.payload.restricted, true);
+    assert.match(payload.html, /Movimentação em processo com acesso restrito/);
+  } finally {
+    db.close();
+  }
+
+  const openDb = new NotificationDatabase({ inMemory: true });
+  try {
+    openDb.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+    const service = new NotificationService({ db: openDb, provider: stubProvider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => ADMIN_USERS }, logger: { warn() {} } });
+    const openProc = { id: 'proc-aberto', number: '5001111-00.2026.8.21.0002', scope: 'office', responsibleUserIds: ['u-admin'] };
+    const openLink = 'https://example.test/mov/LINK_ABERTO_PATH';
+    await service.onNewMovements('ws-r66e-mov-open', [{ process: openProc.number, processId: 'proc-aberto', date: '2026-12-29', description: 'ANDAMENTO_ABERTO', source: 'PJe', link: openLink }], { processes: [openProc] });
+    openDb.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+    await service.dispatchScheduledBulletins('ws-r66e-mov-open', ADMIN_USERS, { processes: [openProc], agenda: [] }, { now: new Date('2026-12-29T15:00:00Z') });
+    const row = openDb.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+    const openBlob = JSON.stringify(openDb.getOutboxItemById(row.id).payload);
+    for (const expected of [openLink, openProc.number, 'ANDAMENTO_ABERTO']) assert.equal(openBlob.includes(expected), true, `outbox não restrito de movimento preserva ${expected}`);
+  } finally {
+    openDb.close();
+  }
+});
