@@ -2274,7 +2274,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
 
   const current = options.currentEnvelope ?? await readAppStateEnvelope();
   if (current.revision && expectedRevision !== current.revision) {
-    throw Object.assign(new Error('Os dados foram atualizados em outra aba ou pelo importador. Recarregue a Central antes de salvar.'), { statusCode: 409 });
+    throw Object.assign(new Error('Os dados foram atualizados em outra aba ou pelo importador. Recarregue a Central antes de salvar.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: current.revision });
   }
   if (current.state !== value && current.state?.audit && Array.isArray(current.state.audit)) {
     const mergedAudit = [...(value.audit || [])];

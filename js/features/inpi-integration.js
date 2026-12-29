@@ -530,7 +530,11 @@ export function createInpiIntegrationFeature({
         if (!response.ok) {
           throw new Error(payload.message || 'Falha ao executar varredura.');
         }
-        showToast(payload.message || 'Varredura da RPI concluída com sucesso.', 'success');
+        const skipped = payload.skipped === true;
+        showToast(
+          payload.message || (skipped ? 'Varredura não iniciada.' : 'Varredura da RPI concluída com sucesso.'),
+          skipped ? 'warning' : 'success'
+        );
         if (store?.load) await store.load();
         windowRef?.Atrium?.App?.renderAll?.();
         await this.loadData();
