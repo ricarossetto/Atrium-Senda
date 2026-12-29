@@ -22,6 +22,8 @@ import { migrate11To12 } from '../lib/state-migrations.mjs';
 import { appendDjenItem } from '../collector/adapters/djen.mjs';
 import { applyRecurrenceEdit, expandOccurrences, materializeSeries } from '../js/core/recurrence.js';
 import { impossibleMomentProblem, isValidCalendarIsoDate } from '../lib/state-record-rules.mjs';
+import { office, PASSWORD } from './r39-office.mjs';
+import { postJson } from './helpers.mjs';
 
 const CNJ = '5000000-00.2026.8.21.0001';
 const WS = 'ws-r66c';
@@ -551,5 +553,130 @@ test('R66E-REV-02: outbox de movimento restrito redige link/url/route e preserva
     for (const expected of [openLink, openProc.number, 'ANDAMENTO_ABERTO']) assert.equal(openBlob.includes(expected), true, `outbox não restrito de movimento preserva ${expected}`);
   } finally {
     openDb.close();
+  }
+});
+
+test('P2-R70A-01: inbox HTTP redige tarefa restrita por nível/flag/tag/processo vinculado para admin e colaboradora', async () => {
+  const CNJ_SELF = '5007000-11.2026.8.21.0001';
+  const CNJ_NIVEL = '5007000-22.2026.8.21.0002';
+  const CNJ_TAG = '5007000-33.2026.8.21.0003';
+  const CNJ_OPEN = '5007000-44.2026.8.21.0004';
+  const COLAB_PASSWORD = 'Senha-Colab-QA70B-2026!';
+  const context = await office();
+  try {
+    let res = await fetch(context.url('/api/auth/users'), { headers: { Cookie: context.headers.Cookie } });
+    const admin = (await res.json()).users.find(user => user.username === 'titular.r39');
+    assert.ok(admin?.id, 'admin titular localizado');
+
+    res = await postJson(context.url('/api/auth/register'), {
+      username: 'colab.qa70b',
+      displayName: 'Colaboradora QA70B',
+      email: 'colab.qa70b@example.test',
+      password: COLAB_PASSWORD,
+      officeRoleId: 'associate',
+      memberKind: 'lawyer'
+    }, context.headers);
+    assert.equal(res.status, 200, await res.clone().text());
+    const registration = await res.json();
+    res = await postJson(context.url('/api/auth/register/verify'), { setupToken: registration.setupToken, skipMfa: true });
+    assert.equal(res.status, 200, await res.clone().text());
+
+    res = await fetch(context.url('/api/auth/users'), { headers: { Cookie: context.headers.Cookie } });
+    const colab = (await res.json()).users.find(user => user.username === 'colab.qa70b');
+    assert.ok(colab?.id, 'colaboradora cadastrada');
+    res = await postJson(context.url('/api/auth/users/manage'), { userId: colab.id, status: 'active', password: PASSWORD }, context.headers);
+    assert.equal(res.status, 200, await res.clone().text());
+
+    const loginRes = await postJson(context.url('/api/auth/login'), { username: 'colab.qa70b', password: COLAB_PASSWORD });
+    const login = await loginRes.json();
+    assert.equal(loginRes.status, 200, JSON.stringify(login));
+    const colabHeaders = { Cookie: loginRes.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': login.csrfToken };
+
+    res = await fetch(context.url('/api/office'), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...context.headers },
+      body: JSON.stringify({ accessMode: 'enforced' })
+    });
+    assert.equal(res.status, 200, await res.text());
+
+    const processes = [
+      { id: 'proc-self', number: CNJ_SELF, scope: 'office', client: 'CLIENTE_PROC_SELF_QA70B', responsibleUserIds: [admin.id], assignedTeamIds: [] },
+      { id: 'proc-nivel', number: CNJ_NIVEL, scope: 'office', client: 'CLIENTE_PROC_NIVEL_QA70B', responsibleUserIds: [admin.id], assignedTeamIds: [], nivelSigilo: 1 },
+      { id: 'proc-tag', number: CNJ_TAG, scope: 'office', client: 'CLIENTE_PROC_TAG_QA70B', responsibleUserIds: [admin.id], assignedTeamIds: [], tags: 'segredo-de-justica' },
+      { id: 'proc-aberto', number: CNJ_OPEN, scope: 'office', client: 'CLIENTE_PROC_ABERTO_QA70B', responsibleUserIds: [admin.id], assignedTeamIds: [] }
+    ];
+    const openTasks = [
+      { id: 't-self-nivel', title: 'TAREFA_RESTRITA_NIVEL_QA70B', client: 'CLIENTE_RESTRITO_NIVEL_QA70B', status: 'andamento', priority: 'normal', process: CNJ_SELF, processId: 'proc-self', nivelSigilo: 1, assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-self-flag', title: 'TAREFA_RESTRITA_FLAG_QA70B', client: 'CLIENTE_RESTRITO_FLAG_QA70B', status: 'andamento', priority: 'normal', process: '', processId: '', restricted: true, assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-self-tag', title: 'TAREFA_RESTRITA_TAG_QA70B', client: 'CLIENTE_RESTRITO_TAG_QA70B', status: 'andamento', priority: 'normal', process: CNJ_SELF, processId: 'proc-self', tags: 'segredo-de-justica', assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-proc-nivel', title: 'TAREFA_RESTRITA_PROC_NIVEL_QA70B', client: 'CLIENTE_RESTRITO_PROC_NIVEL_QA70B', status: 'andamento', priority: 'normal', process: CNJ_NIVEL, processId: 'proc-nivel', assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-proc-tag', title: 'TAREFA_RESTRITA_PROC_TAG_QA70B', client: 'CLIENTE_RESTRITO_PROC_TAG_QA70B', status: 'andamento', priority: 'normal', process: CNJ_TAG, processId: 'proc-tag', assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-open-proc', title: 'TAREFA_ABERTA_PROCESSO_QA70B', client: 'CLIENTE_ABERTO_PROCESSO_QA70B', status: 'andamento', priority: 'normal', process: CNJ_OPEN, processId: 'proc-aberto', assigneeUserId: colab.id, followerUserIds: [admin.id] },
+      { id: 't-open-client', title: 'TAREFA_ABERTA_CLIENTE_QA70B', client: 'CLIENTE_ABERTO_CLIENTE_QA70B', status: 'andamento', priority: 'normal', process: '', processId: '', assigneeUserId: colab.id, followerUserIds: [admin.id] }
+    ];
+    await context.save(state => ({ ...state, processes, tasks: openTasks }));
+
+    for (const process of processes) {
+      const current = await context.state();
+      res = await postJson(context.url(`/api/processes/${process.id}/access-grants`), {
+        userId: colab.id, reason: 'Concessão sintética QA70B', expectedRevision: current.revision
+      }, context.headers);
+      const grant = await res.json();
+      assert.equal(res.status, 200, `${process.id}: ${JSON.stringify(grant)}`);
+    }
+
+    const completedAt = new Date().toISOString();
+    await context.save(state => ({
+      ...state,
+      tasks: state.tasks.map(task => ({ ...task, status: 'concluida', completedAt }))
+    }));
+
+    const expectedIds = openTasks.map(task => task.id);
+    const readInbox = async headers => {
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        const inboxRes = await fetch(context.url('/api/notifications/inbox'), { headers: { Accept: 'application/json', ...headers } });
+        assert.equal(inboxRes.status, 200);
+        const body = await inboxRes.json();
+        const items = Array.isArray(body.notifications) ? body.notifications : [];
+        if (expectedIds.every(id => items.some(item => item.taskId === id))) return items;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      assert.fail('inbox não recebeu todas as notificações de conclusão');
+    };
+    const restrictedSensitive = [
+      ['t-self-nivel', ['TAREFA_RESTRITA_NIVEL_QA70B', 'CLIENTE_RESTRITO_NIVEL_QA70B', CNJ_SELF]],
+      ['t-self-flag', ['TAREFA_RESTRITA_FLAG_QA70B', 'CLIENTE_RESTRITO_FLAG_QA70B']],
+      ['t-self-tag', ['TAREFA_RESTRITA_TAG_QA70B', 'CLIENTE_RESTRITO_TAG_QA70B', CNJ_SELF]],
+      ['t-proc-nivel', ['TAREFA_RESTRITA_PROC_NIVEL_QA70B', 'CLIENTE_RESTRITO_PROC_NIVEL_QA70B', CNJ_NIVEL]],
+      ['t-proc-tag', ['TAREFA_RESTRITA_PROC_TAG_QA70B', 'CLIENTE_RESTRITO_PROC_TAG_QA70B', CNJ_TAG]]
+    ];
+    const inspect = async (label, headers) => {
+      const items = await readInbox(headers);
+      const blob = JSON.stringify(items);
+      for (const [taskId, sensitive] of restrictedSensitive) {
+        const item = items.find(entry => entry.taskId === taskId);
+        assert.ok(item, `${label} recebeu notificação de ${taskId}`);
+        assert.equal(item.title, 'Tarefa com acesso restrito', `${label} redige título de ${taskId}`);
+        assert.equal(item.process, '', `${label} redige processo de ${taskId}`);
+        for (const value of sensitive) {
+          assert.equal(blob.includes(value), false, `${label} inbox não contém ${value} (${taskId})`);
+          assert.equal(JSON.stringify(item).includes(value), false, `${label} notificação não contém ${value} (${taskId})`);
+        }
+      }
+      const openProc = items.find(entry => entry.taskId === 't-open-proc');
+      assert.ok(openProc, `${label} recebeu notificação aberta com processo`);
+      assert.equal(openProc.title, 'TAREFA_ABERTA_PROCESSO_QA70B', `${label} preserva título aberto`);
+      assert.equal(openProc.process, CNJ_OPEN, `${label} preserva processo aberto`);
+      assert.ok(openProc.detail.includes(CNJ_OPEN), `${label} preserva processo no detalhe aberto`);
+      const openClient = items.find(entry => entry.taskId === 't-open-client');
+      assert.ok(openClient, `${label} recebeu notificação aberta com cliente`);
+      assert.equal(openClient.title, 'TAREFA_ABERTA_CLIENTE_QA70B', `${label} preserva título aberto sem processo`);
+      assert.equal(openClient.process, '', `${label} mantém processo vazio no aberto`);
+      assert.ok(openClient.detail.includes('CLIENTE_ABERTO_CLIENTE_QA70B'), `${label} preserva cliente no detalhe aberto`);
+    };
+    await inspect('admin', context.headers);
+    await inspect('colaboradora', colabHeaders);
+  } finally {
+    await context.end();
   }
 });

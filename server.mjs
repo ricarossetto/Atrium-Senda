@@ -77,6 +77,7 @@ import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-exp
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
 import { transferMemberWork } from './lib/office/member-offboarding.mjs';
+import { linkedRegistrations } from './lib/office/process-registrations.mjs';
 import { applyAuditScopes, auditRecords, auditTarget, groupIdsByAuditScope } from './lib/office/audit-scope.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections, suppressionAccess } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
@@ -153,7 +154,7 @@ import { parseKnownIssuesStats } from './lib/admin/known-issues-stats.mjs';
 import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSummary, callCompatibleProvider } from './lib/ai/providers.mjs';
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
-import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
+import { applyPublicationWorkAction, isPublicationRestricted, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
 import { mergeExternalIntimations, mergeRecordsByIdentity } from './lib/publications/intimation-merge.mjs';
 import {
   normalizeExternalContactsForGate,
@@ -6811,6 +6812,7 @@ const server = http.createServer(async (req, res) => {
         const termsById = monitoringTermsById(rawState.terms);
         const scopeIndices = { termsById, processIndex, contactIndex };
         const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
+        const linkedProcessesOf = linkedRegistrations(rawState.processes);
         return items.filter(item => {
           const isPublicationOrigin = Boolean(
             item?.fromPublication
@@ -6830,8 +6832,19 @@ const server = http.createServer(async (req, res) => {
           if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
           return accessMode !== 'enforced' || canAccessTask(session, task, processIndex, teams);
         }).map(item => {
-          // Título, processo e cliente vêm da tarefa como está hoje, não da cópia antiga.
           const task = tasksById.get(String(item.taskId));
+          const restricted = isPublicationRestricted(task)
+            || linkedProcessesOf(task).processes.some(process => process && process.scope !== 'private' && !process.privateOwnerUserId && isPublicationRestricted(task, process))
+            || (item.title === 'Tarefa com acesso restrito' && !item.process);
+          if (restricted) {
+            return {
+              ...item,
+              title: 'Tarefa com acesso restrito',
+              process: '',
+              detail: item.actor ? `Concluída por ${item.actor}` : ''
+            };
+          }
+          // Título, processo e cliente vêm da tarefa como está hoje, não da cópia antiga.
           const process = String(task.process || '');
           return {
             ...item,
