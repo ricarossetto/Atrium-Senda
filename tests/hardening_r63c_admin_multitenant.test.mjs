@@ -229,6 +229,14 @@ test('R63B-P3-01: offboarding transfere processo atribuído só por equipe e lib
         {
           id: 'proc-shared-team-r63c', number: '5021000-12.2026.8.21.0001', client: 'Cliente Teste',
           responsible: '', responsibleUserIds: [], assignedTeamIds: [sharedTeam.id], assignmentStatus: 'assigned'
+        },
+        {
+          id: 'proc-grant-target-r63c', number: '5021000-14.2026.8.21.0001', client: 'Cliente Teste',
+          responsible: replacement.displayName, responsibleUserIds: [replacement.id], assignedTeamIds: [],
+          accessGrants: [
+            { userId: target.id, reason: 'Concessão sintética ao alvo', grantedBy: principal.id, grantedAt: '2026-12-01T12:00:00.000Z' },
+            { userId: replacement.id, reason: 'Concessão legítima à substituta', grantedBy: principal.id, grantedAt: '2026-12-01T12:00:00.000Z' }
+          ]
         }
       ]
     }));
@@ -276,6 +284,10 @@ test('R63B-P3-01: offboarding transfere processo atribuído só por equipe e lib
     const shared = after.processes.find(item => item.id === 'proc-shared-team-r63c');
     assert.deepEqual(shared.responsibleUserIds, [replacement.id], 'processo da equipe compartilhada também é transferido');
     assert.deepEqual(shared.assignedTeamIds, [sharedTeam.id], 'equipe compartilhada permanece atribuída');
+    const grantProcess = after.processes.find(item => item.id === 'proc-grant-target-r63c');
+    assert.deepEqual((grantProcess.accessGrants || []).map(grant => grant.userId), [replacement.id],
+      'concessão individual do membro desligado é removida sem apagar as demais');
+    assert.deepEqual(grantProcess.responsibleUserIds, [replacement.id], 'limpeza de concessão não altera o responsável');
     const persisted = await readPersistedDefaultState(server);
     const privateProcess = persisted.processes.find(item => item.id === 'proc-private-target-r63c');
     assert.equal(privateProcess.scope, 'private');
@@ -330,6 +342,14 @@ test('R63B-P4-01: exclusão de usuário remove vínculos e não deixa IDs órfã
         {
           id: 'proc-doomed-team', number: '5021000-22.2026.8.21.0001', client: 'Cliente Teste',
           responsible: '', responsibleUserIds: [], assignedTeamIds: [team.id]
+        },
+        {
+          id: 'proc-doomed-grant', number: '5021000-23.2026.8.21.0001', client: 'Cliente Teste',
+          responsible: '', responsibleUserIds: [], assignedTeamIds: [],
+          accessGrants: [
+            { userId: doomed.id, reason: 'Concessão sintética ao excluído', grantedBy: principal.id, grantedAt: '2026-12-01T12:00:00.000Z' },
+            { userId: principal.id, reason: 'Concessão legítima ao titular', grantedBy: principal.id, grantedAt: '2026-12-01T12:00:00.000Z' }
+          ]
         }
       ],
       tasks: [
@@ -372,6 +392,9 @@ test('R63B-P4-01: exclusão de usuário remove vínculos e não deixa IDs órfã
     const teamProcess = after.processes.find(item => item.id === 'proc-doomed-team');
     assert.deepEqual(teamProcess.responsibleUserIds || [], []);
     assert.ok(!(teamProcess.assignedTeamIds || []).includes(team.id), 'equipe vazia é liberada da atribuição');
+    const grantProcess = after.processes.find(item => item.id === 'proc-doomed-grant');
+    assert.deepEqual((grantProcess.accessGrants || []).map(grant => grant.userId), [principal.id],
+      'concessão individual do usuário excluído é removida sem apagar as demais');
     const task = after.tasks.find(item => item.id === 'task-doomed-assignee');
     assert.equal(task.assigneeUserId, '', 'tarefa não pode manter o ID do usuário removido');
     assert.equal(task.responsible, '');
