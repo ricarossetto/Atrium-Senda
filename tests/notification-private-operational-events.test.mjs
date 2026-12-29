@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { NotificationService, EVENT_TYPES } from '../lib/notifications/notification-service.mjs';
 
@@ -46,7 +47,8 @@ test('boletim não registra evento de publicação, audiência, andamento ou pra
     EVENT_TYPES.MOVEMENT_NEW,
     EVENT_TYPES.DEADLINE_CRITICAL
   ]);
-  assert.deepEqual(ids, ['pub-escritorio', 'aud-escritorio', '5000002-00.2026.8.21.0001:2026-10-24:Andamento do escritório', 'task-escritorio']);
+  const movementId = `mov-${createHash('sha256').update('5000002-00.2026.8.21.0001:2026-10-24:Andamento do escritório').digest('hex').slice(0, 16)}`;
+  assert.deepEqual(ids, ['pub-escritorio', 'aud-escritorio', movementId, 'task-escritorio']);
 });
 
 test('registro privado suprimido também fica fora do boletim', async () => {

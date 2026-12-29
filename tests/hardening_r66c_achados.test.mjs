@@ -361,3 +361,106 @@ test('R66C-REV-03: processo sigiloso vinculado restringe conclusão de tarefa e 
   assert.equal(recorded[0].payload.restricted, false, 'processo do escritório sem sigilo não redige');
   assert.equal(recorded[0].payload.title, 'TAREFA_LIVRE');
 });
+
+const ADMIN_USERS = [{ id: 'u-admin', username: 'admin', displayName: 'Admin Teste', email: 'admin@example.test', role: 'admin', status: 'active' }];
+const stubProvider = { getFromAddress: () => 'teste@example.test', checkBudget: () => ({ allowed: true }), sendEmail: async () => ({ providerMessageId: 'sintetica' }) };
+
+async function dispatchHearingAndReadOutbox(processes, agenda) {
+  const db = new NotificationDatabase({ inMemory: true });
+  try {
+    db.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+    const service = new NotificationService({ db, provider: stubProvider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => ADMIN_USERS }, logger: { warn() {} } });
+    await service.onNewHearings('ws-r66e-hearing', [agenda]);
+    db.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+    await service.dispatchScheduledBulletins('ws-r66e-hearing', ADMIN_USERS, { processes, agenda: [agenda] }, { now: new Date('2026-12-29T15:00:00Z') });
+    const row = db.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+    return db.getOutboxItemById(row.id).payload;
+  } finally {
+    db.close();
+  }
+}
+
+test('R66D-REV-01: outbox de audiência restrita redige process/processId/courtUnit e preserva a não restrita', async () => {
+  const secretProc = { id: 'proc-s', number: CNJ, scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 1 };
+  const secretAgenda = { id: 'a1', title: 'AUD_SIGILO_VINC', client: 'CLIENTE_AUD_SIGILOSO', process: CNJ, processId: 'proc-s', courtUnit: 'VARA_SIGILOSA', date: '2026-12-29', time: '10:00', scope: 'office' };
+  const secretPayload = await dispatchHearingAndReadOutbox([secretProc], secretAgenda);
+  const secretBlob = JSON.stringify(secretPayload);
+  for (const sensitive of ['AUD_SIGILO_VINC', 'CLIENTE_AUD_SIGILOSO', CNJ, 'proc-s', 'VARA_SIGILOSA']) {
+    assert.equal(secretBlob.includes(sensitive), false, `outbox restrito não contém ${sensitive}`);
+  }
+  assert.match(secretPayload.html, /Compromisso com acesso restrito/);
+
+  const openProc = { id: 'proc-aberto', number: '5001111-00.2026.8.21.0002', scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 0 };
+  const openAgenda = { id: 'a2', title: 'AUDIENCIA_ABERTA', process: openProc.number, processId: 'proc-aberto', courtUnit: 'VARA_ABERTA', date: '2026-12-29', time: '11:00', scope: 'office' };
+  const openPayload = await dispatchHearingAndReadOutbox([openProc], openAgenda);
+  const openBlob = JSON.stringify(openPayload);
+  for (const expected of ['AUDIENCIA_ABERTA', openProc.number, 'proc-aberto', 'VARA_ABERTA']) {
+    assert.equal(openBlob.includes(expected), true, `outbox não restrito preserva ${expected}`);
+  }
+});
+
+test('R66D-REV-02: id de movimentação é opaco, mantém deduplicação e não expõe descrição no outbox', async () => {
+  const db = new NotificationDatabase({ inMemory: true });
+  try {
+    db.setSetting('notifications_enabled_at', '2026-12-28T00:00:00.000Z');
+    const service = new NotificationService({ db, provider: stubProvider, routingSecret: 'synthetic-routing-secret-test', securityManager: { listUsers: () => ADMIN_USERS }, logger: { warn() {} } });
+    const proc = { id: 'proc-s', number: CNJ, scope: 'office', responsibleUserIds: ['u-admin'], nivelSigilo: 1 };
+    const movement = { process: CNJ, processId: 'proc-s', date: '2026-12-29', description: 'ANDAMENTO_SIGILOSO', source: 'DataJud' };
+    assert.equal((await service.onNewMovements('ws-r66e-mov', [movement], { processes: [proc] })).recorded, 1);
+    assert.equal((await service.onNewMovements('ws-r66e-mov', [movement], { processes: [proc] })).recorded, 0, 'fingerprint continua deduplicando');
+    const event = JSON.parse(db.db.prepare("SELECT payload FROM notification_events WHERE event_type = 'MOVEMENT_NEW'").get().payload);
+    assert.match(event.id, /^mov-[0-9a-f]{16}$/);
+    assert.equal(String(event.id).includes('ANDAMENTO_SIGILOSO'), false);
+    assert.equal(String(event.id).includes('proc-s'), false);
+    assert.equal(String(event.id).includes('2026-12-29'), false);
+    db.db.prepare('UPDATE notification_events SET created_at = ?').run(new Date('2026-12-29T10:00:00Z').toISOString());
+    await service.dispatchScheduledBulletins('ws-r66e-mov', ADMIN_USERS, { processes: [proc], agenda: [] }, { now: new Date('2026-12-29T15:00:00Z') });
+    const row = db.db.prepare("SELECT id FROM notification_outbox WHERE event_type = 'OPERATIONAL_BULLETIN'").get();
+    const payload = db.getOutboxItemById(row.id).payload;
+    const blob = JSON.stringify(payload);
+    for (const sensitive of ['ANDAMENTO_SIGILOSO', CNJ, 'proc-s']) assert.equal(blob.includes(sensitive), false, `outbox restrito não contém ${sensitive}`);
+    assert.match(payload.html, /Movimentação em processo com acesso restrito/);
+  } finally {
+    db.close();
+  }
+});
+
+test('R66D-REV-03: recorrência mensal e anual preserva anos 0001–0099 e a borda 9999', () => {
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '0099-01-31', from: '0099-02-01', to: '0099-02-28' }),
+    ['0099-02-28']
+  );
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '0099-01-31', limit: 4 }),
+    ['0099-01-31', '0099-02-28', '0099-03-31', '0099-04-30']
+  );
+  for (const year of ['0001', '0050', '0099']) {
+    const next = year === '0099' ? '0100' : String(Number(year) + 1).padStart(4, '0');
+    assert.deepEqual(
+      expandOccurrences({ frequency: 'monthly' }, { startDate: `${year}-01-31`, from: `${year}-01-31`, to: `${year}-03-31` }),
+      [`${year}-01-31`, `${year}-02-28`, `${year}-03-31`],
+      `mensal em ${year}`
+    );
+    assert.deepEqual(
+      expandOccurrences({ frequency: 'yearly' }, { startDate: `${year}-02-28`, from: `${year}-01-01`, to: `${next}-12-31` }),
+      [`${year}-02-28`, `${next}-02-28`],
+      `anual em ${year}`
+    );
+  }
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '0099-12-31', from: '0100-01-01', to: '0100-01-31' }),
+    ['0100-01-31']
+  );
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '2026-01-31', limit: 3 }),
+    ['2026-01-31', '2026-02-28', '2026-03-31']
+  );
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '9999-01-31', from: '9999-12-31', to: '9999-12-31' }),
+    ['9999-12-31']
+  );
+  assert.deepEqual(
+    expandOccurrences({ frequency: 'monthly' }, { startDate: '9999-12-01', from: '9999-12-01', to: '9999-12-31' }),
+    ['9999-12-01']
+  );
+});

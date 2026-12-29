@@ -68,12 +68,15 @@ function addDays(dateOnly, days) {
 
 function addMonths(dateOnly, months) {
   const [year, month, day] = dateOnly.split('-').map(Number);
-  const target = new Date(Date.UTC(year, month - 1 + months, 1, 12));
+  // setUTCFullYear evita o mapeamento 0–99 → 1900–1999 de Date.UTC.
+  const target = new Date(Date.UTC(2000, 0, 1, 12));
+  target.setUTCFullYear(year, month - 1 + months, 1);
   if (!Number.isFinite(target.getTime())) return null;
   const targetYear = target.getUTCFullYear();
   if (targetYear < 1 || targetYear > 9999) return null;
-  const lastDay = new Date(Date.UTC(targetYear, target.getUTCMonth() + 1, 0, 12)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
+  const lastDay = new Date(target.getTime());
+  lastDay.setUTCMonth(target.getUTCMonth() + 1, 0);
+  target.setUTCDate(Math.min(day, lastDay.getUTCDate()));
   return validDateOnly(target);
 }
 
