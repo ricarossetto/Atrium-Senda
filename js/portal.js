@@ -63,12 +63,12 @@ import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-prese
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.6.1-r41b.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40d.1';
-import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r41l.1';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r66c.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r42c.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r41l.1';
 import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r64b.1';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r42c.1';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r42c.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r66c.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,

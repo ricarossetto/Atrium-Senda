@@ -231,6 +231,7 @@ export function appendDjenItem(item, portal, config, target, options = {}) {
   const availableAtRaw = String(item.data_disponibilizacao || item.dataDisponibilizacao || '').trim().slice(0, 10);
   const availableAt = normalizeDateOnly(availableAtRaw) || '';
   const derived = derivePublicationDate(availableAt);
+  // Sem dia útil derivável (ex.: 9999-12-31), mantém a data informada pela fonte.
   const publishedAt = derived.publishedAt || availableAt;
   const communicationType = normalizeText(item.tipoComunicacao || 'Publicação judicial');
   const documentType = normalizeText(item.tipoDocumento || '');

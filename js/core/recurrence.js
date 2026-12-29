@@ -73,6 +73,27 @@ function occurrenceAt(startDate, rule, index) {
   return addMonths(startDate, index * 12 * rule.interval);
 }
 
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
+}
+
+/** Primeiro índice cuja ocorrência alcança `target`, por aritmética de data (sem varrer o histórico). */
+function firstOccurrenceIndex(start, rule, target) {
+  if (!target || target <= start) return 0;
+  if (rule.frequency === 'daily' || rule.frequency === 'weekly') {
+    const stepDays = (rule.frequency === 'weekly' ? 7 : 1) * rule.interval;
+    return Math.max(0, Math.ceil(daysBetween(start, target) / stepDays));
+  }
+  const stepMonths = (rule.frequency === 'yearly' ? 12 : 1) * rule.interval;
+  const [startYear, startMonth] = start.split('-').map(Number);
+  const [targetYear, targetMonth] = target.split('-').map(Number);
+  const monthDiff = (targetYear - startYear) * 12 + (targetMonth - startMonth);
+  let index = Math.max(0, Math.floor(monthDiff / stepMonths));
+  while (occurrenceAt(start, rule, index) < target) index += 1;
+  while (index > 0 && occurrenceAt(start, rule, index - 1) >= target) index -= 1;
+  return index;
+}
+
 /**
  * Expande as datas da série dentro da janela [from, to], respeitando `until`
  * e `count`. Sempre limitado por `RECURRENCE_MAX_OCCURRENCES`. Cada ocorrência
@@ -85,14 +106,15 @@ export function expandOccurrences(rule, { startDate, from = null, to = null, lim
   const max = Math.max(1, Math.min(RECURRENCE_MAX_OCCURRENCES, Number(limit) || RECURRENCE_MAX_OCCURRENCES));
   const normalizedFrom = normalizeDateOnly(from);
   const windowEnd = normalizeDateOnly(to) || normalized.until || null;
-  const maxIterations = 5000;
   const dates = [];
-  for (let index = 0; index < maxIterations && dates.length < max; index += 1) {
+  let index = normalizedFrom ? firstOccurrenceIndex(start, normalized, normalizedFrom) : 0;
+  while (dates.length < max) {
+    if (normalized.count && index >= normalized.count) break;
     const cursor = occurrenceAt(start, normalized, index);
     if (normalized.until && cursor > normalized.until) break;
-    if (normalized.count && index >= normalized.count) break;
     if (windowEnd && cursor > windowEnd) break;
     if (!normalizedFrom || cursor >= normalizedFrom) dates.push(cursor);
+    index += 1;
   }
   return dates;
 }
@@ -161,18 +183,23 @@ export function materializeSeries(master, { exceptions = [], from = null, to = n
 /** De quem é o compromisso e quem o vê: a exceção é parte da série e nunca fica mais visível do que ela. */
 const INHERITED_ACCESS_FIELDS = ['scope', 'privateOwnerUserId', 'ownerUserId', 'createdByUserId', 'createdBy', 'createdAt'];
 
-function daysBetween(from, to) {
-  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
-}
-
 /** Posição da data na série (0 é a primeira), ou -1 quando ela não é uma ocorrência. */
 function occurrenceIndex(rule, startDate, date) {
-  for (let index = 0; index < 5000; index += 1) {
-    const cursor = occurrenceAt(startDate, rule, index);
-    if (cursor === date) return index;
-    if (cursor > date) return -1;
+  if (date < startDate) return -1;
+  if (rule.frequency === 'daily' || rule.frequency === 'weekly') {
+    const stepDays = (rule.frequency === 'weekly' ? 7 : 1) * rule.interval;
+    const diffDays = daysBetween(startDate, date);
+    if (diffDays % stepDays !== 0) return -1;
+    const index = diffDays / stepDays;
+    return occurrenceAt(startDate, rule, index) === date ? index : -1;
   }
-  return -1;
+  const stepMonths = (rule.frequency === 'yearly' ? 12 : 1) * rule.interval;
+  const [startYear, startMonth] = startDate.split('-').map(Number);
+  const [targetYear, targetMonth] = date.split('-').map(Number);
+  const monthDiff = (targetYear - startYear) * 12 + (targetMonth - startMonth);
+  if (monthDiff < 0 || monthDiff % stepMonths !== 0) return -1;
+  const index = monthDiff / stepMonths;
+  return occurrenceAt(startDate, rule, index) === date ? index : -1;
 }
 
 const isExceptionOf = (item, masterId) => item?.recurrence?.exceptionOf === masterId;
