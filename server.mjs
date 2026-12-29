@@ -6831,11 +6831,12 @@ const server = http.createServer(async (req, res) => {
           if (!privateScopeAllowed(session, task, scopeIndices)) return false;
           if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
           return accessMode !== 'enforced' || canAccessTask(session, task, processIndex, teams);
-        }).map(item => {
+        }).map(({ restricted: eventRestricted, ...item }) => {
           const task = tasksById.get(String(item.taskId));
-          const restricted = isPublicationRestricted(task)
+          const restricted = eventRestricted === true
+            || isPublicationRestricted(task)
             || linkedProcessesOf(task).processes.some(process => process && process.scope !== 'private' && !process.privateOwnerUserId && isPublicationRestricted(task, process))
-            || (item.title === 'Tarefa com acesso restrito' && !item.process);
+            || (eventRestricted === undefined && item.title === 'Tarefa com acesso restrito' && !item.process);
           if (restricted) {
             return {
               ...item,

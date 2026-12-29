@@ -329,8 +329,12 @@ test('R66C-REV-03: processo sigiloso vinculado restringe conclusão de tarefa e 
       const inbox = service.listTaskCompletionInbox(WS_REV, { id: 'u-admin', username: 'admin', role: 'admin' });
       assert.equal(inbox[0]?.title, 'Tarefa com acesso restrito', `inbox redige título por ${label}`);
       assert.equal(inbox[0]?.process, '', `inbox redige processo por ${label}`);
+      // created_at fixo e coerente com o now injetado: o digest não depende do relógio real da execução.
+      db.db.prepare("UPDATE notification_events SET created_at = ? WHERE workspace_id = ? AND event_type = 'TASK_COMPLETED'").run(new Date('2026-12-29T10:00:00Z').toISOString(), WS_REV);
       await service.dispatchTaskCompletionDigest(WS_REV, users, {}, { now: new Date('2026-12-29T22:00:00Z') });
-      const outbox = db.db.prepare("SELECT payload FROM notification_outbox WHERE event_type = 'TASK_COMPLETED_DIGEST'").get().payload;
+      const outboxRow = db.db.prepare("SELECT payload FROM notification_outbox WHERE event_type = 'TASK_COMPLETED_DIGEST'").get();
+      assert.ok(outboxRow?.payload, `outbox de conclusão enfileirado (${label})`);
+      const outbox = outboxRow.payload;
       for (const sensitive of ['TAREFA_SIGILOSA', 'CLIENTE_SIGILOSO', CNJ]) assert.equal(outbox.includes(sensitive), false, `outbox de conclusão não contém ${sensitive} (${label})`);
 
       const state = { processes: [proc], agenda: [{ id: 'a1', title: 'AUD_SIGILO_VINC', processId: 'proc-s', date: '2026-12-29', time: '10:00', scope: 'office' }] };
@@ -676,6 +680,58 @@ test('P2-R70A-01: inbox HTTP redige tarefa restrita por nível/flag/tag/processo
     };
     await inspect('admin', context.headers);
     await inspect('colaboradora', colabHeaders);
+  } finally {
+    await context.end();
+  }
+});
+
+test('P4-R70C-01: título literal em tarefa aberta sem processo não sobre-redige a inbox HTTP e restrição real segue redigida', async () => {
+  const CNJ_REMOVIDO = '5008000-11.2026.8.21.0001';
+  const context = await office();
+  try {
+    let res = await fetch(context.url('/api/auth/users'), { headers: { Cookie: context.headers.Cookie } });
+    const admin = (await res.json()).users.find(user => user.username === 'titular.r39');
+    assert.ok(admin?.id, 'admin titular localizado');
+    const proc = { id: 'proc-restringe-removido', number: CNJ_REMOVIDO, scope: 'office', client: 'CLIENTE_PROCESSO_RESTRITO_QA70D', responsibleUserIds: [admin.id], assignedTeamIds: [], nivelSigilo: 1 };
+    const tasks = [
+      { id: 't-open-titulo-literal', title: 'Tarefa com acesso restrito', client: 'CLIENTE_ABERTO_TITULO_LITERAL_QA70D', status: 'andamento', priority: 'normal', process: '', processId: '', assigneeUserId: admin.id, followerUserIds: [] },
+      { id: 't-restrita-origem-removida', title: 'TAREFA_RESTRIDA_ORIGEM_REMOVIDA_QA70D', client: 'CLIENTE_RESTRITO_ORIGEM_REMOVIDA_QA70D', status: 'andamento', priority: 'normal', process: CNJ_REMOVIDO, processId: proc.id, assigneeUserId: admin.id, followerUserIds: [] }
+    ];
+    await context.save(state => ({ ...state, processes: [proc], tasks }));
+    const completedAt = new Date().toISOString();
+    await context.save(state => ({ ...state, tasks: state.tasks.map(task => ({ ...task, status: 'concluida', completedAt })) }));
+    const expectedIds = tasks.map(task => task.id);
+    const readInbox = async () => {
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        const inboxRes = await fetch(context.url('/api/notifications/inbox'), { headers: { Accept: 'application/json', ...context.headers } });
+        assert.equal(inboxRes.status, 200);
+        const body = await inboxRes.json();
+        const items = Array.isArray(body.notifications) ? body.notifications : [];
+        if (expectedIds.every(id => items.some(item => item.taskId === id))) return items;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      assert.fail('inbox não recebeu as notificações de conclusão');
+    };
+    await readInbox();
+    // Processo de origem removido depois da conclusão: a restrição não é mais rederivável pela tarefa atual.
+    await context.save(state => ({ ...state, processes: state.processes.filter(item => item.id !== proc.id) }));
+    const items = await readInbox();
+    const blob = JSON.stringify(items);
+    const openLiteral = items.find(item => item.taskId === 't-open-titulo-literal');
+    assert.ok(openLiteral, 'tarefa aberta com título literal presente na inbox');
+    assert.equal(openLiteral.title, 'Tarefa com acesso restrito', 'título literal preservado');
+    assert.equal(openLiteral.process, '', 'processo permanece vazio');
+    assert.ok(openLiteral.detail.includes('CLIENTE_ABERTO_TITULO_LITERAL_QA70D'), 'cliente preservado no detalhe da tarefa aberta');
+    assert.ok(openLiteral.detail.includes('Concluída por'), 'ator preservado no detalhe da tarefa aberta');
+
+    const stillRestricted = items.find(item => item.taskId === 't-restrita-origem-removida');
+    assert.ok(stillRestricted, 'tarefa restrita presente na inbox');
+    assert.equal(stillRestricted.title, 'Tarefa com acesso restrito', 'título redigido');
+    assert.equal(stillRestricted.process, '', 'processo redigido');
+    assert.equal(stillRestricted.detail.includes('Concluída por'), true, 'ator preservado na redigida');
+    for (const sensitive of ['TAREFA_RESTRIDA_ORIGEM_REMOVIDA_QA70D', 'CLIENTE_RESTRITO_ORIGEM_REMOVIDA_QA70D', 'CLIENTE_PROCESSO_RESTRITO_QA70D', CNJ_REMOVIDO]) {
+      assert.equal(blob.includes(sensitive), false, `inbox não contém ${sensitive}`);
+    }
   } finally {
     await context.end();
   }
