@@ -166,7 +166,7 @@ import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-norm
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
 import { absorbedIntimationKeys, selectNewPublicationEvents } from './lib/publications/intimation-merge-engine.mjs';
-import { impossibleMomentProblem } from './lib/state-record-rules.mjs';
+import { collapseDuplicateFinanceRows, impossibleMomentProblem } from './lib/state-record-rules.mjs';
 import { sanitizeRecord, sanitizeArray } from './lib/state-sanitize.mjs';
 import {
   intimationReferenceKeys,
@@ -2273,6 +2273,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   validateAppState(value, CURRENT_SCHEMA_VERSION);
   value = applySafeDefaults(value, { inPlace: true });
   if (Array.isArray(value.processes)) value.processes = collapseDuplicateProcessRows(value.processes);
+  value = collapseDuplicateFinanceRows(value);
 
   const current = options.currentEnvelope ?? await readAppStateEnvelope();
   if (current.revision && expectedRevision !== current.revision) {

@@ -11,6 +11,7 @@ js/features/financial.js, js/views/ui-v2/financial-presenter.js, Store oficial, 
 - Despesas operacionais sem vínculo usam a coleção opcional officeExpenses do mesmo estado oficial cifrado. Ausência significa coleção vazia; nenhum registro histórico é movido.
 - Não há segundo Store, banco ou transporte financeiro. Registros são persistidos com save/flush e revisão; falha não é apresentada como sucesso.
 - officeExpenses exige array limitado, ID e descrição não vazios, valor numérico finito não negativo e status pendente, pago ou reembolsado.
+- Lançamentos aninhados em processos e contatos (`expenses`, `receipts`, `feeInstallments`) aceitam o mesmo conjunto de `status` do topo; situação legada fora do conjunto é normalizada ao abrir o acervo, preservando o valor original em `legacyStatus`. IDs repetidos em `officeExpenses`, `financialEntries` e coleções financeiras afins/aninhadas são deduplicados na gravação (vence a última versão enviada), como o padrão de processos: nenhum ID duplicado persiste.
 
 ## O que é uma requisição
 
@@ -80,7 +81,7 @@ js/features/financial.js, js/views/ui-v2/financial-presenter.js, Store oficial, 
 
 ## UI e segurança
 A pesquisa local resolve IDs de processos/contatos ou a opção Escritório, sem requests de busca. Edição textual limpa a identidade selecionada. Estado permanece privado e cifrado; backup/restauração seguem o contrato do Store.
-A carteira renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de lançamentos. Paginação é preferência de apresentação local, sem Store paralelo, revision, request, auditoria ou timer: busca, filtro e tamanho resetam para a página 1; a navegação entre páginas a preserva. Métricas e edição por índice global (`visibleRecords`) usam a coleção integral.
+A carteira renderiza no máximo uma página por vez (padrão 25 por página; opções 25, 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de lançamentos. Paginação é preferência de apresentação local, sem Store paralelo, revision, request, auditoria ou timer: busca, filtro e tamanho resetam para a página 1; a navegação entre páginas a preserva. Métricas e edição por índice global (`visibleRecords`) usam a coleção integral.
 
 ## Testes
 

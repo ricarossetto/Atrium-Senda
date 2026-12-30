@@ -310,6 +310,7 @@ export function createFinancialFeature({
                 feeAmount: null,
                 netClient: null,
                 date: expense.date || expense.dueDate || expense.createdAt || '',
+                status,
                 statusLabel: status === 'reembolsado' ? 'Reembolsada' : status === 'pago' ? 'Paga' : 'Pendente',
                 statusTone: status === 'pendente' ? 'warning' : 'connected'
               });
@@ -334,6 +335,7 @@ export function createFinancialFeature({
                 feeAmount: amount,
                 netClient: null,
                 date: installment.dueDate || installment.createdAt || '',
+                status: installment.status || '',
                 statusLabel: settled ? 'Paga' : overdue ? 'Vencida' : 'Pendente',
                 statusTone: settled ? 'connected' : overdue ? 'disconnected' : 'warning'
               });
@@ -356,6 +358,7 @@ export function createFinancialFeature({
                 feeAmount: amount,
                 netClient: null,
                 date: receipt.date || receipt.createdAt || '',
+                status: receipt.status || '',
                 statusLabel: receipt.status === 'estornado' ? 'Estornado' : 'Recebido',
                 statusTone: receipt.status === 'estornado' ? 'disconnected' : 'connected'
               });
@@ -462,6 +465,7 @@ export function createFinancialFeature({
             pushRecord({ id: expense.id, processId: '', contactId: owner.office ? '' : owner.id,
               kind: 'despesa', processNumber: owner.office ? 'Escritório' : 'Contato', client: owner.office ? 'Despesa operacional — sem vínculo' : owner.name,
               typeLabel: expense.description, gross: amount, feeAmount: null, netClient: null, date: expense.date,
+              status: expense.status || 'pendente',
               statusLabel: expense.status === 'pago' ? 'Paga' : expense.status === 'reembolsado' ? 'Reembolsada' : 'Pendente',
               statusTone: expense.status === 'pendente' ? 'warning' : 'connected' });
           }
@@ -475,6 +479,7 @@ export function createFinancialFeature({
               pushRecord({ id: entry.id, processId: '', contactId: owner.id, kind,
                 processNumber: 'Contato', client: owner.name, typeLabel: entry.description,
                 gross: amount, feeAmount: amount, netClient: null, date: entry.date || entry.dueDate,
+                status: entry.status || '',
                 statusLabel: kind === 'recebimento' ? (entry.status === 'estornado' ? 'Estornado' : 'Recebido') : (isSettledFinancialStatus(entry.status) ? 'Paga' : 'Pendente'),
                 statusTone: isSettledFinancialStatus(entry.status) || entry.status === 'recebido' ? 'connected' : 'warning' });
             }
