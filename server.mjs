@@ -7904,18 +7904,26 @@ const server = http.createServer(async (req, res) => {
         if (Array.isArray(state.audit) && namesToRedact.length) {
           const derivedAction = /^PDF documental derivado\b/i;
           const documentAuditAction = /^(Documento\b|PDF documental derivado\b)/i;
+          const derivedSourceId = document.sourceDocumentId || document.derivation?.sourceDocumentId || null;
+          // Homônimo restante (ativo ou na lixeira) pode ser a origem real de entrada legada sem vínculo por ID.
+          const homonymRemaining = state.documents.some(item => item && namesToRedact.includes(String(item.name || '').trim()));
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
+            const entryIsDerived = derivedAction.test(String(entry.action || ''));
+            if (entryIsDerived && !entry.sourceDocumentId && derivedSourceId
+              && (entry.documentId === document.id || (entry.entityType === 'document' && entry.entityId === document.id))) {
+              entry.sourceDocumentId = derivedSourceId;
+            }
             const ownEntry = entry.documentId === document.id
               || (entry.entityType === 'document' && entry.entityId === document.id);
             const derivedFromPurged = !ownEntry
-              && derivedAction.test(String(entry.action || ''))
+              && entryIsDerived
               && (entry.sourceDocumentId === document.id
                 || (!entry.sourceDocumentId && (
                   state.documents.some(item => item?.id === entry.documentId
                     && (item.sourceDocumentId === document.id || item.derivation?.sourceDocumentId === document.id))
-                  // Entrada legada (sem sourceDocumentId) de derivado já purgado: só o sufixo exato é redigido.
-                  || !state.documents.some(item => item?.id === entry.documentId)
+                  // Entrada legada (sem sourceDocumentId) de derivado já purgado: só redige sem homônimo restante.
+                  || (!homonymRemaining && !state.documents.some(item => item?.id === entry.documentId))
                 )));
             const legacyUnlinked = !entry.documentId && !entry.entityId && !entry.entityType
               && documentAuditAction.test(String(entry.action || ''));
@@ -7925,10 +7933,12 @@ const server = http.createServer(async (req, res) => {
               for (const name of namesToRedact) {
                 if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
               }
-            } else if (derivedFromPurged || (legacyUnlinked && derivedAction.test(String(entry.action || '')))) {
-              for (const name of namesToRedact) {
-                const suffix = ` · origem ${name}`;
-                if (detail.endsWith(suffix)) detail = detail.slice(0, -suffix.length) + ` · origem ${redactedLabel}`;
+            } else if (derivedFromPurged || (legacyUnlinked && entryIsDerived)) {
+              if (derivedFromPurged || !homonymRemaining) {
+                for (const name of namesToRedact) {
+                  const suffix = ` · origem ${name}`;
+                  if (detail.endsWith(suffix)) detail = detail.slice(0, -suffix.length) + ` · origem ${redactedLabel}`;
+                }
               }
             } else if (legacyUnlinked) {
               for (const name of namesToRedact) {

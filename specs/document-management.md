@@ -19,7 +19,7 @@ Definir o contrato do gerador de minutas e do acervo documental vinculado a clie
 - Conteúdo idêntico usa um único blob SHA-256, mesmo quando há referências legítimas por proprietários distintos.
 - Regras documentais dependem do contrato `put/get/exists/delete/metadata/health` (com `list` no provider local, para conferência), não de paths ou filesystem; o provider CURRENT é local, privado e cifrado.
 - Soft delete precede a exclusão permanente; restore não recria nem altera os bytes.
-- A exclusão permanente redige o nome e o nome original do documento purgado em todas as entradas de auditoria que os citem, inclusive a origem de um PDF derivado, sem redigir documentos ativos nem eventos não relacionados.
+- A exclusão permanente redige o nome e o nome original do documento purgado em todas as entradas de auditoria que os citem, inclusive a origem de um PDF derivado, sem redigir documentos ativos nem eventos não relacionados. Ao purgar o PDF derivado, o vínculo `sourceDocumentId` é preenchido nas entradas legadas que não o tenham; entrada legada de derivado já ausente só redige o sufixo de origem quando não resta outro documento com o mesmo nome, preservando-se na ambiguidade.
 - Padrões de nome aceitam somente `{processo}`, `{cliente}`, `{tipo}`, `{data}`, `{tribunal}` e `{oab}`.
 - Preview, OCR e conversão são sempre ações explícitas; renderizar o acervo não inicia processamento.
 - OCR nunca substitui o original: o texto derivado usa blob cifrado próprio e metadata rastreia source, checksum, data, motor/versão, idioma, páginas e supervisão.

@@ -274,8 +274,6 @@ test('R75F-AUD-01: entrada legada de derivado purgado redige a origem após reab
     const sourceName = 'origem-legado-r75g.txt';
     const source = await ctx.upload(sourceName);
     const derived = await ctx.derive(source.id);
-    const activeSame = await ctx.upload(sourceName, 'p-r75c-2');
-    const activeDerived = await ctx.derive(activeSame.id);
     const activeSub = await ctx.upload(`contrato-${sourceName}`, 'p-r75c-2');
     await ctx.purge(derived.id);
 
@@ -330,10 +328,187 @@ test('R75F-AUD-01: entrada legada de derivado purgado redige a origem após reab
     const redactedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
     assert.equal(redactedEntry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`);
     assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', source.id)?.detail.includes(source.id));
-    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${sourceName} · process:p-r75c-2`);
-    assert.equal(findEntry(state.audit, 'PDF documental derivado', activeDerived.id).detail, `${activeDerived.name} · origem ${sourceName}`);
     assert.equal(findEntry(state.audit, 'Documento adicionado', activeSub.id).detail, `contrato-${sourceName} · process:p-r75c-2`);
     assert.equal(findEntry(state.audit, 'Login realizado').detail, 'Acesso sintético de teste R75C');
+  } finally {
+    await server?.stop().catch(() => {});
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('R75H-AUD-01: purgar homônimo não relacionado não redige nem atribui ID a entrada legada de derivado purgado', async () => {
+  const dataDirectory = await mkdtemp(path.join(tmpdir(), 'atrium-r75i-legacy-'));
+  let server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  const runtime = { sessionSecret: server.sessionSecret, encryptionKey: server.encryptionKey };
+  try {
+    const ctx = await createConversation(server);
+    const name = 'colisao-legado-r75h.txt';
+    const source = await ctx.upload(name, 'p-r75c');
+    const derived = await ctx.derive(source.id);
+    await ctx.purge(derived.id);
+
+    const persisted = await ctx.envelope();
+    const legacyEntry = findEntry(persisted.state.audit, 'PDF documental derivado', derived.id);
+    assert.ok(legacyEntry && legacyEntry.sourceDocumentId === source.id);
+    const statePath = path.join(dataDirectory, 'app-state.json');
+    const fileEnvelope = JSON.parse(await readFile(statePath, 'utf8'));
+    const legacyState = decryptStateFile(fileEnvelope, runtime.encryptionKey);
+    const persistedLegacyEntry = findEntry(legacyState.audit, 'PDF documental derivado', derived.id);
+    delete persistedLegacyEntry.sourceDocumentId;
+    fileEnvelope.encrypted = encryptStateFile(legacyState, runtime.encryptionKey);
+    await writeFile(statePath, JSON.stringify(fileEnvelope));
+    await server.stop();
+
+    server = await startTestServer({
+      dataDirectory,
+      env: {
+        ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+        AUTH_SESSION_SECRET: runtime.sessionSecret,
+        AUTH_ENCRYPTION_KEY: runtime.encryptionKey
+      }
+    });
+    const loginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'master.r75c',
+      password: TEST_PASSWORD,
+      code: generateTotp(ctx.auth.totpSecret, Math.floor(Date.now() / 30_000) + 1)
+    });
+    assert.equal(loginRes.status, 200, await loginRes.clone().text());
+    const login = await loginRes.json();
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+    const headers = { Cookie: cookie, 'X-CSRF-Token': login.csrfToken };
+    const getState = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json());
+    let envelope = await getState();
+    let revision = envelope.revision;
+    assert.equal(findEntry(envelope.state.audit, 'PDF documental derivado', derived.id).sourceDocumentId, undefined);
+
+    const uploadAs = async (originalName, ownerId) => {
+      const res = await postJson(`${server.baseUrl}/api/documents`, {
+        revision,
+        ownerType: 'process',
+        ownerId,
+        originalName,
+        mime: 'text/plain',
+        documentDate: '2026-12-20',
+        contentBase64: Buffer.from(`Conteúdo sintético R75I (${ownerId}/${originalName}).`, 'utf8').toString('base64')
+      }, headers);
+      assert.equal(res.status, 201, await res.clone().text());
+      const body = await res.json();
+      revision = body.revision;
+      return body.document;
+    };
+    const purgeAs = async id => {
+      let res = await postJson(`${server.baseUrl}/api/documents/${id}/delete`, { revision }, headers);
+      assert.equal(res.status, 200, await res.clone().text());
+      revision = (await res.json()).revision;
+      res = await fetch(`${server.baseUrl}/api/documents/${id}`, {
+        method: 'DELETE',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision, confirm: true })
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      revision = (await res.json()).revision;
+    };
+
+    const activeSame = await uploadAs(name, 'p-r75c-2');
+    const otherHomonym = await uploadAs(name, 'p-r75c-3');
+    await purgeAs(otherHomonym.id);
+    let state = (await getState()).state;
+    let entry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(entry.detail, `[documento removido:${derived.id}] · origem ${name}`, 'Purgar homônimo não relacionado não pode mutar a entrada legada.');
+    assert.equal(entry.sourceDocumentId, undefined, 'Purgar homônimo não relacionado não pode atribuir ID à entrada legada.');
+    assert.ok(state.documents.some(doc => doc.id === source.id), 'Origem real continua ativa.');
+    assert.ok(state.documents.some(doc => doc.id === activeSame.id), 'Homônimo ativo preservado.');
+    assert.equal(findEntry(state.audit, 'Documento adicionado', source.id).detail, `${name} · process:p-r75c`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${name} · process:p-r75c-2`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', otherHomonym.id).detail, `[documento removido:${otherHomonym.id}] · process:p-r75c-3`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', otherHomonym.id)?.detail.includes(otherHomonym.id));
+
+    await purgeAs(source.id);
+    state = (await getState()).state;
+    entry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(entry.detail, `[documento removido:${derived.id}] · origem ${name}`, 'Cenário ambíguo com homônimo ativo preserva a entrada legada.');
+    assert.equal(entry.sourceDocumentId, undefined);
+    assert.ok(state.documents.some(doc => doc.id === activeSame.id));
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${name} · process:p-r75c-2`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', source.id)?.detail.includes(source.id));
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  } finally {
+    await server?.stop().catch(() => {});
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('R75H-AUD-01: purgar derivado preenche sourceDocumentId em entrada legada e a origem casa por identidade', async () => {
+  const dataDirectory = await mkdtemp(path.join(tmpdir(), 'atrium-r75i-backfill-'));
+  let server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  const runtime = { sessionSecret: server.sessionSecret, encryptionKey: server.encryptionKey };
+  try {
+    const ctx = await createConversation(server);
+    const name = 'origem-backfill-r75h.txt';
+    const source = await ctx.upload(name, 'p-r75c');
+    const derived = await ctx.derive(source.id);
+    const activeSame = await ctx.upload(name, 'p-r75c-2');
+
+    const statePath = path.join(dataDirectory, 'app-state.json');
+    const fileEnvelope = JSON.parse(await readFile(statePath, 'utf8'));
+    const legacyState = decryptStateFile(fileEnvelope, runtime.encryptionKey);
+    const persistedLegacyEntry = findEntry(legacyState.audit, 'PDF documental derivado', derived.id);
+    assert.ok(persistedLegacyEntry && persistedLegacyEntry.sourceDocumentId === source.id);
+    delete persistedLegacyEntry.sourceDocumentId;
+    fileEnvelope.encrypted = encryptStateFile(legacyState, runtime.encryptionKey);
+    await writeFile(statePath, JSON.stringify(fileEnvelope));
+    await server.stop();
+
+    server = await startTestServer({
+      dataDirectory,
+      env: {
+        ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+        AUTH_SESSION_SECRET: runtime.sessionSecret,
+        AUTH_ENCRYPTION_KEY: runtime.encryptionKey
+      }
+    });
+    const loginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'master.r75c',
+      password: TEST_PASSWORD,
+      code: generateTotp(ctx.auth.totpSecret, Math.floor(Date.now() / 30_000) + 1)
+    });
+    assert.equal(loginRes.status, 200, await loginRes.clone().text());
+    const login = await loginRes.json();
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+    const headers = { Cookie: cookie, 'X-CSRF-Token': login.csrfToken };
+    const getState = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json());
+    let envelope = await getState();
+    let revision = envelope.revision;
+    assert.equal(findEntry(envelope.state.audit, 'PDF documental derivado', derived.id).sourceDocumentId, undefined);
+    assert.ok(envelope.state.documents.some(doc => doc.id === derived.id));
+
+    const purgeAs = async id => {
+      let res = await postJson(`${server.baseUrl}/api/documents/${id}/delete`, { revision }, headers);
+      assert.equal(res.status, 200, await res.clone().text());
+      revision = (await res.json()).revision;
+      res = await fetch(`${server.baseUrl}/api/documents/${id}`, {
+        method: 'DELETE',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision, confirm: true })
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      revision = (await res.json()).revision;
+    };
+
+    await purgeAs(derived.id);
+    let state = (await getState()).state;
+    let entry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(entry.sourceDocumentId, source.id, 'Purga do derivado restaura o vínculo por ID na entrada legada.');
+    assert.equal(entry.detail, `[documento removido:${derived.id}] · origem ${name}`);
+
+    await purgeAs(source.id);
+    state = (await getState()).state;
+    entry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(entry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`, 'Origem casa por identidade mesmo com homônimo ativo.');
+    assert.ok(state.documents.some(doc => doc.id === activeSame.id));
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${name} · process:p-r75c-2`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', source.id)?.detail.includes(source.id));
+    assert.ok(findEntry(state.audit, 'Login realizado'));
   } finally {
     await server?.stop().catch(() => {});
     await rm(dataDirectory, { recursive: true, force: true });
