@@ -2,7 +2,7 @@ import { Store } from '../core/store.js?v=3.6.1-r41l.1';
 import { FEE_FIELD, chargesFeesAgain, expectedFees, explainedByPercentage, financeEntryRefusal, hasNoCharge, hasNoFees, hasRequisition, isProFeatureIncluded, isUnsettledFee, percentageCounts, requisitionGross, requisitionValueUnconfirmed, sameValue, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
 import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r67b.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
+import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r76d.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const percent = value => `${String(Number(value)).replace('.', ',')}%`;
 const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -282,22 +282,22 @@ export function createFinancialFeature({
         const feeInstallments = Array.isArray(proc.feeInstallments) ? proc.feeInstallments : [];
         const receipts = Array.isArray(proc.receipts) ? proc.receipts : [];
         const pendingInstallmentTotal = roundCents(feeInstallments
-          .filter(installment => !isSettledFinancialStatus(installment.status))
+          .filter(installment => normalizeFinancialEntryStatus('installment', installment.status) !== 'pago')
           .reduce((total, installment) => total + finiteAmount(installment.amount), 0));
         const hasInstallmentSchedule = feeInstallments.length > 0;
         if (hasInstallmentSchedule) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + pendingInstallmentTotal);
         totalReceipts = roundCents(totalReceipts + receipts
-          .filter(receipt => receipt.status !== 'estornado')
+          .filter(receipt => normalizeFinancialEntryStatus('receipt', receipt.status) !== 'estornado')
           .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0));
 
         const processExpenses = Array.isArray(proc.expenses) ? proc.expenses : [];
         pendingExpenses = roundCents(pendingExpenses + processExpenses
-          .filter(expense => (expense.status || 'pendente') === 'pendente')
+          .filter(expense => normalizeFinancialEntryStatus('expense', expense.status) === 'pendente')
           .reduce((total, expense) => total + finiteAmount(expense.amount), 0));
         if (filter === 'all' || filter === 'despesas') {
           processExpenses.forEach(expense => {
             const amount = finiteAmount(expense.amount);
-            const status = expense.status || 'pendente';
+            const status = normalizeFinancialEntryStatus('expense', expense.status);
             if (!needle || normalizeText(`${proc.number} ${proc.client} ${expense.description} ${status}`).includes(needle)) {
               pushRecord({
                 id: expense.id || `${proc.id}-expense`,
@@ -321,9 +321,10 @@ export function createFinancialFeature({
         if (filter === 'all' || filter === 'honorarios') {
           feeInstallments.forEach((installment, index) => {
             const amount = finiteAmount(installment.amount);
-            const settled = isSettledFinancialStatus(installment.status);
+            const status = normalizeFinancialEntryStatus('installment', installment.status);
+            const settled = status === 'pago';
             const overdue = !settled && isPastDate(installment.dueDate);
-            if (!needle || normalizeText(`${proc.number} ${proc.client} ${installment.description} ${installment.status} ${installment.dueDate}`).includes(needle)) {
+            if (!needle || normalizeText(`${proc.number} ${proc.client} ${installment.description} ${status} ${installment.dueDate}`).includes(needle)) {
               pushRecord({
                 id: installment.id || `${proc.id}-installment-${index}`,
                 processId: proc.id,
@@ -335,7 +336,7 @@ export function createFinancialFeature({
                 feeAmount: amount,
                 netClient: null,
                 date: installment.dueDate || installment.createdAt || '',
-                status: installment.status || '',
+                status,
                 statusLabel: settled ? 'Paga' : overdue ? 'Vencida' : 'Pendente',
                 statusTone: settled ? 'connected' : overdue ? 'disconnected' : 'warning'
               });
@@ -346,7 +347,8 @@ export function createFinancialFeature({
         if (filter === 'all' || filter === 'recebimentos') {
           receipts.forEach((receipt, index) => {
             const amount = finiteAmount(receipt.amount);
-            if (!needle || normalizeText(`${proc.number} ${proc.client} ${receipt.description} ${receipt.status} ${receipt.date}`).includes(needle)) {
+            const status = normalizeFinancialEntryStatus('receipt', receipt.status);
+            if (!needle || normalizeText(`${proc.number} ${proc.client} ${receipt.description} ${status} ${receipt.date}`).includes(needle)) {
               pushRecord({
                 id: receipt.id || `${proc.id}-receipt-${index}`,
                 processId: proc.id,
@@ -358,9 +360,9 @@ export function createFinancialFeature({
                 feeAmount: amount,
                 netClient: null,
                 date: receipt.date || receipt.createdAt || '',
-                status: receipt.status || '',
-                statusLabel: receipt.status === 'estornado' ? 'Estornado' : 'Recebido',
-                statusTone: receipt.status === 'estornado' ? 'disconnected' : 'connected'
+                status,
+                statusLabel: status === 'estornado' ? 'Estornado' : 'Recebido',
+                statusTone: status === 'estornado' ? 'disconnected' : 'connected'
               });
             }
           });
@@ -460,28 +462,31 @@ export function createFinancialFeature({
       for (const owner of directOwners) {
         for (const expense of (Array.isArray(owner.expenses) ? owner.expenses : [])) {
           const amount = finiteAmount(expense.amount);
-          if ((expense.status || 'pendente') === 'pendente') pendingExpenses = roundCents(pendingExpenses + amount);
+          const status = normalizeFinancialEntryStatus('expense', expense.status);
+          if (status === 'pendente') pendingExpenses = roundCents(pendingExpenses + amount);
           if ((filter === 'all' || filter === 'despesas') && (!needle || normalizeText(owner.name + ' ' + expense.description).includes(needle))) {
             pushRecord({ id: expense.id, processId: '', contactId: owner.office ? '' : owner.id,
               kind: 'despesa', processNumber: owner.office ? 'Escritório' : 'Contato', client: owner.office ? 'Despesa operacional — sem vínculo' : owner.name,
               typeLabel: expense.description, gross: amount, feeAmount: null, netClient: null, date: expense.date,
-              status: expense.status || 'pendente',
-              statusLabel: expense.status === 'pago' ? 'Paga' : expense.status === 'reembolsado' ? 'Reembolsada' : 'Pendente',
-              statusTone: expense.status === 'pendente' ? 'warning' : 'connected' });
+              status,
+              statusLabel: status === 'pago' ? 'Paga' : status === 'reembolsado' ? 'Reembolsada' : 'Pendente',
+              statusTone: status === 'pendente' ? 'warning' : 'connected' });
           }
         }
         for (const [key, kind, filterName] of [['receipts', 'recebimento', 'recebimentos'], ['feeInstallments', 'parcela', 'honorarios']]) {
           for (const entry of (Array.isArray(owner[key]) ? owner[key] : [])) {
             const amount = finiteAmount(entry.amount);
-            if (kind === 'recebimento' && entry.status !== 'estornado') totalReceipts = roundCents(totalReceipts + amount);
-            if (kind === 'parcela' && !isSettledFinancialStatus(entry.status)) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + amount);
+            const status = normalizeFinancialEntryStatus(kind, entry.status);
+            const settled = kind === 'parcela' && status === 'pago';
+            if (kind === 'recebimento' && status !== 'estornado') totalReceipts = roundCents(totalReceipts + amount);
+            if (kind === 'parcela' && !settled) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + amount);
             if ((filter === 'all' || filter === filterName) && (!needle || normalizeText(owner.name + ' ' + entry.description).includes(needle))) {
               pushRecord({ id: entry.id, processId: '', contactId: owner.id, kind,
                 processNumber: 'Contato', client: owner.name, typeLabel: entry.description,
                 gross: amount, feeAmount: amount, netClient: null, date: entry.date || entry.dueDate,
-                status: entry.status || '',
-                statusLabel: kind === 'recebimento' ? (entry.status === 'estornado' ? 'Estornado' : 'Recebido') : (isSettledFinancialStatus(entry.status) ? 'Paga' : 'Pendente'),
-                statusTone: isSettledFinancialStatus(entry.status) || entry.status === 'recebido' ? 'connected' : 'warning' });
+                status,
+                statusLabel: kind === 'recebimento' ? (status === 'estornado' ? 'Estornado' : 'Recebido') : (settled ? 'Paga' : 'Pendente'),
+                statusTone: kind === 'recebimento' ? (status === 'estornado' ? 'disconnected' : 'connected') : (settled ? 'connected' : 'warning') });
             }
           }
         }
@@ -635,7 +640,10 @@ export function createFinancialFeature({
       byId('finDateInput').value = entry?.date || entry?.dueDate || '';
       editingEntry.shownFees = { ...owner };
       this.updateModalSummary();
-      byId('finStatusSelect').value = entry?.status || (type === 'rpv' ? owner.requisitionStatus : owner.feeStatus) || byId('finStatusSelect').value;
+      const entryStatus = entry && ['despesa', 'parcela', 'recebimento'].includes(type)
+        ? normalizeFinancialEntryStatus(type, entry.status)
+        : entry?.status;
+      byId('finStatusSelect').value = entryStatus || (type === 'rpv' ? owner.requisitionStatus : owner.feeStatus) || byId('finStatusSelect').value;
       editingEntry.shownFees.feeStatus = byId('finStatusSelect').value;
       byId('finGrossInput').focus();
     },
@@ -1073,6 +1081,28 @@ function allowedFinancialStatuses(entryType) {
 
 function isSettledFinancialStatus(status) {
   return ['pago', 'paga', 'quitado', 'repassado', 'recebido', 'reembolsado'].includes(String(status || '').toLowerCase());
+}
+
+const EXPENSE_STATUS_ALIASES = Object.freeze({ paga: 'pago', quitado: 'pago', reembolsada: 'reembolsado' });
+const RECEIPT_STATUS_ALIASES = Object.freeze({ pago: 'recebido', paga: 'recebido', quitado: 'recebido', repassado: 'recebido', estorno: 'estornado' });
+const INSTALLMENT_STATUS_ALIASES = Object.freeze({ paga: 'pago', quitado: 'pago', repassado: 'pago', recebido: 'pago' });
+
+/** Situação canônica do lançamento aninhado, alinhada à validação/normalização do servidor. */
+function normalizeFinancialEntryStatus(kind, status) {
+  const raw = typeof status === 'string' ? status.trim() : '';
+  if (kind === 'expense' || kind === 'despesa') {
+    if (['pendente', 'pago', 'reembolsado'].includes(raw)) return raw;
+    return EXPENSE_STATUS_ALIASES[raw] || 'pendente';
+  }
+  if (kind === 'receipt' || kind === 'recebimento') {
+    if (['recebido', 'estornado'].includes(raw)) return raw;
+    return RECEIPT_STATUS_ALIASES[raw] || 'recebido';
+  }
+  if (kind === 'installment' || kind === 'parcela') {
+    if (['pendente', 'pago'].includes(raw)) return raw;
+    return INSTALLMENT_STATUS_ALIASES[raw] || 'pendente';
+  }
+  return raw;
 }
 
 /** Qual base vale ao lançar êxito em processo que tem requisição. */

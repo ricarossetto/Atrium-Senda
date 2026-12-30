@@ -5,12 +5,15 @@ import { normalizeLegacyState, createNormalizationReport } from '../lib/legacy-s
 import { validNestedFinanceItem } from '../lib/state-record-rules.mjs';
 import { financePortfolio } from '../lib/office/office-insights.mjs';
 
-test('R76A-AUD-02: status de lançamento aninhado segue o conjunto aceito no topo', () => {
-  assert.equal(validNestedFinanceItem({ description: 'Recibo sintético', amount: 10, status: 'status-arbitrario' }), false);
-  assert.equal(validNestedFinanceItem({ description: 'Recibo sintético', amount: 10, status: 'recebido' }), true);
-  assert.equal(validNestedFinanceItem({ description: 'Parcela sintética', amount: 10, status: 'pago' }), true);
-  assert.equal(validNestedFinanceItem({ description: 'Despesa sintética', amount: 10, status: 'reembolsado' }), true);
-  assert.equal(validNestedFinanceItem({ description: 'Sem situação', amount: 10 }), true);
+test('R76A-AUD-02: status de lançamento aninhado segue o conjunto próprio de cada campo', () => {
+  assert.equal(validNestedFinanceItem({ description: 'Recibo sintético', amount: 10, status: 'status-arbitrario' }, 'receipts'), false);
+  assert.equal(validNestedFinanceItem({ description: 'Recibo sintético', amount: 10, status: 'recebido' }, 'receipts'), true);
+  assert.equal(validNestedFinanceItem({ description: 'Recibo sintético', amount: 10, status: 'reembolsado' }, 'receipts'), false);
+  assert.equal(validNestedFinanceItem({ description: 'Parcela sintética', amount: 10, status: 'pago' }, 'feeInstallments'), true);
+  assert.equal(validNestedFinanceItem({ description: 'Parcela sintética', amount: 10, status: 'recebido' }, 'feeInstallments'), false);
+  assert.equal(validNestedFinanceItem({ description: 'Despesa sintética', amount: 10, status: 'reembolsado' }, 'expenses'), true);
+  assert.equal(validNestedFinanceItem({ description: 'Despesa sintética', amount: 10, status: 'estornado' }, 'expenses'), false);
+  assert.equal(validNestedFinanceItem({ description: 'Sem situação', amount: 10 }, 'expenses'), true);
 
   const legacy = {
     schemaVersion: 10,
@@ -25,7 +28,7 @@ test('R76A-AUD-02: status de lançamento aninhado segue o conjunto aceito no top
   const report = createNormalizationReport();
   normalizeLegacyState(legacy, report);
   const receipt = legacy.processes[0].receipts.find(item => item.id === 'r-antigo');
-  assert.equal(receipt.status, 'pendente', 'situação legada fora do conjunto é normalizada ao abrir o acervo');
+  assert.equal(receipt.status, 'recebido', 'situação legada fora do conjunto vira o padrão do campo recebimento');
   assert.equal(receipt.legacyStatus, 'antigo', 'valor original fica preservado');
   assert.equal(legacy.processes[0].receipts.find(item => item.id === 'r-legado').status, 'recebido', 'situação legada válida não muda');
   assert.equal(legacy.contacts[0].feeInstallments[0].status, 'pago', 'parcela legada válida não muda');
@@ -63,7 +66,7 @@ test('R76A-AUD-05: carteira usa responsibleUserIds quando não há texto legado,
   const row = name => portfolio.rows.find(item => item.responsible === name);
   assert.deepEqual(row('Advogada Teste Associada'), { responsible: 'Advogada Teste Associada', processes: 1, fees: 500, requisitions: 1000 });
   assert.equal(row('financeiro')?.fees, 100, 'fallback usa o username quando não há displayName');
-  assert.equal(row('Advogada Legado')?.fees, 200, 'texto legado continua tendo prioridade');
+  assert.equal(row('Advogada Legado')?.fees, 200, 'texto legado é usado quando não há lista oficial de responsáveis');
   assert.equal(row('u-removido')?.fees, 50, 'id sem membro atual continua atribuído de forma determinística');
   assert.equal(row('Sem responsável')?.fees, 25);
   assert.deepEqual(portfolio.totals, { processes: 5, fees: 875, requisitions: 1000 });

@@ -92,8 +92,8 @@ test('R76A-AUD-02: status arbitrário em lançamento aninhado é recusado com 40
   assert.equal(state.state.processes.find(item => item.id === 'p-r76b').receipts[0].status, 'recebido', 'acervo oficial permanece intacto');
 });
 
-test('R76A-AUD-03: ids duplicados em lançamentos e aninhados não persistem duplicados', async () => {
-  const saved = await flushState({
+test('R76A-AUD-03: ids duplicados em lançamentos e aninhados são recusados sem descarte', async () => {
+  const rejected = await flushState({
     processes: [processBase({
       receipts: [
         { id: 'rec-dup', amount: 100, status: 'recebido', date: '2026-12-01' },
@@ -117,21 +117,18 @@ test('R76A-AUD-03: ids duplicados em lançamentos e aninhados não persistem dup
       { id: 'fe-1', description: 'Lançamento sintético B', amount: 20, status: 'pendente', date: '2026-12-02' }
     ]
   });
-  assert.equal(saved.status, 200, JSON.stringify(saved.body));
-
+  assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
   const state = (await readState()).state;
-  assert.equal(state.officeExpenses.filter(item => item.id === 'oe-1').length, 1, 'officeExpenses sem id duplicado');
-  assert.equal(state.officeExpenses.find(item => item.id === 'oe-1').amount, 1234, 'vence a última versão enviada');
-  assert.equal(state.financialEntries.filter(item => item.id === 'fe-1').length, 1, 'financialEntries sem id duplicado');
-  assert.equal(state.processes.find(item => item.id === 'p-r76b').receipts.filter(item => item.id === 'rec-dup').length, 1, 'receipts aninhados sem duplicata');
-  assert.equal(state.contacts.find(item => item.id === 'c-r76b').expenses.filter(item => item.id === 'exp-dup').length, 1, 'expenses do contato sem duplicata');
+  assert.equal((state.officeExpenses || []).some(item => item.id === 'oe-1'), false, 'estado oficial não recebe o lote com duplicata');
+  assert.equal((state.financialEntries || []).some(item => item.id === 'fe-1'), false);
+  assert.equal((state.processes || []).find(item => item.id === 'p-r76b')?.receipts?.some(item => item.id === 'rec-dup') ?? false, false);
 });
 
 test('R76A-AUD-05: portfólio atribui processo com responsibleUserIds sem texto legado', async () => {
   const saved = await flushState({
     processes: [
       processBase({ id: 'p-own', feeAmount: 500, requisitionAmount: 1000 }),
-      processBase({ id: 'p-legado', responsible: 'Advogada Legado, Outro Teste', feeAmount: 200, requisitionAmount: 0 })
+      processBase({ id: 'p-legado', responsibleUserIds: undefined, responsible: 'Advogada Legado, Outro Teste', feeAmount: 200, requisitionAmount: 0 })
     ],
     contacts: []
   });
@@ -142,7 +139,7 @@ test('R76A-AUD-05: portfólio atribui processo com responsibleUserIds sem texto 
   assert.equal(response.status, 200, JSON.stringify(portfolio));
   assert.equal(portfolio.rows.find(row => row.responsible === principalName)?.fees, 500, JSON.stringify(portfolio.rows));
   assert.equal(portfolio.rows.find(row => row.responsible === principalName)?.requisitions, 1000);
-  assert.equal(portfolio.rows.find(row => row.responsible === 'Advogada Legado')?.fees, 200);
-  assert.equal(portfolio.rows.some(row => row.responsible === 'Sem responsável'), false, JSON.stringify(portfolio.rows));
+  assert.equal(portfolio.rows.find(row => row.responsible === 'Sem responsável')?.fees, 200, JSON.stringify(portfolio.rows));
+  assert.equal(portfolio.rows.some(row => row.responsible === 'Advogada Legado'), false, 'vínculo oficial vazio prevalece sobre o texto legado');
   assert.deepEqual(portfolio.totals, { processes: 2, fees: 700, requisitions: 1000 });
 });
