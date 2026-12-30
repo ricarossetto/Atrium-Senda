@@ -2586,16 +2586,21 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
             const incomingIds = Array.isArray(proc.responsibleUserIds)
               ? proc.responsibleUserIds.map(id => String(id || '').trim()).filter(Boolean)
               : [];
+            const responsibleBlank = typeof proc.responsible === 'string' && !String(proc.responsible).trim();
+            const incomingHasAssignmentLink = hasAssignmentLink(proc);
             // Processo novo pode trazer vínculo oficial no próprio corpo; legado existente sem vínculo mantém o fallback.
-            const newOfficialLink = !previous && hasAssignmentLink(proc);
+            const newOfficialLink = !previous && incomingHasAssignmentLink;
             if (previousOfficial || incomingIds.length || newOfficialLink) {
-              proc.responsibleUserIds = incomingIds;
+              // Texto em branco sem vínculo oficial limpa a lista; com vínculo, a lista oficial prevalece.
+              proc.responsibleUserIds = responsibleBlank && !previousHasAssignmentLink && !incomingHasAssignmentLink ? [] : incomingIds;
             } else {
               const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
               if (resolved.length) {
                 proc.responsibleUserIds = resolved;
+              } else if (responsibleBlank) {
+                proc.responsibleUserIds = [];
               } else {
-                // Lista vazia sem vínculo oficial foi materializada pelo merge: volta a ausente para o texto legado seguir como fallback.
+                // Texto legado não reconhecido: lista ausente para o fallback legado continuar valendo na carteira.
                 delete proc.responsibleUserIds;
                 if (!previous?.assignmentStatus) delete proc.assignmentStatus;
               }

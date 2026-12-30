@@ -185,6 +185,34 @@ test('R76E-AUD-01: legado com responsible não reconhecido mantém nome legado a
   assert.equal(rows.rows.find(row => row.responsible === 'Advogada Legado Inexistente R76E')?.fees, 200, JSON.stringify(rows.rows));
 });
 
+test('R76H: vínculo oficial prevalece sobre responsible legado stale e texto vazio sem vínculo materializa lista vazia', async () => {
+  const saved = await flushState({
+    processes: [
+      processBase({ id: 'p-r76h-link', responsible: principalName, responsibleUserIds: [principalId], feeAmount: 100, requisitionAmount: 10 }),
+      processBase({ id: 'p-r76h-vazia', responsible: '', responsibleUserIds: undefined, assignmentStatus: undefined, assignedTeamIds: undefined, accessGrants: undefined, feeAmount: 0, requisitionAmount: 0 })
+    ],
+    contacts: []
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  let state = await readState();
+  assert.deepEqual(state.state.processes.find(item => item.id === 'p-r76h-vazia').responsibleUserIds, [], 'responsible vazio sem vínculo materializa lista vazia');
+
+  const forced = {
+    ...state.state,
+    processes: state.state.processes.map(item => item.id === 'p-r76h-link'
+      ? { ...item, responsible: principalName, responsibleUserIds: [], assignmentStatus: 'unassigned' }
+      : item)
+  };
+  const response = await fetch(`${server.baseUrl}/api/state`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({ revision: state.revision, state: forced })
+  });
+  assert.equal(response.status, 200, await response.text());
+  state = await readState();
+  assert.deepEqual(state.state.processes.find(item => item.id === 'p-r76h-link').responsibleUserIds, [], 'vínculo oficial não é re-resolvido pelo texto legado stale');
+});
+
 test('R76E-AUD-02: duplicatas pós-normalização no acervo cifrado abrem em estado operacional', async () => {
   const legacyDirectory = await mkdtemp(path.join(tmpdir(), 'r76e-legacy-boot-'));
   let legacyServer = await startTestServer({ dataDirectory: legacyDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
