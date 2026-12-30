@@ -52,7 +52,7 @@ import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r40b.5';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r73b.2';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -85,7 +85,7 @@ import { createEmailIntegrationFeature } from './features/email-integration.js?v
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r67b.1';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r73b.1';
 import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
@@ -100,7 +100,7 @@ import { activeIntimations, publicationsInRecentScope, resolveIntimationId } fro
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42l.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r73b.1';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42i.7';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r41l.1';
 /** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
