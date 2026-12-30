@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
+import { generateTotp } from '../lib/security.mjs';
+import { postJson, startTestServer } from './helpers.mjs';
+
+async function setupMaster(baseUrl, username = 'master.r75c') {
+  let res = await postJson(`${baseUrl}/api/auth/setup`, {
+    username,
+    password: 'Senha-Sintetica-R75C!123',
+    displayName: 'Advogada Teste R75C'
+  });
+  assert.equal(res.status, 200);
+  const setup = await res.json();
+  res = await postJson(`${baseUrl}/api/auth/setup/verify`, {
+    setupToken: setup.setupToken,
+    code: generateTotp(setup.manualSecret)
+  });
+  assert.equal(res.status, 200);
+  const verified = await res.json();
+  const cookie = res.headers.get('set-cookie').split(';')[0];
+  return { cookie, headers: { Cookie: cookie, 'X-CSRF-Token': verified.csrfToken } };
+}
+
+async function createConversation(server) {
+  const auth = await setupMaster(server.baseUrl);
+  const initialState = runStateMigrations({
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    dataVersion: CURRENT_SCHEMA_VERSION,
+    contacts: [{ id: 'c-r75c', name: 'Cliente Teste R75C' }],
+    processes: [{ id: 'p-r75c', number: '5000000-00.2026.8.21.0001', client: 'Cliente Teste R75C', contactId: 'c-r75c' }],
+    audit: [{
+      id: 'aud-unrelated-r75c',
+      at: '2026-12-20T10:00:00.000Z',
+      action: 'Login realizado',
+      detail: 'Acesso sintético de teste R75C',
+      actor: 'Advogada Teste R75C'
+    }]
+  }, 'test').state;
+  let res = await postJson(`${server.baseUrl}/api/state`, { state: initialState, revision: null }, auth.headers);
+  assert.equal(res.status, 200);
+  let revision = (await res.json()).revision;
+
+  const upload = async originalName => {
+    res = await postJson(`${server.baseUrl}/api/documents`, {
+      revision,
+      ownerType: 'process',
+      ownerId: 'p-r75c',
+      originalName,
+      mime: 'text/plain',
+      documentDate: '2026-12-20',
+      contentBase64: Buffer.from('Conteúdo sintético R75C para derivar PDF.', 'utf8').toString('base64')
+    }, auth.headers);
+    assert.equal(res.status, 201, await res.clone().text());
+    const body = await res.json();
+    revision = body.revision;
+    return body.document;
+  };
+
+  const derive = async sourceId => {
+    res = await postJson(`${server.baseUrl}/api/documents/${sourceId}/pdf`, { revision }, auth.headers);
+    assert.equal(res.status, 201, await res.clone().text());
+    const body = await res.json();
+    revision = body.revision;
+    return body.document;
+  };
+
+  const purge = async id => {
+    res = await postJson(`${server.baseUrl}/api/documents/${id}/delete`, { revision }, auth.headers);
+    assert.equal(res.status, 200, await res.clone().text());
+    revision = (await res.json()).revision;
+    res = await fetch(`${server.baseUrl}/api/documents/${id}`, {
+      method: 'DELETE',
+      headers: { ...auth.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, confirm: true })
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const body = await res.json();
+    revision = body.revision;
+  };
+
+  const state = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } })).json()).state;
+
+  return { auth, upload, derive, purge, state };
+}
+
+function findEntry(audit, action, documentId) {
+  return (audit || []).find(entry => entry.action === action && entry.documentId === documentId);
+}
+
+async function withServer(fn) {
+  const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  try {
+    await fn(server);
+  } finally {
+    await server.stop();
+  }
+}
+
+test('R75B-AUD-01: purgar só a origem redige o nome da origem na auditoria do PDF derivado', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const sourceName = 'origem-sigilosa-r75c-alfa.txt';
+    const source = await ctx.upload(sourceName);
+    const derived = await ctx.derive(source.id);
+    const derivedName = derived.name;
+    assert.equal(derivedName.includes(sourceName), false);
+
+    await ctx.purge(source.id);
+    const state = await ctx.state();
+    const auditBlob = JSON.stringify(state.audit || []);
+    assert.equal(auditBlob.includes(sourceName), false, 'Nome da origem purgada não pode permanecer na auditoria.');
+    const derivedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.ok(derivedEntry);
+    assert.equal(derivedEntry.detail, `${derivedName} · origem [documento removido:${source.id}]`);
+    assert.ok(state.documents.some(doc => doc.id === derived.id), 'Purgar a origem não remove o derivado.');
+    const purgeEntry = findEntry(state.audit, 'Documento excluído permanentemente', source.id);
+    assert.ok(purgeEntry && purgeEntry.detail.includes(source.id), 'Evento de purga continua registrado de forma minimizada.');
+    assert.ok(findEntry(state.audit, 'Login realizado'), 'Auditoria não relacionada permanece intacta.');
+    assert.equal(state.audit.find(entry => entry.id === 'aud-unrelated-r75c').detail, 'Acesso sintético de teste R75C');
+  });
+});
+
+test('R75B-AUD-01: purgar origem e depois derivado elimina ambos os nomes e preserva IDs nas entradas de purga', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const sourceName = 'origem-sigilosa-r75c-beta.txt';
+    const source = await ctx.upload(sourceName);
+    const derived = await ctx.derive(source.id);
+    const derivedName = derived.name;
+
+    await ctx.purge(source.id);
+    await ctx.purge(derived.id);
+    const state = await ctx.state();
+    const auditBlob = JSON.stringify(state.audit || []);
+    for (const name of [sourceName, derivedName]) {
+      assert.equal(auditBlob.includes(name), false, `Nome ${name} não pode permanecer na auditoria.`);
+    }
+    assert.equal(auditBlob.includes('origem-sigilosa-r75c'), false);
+    const derivedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(derivedEntry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', source.id).detail.includes(source.id));
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', derived.id).detail.includes(derived.id));
+    assert.deepEqual(state.documents, []);
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  });
+});
+
+test('R75B-AUD-01: purgar derivado e depois origem redige o nome da origem na entrada já redigida do derivado', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const sourceName = 'origem-sigilosa-r75c-gama.txt';
+    const source = await ctx.upload(sourceName);
+    const derived = await ctx.derive(source.id);
+    const derivedName = derived.name;
+
+    await ctx.purge(derived.id);
+    let state = await ctx.state();
+    let derivedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(derivedEntry.detail, `[documento removido:${derived.id}] · origem ${sourceName}`, 'Origem ativa não é redigida ao purgar apenas o derivado.');
+    assert.ok(state.documents.some(doc => doc.id === source.id));
+
+    await ctx.purge(source.id);
+    state = await ctx.state();
+    const auditBlob = JSON.stringify(state.audit || []);
+    assert.equal(auditBlob.includes(sourceName), false);
+    assert.equal(auditBlob.includes('origem-sigilosa-r75c'), false);
+    derivedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(derivedEntry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`);
+    assert.deepEqual(state.documents, []);
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  });
+});

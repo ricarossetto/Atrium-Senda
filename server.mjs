@@ -7901,10 +7901,11 @@ const server = http.createServer(async (req, res) => {
         const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))]
           .sort((a, b) => b.length - a.length);
         if (Array.isArray(state.audit) && namesToRedact.length) {
+          const documentAuditAction = /^(Documento\b|PDF documental derivado\b)/i;
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
             const sameDoc = entry.documentId === document.id
-              || (/^Documento\b/i.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
+              || (documentAuditAction.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
             if (!sameDoc) continue;
             let detail = String(entry.detail || '');
             for (const name of namesToRedact) {
