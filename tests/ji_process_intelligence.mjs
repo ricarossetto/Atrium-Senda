@@ -17,7 +17,7 @@ console.log('  ATRIUM — DATAJUD + PROCESS INTELLIGENCE (TPU, ESTADO, MERGE)');
 console.log('===============================================================\n');
 
 const TJRS_CNJ = '5001234-56.2023.8.21.0001';
-const TJPR_CNJ = '0000665-46.2023.8.16.0080';
+const TJPR_CNJ = '5000302-71.2023.8.16.0080';
 
 function jsonResponse(payload, { status = 200, headers = {} } = {}) {
   const buffer = Buffer.from(JSON.stringify(payload), 'utf8');

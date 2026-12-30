@@ -10,8 +10,8 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — HTML JUDICIAL, CHAVE DE ACESSO E CADERNO EM PDF');
 console.log('===============================================================\n');
 
-const CNJ = '50012345620268210001';
-const FORMATTED_CNJ = '5001234-56.2026.8.21.0001';
+const CNJ = '50003079020268210001';
+const FORMATTED_CNJ = '5000307-90.2026.8.21.0001';
 const RAW_HTML = '<div class="externa" onclick="alert(1)"><h2>Decisão <strong>integral</strong></h2><script>alert(2)</script><table><tr><td colspan="2">Teor sintético</td></tr></table><img src="https://example.test/x" onerror="alert(3)"></div>';
 
 const target = { intimations: [], contacts: [], processes: [] };
@@ -74,7 +74,8 @@ const client = new TjrsSidecarClient({
   }
 });
 await client.getProcess(FORMATTED_CNJ, { accessKey: 'CHAVE SINTÉTICA / 123' });
-assert.equal(clientRequests[0].url.searchParams.get('chaveAcesso'), 'CHAVE SINTÉTICA / 123');
+assert.equal(clientRequests[0].url.searchParams.get('chaveAcesso'), null, 'Chave de acesso não deve trafegar na query string');
+assert.equal(clientRequests[0].options.headers['X-Atrium-Access-Key'], 'CHAVE SINTÉTICA / 123');
 await client.collectProcess(FORMATTED_CNJ, { accessKey: 'CHAVE SINTÉTICA / 123', forceLive: true });
 const collectionBody = JSON.parse(clientRequests[1].options.body);
 assert.equal(clientRequests[1].url.pathname, '/v1/processes/collect');

@@ -1,81 +1,99 @@
+/**
+ * Redefine as conexões judiciais de um escritório, com o servidor parado.
+ *
+ * Uso: node scripts/reset-judicial-connections.mjs [--workspace <id>] [--env-file <arquivo>]
+ *
+ * Preserva o certificado A1 e apaga vínculos 2FA, credenciais de portal, identidades por
+ * escopo e sessões de navegador. Todos os pré-requisitos são conferidos antes de alterar o cofre.
+ */
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listOfficeDirectories, prepareCliEnvironment } from '../lib/core/cli-environment.mjs';
+import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
+import { writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
+import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts, writePortalPreferences } from '../lib/judicial/connections-reset.mjs';
+import { JudicialCredentialManager } from '../lib/judicial/credential-manager.mjs';
+import { contar } from '../lib/plural.mjs';
 import { SecurityManager } from '../lib/security.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const dataDirectory = path.join(ROOT, 'data');
-const integrationFile = path.join(dataDirectory, 'judicial-integrations.json');
-const portalsFile = path.join(ROOT, 'collector', 'portals.json');
-const collectorEnvFile = path.join(ROOT, '.env.collector');
-const profileDirectory = path.resolve(ROOT, 'collector', '.profile');
-const collectorDirectory = path.resolve(ROOT, 'collector');
 
-const baseEnv = parseEnv(await readFile(path.join(ROOT, '.env'), 'utf8'));
-const security = new SecurityManager({
-  dataDirectory,
-  sessionSecret: baseEnv.AUTH_SESSION_SECRET,
-  encryptionKey: baseEnv.AUTH_ENCRYPTION_KEY,
-  secureCookies: false
-});
-await security.init();
-
-if (!existsSync(integrationFile)) throw new Error('O cofre judicial não existe; não há configuração para preservar.');
-const envelope = JSON.parse(await readFile(integrationFile, 'utf8'));
-const secrets = JSON.parse(security.decrypt(envelope.encrypted));
-if (!secrets.certificate?.path || !secrets.certificate?.passphrase) throw new Error('O certificado A1 não está configurado no cofre; redefinição interrompida para evitar perda indevida.');
-
-const removedTotpCount = Object.keys(secrets.totpSecrets || {}).length;
-secrets.totpSecrets = {};
-secrets.allowAutomatedTotp = false;
-secrets.connectionsResetAt = new Date().toISOString();
-await atomicWrite(integrationFile, JSON.stringify({
-  version: 1,
-  algorithm: 'aes-256-gcm',
-  encrypted: security.encrypt(JSON.stringify(secrets)),
-  updatedAt: new Date().toISOString()
-}, null, 2));
-
-const portalConfig = JSON.parse(await readFile(portalsFile, 'utf8'));
-let disabledPortalCount = 0;
-for (const portal of portalConfig.portals || []) {
-  if (!portal.usesCertificate) continue;
-  if (portal.enabled) disabledPortalCount += 1;
-  portal.enabled = false;
-}
-await atomicWrite(portalsFile, `${JSON.stringify(portalConfig, null, 2)}\n`);
-
-if (existsSync(collectorEnvFile)) {
-  const source = await readFile(collectorEnvFile, 'utf8');
-  const sanitized = source.split(/\r?\n/)
-    .filter(line => !/^(?:PJE_TOTP_SECRET|ALLOW_AUTOMATED_PORTAL_TOTP)=/.test(line))
-    .filter((line, index, values) => line || index < values.length - 1);
-  sanitized.push('ALLOW_AUTOMATED_PORTAL_TOTP=false');
-  await atomicWrite(collectorEnvFile, `${sanitized.join('\n')}\n`);
+function readOption(name) {
+  const index = process.argv.indexOf(`--${name}`);
+  if (index < 0) return '';
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith('--')) throw new Error(`Informe um valor para --${name}.`);
+  return value;
 }
 
-if (path.dirname(profileDirectory) !== collectorDirectory || path.basename(profileDirectory) !== '.profile') {
-  throw new Error('O diretório de sessão judicial não passou na validação de segurança.');
-}
-await rm(profileDirectory, { recursive: true, force: true });
-await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
+async function main() {
+  const requestedWorkspace = readOption('workspace');
+  const { dataDirectory } = await prepareCliEnvironment(ROOT, { envFile: readOption('env-file') });
+  assertInstanceNotRunning(dataDirectory, 'Redefinição de conexões judiciais');
 
-console.log(`Redefinição concluída: certificado A1 preservado; ${removedTotpCount} vínculo(s) 2FA removido(s); ${disabledPortalCount} portal(is) desabilitado(s); sessões judiciais locais apagadas.`);
+  const offices = await listOfficeDirectories(dataDirectory);
+  const office = requestedWorkspace
+    ? offices.find(item => item.id === requestedWorkspace)
+    : offices.find(item => item.directory === dataDirectory) || { id: 'ws-default', directory: dataDirectory };
+  if (!office) throw new Error('O escritório informado não existe neste diretório de dados.');
+  const isDefaultOffice = office.directory === dataDirectory;
 
-async function atomicWrite(file, content) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 });
-  await rename(temporary, file);
-}
+  const vaultFile = path.join(office.directory, 'judicial-integrations.json');
+  if (!existsSync(vaultFile)) throw new Error('O cofre judicial não existe; não há conexão para redefinir.');
 
-function parseEnv(source) {
-  const result = {};
-  for (const line of source.split(/\r?\n/)) {
-    if (!line || line.trim().startsWith('#')) continue;
-    const separator = line.indexOf('=');
-    if (separator < 1) continue;
-    result[line.slice(0, separator).trim()] = line.slice(separator + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+  // O construtor basta para cifrar e decifrar; `init()` gravaria em security.json.
+  const security = new SecurityManager({
+    dataDirectory: office.directory,
+    sessionSecret: process.env.AUTH_SESSION_SECRET || '',
+    encryptionKey: process.env.AUTH_ENCRYPTION_KEY || '',
+    secureCookies: false
+  });
+  const vault = new JudicialCredentialManager({
+    dataDirectory: office.directory,
+    securityManager: security,
+    workspaceId: office.id,
+    allowLegacyRootFallback: false,
+    allowEnvironmentFallback: false
+  });
+  const current = await vault.readRawSecrets();
+  if (!current.certificate?.path || !current.certificate?.passphrase) {
+    throw new Error('O certificado A1 não está configurado no cofre; redefinição interrompida para evitar perda indevida.');
   }
-  return result;
+
+  // Lista local de portais: opcional e lida antes de qualquer alteração.
+  const portalsFile = path.join(ROOT, 'collector', 'portals.json');
+  let portalConfig = null;
+  if (isDefaultOffice && existsSync(portalsFile)) {
+    try {
+      portalConfig = JSON.parse(await readFile(portalsFile, 'utf8'));
+    } catch (cause) {
+      throw new Error('A lista local de portais (collector/portals.json) é inválida. Corrija ou remova o arquivo; o cofre não foi alterado.', { cause });
+    }
+  }
+
+  const summary = await vault.updateSecrets(clearConnectionSecrets);
+  await writePortalPreferences(office.directory, security, []);
+  await removeBrowserProfiles(office.directory);
+
+  let disabledPortalCount = 0;
+  if (Array.isArray(portalConfig?.portals)) {
+    for (const portal of portalConfig.portals) {
+      if (!portal?.usesCertificate) continue;
+      if (portal.enabled) disabledPortalCount += 1;
+      portal.enabled = false;
+    }
+    await writeFileAtomicDurable(portalsFile, `${JSON.stringify(portalConfig, null, 2)}\n`, { ensureDir: false });
+  }
+  if (isDefaultOffice) await resetCollectorArtifacts(ROOT);
+
+  const removedTwoFactorLinks = summary.removedTotpCount;
+  const removedPortalAccessCount = summary.removedCredentialCount;
+  console.log(`Redefinição concluída: certificado A1 preservado; ${contar(removedTwoFactorLinks, 'vínculo 2FA removido', 'vínculos 2FA removidos')}; ${contar(removedPortalAccessCount, 'credencial de portal removida', 'credenciais de portal removidas')}; ${contar(disabledPortalCount, 'portal desabilitado', 'portais desabilitados')}; sessões judiciais locais apagadas.`);
 }
+
+main().catch(error => {
+  console.error(`[ERRO] ${error.message}`);
+  process.exit(1);
+});

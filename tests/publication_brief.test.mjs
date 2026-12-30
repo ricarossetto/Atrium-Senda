@@ -9,8 +9,8 @@ console.log('===============================================================\n')
 const act = { category: 'Recurso', priority: 'importante', label: 'Recurso', css: 'recurso' };
 const item = {
   id: 'pub-brief',
-  process: '5009754-74.2026.8.21.9000',
-  text: 'RECURSO DE MEDIDA CAUTELAR N&ordm; 5009754-74.2026.8.21.9000/RS TIPO DE A&Ccedil;&Atilde;O: CNH RELATORA: JUÍZA MIRNA RECORRENTE: JOSELITO EMENTA DIREITO PROCESSUAL CIVIL. RECURSO DESPROVIDO. A Turma negou provimento ao recurso.',
+  process: '5000316-24.2026.8.21.9000',
+  text: 'RECURSO DE MEDIDA CAUTELAR N&ordm; 5000316-24.2026.8.21.9000/RS TIPO DE A&Ccedil;&Atilde;O: CNH RELATORA: JUÍZA TESTE RECORRENTE: PARTE TESTE EMENTA DIREITO PROCESSUAL CIVIL. RECURSO DESPROVIDO. A Turma negou provimento ao recurso.',
   sourceReportedDeadlineAt: '2026-11-10',
   sourceReportedDeadlineSource: 'eproc'
 };

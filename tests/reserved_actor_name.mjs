@@ -17,6 +17,7 @@ try {
   const setup = await (await postJson(`${server.baseUrl}/api/auth/setup`, {
     username: 'admin_reservado',
     displayName: 'Advogada Teste',
+    email: 'teste@example.test',
     password
   })).json();
   const verificado = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {

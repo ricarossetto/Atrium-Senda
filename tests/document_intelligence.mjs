@@ -174,7 +174,32 @@ try {
     documentDate: '2026-09-01',
     contentBase64: Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')
   });
-  assert.equal(uploaded.response.status, 201, 'Acervo preserva original ainda que preview não seja suportado.');
+  assert.equal(uploaded.response.status, 415, 'Upload de formato ativo de navegador (SVG) deve ser bloqueado na entrada.');
+
+  uploaded = await uploadDocument(server.baseUrl, auth.headers, {
+    revision,
+    ownerType: 'contact',
+    ownerId: 'contact-intelligence',
+    originalName: 'anexo-ativo.bin',
+    mime: 'application/octet-stream',
+    documentType: 'não suportado',
+    documentDate: '2026-09-01',
+    contentBase64: Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')
+  });
+  assert.equal(uploaded.response.status, 415, 'Conteúdo ativo (SVG/script) disfarçado de binário deve ser bloqueado na entrada.');
+
+  const opaqueBinary = Buffer.from([0x00, 0x01, 0x02, 0x03, 0x41, 0x54, 0x52, 0x49, 0x55, 0x4d, 0x2d, 0x42, 0x49, 0x4e]);
+  uploaded = await uploadDocument(server.baseUrl, auth.headers, {
+    revision,
+    ownerType: 'contact',
+    ownerId: 'contact-intelligence',
+    originalName: 'anexo.bin',
+    mime: 'application/octet-stream',
+    documentType: 'não suportado',
+    documentDate: '2026-09-01',
+    contentBase64: opaqueBinary.toString('base64')
+  });
+  assert.equal(uploaded.response.status, 201, 'Acervo preserva original binário ainda que preview não seja suportado.');
   revision = uploaded.payload.revision;
   const active = uploaded.payload.document;
   response = await fetch(`${server.baseUrl}/api/documents/${active.id}/preview`, { headers: { Cookie: auth.cookie } });
@@ -182,7 +207,7 @@ try {
   response = await postJson(`${server.baseUrl}/api/documents/${active.id}/ocr`, { revision }, auth.headers);
   assert.equal(response.status, 415);
   response = await fetch(`${server.baseUrl}/api/documents/${active.id}/content`, { headers: { Cookie: auth.cookie } });
-  assert.match(Buffer.from(await response.arrayBuffer()).toString(), /<script>/, 'Original não suportado permanece disponível somente como download autenticado.');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), opaqueBinary, 'Original não suportado permanece disponível somente como download autenticado.');
 
   response = await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } });
   const publicState = (await response.json()).state;

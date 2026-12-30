@@ -1,4 +1,9 @@
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../../js/core/contact-identity.js';
+import {
+  readResponseJsonWithLimit,
+  readResponseTextWithLimit,
+  DEFAULT_MAX_HTTP_BODY_BYTES
+} from '../../lib/core/http-body-limit.mjs';
 
 const API_BASE = 'https://api-publica.datajud.cnj.jus.br';
 export const OFFICIAL_DEFAULT_KEY = 'cDZHYzlZa0JadVREZDJCendQbXY6SkJlTzNjLV9TRENyQk1RdnFKZGRQdw==';
@@ -67,6 +72,8 @@ export async function collectDatajud(portal, config, target, options = {}) {
     .slice(0, Math.min(500, Math.max(1, Number(portal.maxProcessesPerRun || 250))));
   let apiKey = normalizeApiKey(options.apiKey || process.env.DATAJUD_API_KEY) || OFFICIAL_DEFAULT_KEY;
   let refreshedKey = false;
+  let keyRefreshAttempted = false;
+  let keyRefreshFailed = false;
   let found = 0;
   let updated = 0;
   let partial = 0;
@@ -96,17 +103,23 @@ export async function collectDatajud(portal, config, target, options = {}) {
 
   const queryWithKeyRefresh = async (requestFn) => {
     let result = await requestFn(apiKey);
-    if ((result.status === 401 || result.status === 403) && allowKeyRefresh(portal)) {
+    if ((result.status === 401 || result.status === 403) && allowKeyRefresh(portal) && !keyRefreshAttempted) {
+      keyRefreshAttempted = true;
       try {
         apiKey = await fetchCurrentPublicKey(fetchImpl, portal);
         refreshedKey = true;
         result = await requestFn(apiKey);
       } catch {
-        // Mantém o resultado original 401/403 para diagnóstico acionável abaixo.
+        keyRefreshFailed = true;
+        // Mantém o resultado original 401/403 para diagnóstico acionável abaixo sem travar em retries repetidos.
       }
     }
     if (result.status === 401 || result.status === 403) {
-      throw new Error(buildDatajudAuthErrorMessage(result.status, apiKey === OFFICIAL_DEFAULT_KEY));
+      const authError = new Error(buildDatajudAuthErrorMessage(result.status, apiKey === OFFICIAL_DEFAULT_KEY, { refreshFailed: keyRefreshFailed }));
+      authError.code = 'DATAJUD_AUTH_REJECTED';
+      authError.statusCode = result.status;
+      authError.keyRefreshFailed = keyRefreshFailed;
+      throw authError;
     }
     if (!result.ok) throw new Error(`DataJud respondeu HTTP ${result.status}${result.esRejected ? ' (es_rejected_execution_exception)' : ''}.`);
     return result;
@@ -217,13 +230,32 @@ export async function collectDatajud(portal, config, target, options = {}) {
     process.stdout.write(`\r  DataJud: [████████████████████] 100% (${numbers.length}/${numbers.length}) concluído!          \n`);
   }
 
-  return { queried: numbers.length, found, updated, partial, failed, failureReasons, restricted, refreshedKey, complete: failed === 0 && partial === 0 };
+  const authDiagnostic = failureReasons.forbidden > 0
+    ? buildDatajudAuthErrorMessage(401, apiKey === OFFICIAL_DEFAULT_KEY, { refreshFailed: keyRefreshFailed })
+    : '';
+
+  return {
+    queried: numbers.length,
+    found,
+    updated,
+    partial,
+    failed,
+    failureReasons,
+    restricted,
+    refreshedKey,
+    ...(keyRefreshFailed ? { keyRefreshFailed: true } : {}),
+    ...(authDiagnostic ? { authRejected: true, authDiagnostic } : {}),
+    complete: failed === 0 && partial === 0
+  };
 }
 
-export function buildDatajudAuthErrorMessage(status, usingDefaultKey = false) {
+export function buildDatajudAuthErrorMessage(status, usingDefaultKey = false, { refreshFailed = false } = {}) {
+  const refreshNote = refreshFailed
+    ? ' A atualização automática via wiki CNJ falhou ou expirou.'
+    : '';
   return usingDefaultKey
-    ? `DataJud rejeitou a chave pública padrão (HTTP ${status}). Configure DATAJUD_API_KEY com a chave vigente em ${OFFICIAL_KEY_PAGE}.`
-    : `DataJud rejeitou a chave pública informada (HTTP ${status}). Verifique DATAJUD_API_KEY ou obtenha a chave vigente em ${OFFICIAL_KEY_PAGE}.`;
+    ? `DataJud rejeitou a chave pública padrão (HTTP ${status}).${refreshNote} Configure DATAJUD_API_KEY com a chave vigente em ${OFFICIAL_KEY_PAGE}.`
+    : `DataJud rejeitou a chave pública informada (HTTP ${status}).${refreshNote} Verifique DATAJUD_API_KEY ou obtenha a chave vigente em ${OFFICIAL_KEY_PAGE}.`;
 }
 
 // Classifica a falha sem expor payload: apenas a categoria, para o painel explicar
@@ -253,17 +285,24 @@ async function executeDatajudSearch({ alias, body, apiKey, portal, fetchImpl, sl
         Accept: 'application/json',
         'Content-Type': 'application/json',
         Authorization: `APIKey ${apiKey}`,
-        'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)'
+        'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)'
       },
       body: JSON.stringify(body),
       redirect: 'error'
     }, Number(portal.timeoutMs || 45_000));
     if (response.status === 401 || response.status === 403) return { ok: false, status: response.status };
+    const maxResponseBytes = Number(portal.maxResponseBytes || DEFAULT_MAX_HTTP_BODY_BYTES);
     const isBusy = response.status === 429 || response.status >= 500;
     if (!isBusy) {
-      return { ok: response.ok, status: response.status, payload: response.ok ? await response.json() : null };
+      return {
+        ok: response.ok,
+        status: response.status,
+        payload: response.ok
+          ? await readResponseJsonWithLimit(response, { maxBytes: maxResponseBytes, label: 'resposta do DataJud' })
+          : null
+      };
     }
-    const errText = await response.text().catch(() => '');
+    const errText = await readResponseTextWithLimit(response, { maxBytes: Math.min(maxResponseBytes, 256 * 1024), label: 'erro do DataJud' }).catch(() => '');
     const esRejected = /es_rejected_execution_exception/i.test(errText);
     if (attempt === maxAttempts) return { ok: false, status: response.status, esRejected };
     const headerWait = Number(response.headers?.get?.('retry-after') || 0) * 1000;
@@ -317,9 +356,10 @@ function extractPublicKeyFromWikiHtml(html) {
 async function fetchCurrentPublicKey(fetchImpl, portal) {
   const requested = new URL(portal.keyPageUrl || process.env.DATAJUD_KEY_URL || OFFICIAL_KEY_PAGE);
   if (requested.protocol !== 'https:' || requested.hostname !== 'datajud-wiki.cnj.jus.br') throw new Error('A atualização da chave DataJud aceita somente a página oficial do CNJ.');
-  const response = await fetchWithTimeout(fetchImpl, requested, { headers: { Accept: 'text/html', 'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)' }, redirect: 'error' }, 20_000);
+  const keyRefreshTimeoutMs = Math.min(10_000, Math.max(1_000, Number(portal.keyRefreshTimeoutMs || 8_000)));
+  const response = await fetchWithTimeout(fetchImpl, requested, { headers: { Accept: 'text/html', 'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)' }, redirect: 'error' }, keyRefreshTimeoutMs);
   if (!response.ok) throw new Error(`A página oficial da chave DataJud respondeu HTTP ${response.status}.`);
-  const html = await response.text();
+  const html = await readResponseTextWithLimit(response, { maxBytes: 2 * 1024 * 1024, label: 'página oficial da chave DataJud' });
   const key = extractPublicKeyFromWikiHtml(html);
   if (!key) throw new Error('A chave pública não foi localizada na página oficial do DataJud.');
   return key;

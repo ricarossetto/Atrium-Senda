@@ -5,7 +5,7 @@ import {
   describeRecurrence,
   materializeCollection,
   parseOccurrenceId
-} from '../core/recurrence.js?v=3.5.0';
+} from '../core/recurrence.js?v=3.6.1-r33b.1';
 import { createAgendaPresenter } from '../views/ui-v2/agenda-presenter.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';

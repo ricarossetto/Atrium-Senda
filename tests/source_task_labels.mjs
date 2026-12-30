@@ -10,13 +10,13 @@ import {
 
 console.log('--- Iniciando Testes: Rótulo determinístico das tarefas de prazo (sem IA) ---');
 
-const pjeDecisao = 'Cliente Teste Decisão (54342666) Diário Eletrônico (20/10/2026 18:31) Prazo:15 dias O sistema registrou ciência em 22/10/2026 00:00 Data limite prevista para manifestação: 17/11/2026 23:59 CumSen 1003127-91.2024.8.11.0005 Valor da Execução / Cálculo / Atualização Parte Teste X Outra Parte /1ª VARA CÍVEL DE DIAMANTINO Último movimento: 26/10/2026 02:16 - Publicado Intimação em 26/10/2026.';
-const pjeAcordao = 'Cliente Teste Acórdão (66338074) Diário Eletrônico (19/09/2026 10:50) Prazo:15 dias O sistema registrou ciência em 01/10/2026 00:00 Data limite prevista para manifestação: 23/10/2026 23:59 ApCiv 1001332-50.2024.8.11.0005 Cancelamento de Hipoteca Parte Teste X Outra Parte';
+const pjeDecisao = 'Cliente Teste Decisão (90000003) Diário Eletrônico (20/10/2026 18:31) Prazo:15 dias O sistema registrou ciência em 22/10/2026 00:00 Data limite prevista para manifestação: 17/11/2026 23:59 CumSen 5000305-61.2024.8.11.0005 Valor da Execução / Cálculo / Atualização Parte Teste X Outra Parte /1ª VARA CÍVEL DE COMARCA TESTE Último movimento: 26/10/2026 02:16 - Publicado Intimação em 26/10/2026.';
+const pjeAcordao = 'Cliente Teste Acórdão (90000001) Diário Eletrônico (19/09/2026 10:50) Prazo:15 dias O sistema registrou ciência em 01/10/2026 00:00 Data limite prevista para manifestação: 23/10/2026 23:59 ApCiv 5000304-76.2024.8.11.0005 Cancelamento de Hipoteca Parte Teste X Outra Parte';
 
 // [R1] Ato + expediente + classe saem do próprio texto do painel.
 {
-  assert.equal(derivePjeActLabel({ summary: pjeDecisao }), 'Decisão (54342666) · CumSen');
-  assert.equal(derivePjeActLabel({ summary: pjeAcordao }), 'Acórdão (66338074) · ApCiv');
+  assert.equal(derivePjeActLabel({ summary: pjeDecisao }), 'Decisão (90000003) · CumSen');
+  assert.equal(derivePjeActLabel({ summary: pjeAcordao }), 'Acórdão (90000001) · ApCiv');
   console.log('  OK: PJe identifica o ato, o expediente e a classe.');
 }
 
@@ -29,8 +29,8 @@ const pjeAcordao = 'Cliente Teste Acórdão (66338074) Diário Eletrônico (19/0
 
 // [R3] Títulos PJe: mesmo esquema nos dois modos, com o ato no lugar da situação.
 {
-  assert.equal(pjeTaskTitle({ auto: true, summary: pjeDecisao }), 'Prazo PJe — Decisão (54342666) · CumSen');
-  assert.equal(pjeTaskTitle({ auto: false, summary: pjeDecisao }), 'Conferir prazo PJe — Decisão (54342666) · CumSen');
+  assert.equal(pjeTaskTitle({ auto: true, summary: pjeDecisao }), 'Prazo PJe — Decisão (90000003) · CumSen');
+  assert.equal(pjeTaskTitle({ auto: false, summary: pjeDecisao }), 'Conferir prazo PJe — Decisão (90000003) · CumSen');
   console.log('  OK: título PJe nomeia o ato.');
 }
 
@@ -61,7 +61,7 @@ const pjeAcordao = 'Cliente Teste Acórdão (66338074) Diário Eletrônico (19/0
 // [R7] Guardas de reescrita: só título gerado (ou antigo de situação) é atualizado.
 {
   assert.match('Prazo PJe — Pendentes de ciência ou de resposta', LEGACY_PJE_BUCKET_TITLE_RE);
-  assert.doesNotMatch('Prazo PJe — Decisão (54342666) · CumSen', LEGACY_PJE_BUCKET_TITLE_RE);
+  assert.doesNotMatch('Prazo PJe — Decisão (90000003) · CumSen', LEGACY_PJE_BUCKET_TITLE_RE);
   assert.match('Prazo eproc — Expedida/certificada a intimação eletrônica', GENERATED_SOURCE_TITLE_RE);
   assert.doesNotMatch('Conferência do sócio', GENERATED_SOURCE_TITLE_RE);
   console.log('  OK: título editado por pessoa não é confundido com título gerado.');

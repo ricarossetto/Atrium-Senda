@@ -25,7 +25,7 @@ try {
   const member = (await res.json()).users.find(user => user.username === 'membro_pv');
   assert.ok(member?.id, 'membro deve existir');
   await postJson(`${server.baseUrl}/api/auth/users/manage`, {
-    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret)
+    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
 
   res = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_pv', password: 'Senha-Membro-2026!' });

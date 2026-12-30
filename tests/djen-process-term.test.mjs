@@ -8,12 +8,12 @@ import {
   monitoringTermProcessDigits
 } from '../lib/office/monitoring-scope.mjs';
 
-const PROCESS = '50016207620248210028';
+const PROCESS = '50001234020268210001';
 const processTerm = {
   id: 'term-proc',
   type: 'process',
   name: 'Processo de acompanhamento',
-  registration: 'Processo 5001620-76.2024.8.21.0028',
+  registration: 'Processo 5000123-40.2026.8.21.0001',
   processNumber: PROCESS,
   scope: 'office',
   active: true
@@ -30,7 +30,7 @@ test('helpers reconhecem e formatam o termo de processo', () => {
   assert.equal(isProcessMonitoringTerm(processTerm), true);
   assert.equal(isProcessMonitoringTerm({ type: 'oab' }), false);
   assert.equal(monitoringTermProcessDigits(processTerm), PROCESS);
-  assert.equal(formatMonitoredProcessNumber(PROCESS), '5001620-76.2024.8.21.0028');
+  assert.equal(formatMonitoredProcessNumber(PROCESS), '5000123-40.2026.8.21.0001');
 });
 
 test('DJEN consulta por numeroProcesso, sem OAB, e captura a publicação', async () => {
@@ -64,7 +64,7 @@ test('DJEN consulta por numeroProcesso, sem OAB, e captura a publicação', asyn
   assert.equal(urls[0].searchParams.has('numeroOab'), false);
   assert.equal(urls[0].searchParams.has('ufOab'), false);
   assert.equal(result.inboxAdded, 1);
-  assert.equal(target.intimations[0].process, '5001620-76.2024.8.21.0028');
+  assert.equal(target.intimations[0].process, '5000123-40.2026.8.21.0001');
   assert.deepEqual(target.intimations[0].monitoredTermIds, ['term-proc']);
   assert.equal(target.processes.length, 1);
   // Sem OAB do usuário na publicação, nenhuma parte vira cliente por inferência.

@@ -19,6 +19,7 @@ Receber dados externos de forma supervisionada, determinística e não destrutiv
 - Importação em lote: vários arquivos podem ser analisados na mesma revisão (`importerFileList`); a prévia consolidada soma linhas e categorias por arquivo e o commit é único, com um `store.flush()` revisionado.
 - Resultado parcial é honesto: arquivo ilegível aparece com erro real na revisão e no audit, o lote íntegro navega ao final e o lote com falha permanece na revisão com o resultado por arquivo, sem esconder a pendência.
 - A consolidação por arquivo informa novos, conciliados e ignorados; registro manual significativo continua preservado pelo merge oficial.
+- **Importação por terminal** (`scripts/import-spreadsheet.mjs`, `pnpm import:spreadsheet`): exige o servidor parado (usa a mesma trava do diretório de dados), grava uma cópia cifrada antes da primeira alteração, valida o estado pelas regras do servidor e escreve de forma atômica. Registros existentes são preservados; só `--replace-previous` remove os que vieram de importação anterior. Homônimos permanecem separados: a união exige documento igual.
 
 ## Allowed operations
 

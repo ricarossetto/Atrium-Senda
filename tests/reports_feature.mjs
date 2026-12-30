@@ -10,10 +10,10 @@ const now = new Date(2026, 8, 18, 12, 0, 0, 0);
 const tasks = [
   { id: 'done-a', title: 'Agravo de Instrumento', status: 'concluida', responsible: 'Equipe A', completedBy: 'Advogada Teste',
     taskDefinition: 'Agravo de Instrumento', points: 25, createdAt: localIso(2026, 9, 1, 9, 0), completedAt: localIso(2026, 9, 5, 9, 0),
-    deadline: '2026-09-04', client: 'Cliente Alfa', process: '5001111-61.2026.8.21.0001', timeLogs: [{ minutes: 120 }] },
+    deadline: '2026-09-04', client: 'Cliente Alfa', process: '5000306-11.2026.8.21.0001', timeLogs: [{ minutes: 120 }] },
   { id: 'done-b', title: 'Recurso Especial', status: 'concluida', responsible: 'Equipe B', completedBy: 'Advogado Colaborador',
     taskDefinition: 'Recurso Especial', points: 10, createdAt: localIso(2026, 9, 10, 9, 0), completedAt: localIso(2026, 9, 12, 9, 0),
-    deadline: '2026-09-20', client: 'Cliente Beta', process: '5002222-06.2026.5.04.0001', timeLogs: [] },
+    deadline: '2026-09-20', client: 'Cliente Beta', process: '5000308-04.2026.5.04.0001', timeLogs: [] },
   { id: 'done-a-2', title: 'Agravo de Instrumento', status: 'concluida', responsible: 'Equipe A', completedBy: 'Advogada Teste',
     taskDefinition: 'Agravo de Instrumento', points: 25, createdAt: localIso(2026, 8, 1, 9, 0), completedAt: localIso(2026, 8, 3, 9, 0) },
   { id: 'open-1', title: 'Prazo aberto', status: 'andamento', responsible: 'Equipe A', points: 5, deadline: '2026-09-01' },

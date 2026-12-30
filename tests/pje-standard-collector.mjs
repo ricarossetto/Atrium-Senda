@@ -19,7 +19,7 @@ console.log('===============================================================\n')
 console.log('[T1] Situações são extraídas do painel sem números de processo...');
 const panelText = [
   'Pendentes de ciência ou de resposta 2',
-  'DIAMANTINO 2',
+  'COMARCA TESTE 2',
   'Apenas pendentes de ciência 0',
   'Ciência dada pelo destinatário direto ou indireto - pendente de resposta 0',
   'Ciência dada pelo Judiciário - pendente de resposta 2',
@@ -33,7 +33,7 @@ const situations = parsePjeSituationList(panelText);
 assert.equal(situations.length, 8, `Esperadas 8 situações de expediente; obtidas ${situations.length}.`);
 assert.deepEqual(situations[0], { label: 'Pendentes de ciência ou de resposta', count: 2 });
 assert.ok(situations.some(item => item.label === 'Cujo prazo findou nos últimos 10 dias - sem resposta' && item.count === 0));
-assert.ok(!situations.some(item => item.label.includes('DIAMANTINO')), 'Jurisdição não pode virar situação.');
+assert.ok(!situations.some(item => item.label.includes('COMARCA TESTE')), 'Jurisdição não pode virar situação.');
 assert.equal(situations.reduce((sum, item) => sum + item.count, 0), 8);
 console.log('  ✓ 8 situações com contagens reais; jurisdição e rodapé ignorados.');
 
@@ -90,7 +90,7 @@ assert.notEqual(PJE_COLLECTION_STATES.SECTION_NOT_FOUND, PJE_COLLECTION_STATES.E
 console.log('  ✓ section_not_found distinto de vazio confirmado.');
 
 console.log('[T5] Identidade de expediente não colapsa dois expedientes do mesmo CNJ...');
-const cnj = '1003127-91.2024.8.11.0005';
+const cnj = '5000305-61.2024.8.11.0005';
 const expedienteA = expedienteIdentityFor({ expedienteId: '900000001', processNumber: cnj, summary: 'ProceComCiv intimação A' });
 const expedienteB = expedienteIdentityFor({ expedienteId: '900000002', processNumber: cnj, summary: 'ProceComCiv intimação A' });
 assert.notEqual(expedienteA, expedienteB, 'IDs externos distintos devem gerar identidades distintas.');
@@ -120,7 +120,7 @@ assert.equal(withExternalId, 'id:900000001', 'ID externo estável prevalece sobr
 console.log('  ✓ Mesmo conteúdo em páginas/tabelas diferentes mantém identidade única.');
 
 console.log('[T7] Seleção aceita só célula de expediente com id vinculado ao texto...');
-assert.equal(parseExpedienteCellId('formExpedientes:tbExpedientes:66338074:j_id5xx'), '66338074');
+assert.equal(parseExpedienteCellId('formExpedientes:tbExpedientes:90000001:j_id5xx'), '90000001');
 assert.equal(parseExpedienteCellId('formExpedientes:tbExpedientes'), '');
 assert.equal(parseExpedienteCellId('formExpedientes:tbExpedientes:tb'), '');
 assert.equal(parseExpedienteCellId('formExpedientes:tbExpedientes:scPendentes'), '');
@@ -131,44 +131,44 @@ const selHeaderOnly = selectExpedienteCells([
 assert.equal(selHeaderOnly.rows.length, 0, 'Cabeçalho/tabela não podem virar expediente.');
 assert.equal(selHeaderOnly.stats.foraCelula, 1);
 const selUnlinked = selectExpedienteCells([
-  { rowId: 'formExpedientes:tbExpedientes:66338074:j_id5xx', text: 'Texto sem menção ao id entre parênteses 5001234-56.2025.8.12.0001', externalId: '' }
+  { rowId: 'formExpedientes:tbExpedientes:90000001:j_id5xx', text: 'Texto sem menção ao id entre parênteses 5001234-56.2025.8.12.0001', externalId: '' }
 ]);
 assert.equal(selUnlinked.rows.length, 0, 'Id do DOM precisa aparecer no texto entre parênteses.');
 assert.equal(selUnlinked.stats.semVinculo, 1);
-// Cenário real TJMT 2G: nó de ação + linha real do mesmo expediente colapsam em 1;
-// dois expedientes distintos (Acórdão 66338074 e Intimação 65554026) geram 2 linhas.
+// Estrutura do PJe 2º grau: nó de ação + linha real do mesmo expediente colapsam em 1;
+// dois expedientes distintos (Acórdão 90000001 e Intimação 90000002) geram 2 linhas.
 const sel2g = selectExpedienteCells([
   { rowId: 'formExpedientes:tbExpedientes', text: 'Expedientes 2 resultados encontrados 5001234-56.2025.8.12.0001', externalId: '' },
-  { rowId: 'formExpedientes:tbExpedientes:66338074:toolb', text: 'RESPONDER Acórdão (66338074) 5001234-56.2025.8.12.0001 19/09/2026', externalId: '66338074' },
-  { rowId: 'formExpedientes:tbExpedientes:66338074:j_idt5', text: 'Acórdão (66338074) 5001234-56.2025.8.12.0001 19/09/2026 Diário Eletrônico', externalId: '66338074' },
-  { rowId: 'formExpedientes:tbExpedientes:65554026:j_idt5', text: 'Intimação de pauta (65554026) 5001234-56.2025.8.12.0001 06/09/2026', externalId: '' }
+  { rowId: 'formExpedientes:tbExpedientes:90000001:toolb', text: 'RESPONDER Acórdão (90000001) 5001234-56.2025.8.12.0001 19/09/2026', externalId: '90000001' },
+  { rowId: 'formExpedientes:tbExpedientes:90000001:j_idt5', text: 'Acórdão (90000001) 5001234-56.2025.8.12.0001 19/09/2026 Diário Eletrônico', externalId: '90000001' },
+  { rowId: 'formExpedientes:tbExpedientes:90000002:j_idt5', text: 'Intimação de pauta (90000002) 5001234-56.2025.8.12.0001 06/09/2026', externalId: '' }
 ]);
 
 const prazoExplicitado = selectExpedienteCells([{
-  rowId: 'formExpedientes:tbExpedientes:66338074:j_idt5',
-  text: 'Decisão (66338074) Diário Eletrônico (23/10/2026 11:48) Prazo: 15 dias O sistema registrou ciência em 27/10/2026 00:00 Data limite prevista para manifestação: 23/11/2026 23:59 5001234-56.2025.8.12.0001 Último movimento: 27/10/2026'
+  rowId: 'formExpedientes:tbExpedientes:90000001:j_idt5',
+  text: 'Decisão (90000001) Diário Eletrônico (23/10/2026 11:48) Prazo: 15 dias O sistema registrou ciência em 27/10/2026 00:00 Data limite prevista para manifestação: 23/11/2026 23:59 5001234-56.2025.8.12.0001 Último movimento: 27/10/2026'
 }]).rows[0];
 assert.equal(prazoExplicitado.prazoFinal, '23/11/2026');
 assert.equal(prazoExplicitado.cienciaAt, '27/10/2026');
-const [communication] = buildPjeCommunications({ portalId: 'pje-teste', expedientes: { expedientes: [{ ...prazoExplicitado, identity: 'id:66338074' }] } });
+const [communication] = buildPjeCommunications({ portalId: 'pje-teste', expedientes: { expedientes: [{ ...prazoExplicitado, identity: 'id:90000001' }] } });
 assert.equal(projectPjeCommunicationToIntimation(communication).sourceReportedDeadlineAt, '2026-11-23');
 const semDataLimite = selectExpedienteCells([{
-  rowId: 'formExpedientes:tbExpedientes:66338074:j_idt5',
-  text: 'Decisão (66338074) Prazo: 15 dias 5001234-56.2025.8.12.0001 27/10/2026'
+  rowId: 'formExpedientes:tbExpedientes:90000001:j_idt5',
+  text: 'Decisão (90000001) Prazo: 15 dias 5001234-56.2025.8.12.0001 27/10/2026'
 }]).rows[0];
 assert.equal(semDataLimite.prazoFinal, '');
 const dataInvalida = selectExpedienteCells([{
-  rowId: 'formExpedientes:tbExpedientes:66338074:j_idt5',
-  text: 'Decisão (66338074) Data limite prevista para manifestação: 31/02/2026 5001234-56.2025.8.12.0001'
+  rowId: 'formExpedientes:tbExpedientes:90000001:j_idt5',
+  text: 'Decisão (90000001) Data limite prevista para manifestação: 31/02/2026 5001234-56.2025.8.12.0001'
 }]).rows[0];
 assert.equal(dataInvalida.prazoFinal, '');
 assert.equal(sel2g.rows.length, 2, 'Dois expedientes reais geram 2 linhas; cabeçalho e ação duplicada fora.');
 assert.equal(sel2g.stats.cabecalhos, 0, 'Cabeçalho cai em foraCelula (sem segmento de id).');
 assert.equal(sel2g.stats.foraCelula, 1);
 assert.equal(sel2g.stats.agrupados, 1, 'Nó de ação e linha real do mesmo expediente colapsam.');
-assert.equal(sel2g.rows[0].externalId, '66338074');
-assert.equal(sel2g.rows[1].externalId, '65554026');
-assert.equal(sel2g.rows[1].rowIndex, '65554026', 'Sem link, o id estável vem do próprio id do DOM.');
+assert.equal(sel2g.rows[0].externalId, '90000001');
+assert.equal(sel2g.rows[1].externalId, '90000002');
+assert.equal(sel2g.rows[1].rowIndex, '90000002', 'Sem link, o id estável vem do próprio id do DOM.');
 console.log('  ✓ Célula válida, vínculo texto↔id, dedupe por expediente e cenário 2G.');
 
 console.log('\n>>> COLLECTOR PJe STANDARD F1: PASS <<<\n');

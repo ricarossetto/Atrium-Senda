@@ -110,7 +110,7 @@ assert.deepEqual(unitFeature.handleSort('lastMovementAt'), { field: 'lastMovemen
 assert.deepEqual(unitRenders.slice(-3), ['sort preservado', 'sort preservado', 'sort preservado']);
 
 const unitCreated = unitFeature.saveProcess({
-  number: '5001111-61.2026.8.21.0001', client: 'Cliente Unitário', feePercentage: '30', feeAmount: '1500',
+  number: '5000306-11.2026.8.21.0001', client: 'Cliente Unitário', feePercentage: '30', feeAmount: '1500',
   feeMonthly: '', secrecy: 'true', lastMovement: 'Movimento unitário', lastMovementAt: '2026-08-28'
 }, {});
 assert.ok(unitCreated.id.startsWith('proc-'));
@@ -119,7 +119,7 @@ assert.equal(unitCreated.feePercentage, 30);
 assert.equal(unitCreated.feeAmount, 1500);
 assert.equal(unitCreated.feeMonthly, null);
 assert.equal(unitCreated.secrecy, true);
-assert.deepEqual(unitAudits.at(-1), { action: 'Processo cadastrado', detail: '5001111-61.2026.8.21.0001 · Cliente Unitário' });
+assert.deepEqual(unitAudits.at(-1), { action: 'Processo cadastrado', detail: '5000306-11.2026.8.21.0001 · Cliente Unitário' });
 const unitEdited = unitFeature.saveProcess({
   number: unitCreated.number, client: unitCreated.client, feePercentage: '', feeAmount: '', feeMonthly: '400', secrecy: 'false'
 }, { ...unitCreated, externalId: 'external-unit', unknownField: 'preservado', source: 'DataJud' });
@@ -130,17 +130,17 @@ assert.equal(unitEdited.source, 'DataJud');
 assert.equal(unitEdited.feePercentage, null);
 assert.equal(unitEdited.feeMonthly, 400);
 assert.equal(unitEdited.secrecy, false);
-assert.deepEqual(unitAudits.at(-1), { action: 'Processo atualizado', detail: '5001111-61.2026.8.21.0001 · Cliente Unitário' });
+assert.deepEqual(unitAudits.at(-1), { action: 'Processo atualizado', detail: '5000306-11.2026.8.21.0001 · Cliente Unitário' });
 
 // CNJ: DV conferido no cadastro manual, duplicidade bloqueada, formato oficial e legado livre.
 const dvRejected = unitFeature.saveProcess({ number: '5001111-00.2026.8.21.0001', client: 'Cliente DV' }, {});
 assert.equal(dvRejected, null, 'Número novo com DV inválido deve ser recusado.');
 assert.deepEqual(unitToasts.at(-1), { message: 'Dígito verificador do número CNJ não confere. Use o número sugerido no formulário.', type: 'error' });
-const duplicateRejected = unitFeature.saveProcess({ number: '5001111-61.2026.8.21.0001', client: 'Cliente Duplicado' }, {});
+const duplicateRejected = unitFeature.saveProcess({ number: '5000306-11.2026.8.21.0001', client: 'Cliente Duplicado' }, {});
 assert.equal(duplicateRejected, null, 'Número CNJ duplicado deve ser recusado.');
 assert.match(unitToasts.at(-1).message, /já está cadastrado/);
-const normalizedSave = unitFeature.saveProcess({ number: '50022220620265040001', client: 'Cliente Normalizado' }, {});
-assert.equal(normalizedSave.number, '5002222-06.2026.5.04.0001', 'Número de 20 dígitos deve ser normalizado ao formato oficial.');
+const normalizedSave = unitFeature.saveProcess({ number: '50003080420265040001', client: 'Cliente Normalizado' }, {});
+assert.equal(normalizedSave.number, '5000308-04.2026.5.04.0001', 'Número de 20 dígitos deve ser normalizado ao formato oficial.');
 const legacySave = unitFeature.saveProcess({ number: '029/1.12.0001234-5', client: 'Cliente Legado' }, {});
 assert.equal(legacySave.number, '029/1.12.0001234-5', 'Formato antigo permanece livre.');
 const legacyEdit = unitFeature.saveProcess({ number: legacySave.number, client: legacySave.client, feeMonthly: '100' }, legacySave);
@@ -148,7 +148,7 @@ assert.equal(legacyEdit.feeMonthly, 100, 'Edição de dado legado sem alterar o 
 
 // Vínculo de número original: normalização, deduplicação e limite.
 const linkedProcess = unitFeature.saveProcess({
-  number: '5003333-67.2026.6.21.0001', client: 'Cliente Vínculo',
+  number: '5000312-83.2026.6.21.0001', client: 'Cliente Vínculo',
   originNumbers: '5000000-42.2026.8.21.0001; 5000000-42.2026.8.21.0001; 029/1.12.0001234-5'
 }, {});
 assert.deepEqual(linkedProcess.originNumbers, ['5000000-42.2026.8.21.0001', '029/1.12.0001234-5'], 'Números anteriores devem ser normalizados, deduplicados e preservar formato antigo.');
@@ -723,7 +723,7 @@ try {
     'secrecy', 'monitoring', 'notes'
   ];
   assert.deepEqual(await page.locator('#modalForm [name]').evaluateAll(elements => elements.map(element => element.name)), expectedFields);
-  await page.fill('#field-number', '5007777-85.2026.4.04.0001');
+  await page.fill('#field-number', '5000315-77.2026.4.04.0001');
   await page.fill('#field-client', 'Cliente CRUD Processos');
   await page.fill('#field-court', 'TRF4');
   await page.fill('#field-county', 'Seção Sintética CRUD');
@@ -739,7 +739,7 @@ try {
   await page.selectOption('#field-monitoring', 'active');
   await page.click('#modalForm button[type="submit"]');
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
-  const created = await page.evaluate(() => window.Atrium.Store.state.processes.find(item => item.number === '5007777-85.2026.4.04.0001'));
+  const created = await page.evaluate(() => window.Atrium.Store.state.processes.find(item => item.number === '5000315-77.2026.4.04.0001'));
   assert.ok(created?.id?.startsWith('proc-'));
   assert.equal(created.source, 'Interna');
   assert.equal(created.lastMovement, 'Movimento inicial sintético');
@@ -749,7 +749,7 @@ try {
   assert.equal(created.feeMonthly, 350);
   assert.equal(created.secrecy, true);
   assert.ok(Date.parse(created.updatedAt));
-  assert.equal(await page.evaluate(() => window.Atrium.Store.state.audit.some(item => item.action === 'Processo cadastrado' && item.detail.includes('5007777-85.2026.4.04.0001'))), true);
+  assert.equal(await page.evaluate(() => window.Atrium.Store.state.audit.some(item => item.action === 'Processo cadastrado' && item.detail.includes('5000315-77.2026.4.04.0001'))), true);
 
   await page.locator(`#processTableBody [data-process-id="${created.id}"]`).click();
   await page.fill('#field-stage', 'Etapa editada Fase 9');
@@ -766,13 +766,13 @@ try {
   assert.equal(edited.feeAmount, null);
   assert.equal(edited.feeMonthly, 350);
   assert.equal(edited.secrecy, true);
-  assert.equal(await page.evaluate(() => window.Atrium.Store.state.audit.some(item => item.action === 'Processo atualizado' && item.detail.includes('5007777-85.2026.4.04.0001'))), true);
+  assert.equal(await page.evaluate(() => window.Atrium.Store.state.audit.some(item => item.action === 'Processo atualizado' && item.detail.includes('5000315-77.2026.4.04.0001'))), true);
 
-  await page.locator('#globalSearch').fill('5007777-85.2026.4.04.0001');
+  await page.locator('#globalSearch').fill('5000315-77.2026.4.04.0001');
   await page.locator('#globalSearchPalette:not(.hidden)').waitFor();
   await page.locator(`[data-search-target="process"][data-search-id="${created.id}"]`).click();
   await page.locator('#view-processes.active').waitFor();
-  assert.equal(await page.locator('#processSearch').inputValue(), '5007777-85.2026.4.04.0001');
+  assert.equal(await page.locator('#processSearch').inputValue(), '5000315-77.2026.4.04.0001');
   assert.equal(await page.locator(`#processTableBody [data-process-id="${created.id}"]`).count(), 1);
 
   await page.evaluate(() => window.Atrium.App.switchView('dashboard'));
@@ -796,7 +796,7 @@ try {
   assert.equal(financeMutation.requisitionStatus, 'aguardando_deposito');
   assert.equal(financeMutation.feeType, 'misto', 'Lançamento RPV deve preservar enum oficial do contrato.');
   await page.evaluate(() => window.Atrium.App.switchView('processes'));
-  await page.locator('#processSearch').fill('5007777-85.2026.4.04.0001');
+  await page.locator('#processSearch').fill('5000315-77.2026.4.04.0001');
   await page.locator(`#processTableBody [data-process-id="${created.id}"] .fee-chip`, { hasText: '35% êxito' }).waitFor();
 
   await page.evaluate(() => window.Atrium.Store.flush());

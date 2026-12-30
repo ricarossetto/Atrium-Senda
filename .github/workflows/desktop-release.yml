@@ -5,9 +5,17 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag do release (ex.: v3.6.0)"
+        required: true
+        type: string
 
 permissions:
   contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -43,8 +51,19 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
+      - name: Validar tag do release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag de release inválida: '${RELEASE_TAG}'. Use o formato vX.Y.Z (ex.: v3.6.0)." >&2
+            exit 1
+          fi
+
       - name: Obter o código
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Node.js 24
         uses: actions/setup-node@v4
@@ -87,7 +106,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Instalar CLI do Tauri (desktop)
-        run: pnpm --dir desktop install
+        run: pnpm --dir desktop install --frozen-lockfile
 
       - name: Montar recursos (Node empacotado + app)
         run: pnpm --dir desktop run build:resources
@@ -99,7 +118,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           NOTES="docs/RELEASE_NOTES_${VERSION}.md"
           if [ -f "$NOTES" ]; then
             BODY="$(cat "$NOTES")"
@@ -127,8 +146,8 @@ jobs:
           # certificado e falha.
         with:
           projectPath: desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: ATRIUM Senda ${{ github.ref_name }}
+          tagName: ${{ env.RELEASE_TAG }}
+          releaseName: ATRIUM Senda ${{ env.RELEASE_TAG }}
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: true
           prerelease: false
@@ -145,10 +164,16 @@ jobs:
                -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.sig' \) \
             -exec cp -v {} dist/"${{ matrix.target }}"/ \;
           cd dist/"${{ matrix.target }}"
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Nenhum pacote compilado encontrado em dist/${{ matrix.target }}." >&2
+            exit 1
+          fi
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum * > SHA256SUMS-"${{ matrix.target }}".txt || true
+            sha256sum -- "${files[@]}" > SHA256SUMS-"${{ matrix.target }}".txt
           else
-            shasum -a 256 * > SHA256SUMS-"${{ matrix.target }}".txt || true
+            shasum -a 256 -- "${files[@]}" > SHA256SUMS-"${{ matrix.target }}".txt
           fi
           ls -la
 
@@ -164,8 +189,24 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Validar tag do release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Tag de release inválida: '${RELEASE_TAG}'. Use o formato vX.Y.Z (ex.: v3.6.0)." >&2
+            exit 1
+          fi
+
       - name: Obter o código
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Baixar pacotes das plataformas
         uses: actions/download-artifact@v4
@@ -178,7 +219,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           APPIMAGE="$(find dist -maxdepth 2 -type f -name "ATRIUM_${VERSION}_amd64.AppImage" -print -quit)"
           if [ -z "$APPIMAGE" ]; then
             echo "AppImage ATRIUM_${VERSION}_amd64.AppImage não encontrado nos artefatos." >&2
@@ -198,14 +239,14 @@ jobs:
           set -euo pipefail
           # Pacote consumido por install.ps1. O .zip automático do GitHub em
           # /archive/ não tem bytes estáveis; este é um ativo da própria release.
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           git archive --format=zip --prefix="Atrium-Senda-${VERSION}/" \
             --output "dist/Atrium-Senda-${VERSION}.zip" HEAD
 
       - name: Preparar notas da versão
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           NOTES="docs/RELEASE_NOTES_${VERSION}.md"
           if [ -f "$NOTES" ]; then
             cp "$NOTES" dist/RELEASE_NOTES.md
@@ -216,8 +257,8 @@ jobs:
       - name: Publicar pacote .zip, notas e scripts no release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ATRIUM Senda ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ATRIUM Senda ${{ env.RELEASE_TAG }}
           draft: true
           fail_on_unmatched_files: true
           files: |
@@ -235,11 +276,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           mkdir -p release-assets
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir release-assets
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets
           rm -f release-assets/SHA256SUMS.txt
-          (cd release-assets && sha256sum -- *) > dist/SHA256SUMS.txt
+          (cd release-assets && LC_ALL=C sha256sum -- *) > dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
 
           for pattern in "Atrium-Senda-${VERSION}\.zip" '.*\.exe' '.*\.msi' '.*\.deb' '.*\.rpm' '.*\.AppImage' '.*\.dmg'; do
@@ -264,4 +305,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+        run: gh release upload "$RELEASE_TAG" dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber

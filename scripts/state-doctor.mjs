@@ -1,301 +1,224 @@
 #!/usr/bin/env node
 /**
- * ATRIUM State Doctor — Ferramenta CLI de Diagnóstico e Manutenção de Estado
+ * ATRIUM State Doctor — diagnóstico e manutenção do estado pela linha de comando.
  *
  * Uso:
- *   node scripts/state-doctor.mjs status        — Exibe metadados de versão, schema, backups e integridade.
- *   node scripts/state-doctor.mjs validate       — Executa validateAppState e relata anomalias.
- *   node scripts/state-doctor.mjs backup         — Gera backup cifrado sob demanda.
- *   node scripts/state-doctor.mjs migrate        — Executa migrations pendentes de forma segura.
- *   node scripts/state-doctor.mjs list-profiles  — Lista perfis de sessão judicial em disco.
+ *   node scripts/state-doctor.mjs status        — mostra versões, totais, backups e quarentena (só leitura)
+ *   node scripts/state-doctor.mjs validate      — confere o estado e aponta o registro com problema (só leitura)
+ *   node scripts/state-doctor.mjs backup        — gera cópia cifrada, restaurável em Configurações
+ *   node scripts/state-doctor.mjs migrate       — aplica migrações pendentes, com cópia prévia
+ *   node scripts/state-doctor.mjs list-profiles — lista perfis de sessão judicial em disco (só leitura)
  */
-import { readFile, writeFile, readdir, rename, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { prepareCliEnvironment, readSecurityDocument } from '../lib/core/cli-environment.mjs';
+import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
+import { ensurePrivateDir, writeFileAtomicDurable } from '../lib/core/private-fs.mjs';
+import { summarizeNormalization } from '../lib/legacy-state-normalizer.mjs';
+import { contar } from '../lib/plural.mjs';
+import { SecurityManager } from '../lib/security.mjs';
+import { ENCRYPTED_BACKUP_FORMAT, writeIsolatedRecords } from '../lib/state-backup.mjs';
+import { readStateFile, writeStateBackup, writeStateFile } from '../lib/state-file.mjs';
+import { CURRENT_SCHEMA_VERSION, resolveStrictSchemaVersion, runStateMigrations, validateAppState } from '../lib/state-migrations.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PACKAGE_META = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
-const APP_VERSION = String(PACKAGE_META?.version || '3.6.0');
-const DATA_DIR = path.resolve(process.env.ATRIUM_DATA_DIR || process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || path.join(ROOT, 'data'));
+const { version: APP_VERSION } = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8'));
+const { dataDirectory: DATA_DIR } = await prepareCliEnvironment(ROOT);
 const APP_STATE_FILE = path.join(DATA_DIR, 'app-state.json');
 const MIGRATIONS_DIR = path.join(DATA_DIR, 'migrations', 'pre-migration');
 const RECOVERY_DIR = path.join(DATA_DIR, 'recovery');
 
-async function loadEnv(file) {
-  if (!existsSync(file)) return;
-  const source = await readFile(file, 'utf8');
-  for (const rawLine of source.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const sep = line.indexOf('=');
-    if (sep < 1) continue;
-    const key = line.slice(0, sep).trim();
-    let value = line.slice(sep + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
-    if (!(key in process.env)) process.env[key] = value;
+/** Só cifra e decifra. `init()` nunca é chamado: criaria ou regravaria security.json. */
+function openCipher() {
+  if (!process.env.AUTH_ENCRYPTION_KEY) throw new Error('AUTH_ENCRYPTION_KEY ausente. Informe o .env da instalação em ATRIUM_ENV_FILE.');
+  return new SecurityManager({
+    dataDirectory: DATA_DIR,
+    sessionSecret: process.env.AUTH_SESSION_SECRET || randomBytes(48).toString('base64url'),
+    encryptionKey: process.env.AUTH_ENCRYPTION_KEY,
+    secureCookies: false
+  });
+}
+
+function title(text) {
+  console.log(`\nATRIUM STATE DOCTOR — ${text}\n`);
+  console.log('─'.repeat(60));
+}
+
+const ok = message => console.log(`[OK] ${message}`);
+const warn = message => console.log(`[AVISO] ${message}`);
+function fail(message) {
+  console.log(`[ERRO] ${message}`);
+  process.exitCode = 1;
+}
+
+const schemaOf = state => resolveStrictSchemaVersion(state);
+
+function invalidSchemaMessage(state) {
+  const raw = Object.prototype.hasOwnProperty.call(state || {}, 'schemaVersion') && state.schemaVersion !== undefined
+    ? state.schemaVersion
+    : state?.version;
+  return `Versão de schema inválida no estado: ${JSON.stringify(raw)}.`;
+}
+
+async function countFiles(directory, extension) {
+  if (!existsSync(directory)) return 0;
+  return (await readdir(directory).catch(() => [])).filter(name => name.endsWith(extension)).length;
+}
+
+/** Simula a abertura do servidor, sem gravar, para dizer o que seria ajustado. */
+function previewOpening(state) {
+  try {
+    const { adjustments, isolatedRecords } = runStateMigrations(state, APP_VERSION);
+    if (isolatedRecords.length) warn(`${contar(isolatedRecords.length, 'registro sem conserto seria separado', 'registros sem conserto seriam separados')} em recovery/.`);
+    if (adjustments.length) warn(`Ao abrir, o ATRIUM ajustaria ${contar(adjustments.length, 'ponto', 'pontos')}: ${summarizeNormalization({ adjustments, isolatedRecords }, 50)}.`);
+    else console.log('Ao abrir, nenhum registro precisaria de ajuste.');
+  } catch (error) {
+    fail(`A abertura deste estado falharia: ${error.message}`);
   }
-}
-
-await loadEnv(path.join(ROOT, '.env'));
-
-const { SecurityManager } = await import(pathToFileURL(path.join(ROOT, 'lib', 'security.mjs')).href);
-const { ensurePrivateDir, ensurePrivateFileMode, PRIVATE_FILE_MODE } = await import(pathToFileURL(path.join(ROOT, 'lib', 'core', 'private-fs.mjs')).href);
-const {
-  CURRENT_SCHEMA_VERSION,
-  CURRENT_DATA_VERSION,
-  runStateMigrations,
-  validateAppState,
-  applySafeDefaults,
-  FutureSchemaError,
-  CorruptedStateError
-} = await import(pathToFileURL(path.join(ROOT, 'lib', 'state-migrations.mjs')).href);
-
-const security = new SecurityManager({
-  dataDirectory: DATA_DIR,
-  sessionSecret: process.env.AUTH_SESSION_SECRET || randomBytes(48).toString('base64url'),
-  encryptionKey: process.env.AUTH_ENCRYPTION_KEY || '',
-  secureCookies: false
-});
-await security.init();
-
-function hr() { console.log('─'.repeat(60)); }
-
-async function readEnvelope() {
-  if (!existsSync(APP_STATE_FILE)) return null;
-  const raw = await readFile(APP_STATE_FILE, 'utf8');
-  return JSON.parse(raw);
-}
-
-async function decryptEnvelope(envelope) {
-  if (!envelope?.encrypted) throw new Error('Envelope inválido — sem payload criptografado.');
-  return JSON.parse(security.decrypt(envelope.encrypted));
 }
 
 async function cmdStatus() {
-  console.log('\n🔍 ATRIUM STATE DOCTOR — STATUS\n');
-  hr();
-
-  const fileExists = existsSync(APP_STATE_FILE);
-  console.log(`Estado Arquivo:       ${fileExists ? '✅ Presente' : '❌ Não encontrado'}`);
-  console.log(`Data Directory:       ${DATA_DIR}`);
-  console.log(`Expected Schema:      v${CURRENT_SCHEMA_VERSION}`);
-
-  if (!fileExists) {
-    console.log('\nNenhum estado persistido. O servidor iniciará com NEW_INSTALL.');
+  title('STATUS');
+  console.log(`Arquivo de estado:    ${existsSync(APP_STATE_FILE) ? 'presente' : 'não encontrado'}`);
+  console.log(`Diretório de dados:   ${DATA_DIR}`);
+  console.log(`Schema esperado:      v${CURRENT_SCHEMA_VERSION}`);
+  if (!existsSync(APP_STATE_FILE)) {
+    console.log('\nNenhum estado gravado. O servidor iniciará como instalação nova.');
     return;
   }
 
+  const info = await stat(APP_STATE_FILE);
+  console.log(`Tamanho:              ${(info.size / 1024).toFixed(1)} KB`);
+  console.log(`Última modificação:   ${info.mtime.toISOString()}`);
   try {
-    const info = await stat(APP_STATE_FILE);
-    console.log(`Tamanho:              ${(info.size / 1024).toFixed(1)} KB`);
-    console.log(`Última Modificação:   ${info.mtime.toISOString()}`);
-  } catch {}
-
-  try {
-    const envelope = await readEnvelope();
-    console.log(`Envelope Version:     ${envelope.version || '?'}`);
-    console.log(`Envelope Schema:      ${envelope.schemaVersion || '(não declarado)'}`);
-    console.log(`Revision:             ${envelope.revision || envelope.updatedAt || '?'}`);
-
-    const state = await decryptEnvelope(envelope);
-    const foundVer = Number(state.schemaVersion ?? state.version ?? 1);
-    console.log(`\nSchema Interno:       v${foundVer}`);
-    console.log(`Data Version:         ${state.dataVersion || '?'}`);
-    console.log(`App Version:          ${state.appVersion || '?'}`);
-    console.log(`Migrated At:          ${state.migratedAt || 'nunca'}`);
-    console.log(`Migration History:    ${Array.isArray(state.migrationHistory) ? state.migrationHistory.length : 0} entradas`);
-
-    hr();
-    console.log('Registros:');
-    for (const col of ['processes', 'contacts', 'tasks', 'intimations', 'agenda', 'audit', 'terms', 'sources']) {
-      const count = Array.isArray(state[col]) ? state[col].length : 0;
-      console.log(`  ${col.padEnd(16)} ${count}`);
+    const { envelope, state } = await readStateFile(APP_STATE_FILE, openCipher());
+    const found = schemaOf(state);
+    console.log(`Schema do envelope:   ${envelope.schemaVersion || '(não declarado)'}`);
+    console.log(`Revisão:              ${envelope.revision || envelope.updatedAt || '?'}`);
+    console.log(`Schema interno:       ${Number.isInteger(found) && found >= 0 ? `v${found}` : 'inválido'}`);
+    console.log(`Versão dos dados:     ${state.dataVersion || '?'}`);
+    console.log(`Versão do ATRIUM:     ${state.appVersion || '?'}`);
+    console.log(`Última migração:      ${state.migratedAt || 'nunca'}`);
+    console.log(`Migrações no registro: ${Array.isArray(state.migrationHistory) ? state.migrationHistory.length : 0}`);
+    console.log('\nRegistros:');
+    for (const name of ['processes', 'contacts', 'tasks', 'intimations', 'agenda', 'audit', 'terms', 'sources']) {
+      console.log(`  ${name.padEnd(16)} ${Array.isArray(state[name]) ? state[name].length : 0}`);
     }
-
-    if (foundVer < CURRENT_SCHEMA_VERSION) {
-      console.log(`\n⚠️  Migração pendente: v${foundVer} → v${CURRENT_SCHEMA_VERSION}`);
-    } else if (foundVer > CURRENT_SCHEMA_VERSION) {
-      console.log(`\n❌ FUTURE SCHEMA: v${foundVer} > v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
+    console.log('');
+    if (!Number.isInteger(found) || found < 0) {
+      fail(invalidSchemaMessage(state));
+    } else if (found < CURRENT_SCHEMA_VERSION) {
+      warn(`Migração pendente: v${found} para v${CURRENT_SCHEMA_VERSION}. O servidor a aplica ao abrir, com cópia prévia.`);
+    } else if (found > CURRENT_SCHEMA_VERSION) {
+      fail(`O estado é da versão v${found}, mais nova que v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
     } else {
-      console.log(`\n✅ Schema atual (v${CURRENT_SCHEMA_VERSION}) — sem migrações pendentes.`);
+      ok(`Schema atual (v${CURRENT_SCHEMA_VERSION}), sem migrações pendentes.`);
     }
-  } catch (err) {
-    console.log(`\n❌ Falha ao ler estado: ${err.message}`);
+  } catch (error) {
+    fail(error.message);
   }
-
-  hr();
-
-  // Backups
-  let backupCount = 0;
-  try {
-    if (existsSync(MIGRATIONS_DIR)) {
-      const files = await readdir(MIGRATIONS_DIR);
-      backupCount = files.filter(f => f.endsWith('.atrium-backup')).length;
-    }
-  } catch {}
-  console.log(`Backups pré-migração: ${backupCount}`);
-
-  let recoveryCount = 0;
-  try {
-    if (existsSync(RECOVERY_DIR)) {
-      const files = await readdir(RECOVERY_DIR);
-      recoveryCount = files.filter(f => f.endsWith('.json')).length;
-    }
-  } catch {}
-  console.log(`Arquivos quarentena:  ${recoveryCount}`);
-  console.log('');
+  console.log(`Cópias pré-migração:  ${await countFiles(MIGRATIONS_DIR, '.atrium-backup')}`);
+  console.log(`Arquivos em recovery: ${await countFiles(RECOVERY_DIR, '.json')}`);
 }
 
 async function cmdValidate() {
-  console.log('\n🔍 ATRIUM STATE DOCTOR — VALIDATE\n');
-  hr();
-
-  if (!existsSync(APP_STATE_FILE)) {
-    console.log('❌ Arquivo de estado não encontrado. Nada a validar.');
-    process.exit(1);
-  }
-
+  title('VALIDATE');
+  const stored = await readStateFile(APP_STATE_FILE, openCipher());
+  if (!stored) return fail('Arquivo de estado não encontrado. Nada a validar.');
+  const found = schemaOf(stored.state);
+  if (!Number.isInteger(found) || found < 0) return fail(invalidSchemaMessage(stored.state));
+  if (found > CURRENT_SCHEMA_VERSION) return fail(`O estado é da versão v${found}, mais nova que v${CURRENT_SCHEMA_VERSION}. Atualize o ATRIUM.`);
   try {
-    const envelope = await readEnvelope();
-    const state = await decryptEnvelope(envelope);
-    const result = validateAppState(state, null);
-    console.log(`✅ Estado válido — Schema v${result.schemaVersion}, Data v${result.dataVersion}`);
-
-    if (result.schemaVersion < CURRENT_SCHEMA_VERSION) {
-      console.log(`⚠️  Schema desatualizado (v${result.schemaVersion} < v${CURRENT_SCHEMA_VERSION}). Execute 'migrate'.`);
+    validateAppState(stored.state, null);
+    ok(`Estado válido — schema v${found}.`);
+    if (found < CURRENT_SCHEMA_VERSION) {
+      warn(`Schema anterior ao atual (v${CURRENT_SCHEMA_VERSION}). Execute "migrate" ou abra o ATRIUM.`);
+      previewOpening(stored.state);
     }
-  } catch (err) {
-    if (err instanceof FutureSchemaError) {
-      console.log(`❌ FUTURE SCHEMA: ${err.message}`);
-    } else if (err instanceof CorruptedStateError) {
-      console.log(`❌ CORROMPIDO: ${err.message}`);
-    } else {
-      console.log(`❌ Erro: ${err.message}`);
-    }
-    process.exit(1);
+  } catch (error) {
+    fail(`Estado fora das regras: ${error.message}`);
+    previewOpening(stored.state);
   }
-  console.log('');
 }
 
 async function cmdBackup() {
-  console.log('\n🔒 ATRIUM STATE DOCTOR — BACKUP\n');
-  hr();
-
-  if (!existsSync(APP_STATE_FILE)) {
-    console.log('❌ Nenhum estado para backup.');
-    process.exit(1);
-  }
-
+  title('BACKUP');
+  const security = openCipher();
+  const stored = await readStateFile(APP_STATE_FILE, security);
+  if (!stored) return fail('Nenhum estado para copiar.');
+  const accounts = await readSecurityDocument(DATA_DIR);
   await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
-  const raw = await readFile(APP_STATE_FILE, 'utf8');
-  const filename = `manual-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
-  const target = path.join(MIGRATIONS_DIR, filename);
-  const tmpBackup = `${target}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpBackup, raw, { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpBackup);
-  await rename(tmpBackup, target);
-  await ensurePrivateFileMode(target);
-  console.log(`✅ Backup criado: ${target}`);
-  console.log('');
+  const target = await writeStateBackup(MIGRATIONS_DIR, 'manual-backup', stored.state, {
+    security,
+    appVersion: APP_VERSION,
+    workspaceId: accounts?.defaultWorkspaceId || 'ws-default',
+    createdBy: 'state-doctor',
+    purpose: 'manual-cli-backup',
+    sourceRevision: stored.envelope.revision
+  });
+  ok(`Cópia criada (formato ${ENCRYPTED_BACKUP_FORMAT}): ${target}`);
 }
 
 async function cmdMigrate() {
-  console.log('\n🔄 ATRIUM STATE DOCTOR — MIGRATE\n');
-  hr();
+  title('MIGRATE');
+  assertInstanceNotRunning(DATA_DIR, 'Migração CLI de estado');
+  const security = openCipher();
+  const stored = await readStateFile(APP_STATE_FILE, security);
+  if (!stored) return fail('Nenhum estado para migrar.');
+  const found = schemaOf(stored.state);
+  if (!Number.isInteger(found) || found < 0) return fail(invalidSchemaMessage(stored.state));
+  if (found === CURRENT_SCHEMA_VERSION && isValid(stored.state)) return ok(`Já na versão atual (v${found}). Sem migrações pendentes.`);
 
-  if (!existsSync(APP_STATE_FILE)) {
-    console.log('❌ Nenhum estado para migrar.');
-    process.exit(1);
-  }
-
-  const envelope = await readEnvelope();
-  const state = await decryptEnvelope(envelope);
-  const foundVer = Number(state.schemaVersion ?? state.version ?? 1);
-
-  if (foundVer >= CURRENT_SCHEMA_VERSION) {
-    console.log(`✅ Já na versão atual (v${foundVer}). Sem migrações pendentes.`);
-    return;
-  }
-
-  console.log(`Migrando: v${foundVer} → v${CURRENT_SCHEMA_VERSION}`);
-
-  // Backup obrigatório
+  const result = runStateMigrations(stored.state, APP_VERSION);
   await ensurePrivateDir(MIGRATIONS_DIR, { ancestors: [DATA_DIR, path.dirname(MIGRATIONS_DIR)] });
-  const backupFile = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
-  const backupPath = path.join(MIGRATIONS_DIR, backupFile);
-  const tmpBackup = `${backupPath}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpBackup, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpBackup);
-  await rename(tmpBackup, backupPath);
-  await ensurePrivateFileMode(backupPath);
-  console.log(`📦 Backup pré-migração: ${backupFile}`);
+  const backupFile = path.join(MIGRATIONS_DIR, `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`);
+  await writeFileAtomicDurable(backupFile, JSON.stringify(stored.envelope, null, 2));
+  ok(`Cópia pré-migração: ${path.basename(backupFile)}`);
 
-  const result = runStateMigrations(state, APP_VERSION);
-  console.log(`✅ Migrações aplicadas: ${result.migrationsApplied.join(', ')}`);
+  const isolatedFile = await writeIsolatedRecords(result.isolatedRecords, { security, directory: RECOVERY_DIR, appVersion: APP_VERSION });
+  await writeStateFile(APP_STATE_FILE, result.state, { security, appVersion: APP_VERSION });
+  ok(`Estado gravado na versão v${CURRENT_SCHEMA_VERSION}. Migrações aplicadas: ${result.migrationsApplied.join(', ') || 'nenhuma'}.`);
+  if (result.adjustments.length) warn(`${contar(result.adjustments.length, 'ajuste', 'ajustes')} em registros antigos: ${summarizeNormalization(result, 50)}.`);
+  if (isolatedFile) warn(`${contar(result.isolatedRecords.length, 'registro sem conserto separado', 'registros sem conserto separados')} em ${isolatedFile}.`);
+}
 
-  // Salvar atomicamente
-  const newEnvelope = {
-    version: 1,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
-    algorithm: 'aes-256-gcm',
-    revision: randomBytes(18).toString('base64url'),
-    encrypted: security.encrypt(JSON.stringify(result.state)),
-    updatedAt: new Date().toISOString()
-  };
-  await ensurePrivateDir(path.dirname(APP_STATE_FILE));
-  const tmpFile = `${APP_STATE_FILE}.tmp-${randomBytes(6).toString('hex')}`;
-  await writeFile(tmpFile, JSON.stringify(newEnvelope, null, 2), { encoding: 'utf8', mode: PRIVATE_FILE_MODE });
-  await ensurePrivateFileMode(tmpFile);
-  await rename(tmpFile, APP_STATE_FILE);
-  await ensurePrivateFileMode(APP_STATE_FILE);
-  console.log(`✅ Estado migrado e salvo atomicamente.`);
-  console.log('');
+function isValid(state) {
+  try {
+    validateAppState(state, CURRENT_SCHEMA_VERSION);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function cmdListProfiles() {
-  console.log('\n🏛️ ATRIUM STATE DOCTOR — LIST PROFILES\n');
-  hr();
-
+  title('LIST PROFILES');
   const profilesDir = path.join(DATA_DIR, 'browser-profiles');
   if (!existsSync(profilesDir)) {
     console.log('Nenhum perfil de tribunal encontrado.');
     return;
   }
-
-  const users = await readdir(profilesDir, { withFileTypes: true });
   let count = 0;
-  for (const u of users) {
-    if (!u.isDirectory()) continue;
-    const portals = await readdir(path.join(profilesDir, u.name), { withFileTypes: true });
-    for (const p of portals) {
-      if (!p.isDirectory()) continue;
-      const profilePath = path.join(profilesDir, u.name, p.name);
-      try {
-        const info = await stat(profilePath);
-        console.log(`  👤 ${u.name} / 🏛️ ${p.name}  — modificado: ${info.mtime.toISOString()}`);
-        count++;
-      } catch {
-        console.log(`  👤 ${u.name} / 🏛️ ${p.name}  — (sem informação)`);
-        count++;
-      }
+  for (const user of await readdir(profilesDir, { withFileTypes: true })) {
+    if (!user.isDirectory()) continue;
+    for (const portal of await readdir(path.join(profilesDir, user.name), { withFileTypes: true })) {
+      if (!portal.isDirectory()) continue;
+      const info = await stat(path.join(profilesDir, user.name, portal.name)).catch(() => null);
+      console.log(`  ${user.name} / ${portal.name} — modificado: ${info ? info.mtime.toISOString() : '(sem informação)'}`);
+      count += 1;
     }
   }
-  console.log(`\nTotal: ${count} perfil(is) de tribunal.`);
-  console.log('');
+  console.log(`\nTotal: ${contar(count, 'perfil', 'perfis')} de tribunal.`);
 }
 
-// Main
+const commands = { status: cmdStatus, validate: cmdValidate, backup: cmdBackup, migrate: cmdMigrate, 'list-profiles': cmdListProfiles };
 const command = process.argv[2] || 'status';
-switch (command) {
-  case 'status': await cmdStatus(); break;
-  case 'validate': await cmdValidate(); break;
-  case 'backup': await cmdBackup(); break;
-  case 'migrate': await cmdMigrate(); break;
-  case 'list-profiles': await cmdListProfiles(); break;
-  default:
-    console.log(`Comando desconhecido: ${command}`);
-    console.log('Uso: node scripts/state-doctor.mjs [status|validate|backup|migrate|list-profiles]');
-    process.exit(1);
+if (!Object.hasOwn(commands, command)) {
+  fail(`Comando desconhecido: ${command}`);
+  console.log(`Uso: node scripts/state-doctor.mjs [${Object.keys(commands).join('|')}]`);
+} else {
+  await commands[command]().catch(error => fail(error.message));
 }

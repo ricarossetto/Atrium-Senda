@@ -119,6 +119,19 @@ mod windows_impl {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_linux_zombie(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(close_paren) = stat.rfind(')') else {
+        return false;
+    };
+    stat[close_paren + 1..]
+        .trim_start()
+        .starts_with('Z')
+}
+
 /// Indica se o processo `pid` ainda está em execução.
 pub fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
@@ -141,7 +154,14 @@ pub fn process_alive(pid: u32) -> bool {
         if pid == 0 || pid > i32::MAX as u32 {
             return false;
         }
-        return unsafe { kill(pid as i32, 0) } == 0;
+        if unsafe { kill(pid as i32, 0) } != 0 {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if is_linux_zombie(pid) {
+            return false;
+        }
+        return true;
     }
 }
 
@@ -168,7 +188,27 @@ pub fn process_image_path(pid: u32) -> Option<PathBuf> {
     {
         return std::fs::read_link(format!("/proc/{pid}/exe")).ok();
     }
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{c_int, c_void, OsStr};
+        use std::os::unix::ffi::OsStrExt;
+        const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+        extern "C" {
+            fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+        }
+        if pid == 0 || pid > i32::MAX as u32 {
+            return None;
+        }
+        let mut buf = vec![0u8; PROC_PIDPATHINFO_MAXSIZE];
+        let ret = unsafe {
+            proc_pidpath(pid as c_int, buf.as_mut_ptr() as *mut c_void, buf.len() as u32)
+        };
+        if ret <= 0 || (ret as usize) > buf.len() {
+            return None;
+        }
+        return Some(PathBuf::from(OsStr::from_bytes(&buf[..ret as usize])));
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let _ = pid;
         return None;
@@ -219,6 +259,9 @@ pub fn terminate_tree(pid: u32) {
         extern "C" {
             fn kill(pid: i32, sig: i32) -> i32;
         }
+        if pid <= 1 || pid > i32::MAX as u32 {
+            return;
+        }
         let pid = pid as i32;
         unsafe {
             // O servidor roda em grupo próprio (process_group(0)).
@@ -265,9 +308,9 @@ mod tests {
     fn current_process_is_alive_and_has_image_path() {
         assert!(process_alive(std::process::id()));
         let image = process_image_path(std::process::id());
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(same_executable(&image.unwrap(), &std::env::current_exe().unwrap()));
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         let _ = image;
     }
 
@@ -313,7 +356,7 @@ mod tests {
         let child = long_running_child();
         let pid = child.id();
         let image = process_image_path(pid);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         assert!(is_bundled_node(pid, &image.clone().unwrap()), "Executável igual ao esperado é reconhecido.");
         let _ = image;
         terminate_tree(pid);

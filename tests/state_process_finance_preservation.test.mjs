@@ -22,7 +22,9 @@ async function exerciseState({ unlockPro, expectPreserved }) {
   const dataDirectory = await mkdtemp(path.join(tmpdir(), 'tmp-senda-release-3.3.1-state-finance-'));
   const server = await startTestServer({
     dataDirectory,
-    env: unlockPro ? { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } : {}
+    env: unlockPro
+      ? { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' }
+      : { ATRIUM_SENDA_UNLOCK_PRO_DEV: '0', ATRIUM_TEST_MODE: '', NODE_ENV: 'production' }
   });
   try {
     let response = await postJson(`${server.baseUrl}/api/auth/setup`, {

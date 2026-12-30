@@ -2,7 +2,7 @@ import { installPanelSizeToggle, resetPanelSize, syncPanelSizeControl } from '..
 import { compactSourceLabel } from '../../core/legal-timeline.js?v=3.5.0';
 import { describeCnj } from '../../core/cnj.js?v=3.5.0';
 import { safeImageSource } from '../../core/link-safety.js?v=3.5.0';
-import { sanitizeRichHtml } from '../../core/html-safety.js?v=3.5.0';
+import { sanitizeRichHtml } from '../../core/html-safety.js?v=3.6.1-r35b.1';
 import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';

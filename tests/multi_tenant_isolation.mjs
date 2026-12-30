@@ -194,7 +194,7 @@ try {
     userId: lawyerAUser.id,
     status: 'active',
     password,
-    code: generateTotp(secretAdminA)
+    code: generateTotp(secretAdminA, Math.floor(Date.now() / 30_000) + 1)
   }, {
     Cookie: cookieAdminA,
     'X-CSRF-Token': authAdminA.csrfToken
@@ -272,7 +272,7 @@ try {
     userId: lawyerBUser.id,
     status: 'active',
     password,
-    code: generateTotp(secretAdminB)
+    code: generateTotp(secretAdminB, Math.floor(Date.now() / 30_000) + 1)
   }, {
     Cookie: cookieAdminB,
     'X-CSRF-Token': authAdminB.csrfToken

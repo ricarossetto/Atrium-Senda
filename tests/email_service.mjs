@@ -64,6 +64,7 @@ try {
   const emailService = new EmailService({
     dataDirectory: unitTestDir,
     securityManager: testSec,
+    workspaceId: testSec.state?.defaultWorkspaceId,
     testTransporter: mockTransporter
   });
 
@@ -399,6 +400,7 @@ try {
   const reloadedService = new EmailService({
     dataDirectory: unitTestDir,
     securityManager: testSec,
+    workspaceId: testSec.state?.defaultWorkspaceId,
     testTransporter: mockTransporter
   });
   const reloadedSmtpStatus = await reloadedService.getStatus();
@@ -427,6 +429,7 @@ try {
   const reloadedService2 = new EmailService({
     dataDirectory: unitTestDir,
     securityManager: testSec,
+    workspaceId: testSec.state?.defaultWorkspaceId,
     testTransporter: mockTransporter
   });
   const list2 = await reloadedService2.getReceivers();

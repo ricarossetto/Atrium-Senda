@@ -37,9 +37,9 @@ async function runXlsImportTest() {
   assert.equal(p0.subject, 'Indenização por Dano Material', 'Assunto');
   assert.equal(p0.lastEvent, 'Juntada de Carta pelo Correio - devolvida sem cumprimento', 'Último evento');
   assert.equal(p0.rawLastEventDate, '14/09/2026 08:56:03', 'Data bruta do evento');
-  assert.equal(p0.lastEventAt, '2026-09-14T08:56:03.000Z', 'Data ISO do evento');
+  assert.equal(p0.lastEventAt, '2026-09-14T08:56:03-03:00', 'Data ISO do evento no fuso de Brasília');
   assert.equal(p0.rawDistributionDate, '10/08/2026 17:49:05', 'Data bruta de distribuição');
-  assert.equal(p0.distributionAt, '2026-08-10T17:49:05.000Z', 'Data ISO de distribuição');
+  assert.equal(p0.distributionAt, '2026-08-10T17:49:05-03:00', 'Data ISO de distribuição no fuso de Brasília');
   assert.equal(p0.caseValue, 'R$ 24.602,00', 'Valor da causa formatado');
   assert.ok(p0.publicUrl.includes('processo_seleciona_publica'), 'Link público extraído do hyperlink de célula');
   assert.equal(p0.provenance, 'EPROC_REPORT_XLS', 'Proveniência oficial');
@@ -57,9 +57,9 @@ async function runXlsImportTest() {
   assert.equal(d0.subject, 'Difamação (art. 139)', 'Assunto');
   assert.equal(d0.durationDays, 10, 'Prazo de 10 dias extraído');
   assert.equal(d0.rawStartDate, '04/09/2026 00:00:00', 'Início do prazo');
-  assert.equal(d0.startAt, '2026-09-04T00:00:00.000Z');
+  assert.equal(d0.startAt, '2026-09-04T00:00:00-03:00');
   assert.equal(d0.rawFinalDate, '14/09/2026 23:59:59', 'Final do prazo');
-  assert.equal(d0.finalAt, '2026-09-14T23:59:59.000Z');
+  assert.equal(d0.finalAt, '2026-09-14T23:59:59-03:00');
   assert.equal(d0.provenance, 'EPROC_PANEL', 'Proveniência explícita EPROC_PANEL sem fundir silenciosamente com DJEN');
   assert.ok(d0.fingerprint.startsWith('tjrs-eproc-1g:50000010020268210016:'), 'Fingerprint idempotente robusto');
   console.log('✓ 3. Prazos em aberto ingeridos com proveniência e fingerprint composto.');

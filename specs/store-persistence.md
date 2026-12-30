@@ -14,7 +14,8 @@ Manter uma autoridade única de estado com concorrência otimista, migração de
 
 - Um único Store no frontend.
 - `revision` e `expectedRevision` protegem contra lost update.
-- Schema/dataVersion atuais são validados; schema futuro é rejeitado. Versão corrente: **v12** (disponibilização × publicação no DJEN; `migrate11To12`).
+- Schema/dataVersion atuais são validados; schema futuro é rejeitado. Versão corrente: **v13** (leitura tolerante de registros antigos; `migrate12To13`).
+- A gravação continua estrita: `POST /api/state` recusa registro fora do formato, e o erro informa a coleção e o identificador. A tolerância vale somente ao abrir ou restaurar dados que já existiam.
 - Escritas são serializadas, coalescidas quando previsto e atômicas no backend.
 
 ## Allowed operations
@@ -32,6 +33,18 @@ Manter uma autoridade única de estado com concorrência otimista, migração de
 Estado oficial versionado, metadados do servidor, revision e estados operacionais de save/sync.
 
 A coleção opcional `calculations` guarda os cálculos salvos do módulo de Cálculos: cada registro exige `id`, `tipo` (`civel`, `trabalhista`, `previdenciario`), `entrada` e `resultado`, com autor e data opcionais. O servidor valida a coleção em `validateAppState` (máximo de 200 registros e 150k caracteres por registro) e a sanitização remove chaves perigosas e compacta a memória mensal de cálculos extensos, sinalizando `memoriaCompactada` sem alterar totais. Ausência da coleção significa lista vazia; nenhum dado legado é movido.
+
+### Abertura de estados de versões anteriores
+
+`lib/legacy-state-normalizer.mjs` ajusta o que versões anteriores aceitavam e a validação atual recusa: textos acima do limite, situação `contato` de lead (vira `novo`), honorários negativos ou escritos como `R$ 1.500,00` e itens nulos. O valor anterior fica no próprio registro, em `legacy<Campo>`, e cada ajuste consta em `migrationHistory` e na auditoria com coleção e identificador. Registro sem conserto possível sai do estado e vai, cifrado, para `recovery/isolated-records-*.json`. A cópia do estado original é feita antes de qualquer ajuste. As regras de validação ficam em `lib/state-record-rules.mjs`, usadas pela abertura e pela gravação.
+
+### Formato e vínculo das cópias de segurança
+
+- `atrium-encrypted-backup-v2` é o formato gerado. O identificador do escritório entra nos dados autenticados da cifra (AAD) e no conteúdo (`__backupWorkspaceId`); a cópia só abre no escritório de origem.
+- `atrium-encrypted-backup-v1` foi emitido até a versão 3.6.0 sem esse vínculo. Só é aceito em instalação com um único escritório, com reautenticação e `allowLegacyBackup: true`, depois de conferidos checksum e estrutura do estado. Com mais de um escritório, a resposta é 400.
+- O corpo da restauração aceita o maior estado permitido já convertido em base64, mais 2 MB de envelope.
+- Com o estado em `RECOVERY_REQUIRED`, criar cópia responde 423, para não gravar um arquivo vazio como se fosse íntegro. Restaurar uma cópia sem registros nessa situação exige `confirmEmptyRestore: true`.
+- Criação e restauração são registradas na auditoria do escritório.
 
 ## Security boundary
 
@@ -51,4 +64,4 @@ A configuração de agenda externa em `/api/calendar/configure` é uma mutação
 
 ## Relevant tests
 
-`tests/store_module.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.
+`tests/store_module.mjs`, `tests/jev-analyzer-frontend.test.mjs`, `tests/ui_v2_operational_analysis.mjs`, `tests/state_migrations.mjs`, `tests/runtime_recovery.mjs`, `tests/backup_restore.mjs`, `tests/hardening_r30_websec_migrations_scripts.test.mjs`, `tests/sync_result_contract.mjs`, `tests/external_calendar_feature.mjs` e `tests/calculation_persistence.mjs`.

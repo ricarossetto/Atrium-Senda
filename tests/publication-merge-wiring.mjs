@@ -496,10 +496,10 @@ try {
     const capMergeEntries = (capCanonical.audit || []).filter(
       entry => entry.action === 'Publicações duplicadas fundidas' && entry.detail.includes('audit-d')
     );
-    assert.equal(capMergeEntries.length, 1, 'audit de fusão sobrevive ao cap de 100 do cliente');
+    assert.equal(capMergeEntries.length, 1, 'audit de fusão sobrevive ao cap de 25 do cliente');
     assert.ok((capCanonical.audit || []).length <= 1000, 'cap global de 1000 continua respeitado');
     const clientEntries = (capCanonical.audit || []).filter(entry => String(entry.id || '').startsWith('aud-client-camp-'));
-    assert.equal(clientEntries.length, 100, 'entradas do cliente continuam limitadas a 100 por flush');
+    assert.equal(clientEntries.length, 25, 'entradas do cliente continuam limitadas a 25 por flush');
   }
 
   // 14. Contrato de wiring no server (guardas de regressão).

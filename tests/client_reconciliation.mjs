@@ -3,23 +3,23 @@ import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } 
 
 console.log('\nATRIUM — RECONCILIAÇÃO GLOBAL DE CLIENTES');
 
-assert.equal(normalizeProcessNumber('5001234-56.2026.8.21.0001'), '50012345620268210001');
+assert.equal(normalizeProcessNumber('5000307-90.2026.8.21.0001'), '50003079020268210001');
 assert.equal(isKnownClientName('Cliente ainda não vinculado'), false);
 assert.equal(isKnownClientName('Cliente não informado'), false);
 assert.equal(isKnownClientName('Maria de Souza'), true);
 
 const state = {
   contacts: [{ id: 'contact-maria', name: 'Maria de Souza', contactRole: 'cliente' }],
-  processes: [{ id: 'process-maria', number: '5001234-56.2026.8.21.0001', client: 'Cliente ainda não vinculado' }],
-  intimations: [{ id: 'int-maria', process: '50012345620268210001', client: '' }],
+  processes: [{ id: 'process-maria', number: '5000307-90.2026.8.21.0001', client: 'Cliente ainda não vinculado' }],
+  intimations: [{ id: 'int-maria', process: '50003079020268210001', client: '' }],
   tasks: [{ id: 'task-maria', processId: 'process-maria', client: '' }],
-  agenda: [{ id: 'event-maria', process: '5001234-56.2026.8.21.0001', client: '' }],
-  documents: [{ id: 'document-maria', process: '5001234-56.2026.8.21.0001' }],
-  financial: [{ id: 'fee-maria', process: '5001234-56.2026.8.21.0001' }]
+  agenda: [{ id: 'event-maria', process: '5000307-90.2026.8.21.0001', client: '' }],
+  documents: [{ id: 'document-maria', process: '5000307-90.2026.8.21.0001' }],
+  financial: [{ id: 'fee-maria', process: '5000307-90.2026.8.21.0001' }]
 };
 
 const result = applyClientReconciliation(state, [{
-  processNumber: '5001234-56.2026.8.21.0001',
+  processNumber: '5000307-90.2026.8.21.0001',
   clientName: 'Maria de Souza',
   contactId: 'contact-maria',
   confidence: 0.97,
@@ -34,11 +34,11 @@ for (const collection of ['intimations', 'tasks', 'agenda', 'documents', 'financ
   assert.equal(state[collection][0].client, 'Maria de Souza', `${collection} deve receber o cliente principal.`);
   assert.equal(state[collection][0].contactId, 'contact-maria', `${collection} deve receber o contato oficial.`);
 }
-assert.equal(state.tasks[0].process, '5001234-56.2026.8.21.0001');
+assert.equal(state.tasks[0].process, '5000307-90.2026.8.21.0001');
 
 const idempotentSnapshot = JSON.stringify(state);
 assert.deepEqual(applyClientReconciliation(state, [{
-  processNumber: '5001234-56.2026.8.21.0001',
+  processNumber: '5000307-90.2026.8.21.0001',
   clientName: 'Maria de Souza',
   contactId: 'contact-maria',
   confidence: 0.97

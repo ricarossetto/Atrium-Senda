@@ -48,7 +48,7 @@ async function setupMaster(baseUrl) {
   const setup = await response.json();
   response = await postJson(`${baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   assert.equal(response.status, 200);
   const verified = await response.json();
@@ -89,7 +89,7 @@ async function createApprovedMember(baseUrl, master, { username, displayName, of
     userId: memberUser.id,
     status: 'active',
     password: PASSWORD,
-    code: generateTotp(master.secret)
+    code: await freshTotp(master.secret)
   }, master.headers);
   assert.equal(response.status, 200, `Falha ao ativar ${username}: ${await response.clone().text()}`);
 
@@ -355,6 +355,7 @@ test('P2-6 (document-intelligence) e P2-7 / REV-P2-2 (HTM): rejeição de XML/XH
     + '<meta http-equiv="refresh" content="0;url=https://externo.test/">'
     + '<link rel="stylesheet" href="http://exemplo.test/a.css"></head>'
     + '<body onload="init()"><script>window.__flag = 1;</script>'
+    + '<a href="http://exemplo.test/ref">Ref</a>'
     + '<img/onerror=void(0) src="https://exemplo.test/logo.png">'
     + '<a title="x"onclick=void(0)>Texto</a>'
     + '<a href="javascript:void(0)" onclick="run()">Link1</a>'
@@ -370,7 +371,8 @@ test('P2-6 (document-intelligence) e P2-7 / REV-P2-2 (HTM): rejeição de XML/XH
   );
   assert.equal(htm.extractedItems.length, 1);
   assert.equal(htm.extractedItems[0].valor, '1250.00');
-  assert.ok(htm.repairedHtml.includes('https://exemplo.test/a.css'));
+  assert.ok(htm.repairedHtml.includes('https://exemplo.test/ref'), 'repairedHtml deve promover links âncora http:// seguros para https://');
+  assert.ok(!/<link\b/i.test(htm.repairedHtml), 'repairedHtml não pode preservar tags <link> externas');
   assert.ok(!/<(?:script|iframe|object|embed|svg|math|base)\b/i.test(htm.repairedHtml), 'repairedHtml não pode conter tags ativas');
   assert.ok(!/http-equiv\s*=\s*["']?refresh/i.test(htm.repairedHtml), 'repairedHtml não pode conter meta refresh');
   assert.ok(!/\bon(?:load|click|error)\s*=/i.test(htm.repairedHtml), 'repairedHtml não pode conter manipuladores inline (mesmo após / ou aspas)');
@@ -742,14 +744,9 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     contentBase64: Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf8').toString('base64'),
     revision
   }, master.headers);
-  assert.equal(uploadXmlSvg.status, 201);
-  const xmlSvgDoc = await uploadXmlSvg.json();
-  revision = xmlSvgDoc.revision;
-
-  const previewXmlSvg = await fetch(`${server.baseUrl}/api/documents/${encodeURIComponent(xmlSvgDoc.document.id)}/preview`, {
-    headers: { Cookie: master.cookie }
-  });
-  assert.equal(previewXmlSvg.status, 415, 'Preview de XML+SVG disfarçado de texto deve retornar 415');
+  // R32A-P2-02 / REV32B-BLK-01: XML+SVG disfarçado de texto agora é bloqueado
+  // já na entrada de POST /api/documents com HTTP 415 (além do bloqueio no preview).
+  assert.equal(uploadXmlSvg.status, 415, 'Upload de XML+SVG disfarçado de texto deve retornar 415 na entrada');
 
   // P2-4 parte 2 e REV-P2-4: ativar modo enforced e validar projeção de escopo e histórico weeks em GET /api/publications/funnel-weekly
   await writeFile(
@@ -772,7 +769,7 @@ test('E2E HTTP: P1-1, P1-2, P1-3, P1-4, P2-3, P2-4, P2-5 e P2-6', async t => {
     body: JSON.stringify({
       accessMode: 'enforced',
       password: PASSWORD,
-      code: generateTotp(master.secret)
+      code: await freshTotp(master.secret)
     })
   });
   assert.equal(enforceRes.status, 200, `Falha ao ativar modo enforced: ${await enforceRes.clone().text()}`);

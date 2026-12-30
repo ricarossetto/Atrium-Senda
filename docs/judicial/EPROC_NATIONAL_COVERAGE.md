@@ -162,17 +162,13 @@ A Wave C completou com sucesso a autenticação controlada em produção (read-o
 - **Mapeamento Oficial**: CNJ, Classe, Polo Ativo, Polo Passivo, Localidade Judicial, Assunto, Último Evento, Data do Último Evento, Data de Autuação e Valor da Causa extraídos com 100% de consistência.
 
 ### 8.3 Consulta e Extração Read-Only de Processo Piloto
-- **JFRS Piloto (`5003280-32.2026.4.04.7113`)**:
-  - Unidade: 1ª Vara Federal de Bento Gonçalves (Juízo Substituto).
-  - Magistrado: ANDRE AUGUSTO GIORDANI.
-  - Partes: Polo Ativo com CPF mascarado, Polo Passivo (Entidade Pública), 5 Advogados constituídos com OAB.
-  - Movimentos: 18 eventos sequenciados cronologicamente na `tblEventos`, sem omissões.
+- **JFRS 1º grau** (número, unidade, magistrado e partes omitidos: a fixture correspondente é sintética):
+  - Partes: Polo Ativo com CPF mascarado, Polo Passivo (Entidade Pública) e advogados constituídos com OAB.
+  - Movimentos: eventos sequenciados cronologicamente na `tblEventos`, sem omissões.
   - Documentos: Peças identificadas via `acao=acessar_documento&doc=...&evento=...&key=...` sem ciência processual.
-- **TRF4 Piloto (`5013073-10.2024.4.04.0000`)**:
-  - Órgão Julgador: Vice-Presidência do TRF4.
-  - Magistrada: Desembargadora Federal VIVIAN JOSETE PANTALEÃO CAMINHA.
-  - Partes: Polo Ativo, Polo Passivo (Autarquia Federal), Advogados constituídos.
-  - Movimentos: 51 eventos sequenciados cronologicamente na `tblEventos`.
+- **TRF4 2º grau** (mesma regra de omissão):
+  - Partes: Polo Ativo, Polo Passivo (Autarquia Federal) e advogados constituídos.
+  - Movimentos: eventos sequenciados cronologicamente na `tblEventos`.
   - Documentos: Peça recursal identificada via `acao=acessar_documento` com chave segura.
 
 ### 8.4 Comparação JFRS (1G) × TRF4 (2G)

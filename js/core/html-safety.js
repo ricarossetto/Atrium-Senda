@@ -38,7 +38,7 @@ function safeStyle(value) {
   }).filter(Boolean).join('; ');
 }
 
-export function sanitizeRichHtml(html) {
+export function sanitizeRichHtml(html, { allowExternalImages = false } = {}) {
   const template = document.createElement('template');
   template.innerHTML = String(html ?? '');
   for (const element of [...template.content.querySelectorAll('*')]) {
@@ -61,7 +61,13 @@ export function sanitizeRichHtml(html) {
       }
       if (name === 'src' && element.tagName === 'IMG') {
         const src = safeImageSource(value);
-        if (src) element.setAttribute('src', src);
+        if (src) {
+          const isExternalHttp = /^https?:\/\//i.test(src);
+          if (!isExternalHttp || allowExternalImages) {
+            element.setAttribute('src', src);
+            element.setAttribute('referrerpolicy', 'no-referrer');
+          }
+        }
       }
       if ((name === 'colspan' || name === 'rowspan') && ['TD', 'TH'].includes(element.tagName) && /^\d{1,2}$/.test(value)) {
         element.setAttribute(name, value);

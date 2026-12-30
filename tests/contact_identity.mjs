@@ -14,7 +14,7 @@ console.log('  ATRIUM — CONTACT IDENTITY CANONICAL MODULE');
 console.log('===============================================================\n');
 
 // Normalização: caixa, acentos e espaços internos (incluindo NBSP e tabs).
-assert.equal(normalizeContactName('  ISADORA  CRISTINA\tValdemeri\u00a0da SILVA  '), 'isadora cristina valdemeri da silva');
+assert.equal(normalizeContactName('  CLIENTE  SINTETICA\tFicticia\u00a0de TESTE  '), 'cliente sintetica ficticia de teste');
 assert.equal(normalizeContactName('João'), 'joao');
 assert.equal(normalizeContactName('D’Ávila').includes('’'), true, 'Apóstrofo U+2019 é preservado como no comportamento atual.');
 assert.equal(normalizeContactName(null), '');
@@ -22,17 +22,18 @@ assert.equal(normalizeContactDocument('000.000.001-91'), '00000000191');
 assert.equal(normalizeContactDocument(' 12.345.678/0001-90 '), '12345678000190');
 assert.equal(normalizeContactDocument(null), '');
 
-// Chave de grupo: documento vence; sem documento, nome; vazio sem nome.
-assert.equal(contactGroupKey({ document: '000.000.001-91' }), 'doc:00000000191');
-assert.equal(contactGroupKey({ cpf: '000.000.001-91', name: 'Outro Nome' }), 'doc:00000000191');
-assert.equal(contactGroupKey({ externalId: 'datajud:party:9', name: 'X' }), 'ext:datajud:party:9');
-assert.equal(contactGroupKey({ name: 'Maria  Silva' }), 'name:maria silva');
+// Chave de grupo: escopo obrigatório + documento vence; sem documento, nome; vazio sem nome.
+assert.equal(contactGroupKey({ document: '000.000.001-91' }), 'office|doc:00000000191');
+assert.equal(contactGroupKey({ cpf: '000.000.001-91', name: 'Outro Nome' }), 'office|doc:00000000191');
+assert.equal(contactGroupKey({ externalId: 'datajud:party:9', name: 'X' }), 'office|ext:datajud:party:9');
+assert.equal(contactGroupKey({ name: 'Maria  Silva' }), 'office|name:maria silva');
+assert.equal(contactGroupKey({ scope: 'private', privateOwnerUserId: 'u-1', document: '000.000.001-91' }), 'private:u-1|doc:00000000191');
 assert.equal(contactGroupKey({}), '');
 
 // Duplicados fortes: 2+ com mesmo documento ou externalId.
 const dupes = [
-  { id: 'a', name: 'Isadora', document: '111', registeredAt: '2026-01-02' },
-  { id: 'b', name: 'ISADORA ', document: '111', registeredAt: '2026-01-01' },
+  { id: 'a', name: 'Cliente', document: '111', registeredAt: '2026-01-02' },
+  { id: 'b', name: 'CLIENTE ', document: '111', registeredAt: '2026-01-01' },
   { id: 'c', name: 'Outra Pessoa', document: '222', registeredAt: '2026-01-03' }
 ];
 assert.deepEqual(findStrongDuplicateIndexes(dupes, { document: '111' }), [0, 1]);
@@ -49,8 +50,8 @@ assert.equal(pickKeeperIndex([{ id: 'x' }, { id: 'y', registeredAt: '2026-01-01'
 // Mesclagem: preenche lacunas, une vínculos, preserva id/data do guardião.
 const merged = mergeDuplicateGroup(
   [
-    { id: 'old', name: 'Isadora', document: '111', mobile: '', relatedProcessNumbers: ['P1'], source: 'Planilha', registeredAt: '2026-01-01' },
-    { id: 'new', name: 'ISADORA  CRISTINA', mobile: '(51) 90000-0001', relatedProcessNumbers: ['P2'], source: 'eproc TJRS', registeredAt: '2026-02-01' }
+    { id: 'old', name: 'Cliente', document: '111', mobile: '', relatedProcessNumbers: ['P1'], source: 'Planilha', registeredAt: '2026-01-01' },
+    { id: 'new', name: 'CLIENTE  SINTETICA', mobile: '(51) 90000-0001', relatedProcessNumbers: ['P2'], source: 'eproc TJRS', registeredAt: '2026-02-01' }
   ],
   [0, 1]
 );

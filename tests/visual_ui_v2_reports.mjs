@@ -37,7 +37,7 @@ try {
         await page.evaluate(() => {
           const { App, Store } = window.Atrium;
           Store.state.tasks = [
-            { id: 'rel-a', title: 'Agravo de Instrumento sintético', status: 'concluida', responsible: 'Equipe A', completedBy: 'Advogada Teste', taskDefinition: 'Agravo de Instrumento', points: 25, createdAt: '2026-02-08T12:00:00.000Z', completedAt: '2026-02-10T12:00:00.000Z', deadline: '2026-02-09', client: 'Cliente Relatório A', process: '5001111-61.2026.8.21.0001', timeLogs: [{ minutes: 60 }] },
+            { id: 'rel-a', title: 'Agravo de Instrumento sintético', status: 'concluida', responsible: 'Equipe A', completedBy: 'Advogada Teste', taskDefinition: 'Agravo de Instrumento', points: 25, createdAt: '2026-02-08T12:00:00.000Z', completedAt: '2026-02-10T12:00:00.000Z', deadline: '2026-02-09', client: 'Cliente Relatório A', process: '5000306-11.2026.8.21.0001', timeLogs: [{ minutes: 60 }] },
             { id: 'rel-a-2', title: 'Minuta sintética', status: 'concluida', responsible: 'Equipe A', completedBy: 'Advogada Teste', taskDefinition: 'Minuta', points: 5, createdAt: '2026-03-07T12:00:00.000Z', completedAt: '2026-03-08T12:00:00.000Z', timeLogs: [] },
             { id: 'rel-b', title: 'Recurso Especial sintético', status: 'concluida', responsible: 'Equipe B', completedBy: 'Advogado Colaborador', taskDefinition: 'Recurso Especial', points: 10, createdAt: '2026-03-05T12:00:00.000Z', completedAt: '2026-03-06T12:00:00.000Z', client: 'Cliente Relatório B', timeLogs: [] },
             { id: 'rel-open', title: 'Prazo aberto sintético', status: 'andamento', responsible: 'Equipe A', points: 5, deadline: '2026-04-01', timeLogs: [] }

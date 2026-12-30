@@ -1,4 +1,5 @@
 import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { createAttemptKey } from '../core/attempt-key.js?v=3.5.0';
 import {
   activeIntimations,
@@ -19,8 +20,8 @@ import {
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { publicationReadableText } from '../core/html-text.js?v=3.5.0';
 import { buildPublicationBrief, isHumanDeadlineSource, publicationTodayReason } from '../core/publication-brief.js?v=3.5.0';
-import { sanitizeRichHtml } from '../core/html-safety.js?v=3.5.0';
-import { installModalComboboxes } from '../components/modal.js?v=3.5.1-ui.1';
+import { sanitizeRichHtml } from '../core/html-safety.js?v=3.6.1-r35b.1';
+import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r30b.1';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { publicationLawyersList } from '../core/publication-lawyers.js?v=3.5.0';
 import { officeOabKeys, officeSideLawyers } from '../core/publication-parties.js?v=3.5.0';
@@ -1440,8 +1441,21 @@ const setBriefTaskBlocked = value => {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || 'Não foi possível conferir a contagem.');
         const conference = data.conference;
+        const suspensionsInfo = conference.suspensionsApplied > 0
+          ? ` · ${pluralize(conference.suspensionsApplied, 'dia de suspensão aplicado', 'dias de suspensão aplicados')}`
+          : '';
+        const prorrogatedInfo = conference.prorrogated && conference.rawDate
+          ? `<small>${conference.direction === 'before' ? 'Ajustado' : 'Prorrogado'} de ${escapeHtml(formatDate(conference.rawDate))} para o dia útil ${conference.direction === 'before' ? 'anterior' : 'seguinte'}.</small>`
+          : '';
+        const recessInfo = conference.recessNotice
+          ? `<small>${escapeHtml(conference.recessNotice)}</small>`
+          : '';
+        const warningInfo = conference.warning
+          ? `<small>${escapeHtml(conference.warning)}</small>`
+          : '';
         const summary = `<strong>Data proposta: ${escapeHtml(formatDate(conference.proposedDate))}</strong>
-            <span>${conference.counting === 'business' ? 'Dias úteis' : 'Dias corridos'} · ${pluralize(conference.countedDays, 'dia', 'dias')} ${conference.direction === 'after' ? 'após' : 'antes'} ${escapeHtml(formatDate(conference.startDate))}</span>
+            <span>${conference.counting === 'business' ? 'Dias úteis' : 'Dias corridos'} · ${pluralize(conference.countedDays, 'dia', 'dias')} ${conference.direction === 'after' ? 'após' : 'antes'} ${escapeHtml(formatDate(conference.startDate))}${suspensionsInfo}</span>
+            ${prorrogatedInfo}${recessInfo}${warningInfo}
             <small>1º dia útil após o início: ${escapeHtml(formatDate(conference.firstBusinessDayAfter))} · Último dia útil anterior: ${escapeHtml(formatDate(conference.lastBusinessDayBefore))}</small>
             <small>${escapeHtml(conference.note)}</small>`;
         conferenceResult = {
@@ -2547,6 +2561,7 @@ const setBriefTaskBlocked = value => {
       const id = String(canonicalId || '');
       if (!id || providencePlaybookLoadedFor === id) return providencePlaybook;
       providencePlaybookLoadedFor = id;
+      if (!isProFeatureIncluded('classifier', windowRef)) return null;
       try {
         const response = await windowRef.KellerAuth.secureFetch(`/api/ai-classifier/publication-playbook?publicationId=${encodeURIComponent(id)}`, {
           headers: { Accept: 'application/json' }

@@ -1051,7 +1051,7 @@ html[data-ui="v2"] button.ai-switch:disabled .ai-switch-track { opacity: .55; }
   html[data-ui="v2"] .ai-switch-thumb { transition: none; }
 }
 
-html[data-ui="v2"] :where(.dashboard-task-item, .activity-inbox-item, .publication-record-shell, .task-list-row, .process-v2-record, .contact-record, .lead-v2-record, .document-record, .financial-v2-record, .audit-record, .configuration-row) {
+html[data-ui="v2"] :where(.dashboard-task-item, .activity-inbox-item, .publication-record-shell, .task-list-row, .process-v2-record, .contact-record, .document-record, .financial-v2-record, .audit-record) {
   content-visibility: auto;
   contain-intrinsic-size: auto 84px;
 }

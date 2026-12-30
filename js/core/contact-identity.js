@@ -38,37 +38,56 @@ function mergeSources(left, right) {
   return [...new Set([...String(left || '').split(' + '), right].map(value => String(value || '').trim()).filter(Boolean))].join(' + ');
 }
 
-// Chave de agrupamento: documento primeiro (identificador forte), nome se não houver.
-export function contactGroupKey(record) {
-  const document = normalizeContactDocument(record?.document || record?.cpf || record?.cnpj);
-  if (document) return `doc:${document}`;
-  const externalId = String(record?.externalId || '').trim();
-  if (externalId) return `ext:${externalId}`;
-  const name = normalizeContactName(record?.name);
-  return name ? `name:${name}` : '';
+// Chave de escopo: impede qualquer fusão ou colapso entre contatos de escopos
+// distintos (ex.: escritório vs privado de um advogado, ou privados de donos diferentes).
+// Contatos privados órfãos (sem dono resolvível) retornam '' para nunca casarem entre si.
+export function contactScopeKey(record) {
+  if (String(record?.scope || '').trim().toLowerCase() === 'private') {
+    const owner = String(record?.privateOwnerUserId || record?.ownerUserId || '').trim();
+    return owner ? `private:${owner}` : '';
+  }
+  return 'office';
 }
 
-// Encontra índices de duplicados fortes (mesmo documento ou externalId).
+// Chave de agrupamento: escopo obrigatório + documento primeiro (identificador forte), nome se não houver.
+export function contactGroupKey(record) {
+  const scopePrefix = contactScopeKey(record);
+  if (!scopePrefix) return '';
+  const document = normalizeContactDocument(record?.document || record?.cpf || record?.cnpj);
+  if (document) return `${scopePrefix}|doc:${document}`;
+  const externalId = String(record?.externalId || '').trim();
+  if (externalId) return `${scopePrefix}|ext:${externalId}`;
+  const name = normalizeContactName(record?.name);
+  return name ? `${scopePrefix}|name:${name}` : '';
+}
+
+// Encontra índices de duplicados fortes (mesmo escopo e mesmo documento ou externalId).
 export function findStrongDuplicateIndexes(records, incoming) {
   const list = Array.isArray(records) ? records : [];
+  const incomingScope = contactScopeKey(incoming);
+  if (!incomingScope) return [];
+  const sameScope = record => {
+    const scope = contactScopeKey(record);
+    return Boolean(scope) && scope === incomingScope;
+  };
   const document = normalizeContactDocument(incoming?.document || incoming?.cpf || incoming?.cnpj);
   if (document) {
     const matches = list
-      .map((record, index) => (normalizeContactDocument(record?.document || record?.cpf || record?.cnpj) === document ? index : -1))
+      .map((record, index) => (sameScope(record) && normalizeContactDocument(record?.document || record?.cpf || record?.cnpj) === document ? index : -1))
       .filter(index => index >= 0);
     if (matches.length > 1) return matches;
   }
   const externalId = String(incoming?.externalId || '').trim();
   if (externalId) {
     const matches = list
-      .map((record, index) => (String(record?.externalId || '').trim() === externalId ? index : -1))
+      .map((record, index) => (sameScope(record) && String(record?.externalId || '').trim() === externalId ? index : -1))
       .filter(index => index >= 0);
     if (matches.length > 1) return matches;
   }
   const id = String(incoming?.id || '').trim();
   if (id) {
     const matches = list
-      .map((record, index) => (String(record?.id || '').trim() === id ? index : -1))
+      .map((record, index) => (sameScope(record) && String(record?.id || '').trim() === id ? index : -1))
       .filter(index => index >= 0);
     if (matches.length > 1) return matches;
   }
@@ -113,27 +132,34 @@ export function mergeDuplicateGroup(records, indexes) {
 }
 
 // Religação de referências de contato no estado (processos, tarefas, agenda,
-// documentos). Devolve quantas referências foram movidas. Financeiro usa ids
-// derivados em tempo de leitura e não guarda referência armazenada.
+// leads, despesas, regras de importação e documentos). Devolve quantas
+// referências foram movidas. Exclui keeperId dos perdedores (proteção contra auto-merge).
 export function rewireContactReferences(state, keeperId, loserIds) {
+  const keeper = String(keeperId || '');
   const losers = new Set((Array.isArray(loserIds) ? loserIds : []).map(String));
-  if (!losers.size || !keeperId) return 0;
+  losers.delete(keeper);
+  if (!losers.size || !keeper) return 0;
   let moved = 0;
   const move = (value) => String(value || '') !== '' && losers.has(String(value));
   for (const process of state?.processes || []) {
-    if (process && move(process.contactId)) { process.contactId = keeperId; moved++; }
+    if (process && move(process.contactId)) { process.contactId = keeper; moved++; }
   }
-  for (const collection of [state?.tasks, state?.agenda, state?.events, state?.intimations, state?.financialEntries]) {
+  for (const collection of [state?.tasks, state?.agenda, state?.events, state?.intimations, state?.financialEntries, state?.leads, state?.officeExpenses]) {
     for (const record of collection || []) {
       if (!record) continue;
-      if (move(record.contactId)) { record.contactId = keeperId; moved++; }
-      if (move(record.clientContactId)) { record.clientContactId = keeperId; moved++; }
+      if (move(record.contactId)) { record.contactId = keeper; moved++; }
+      if (move(record.clientContactId)) { record.clientContactId = keeper; moved++; }
     }
+  }
+  for (const rule of state?.officeImportRules || []) {
+    if (!rule || typeof rule.linkId !== 'string' || !rule.linkId.startsWith('contact:')) continue;
+    const targetId = rule.linkId.slice('contact:'.length);
+    if (move(targetId)) { rule.linkId = `contact:${keeper}`; moved++; }
   }
   for (const document of state?.documents || []) {
     if (!document) continue;
-    if (document.ownerType === 'contact' && move(document.ownerId)) { document.ownerId = keeperId; moved++; }
-    if (move(document.contactId)) { document.contactId = keeperId; moved++; }
+    if (document.ownerType === 'contact' && move(document.ownerId)) { document.ownerId = keeper; moved++; }
+    if (move(document.contactId)) { document.contactId = keeper; moved++; }
   }
   return moved;
 }

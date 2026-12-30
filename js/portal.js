@@ -13,13 +13,13 @@ import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname 
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.5.0';
 import { clearCompletionNotifications, getCompletionNotifications, markCompletionNotificationsRead, refreshCompletionNotifications } from './core/notification-inbox.js?v=3.5.0';
 import { resetOfficeDirectoryCache } from './core/office-directory.js?v=3.5.0';
-import { resetTaskTriageForTests } from './core/task-triage.js?v=3.5.0';
-import { resetProcessTriageForTests } from './core/process-triage.js?v=3.5.0';
+import { resetTaskTriageForTests } from './core/task-triage.js?v=3.6.1-r28b.1';
+import { resetProcessTriageForTests } from './core/process-triage.js?v=3.6.1-r28b.1';
 import { searchContent } from './core/api.js?v=3.5.0';
 import { createReauthRunner } from './core/reauth.js?v=3.5.0';
 import { createGlobalSearch } from './components/global-search.js?v=3.5.1-ui.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.5.1-ui.1';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r30b.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -38,7 +38,7 @@ import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.0';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.1-r22a.1';
 import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
 import {
   createConflictResolutionController,
@@ -50,7 +50,7 @@ import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.5.1-ui.3';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r28b.1';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -61,12 +61,12 @@ import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-prese
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
-import { createAgendaFeature } from './features/agenda.js?v=3.5.1-ui.2';
-import { createAssistantFeature } from './features/assistant.js?v=3.5.1-ui.2';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r33b.1';
+import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
-import { createConfigurationFeature } from './features/configuration.js?v=3.5.1-ui.4';
-import { createContactsFeature } from './features/contacts.js?v=3.5.1-ui.3';
-import { createDashboardFeature } from './features/dashboard.js?v=3.5.1-ui.3';
+import { createConfigurationFeature } from './features/configuration.js?v=3.6.1-r25b.1';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r27b.2';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r33b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
 import {
   DASHBOARD_WIDGETS,
@@ -78,27 +78,27 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.5.1-ui.1';
+import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.5.1-ui.3';
-import { createCalculationsFeature } from './features/calculations.js?v=3.5.1-ui.3';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r33b.1';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.2';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
-import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.5.1-ui.1';
+import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
-import { createLeadsFeature } from './features/leads.js?v=3.5.1-ui.2';
+import { createLeadsFeature } from './features/leads.js?v=3.6.1-r30b.1';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
-import { createMonitoringFeature } from './features/monitoring.js?v=3.5.1-ui.1';
+import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r30b.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.5.1-ui.4';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r35b.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.5.1-ui.4';
-import { createPromptsFeature } from './features/prompts.js?v=3.5.0';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.5.0';
-import { createTasksFeature } from './features/tasks.js?v=3.5.1-ui.6';
-import { createReportsFeature } from './features/reports.js?v=3.5.1-ui.3';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r35b.1';
+import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r30b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r28b.1';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r32b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -1384,9 +1384,45 @@ function getAssistantContextSearchComponent() {
       try { preference = localStorage.getItem('atrium_ui_density'); } catch {}
       document.documentElement.dataset.uiDensity = resolveDensityFromPlan(window.AtriumAuth?.currentWorkspace?.plan, preference, window.location.hostname);
     },
+    isSecretaryRestricted(user = window.AtriumAuth?.currentUser) {
+      if (!user || user.isPrincipal === true) return false;
+      const role = String(user.role || '').trim().toLowerCase();
+      if (role === 'admin' || role === 'master_admin') return false;
+      const perms = Array.isArray(user.permissions) ? user.permissions : [];
+      if (perms.includes('office.manage')) return false;
+      return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+    },
+    isJudicialIntegrationRestricted(user = window.AtriumAuth?.currentUser) {
+      if (!user) return true;
+      if (user.isPrincipal === true) return false;
+      const role = String(user.role || '').trim().toLowerCase();
+      if (role === 'admin' || role === 'master_admin') return false;
+      const perms = Array.isArray(user.permissions) ? user.permissions : [];
+      if (perms.includes('office.manage') || perms.includes('integrations.manage')) return false;
+      const officeRole = String(user.officeRoleId || '').trim().toLowerCase();
+      return officeRole === 'secretary' || officeRole === 'intern' || officeRole === 'finance';
+    },
+    applyRoleNavigation(user = window.AtriumAuth?.currentUser) {
+      if (user) {
+        document.documentElement.dataset.officeRole = String(user.officeRoleId || '');
+      } else {
+        delete document.documentElement.dataset.officeRole;
+      }
+      const restrictCalc = this.isSecretaryRestricted(user);
+      const restrictIntegrations = this.isJudicialIntegrationRestricted(user);
+      document.querySelectorAll('.nav-item[data-view="calculations"], [data-mobile-view="calculations"]').forEach(el => {
+        el.classList.toggle('hidden', restrictCalc);
+        el.hidden = restrictCalc;
+      });
+      document.querySelectorAll('.nav-item[data-view="integrations"], [data-mobile-view="integrations"]').forEach(el => {
+        el.classList.toggle('hidden', restrictIntegrations);
+        el.hidden = restrictIntegrations;
+      });
+    },
     async init() {
       installStaticFieldContext();
       this.applyPlanDensity();
+      this.applyRoleNavigation();
       await Store.load();
       const stateReady = this.isStateReadyForRender();
       await this.loadAuthUsers({ shared: true });
@@ -1639,6 +1675,7 @@ function getAssistantContextSearchComponent() {
       reauthRunner?.cancelPrompt();
       if (this.currentView === 'processes' && view !== 'processes') getProcessesFeature().closeInspector({ restoreFocus: false });
       if (this.currentView === 'contacts' && view !== 'contacts') getContactsFeature().closeInspector({ restoreFocus: false });
+      if (this.currentView === 'prompts' && view !== 'prompts') promptsFeature?.unmount?.();
       this.currentView = view;
       document.querySelectorAll('.view').forEach(element => element.classList.toggle('active', element.id === `view-${view}`));
       const hubSubviewParent = ({ monitoring: 'integrations', importer: 'integrations', audit: 'configuration', prompts: 'assistant' })[view] || view;
@@ -1678,7 +1715,20 @@ function getAssistantContextSearchComponent() {
       if (view === 'links') this.renderLinks();
       if (view === 'configuration') this.renderConfiguration();
       if (view === 'audit') this.renderAudit();
-      if (view === 'integrations') { this.refreshJudicialStatus(); this.loadEmailStatus(); getExternalCalendarFeature().refreshStatus(); getGoogleCalendarFeature().refreshStatus(); }
+      if (view === 'integrations') {
+        if (!this.isJudicialIntegrationRestricted()) {
+          this.refreshJudicialStatus();
+        } else {
+          const chip = document.getElementById('certificateIntegrationStatus');
+          if (chip) {
+            chip.textContent = 'Acesso restrito';
+            chip.className = 'status-chip warning';
+          }
+        }
+        this.loadEmailStatus();
+        getExternalCalendarFeature().refreshStatus();
+        getGoogleCalendarFeature().refreshStatus();
+      }
       const navigationHadFocus = window.innerWidth <= 860 && document.getElementById('sidebar')?.contains(document.activeElement);
       getUiShellComponent().syncMobileNavigation(view);
       getUiShellComponent().closeNavigation({ restoreFocus: false });
@@ -2576,7 +2626,17 @@ function getAssistantContextSearchComponent() {
     openSourceModal(defaults = {}) { return getMonitoringFeature().openSourceModal(defaults); },
     openJudicialSetup() { return getJudicialIntegrationsFeature().open(); },
     closeJudicialSetup() { return getJudicialIntegrationsFeature().close(); },
-    refreshJudicialStatus(showError = false) { return getJudicialIntegrationsFeature().refreshStatus(showError); },
+    refreshJudicialStatus(showError = false) {
+      if (this.isJudicialIntegrationRestricted()) {
+        const chip = document.getElementById('certificateIntegrationStatus');
+        if (chip) {
+          chip.textContent = 'Acesso restrito';
+          chip.className = 'status-chip warning';
+        }
+        return Promise.resolve(null);
+      }
+      return getJudicialIntegrationsFeature().refreshStatus(showError);
+    },
     renderJudicialSetup() { return getJudicialIntegrationsFeature().renderStatus(); },
     loadEmailStatus() { return getEmailIntegrationFeature().loadStatus(); },
     openEmailConfigModal() { return getEmailIntegrationFeature().openConfigModal(); },
@@ -3396,8 +3456,22 @@ function getAssistantContextSearchComponent() {
     if (!statusBarCarriesError()) App.toast(message, 'error');
   });
   window.addEventListener(ATRIUM_STORE_PERSISTENCE_ERROR_EVENT, event => {
-    getSystemStatusComponent().setState(event.detail?.status === 401 ? 'reauth' : 'error', event.detail?.message);
+    const status = event.detail?.status === 401
+      ? 'reauth'
+      : (navigator.onLine === false ? 'offline' : 'error');
+    getSystemStatusComponent().setState(status, event.detail?.message);
     if (!statusBarCarriesError()) App.toast(event.detail?.message || STORE_PERSISTENCE_ERROR_MESSAGE, 'error');
+  });
+  window.addEventListener('online', () => {
+    if (Store.stateStatus !== 'READY' || Store.canonicalRefreshPending) return;
+    const currentFingerprint = Store.persistenceFingerprint();
+    if (!currentFingerprint || currentFingerprint === Store.persistedFingerprint) return;
+    getSystemStatusComponent().setState('syncing', 'Conexão restabelecida; sincronizando alterações pendentes.');
+    void Store.flush().then(ok => {
+      if (ok) {
+        getSystemStatusComponent().setState('saved', 'Alterações pendentes sincronizadas com o servidor.');
+      }
+    });
   });
   let bootInFlight = false;
   const boot = async () => {
@@ -3427,6 +3501,7 @@ function getAssistantContextSearchComponent() {
             void App.loadSetupStatus();
           }
           App.applyPlanDensity();
+          App.applyRoleNavigation();
           getUiShellComponent().applyMode(getUiModeComponent().currentMode);
           App.renderAll();
           App.syncStateLoadFailureBanner();
@@ -3438,6 +3513,7 @@ function getAssistantContextSearchComponent() {
           return;
         }
         App.applyPlanDensity();
+        App.applyRoleNavigation();
         getUiShellComponent().applyMode(getUiModeComponent().currentMode);
         return;
       }

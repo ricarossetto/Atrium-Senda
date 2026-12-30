@@ -14,7 +14,7 @@ try {
     body: JSON.stringify({
       currentRole: 'master_admin',
       users: [
-        { id: 'user-avatar-1', username: 'ricardo.teste', displayName: 'Ricardo Rossetto', email: 'ricardo@example.test', role: 'master_admin', status: 'active', avatar: PNG },
+        { id: 'user-avatar-1', username: 'responsavel.teste', displayName: 'Responsável Teste', email: 'responsavel@example.test', role: 'master_admin', status: 'active', avatar: PNG },
         { id: 'user-avatar-2', username: 'advogada.teste', displayName: 'Advogada Teste', email: 'advogada@example.test', role: 'collaborator', status: 'active', avatar: '' }
       ]
     })
@@ -29,7 +29,7 @@ try {
       title: 'Tarefa com avatar do integrante',
       status: 'triagem',
       active: true,
-      responsible: 'Ricardo Rossetto',
+      responsible: 'Responsável Teste',
       assigneeUserId: 'user-avatar-1',
       deadline: today,
       createdAt: new Date().toISOString()
@@ -38,7 +38,7 @@ try {
       id: 'avatar-process-1',
       number: '5000000-00.2026.8.21.0010',
       client: 'Cliente Avatar Sintético',
-      responsible: 'Ricardo Rossetto',
+      responsible: 'Responsável Teste',
       responsibleUserIds: ['user-avatar-1']
     });
     Store.save();

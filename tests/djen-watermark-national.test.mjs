@@ -14,20 +14,20 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemOnlyMasked = {
     id: 101,
-    numeroprocessocommascara: '5001234-56.2026.8.21.0001',
+    numeroprocessocommascara: '5000307-90.2026.8.21.0001',
     siglaTribunal: 'TJRS',
     tipoComunicacao: 'Intimação',
     data_disponibilizacao: '2026-09-15',
     texto: 'Publicação somente com máscara'
   };
-  assert.equal(djenProcessDigits(itemOnlyMasked), '50012345620268210001');
+  assert.equal(djenProcessDigits(itemOnlyMasked), '50003079020268210001');
   assert.equal(validDjenItem(itemOnlyMasked), true, 'Cenário 1: validDjenItem deve aceitar item com somente numeroprocessocommascara');
 
   const target = { intimations: [], contacts: [], processes: [], tasks: [] };
   const res = appendDjenItem(itemOnlyMasked, { name: 'DJEN' }, { monitoredTerm: {} }, target, { intimationCutoffDate: '2026-09-15' });
   assert.equal(res, 'added');
   assert.equal(target.intimations.length, 1);
-  assert.equal(target.intimations[0].process, '5001234-56.2026.8.21.0001');
+  assert.equal(target.intimations[0].process, '5000307-90.2026.8.21.0001');
   console.log('✓ Cenário 1: item com somente numeroprocessocommascara é aceito e processado');
 }
 
@@ -35,7 +35,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemOld = {
     id: 102,
-    numeroProcesso: '50012345620268210002',
+    numeroProcesso: '50003079020268210002',
     data_disponibilizacao: '2026-09-14',
     texto: 'Publicação antiga inexistente'
   };
@@ -50,7 +50,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemAtWatermark = {
     id: 103,
-    numero_processo: '50012345620268210003',
+    numero_processo: '50003079020268210003',
     data_disponibilizacao: '2026-09-15',
     texto: 'Publicação na data exata do marco'
   };
@@ -66,7 +66,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemPostWatermark = {
     id: 104,
-    numero_processo: '50012345620268210004',
+    numero_processo: '50003079020268210004',
     data_disponibilizacao: '2026-09-16',
     texto: 'Publicação após marco'
   };
@@ -81,7 +81,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemLagged = {
     id: 105,
-    numero_processo: '50012345620268210005',
+    numero_processo: '50003079020268210005',
     data_disponibilizacao: '2026-09-16',
     texto: 'Publicação de 16/09 sincronizada dias depois'
   };
@@ -108,7 +108,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
   };
   const itemPreExistingHistorical = {
     id: 106,
-    numero_processo: '50012345620268210006',
+    numero_processo: '50003079020268210006',
     tipoComunicacao: 'Intimação Atualizada',
     data_disponibilizacao: '2026-08-10',
     texto: 'Texto Atualizado'
@@ -125,7 +125,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 {
   const itemDuplicate = {
     id: 107,
-    numero_processo: '50012345620268210007',
+    numero_processo: '50003079020268210007',
     data_disponibilizacao: '2026-09-15',
     texto: 'Execução 1'
   };
@@ -136,7 +136,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
 
   const itemDuplicateSecondPass = {
     id: 107,
-    numero_processo: '50012345620268210007',
+    numero_processo: '50003079020268210007',
     data_disponibilizacao: '2026-09-15',
     texto: 'Execução 2 (conteúdo atualizado)'
   };
@@ -153,13 +153,13 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
   const items = [
     {
       id: 201,
-      numeroProcesso: '50012345620268210008',
+      numeroProcesso: '50003079020268210008',
       data_disponibilizacao: '2026-09-14', // < marco 2026-09-15 -> historical
       texto: 'Item 201'
     },
     {
       id: 202,
-      numeroProcesso: '50012345620268210009',
+      numeroProcesso: '50003079020268210009',
       data_disponibilizacao: '2026-09-15', // >= marco 2026-09-15 -> added
       texto: 'Item 202'
     }
@@ -197,7 +197,7 @@ console.log('--- Iniciando Testes Focais DJEN Nacional + Marco Fixo de Intimaç�
   const items = [
     {
       id: 301,
-      numeroProcesso: '50012345620268210010',
+      numeroProcesso: '50003079020268210010',
       data_disponibilizacao: '2026-09-15',
       texto: 'Intimação com prazo de 15 dias para contestar',
       tipoComunicacao: 'Intimação'

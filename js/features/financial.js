@@ -1,9 +1,22 @@
 import { Store } from '../core/store.js?v=3.5.1-ui.2';
-import { installModalComboboxes } from '../components/modal.js?v=3.5.1-ui.1';
+import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
+import { installModalComboboxes } from '../components/modal.js?v=3.6.1-r30b.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
-import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.5.1-ui.1';
+import { renderFinancialChart } from '../views/ui-v2/financial-chart.js?v=3.6.1-r24b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 const roundCents = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const todayIsoSaoPaulo = (now = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(now);
+  } catch {
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+};
 
 export const FINANCIAL_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const FINANCIAL_DEFAULT_PAGE_SIZE = 25;
@@ -19,6 +32,15 @@ const FINANCE_WRITE_COLLECTIONS = ['officeExpenses', 'financialEntries', 'office
 function financeWriteDiscarded(flushed) {
   return Array.isArray(flushed?.discardedCollections)
     && flushed.discardedCollections.some(name => FINANCE_WRITE_COLLECTIONS.includes(name));
+}
+
+function canReadFinancialSuggestions(view) {
+  const user = view?.AtriumAuth?.currentUser || view?.KellerAuth?.currentUser;
+  if (!user) return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'master_admin') return true;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('finance.read') || perms.includes('finance.write') || perms.includes('office.manage');
 }
 
 export function createFinancialFeature({
@@ -87,7 +109,10 @@ export function createFinancialFeature({
     init() {
       if (initialized) return false;
       initialized = true;
-      void this.loadFinancialSuggestions();
+      const view = documentRef?.defaultView || globalThis.window;
+      if (canReadFinancialSuggestions(view)) {
+        void this.loadFinancialSuggestions();
+      }
       byId('financialSuggestButton')?.addEventListener('click', () => this.runFinancialTriage());
       byId('financialFilters')?.addEventListener('click', event => {
         const button = event.target.closest('button[data-fin-filter]');
@@ -132,10 +157,16 @@ export function createFinancialFeature({
      * o selo é conferência e nunca grava no lançamento.
      */
     async loadFinancialSuggestions() {
-      const auth = documentRef?.defaultView?.KellerAuth;
+      const view = documentRef?.defaultView || globalThis.window;
+      if (!isProFeatureIncluded('classifier', view)) return financialSuggestions;
+      if (!canReadFinancialSuggestions(view)) {
+        financialSuggestions = new Map();
+        return financialSuggestions;
+      }
+      const auth = view?.AtriumAuth || view?.KellerAuth;
       const fetchImpl = typeof auth?.secureFetch === 'function'
         ? auth.secureFetch.bind(auth)
-        : documentRef?.defaultView?.fetch;
+        : view?.fetch;
       if (typeof fetchImpl !== 'function') return financialSuggestions;
       try {
         const response = await fetchImpl('/api/ai-classifier/financial-suggestions', { headers: { Accept: 'application/json' } });
@@ -232,21 +263,21 @@ export function createFinancialFeature({
         const isPaid = proc.feeStatus === 'pago' || proc.feeStatus === 'quitado' || proc.feeStatus === 'repassado' || proc.requisitionStatus === 'repassado' || proc.requisitionStatus === 'pago';
         const feeInstallments = Array.isArray(proc.feeInstallments) ? proc.feeInstallments : [];
         const receipts = Array.isArray(proc.receipts) ? proc.receipts : [];
-        const pendingInstallmentTotal = feeInstallments
+        const pendingInstallmentTotal = roundCents(feeInstallments
           .filter(installment => !isSettledFinancialStatus(installment.status))
-          .reduce((total, installment) => total + finiteAmount(installment.amount), 0);
+          .reduce((total, installment) => total + finiteAmount(installment.amount), 0));
         const hasInstallmentSchedule = feeInstallments.length > 0;
-        if (hasInstallmentSchedule) totalHonorariosAFaturar += pendingInstallmentTotal;
-        totalReceipts += receipts
+        if (hasInstallmentSchedule) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + pendingInstallmentTotal);
+        totalReceipts = roundCents(totalReceipts + receipts
           .filter(receipt => receipt.status !== 'estornado')
-          .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0);
+          .reduce((total, receipt) => total + finiteAmount(receipt.amount), 0));
         const hasRequisitionAmount = proc.requisitionAmount !== '' && proc.requisitionAmount !== null && proc.requisitionAmount !== undefined;
         const hasRpvAmount = proc.rpvAmount !== '' && proc.rpvAmount !== null && proc.rpvAmount !== undefined;
 
         const processExpenses = Array.isArray(proc.expenses) ? proc.expenses : [];
-        pendingExpenses += processExpenses
+        pendingExpenses = roundCents(pendingExpenses + processExpenses
           .filter(expense => (expense.status || 'pendente') === 'pendente')
-          .reduce((total, expense) => total + finiteAmount(expense.amount), 0);
+          .reduce((total, expense) => total + finiteAmount(expense.amount), 0));
         if (filter === 'all' || filter === 'despesas') {
           processExpenses.forEach(expense => {
             const amount = finiteAmount(expense.amount);
@@ -335,7 +366,7 @@ export function createFinancialFeature({
           };
 
           if (!hasInstallmentSchedule && !isPaid && !statusInfo.isFinal) {
-            totalHonorariosAFaturar += feeAmount;
+            totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + feeAmount);
           }
 
           if (filter === 'all' || filter === 'rpv') {
@@ -372,9 +403,9 @@ export function createFinancialFeature({
           const hasFeeMonthly = proc.feeMonthly !== '' && proc.feeMonthly !== null && proc.feeMonthly !== undefined;
           if (hasFeeAmount || hasFeeMonthly) {
             const feeVal = proc.feeType === 'misto'
-              ? finiteAmount(proc.feeAmount) + finiteAmount(proc.feeMonthly)
-              : Number(hasFeeAmount ? proc.feeAmount : proc.feeMonthly);
-            if (!hasInstallmentSchedule && !isPaid) totalHonorariosAFaturar += feeVal;
+              ? roundCents(finiteAmount(proc.feeAmount) + finiteAmount(proc.feeMonthly))
+              : roundCents(finiteAmount(hasFeeAmount ? proc.feeAmount : proc.feeMonthly));
+            if (!hasInstallmentSchedule && !isPaid) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + feeVal);
             if ((filter === 'all' || filter === 'honorarios') && (!needle || normalizeText(`${proc.number} ${proc.client} ${proc.feeType}`).includes(needle))) {
               pushRecord({
                 id: proc.id || proc.number,
@@ -413,7 +444,7 @@ export function createFinancialFeature({
       for (const owner of directOwners) {
         for (const expense of (Array.isArray(owner.expenses) ? owner.expenses : [])) {
           const amount = finiteAmount(expense.amount);
-          if ((expense.status || 'pendente') === 'pendente') pendingExpenses += amount;
+          if ((expense.status || 'pendente') === 'pendente') pendingExpenses = roundCents(pendingExpenses + amount);
           if ((filter === 'all' || filter === 'despesas') && (!needle || normalizeText(owner.name + ' ' + expense.description).includes(needle))) {
             pushRecord({ id: expense.id, processId: '', contactId: owner.office ? '' : owner.id,
               kind: 'despesa', processNumber: owner.office ? 'Escritório' : 'Contato', client: owner.office ? 'Despesa operacional — sem vínculo' : owner.name,
@@ -425,8 +456,8 @@ export function createFinancialFeature({
         for (const [key, kind, filterName] of [['receipts', 'recebimento', 'recebimentos'], ['feeInstallments', 'parcela', 'honorarios']]) {
           for (const entry of (Array.isArray(owner[key]) ? owner[key] : [])) {
             const amount = finiteAmount(entry.amount);
-            if (kind === 'recebimento' && entry.status !== 'estornado') totalReceipts += amount;
-            if (kind === 'parcela' && !isSettledFinancialStatus(entry.status)) totalHonorariosAFaturar += amount;
+            if (kind === 'recebimento' && entry.status !== 'estornado') totalReceipts = roundCents(totalReceipts + amount);
+            if (kind === 'parcela' && !isSettledFinancialStatus(entry.status)) totalHonorariosAFaturar = roundCents(totalHonorariosAFaturar + amount);
             if ((filter === 'all' || filter === filterName) && (!needle || normalizeText(owner.name + ' ' + entry.description).includes(needle))) {
               pushRecord({ id: entry.id, processId: '', contactId: owner.id, kind,
                 processNumber: 'Contato', client: owner.name, typeLabel: entry.description,
@@ -673,7 +704,7 @@ export function createFinancialFeature({
       }
       const form = byId('financialEntryForm');
       if (form) form.reset();
-      if (byId('finDateInput')) byId('finDateInput').value = new Date().toISOString().slice(0, 10);
+      if (byId('finDateInput')) byId('finDateInput').value = todayIsoSaoPaulo();
       this.updateModalSummary();
       if (isV2()) {
         lastFocusedElement = documentRef.activeElement;
@@ -746,10 +777,10 @@ export function createFinancialFeature({
       const descriptionField = byId('finDescriptionInput');
       if (descriptionField) descriptionField.dataset.suggestExpense = isExpense ? 'true' : '';
       if (dateLabel) dateLabel.textContent = isInstallment ? 'Vencimento' : isReceipt ? 'Data do recebimento' : 'Data da despesa';
-      const gross = parseFloat(byId('finGrossInput')?.value) || 0;
-      const feePct = parseFloat(byId('finFeePctInput')?.value) || 0;
-      const fee = isDetailEntry ? 0 : (gross * feePct) / 100;
-      const net = isDetailEntry ? 0 : Math.max(0, gross - fee);
+      const gross = roundCents(finiteAmount(parseFloat(byId('finGrossInput')?.value)));
+      const feePct = finiteAmount(parseFloat(byId('finFeePctInput')?.value));
+      const fee = isDetailEntry ? 0 : roundCents((gross * feePct) / 100);
+      const net = isDetailEntry ? 0 : Math.max(0, roundCents(gross - fee));
       const sumGross = byId('finSumGross');
       const sumFee = byId('finSumFee');
       const sumNet = byId('finSumNet');
@@ -854,7 +885,7 @@ export function createFinancialFeature({
           description,
           amount: grossAmount,
           status,
-          date: entryDate || new Date().toISOString().slice(0, 10),
+          date: entryDate || todayIsoSaoPaulo(),
           createdAt: new Date().toISOString()
         });
       } else if (entryType === 'parcela') {
@@ -879,7 +910,7 @@ export function createFinancialFeature({
           description: description || 'Recebimento de honorários',
           amount: grossAmount,
           status: status || 'recebido',
-          date: entryDate || new Date().toISOString().slice(0, 10),
+          date: entryDate || todayIsoSaoPaulo(),
           createdAt: new Date().toISOString()
         });
       } else {
@@ -957,8 +988,10 @@ function finiteAmount(value) {
 
 function isPastDate(value) {
   if (!value) return false;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const dueDate = new Date(`${value}T00:00:00`);
-  return Number.isFinite(dueDate.getTime()) && dueDate < today;
+  const iso = String(value).trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [year, month, day] = iso.split('-').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return false;
+  return iso < todayIsoSaoPaulo();
 }

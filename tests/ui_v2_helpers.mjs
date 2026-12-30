@@ -437,7 +437,7 @@ export async function prepareUiV2ConfigurationAdminFixture(page, {
       if (url === '/api/system/backup/create') return response({
         ok: true,
         fileName: 'atrium-synthetic.atrium-backup',
-        backupData: { format: 'atrium-encrypted-backup-v1', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) }
+        backupData: { format: 'atrium-encrypted-backup-v2', encryptedState: { iv: 'synthetic', tag: 'synthetic', ciphertext: 'synthetic' }, checksum: '0'.repeat(64) }
       });
       if (url === '/api/system/backup/restore') return response({ ok: true });
       if (url === '/api/system/feedback') return response({ ok: true, received: request.body });
@@ -574,14 +574,14 @@ export const UI_V2_PJE_COMMUNICATIONS = Object.freeze({
     {
       id: 'pje:ws-sintetico:pje-tjmt-1g:id:900000001',
       portalId: 'pje-tjmt-1g',
-      processNumber: '1003127-91.2024.8.11.0005',
+      processNumber: '5000305-61.2024.8.11.0005',
       source: 'TJMT · PJe 1º grau',
       type: '',
       status: 'new',
       situationMemberships: ['Pendentes de ciência ou de resposta', 'Apenas pendentes de resposta'],
       sourceReportedScienceAt: '2026-09-15',
       sourceReportedDeadlineAt: '2026-09-25',
-      courtUnit: 'Vara Única de Diamantino',
+      courtUnit: 'Vara Única de Comarca Teste',
       firstSeenAt: '2026-09-18T09:00:00.000Z',
       lastSeenAt: '2026-09-18T09:00:00.000Z',
       version: 1,

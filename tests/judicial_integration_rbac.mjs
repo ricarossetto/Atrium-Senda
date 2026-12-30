@@ -2,12 +2,8 @@ import assert from 'node:assert/strict';
 import { generateTotp } from '../lib/security.mjs';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
 
-let masterStepUsed = 0;
-function masterStepUpCode(secret) {
-  const current = Math.floor(Date.now() / 30000);
-  const step = Math.max(current - 1, masterStepUsed + 1);
-  masterStepUsed = step;
-  return generateTotp(secret, step);
+async function masterStepUpCode(secret) {
+  return freshTotp(secret);
 }
 
 const server = await startTestServer({ env: { JURISFLOW_CLOUD_MODE: 'true' } });
@@ -88,7 +84,7 @@ async function setupMaster(baseUrl) {
 
   response = await postJson(`${baseUrl}/api/auth/setup/verify`, {
     setupToken: setup.setupToken,
-    code: generateTotp(setup.manualSecret)
+    code: await freshTotp(setup.manualSecret)
   });
   const verified = await response.json();
   assert.equal(response.status, 200);
@@ -123,7 +119,7 @@ async function setupUser(baseUrl, master, { username, displayName, email, role }
     status: 'active',
     role,
     password: master.password,
-    code: masterStepUpCode(master.manualSecret)
+    code: await masterStepUpCode(master.manualSecret)
   }, master.headers);
   assert.equal(response.status, 200);
 

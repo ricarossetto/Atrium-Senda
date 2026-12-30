@@ -3,6 +3,9 @@ name: Atrium UI CI
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: atrium-ui-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -26,12 +29,6 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
-
-      - name: Configure pnpm Cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
@@ -80,12 +77,6 @@ jobs:
         run: |
           corepack enable
           corepack prepare pnpm@11.19.0 --activate
-
-      - name: Configure pnpm Cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile

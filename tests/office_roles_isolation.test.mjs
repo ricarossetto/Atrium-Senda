@@ -48,7 +48,7 @@ const auth = (cookie, csrf) => ({ Cookie: cookie, 'X-CSRF-Token': csrf });
 async function verifySetup({ setupToken, manualSecret }) {
   const response = await postJson(`${server.baseUrl}/api/auth/setup/verify`, {
     setupToken,
-    code: generateTotp(manualSecret)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -62,7 +62,7 @@ async function verifySetup({ setupToken, manualSecret }) {
 async function verifyWorkspaceRegistration({ setupToken, manualSecret }) {
   const response = await postJson(`${server.baseUrl}/api/auth/workspaces/register/verify`, {
     setupToken,
-    code: generateTotp(manualSecret)
+    code: await freshTotp(manualSecret)
   });
   const body = await response.json();
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -97,7 +97,7 @@ async function joinWorkspace(actor, { username, email, officeRoleId = 'associate
     userId: memberUser.id,
     status: 'active',
     password: actor.password,
-    code: generateTotp(actor.manualSecret)
+    code: await freshTotp(actor.manualSecret)
   }, actorHeaders);
   assert.equal(response.status, 200, JSON.stringify(await response.json()));
   response = await postJson(`${server.baseUrl}/api/auth/login`, {
@@ -109,6 +109,8 @@ async function joinWorkspace(actor, { username, email, officeRoleId = 'associate
   assert.equal(response.status, 200, JSON.stringify(login));
   return {
     id: login.user?.id,
+    username,
+    manualSecret: registered.manualSecret,
     cookie: response.headers.get('set-cookie').split(';')[0],
     csrf: login.csrfToken
   };
@@ -271,14 +273,28 @@ try {
   assert.equal(response.status, 200, JSON.stringify(ownInvite));
   console.log('  ✓ 200 no cadastro do escritório A com o próprio papel.');
 
-  // A sessão do membro é recalculada a cada requisição: prova que a resolução
-  // escopada também vale no caminho de autenticação.
+  // R33A-P1-03: a troca de papel revoga imediatamente a sessão anterior; após
+  // novo login, a sessão reflete o papel próprio e as permissões do escritório.
   response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: memberA.cookie } });
+  const revokedStatusA = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(revokedStatusA));
+  assert.equal(revokedStatusA.authenticated, false, 'Sessão anterior deve ser revogada após troca de papel (R33A-P1-03).');
+
+  response = await postJson(`${server.baseUrl}/api/auth/login`, {
+    username: memberA.username,
+    password: MEMBER_PASSWORD,
+    code: await freshTotp(memberA.manualSecret)
+  });
+  const reloginA = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(reloginA));
+  const freshCookieA = response.headers.get('set-cookie').split(';')[0];
+
+  response = await fetch(`${server.baseUrl}/api/auth/status`, { headers: { Cookie: freshCookieA } });
   const statusA = await response.json();
   assert.equal(response.status, 200, JSON.stringify(statusA));
   assert.equal(statusA.user?.officeRoleId, customRoleId, 'O membro de A não manteve o papel do próprio escritório.');
   assert.deepEqual([...(statusA.user?.permissions || [])].sort(), ['ai.use', 'finance.write']);
-  console.log('  ✓ A aplica o próprio papel e a sessão reflete as permissões.');
+  console.log('  ✓ A aplica o próprio papel, revoga a sessão anterior e o novo login reflete as permissões.');
 
   // ------------------------------------------------------------------
   // D2 — isolamento não depende do ator: B recusa mesmo sendo titular.

@@ -717,8 +717,15 @@ html[data-ui="v2"] .financial-chart-donut-legend small {
 
 html[data-ui="v2"] .financial-chart-details {
   margin-top: var(--v2-space-2);
+  max-width: 100%;
   color: var(--v2-color-muted-foreground);
   font-size: 12px;
+}
+
+html[data-ui="v2"] .financial-chart-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 html[data-ui="v2"] .financial-chart-details summary { cursor: pointer; }
@@ -733,6 +740,8 @@ html[data-ui="v2"] .financial-chart-details summary { cursor: pointer; }
 
 html[data-ui="v2"] .financial-chart-details table {
   width: 100%;
+  max-width: 100%;
+  table-layout: fixed;
   margin-top: var(--v2-space-2);
   border-collapse: collapse;
   font-size: 11px;
@@ -743,6 +752,7 @@ html[data-ui="v2"] .financial-chart-details td {
   padding: 4px 6px;
   border-bottom: 1px solid var(--v2-color-border-subtle);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
 html[data-ui="v2"] .financial-chart-details th:last-child,

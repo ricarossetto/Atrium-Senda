@@ -6,7 +6,7 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — TESTE DE FALLBACK DO SIDECAR TJRS & CADERNO PDF');
 console.log('===============================================================\n');
 
-const CNJ = '50012345620268210001';
+const CNJ = '50003079020268210001';
 const FORMATTED_CNJ = '5001234-56.2026.8.21.0001';
 
 // Mock client that returns NOT_FOUND (simulates sidecar having no snapshot cached)

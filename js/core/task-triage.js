@@ -40,8 +40,17 @@ export function taskTriageBadge(taskId) {
   };
 }
 
+function canUseAiClassifier(view = windowRef) {
+  const user = view?.AtriumAuth?.currentUser || view?.KellerAuth?.currentUser;
+  if (!user) return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'master_admin') return true;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  return perms.includes('office.manage') || perms.includes('ai.use');
+}
+
 export async function loadTaskTriageSuggestions() {
-  if (!status.enabled || !windowRef?.fetch) {
+  if (!status.enabled || !windowRef?.fetch || !canUseAiClassifier(windowRef)) {
     suggestions = new Map();
     return suggestions;
   }

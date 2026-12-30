@@ -145,7 +145,7 @@ await assert.rejects(() => feature.removeKey(), /administrador principal/);
 deleteStatus = 200;
 console.log('  [7] Falha de RBAC na remoção é propagada como erro.');
 
-const server = await startTestServer({ env: { GEMINI_API_KEY: '' } });
+const server = await startTestServer({ env: { GEMINI_API_KEY: '', ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 try {
   const anonymous = await fetch(`${server.baseUrl}/api/ai/configure`, { method: 'DELETE' });
   assert.equal(anonymous.status, 401);
@@ -183,7 +183,7 @@ try {
   const status = await fetch(`${server.baseUrl}/api/ai/status`, { headers: { Cookie: cookie } });
   const statusBody = await status.json();
   assert.equal(statusBody.configured, false);
-  assert.deepEqual(Object.keys(statusBody).sort(), ['configured', 'model', 'provider']);
+  assert.deepEqual(Object.keys(statusBody).sort(), ['configured', 'model', 'planIncluded', 'provider']);
   console.log('  [10] Remoção idempotente retorna 200, não cria cofre e o status permanece apenas booleano.');
 } finally {
   await server.stop();

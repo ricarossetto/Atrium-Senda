@@ -17,7 +17,7 @@ const unitRecord = {
   clientPosition: 'Autor(a)', court: 'TJRS', courtUnit: '1ª Vara', county: 'Ijuí', actionType: 'Obrigação',
   judicialPhase: 'Conhecimento', stage: 'Instrução', lastMovement: 'Despacho integral', lastMovementAt: '2026-08-29',
   registeredAt: '2026-08-20', monitoring: 'inactive', secrecy: true, risk: 'possivel', feePercentage: 30,
-  originNumbers: ['5001111-61.2026.8.21.0001']
+  originNumbers: ['5000306-11.2026.8.21.0001']
 };
 const unitRow = renderRow({ item: unitRecord, escapeHtml, formatDate });
 assert.match(unitRow, /data-process-id="unit-process"/);
@@ -74,9 +74,9 @@ const unitInspector = renderInspector({
 for (const expected of ['Resumo operacional', '2', '1', '1h15m', '2026-09-03', 'Despacho integral', 'Probabilidade informada', '30%']) {
   assert.ok(unitInspector.includes(expected), `Inspector unitário deve preservar: ${expected}`);
 }
-assert.ok(unitInspector.includes('Números anteriores') && unitInspector.includes('5001111-61.2026.8.21.0001'), 'Vínculo de número original deve aparecer na identificação.');
+assert.ok(unitInspector.includes('Números anteriores') && unitInspector.includes('5000306-11.2026.8.21.0001'), 'Vínculo de número original deve aparecer na identificação.');
 const degreeInspector = renderInspector({
-  item: { ...unitRecord, number: '5004321-23.2026.8.21.0001' },
+  item: { ...unitRecord, number: '5000313-03.2026.8.21.0001' },
   summary: { openTasks: 0, linkedIntimations: 0, timeMinutes: 0, nextDeadline: null },
   escapeHtml,
   formatDate,

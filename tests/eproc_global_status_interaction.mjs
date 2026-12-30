@@ -4,11 +4,16 @@ import { createSystemStatusBar } from '../js/views/ui-v2/system-status.js';
 
 const portalSource = await readFile(new URL('../js/portal.js', import.meta.url), 'utf8');
 const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-assert.match(
-  portalSource,
-  new RegExp(`views/ui-v2/system-status\\.js\\?v=${escapeRegExp(packageJson.version)}`),
-  'A barra global deve ter cache bust próprio quando seu contrato interativo muda.'
+const manifest = JSON.parse(await readFile(new URL('../asset-version-manifest.json', import.meta.url), 'utf8'));
+const majorMinor = String(packageJson.version || '').split('.').slice(0, 2).join('\\.');
+const statusMatch = portalSource.match(new RegExp(`views/ui-v2/system-status\\.js\\?v=(${majorMinor}\\.\\d+(?:-[a-z0-9.]+)?)`));
+assert.ok(
+  statusMatch,
+  'A barra global deve ter cache bust próprio coerente com a linha de versão publicada.'
+);
+assert.ok(
+  manifest.assets?.[`js/views/ui-v2/system-status.js|${statusMatch[1]}`],
+  'A versão de views/ui-v2/system-status.js deve constar no asset-version-manifest.json.'
 );
 
 class FakeClassList {

@@ -3,6 +3,21 @@ import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-tra
 
 export const LEAD_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const LEAD_DEFAULT_PAGE_SIZE = 25;
+const VALID_LEAD_STATUSES = Object.freeze(['novo', 'em_analise', 'proposta', 'fechado', 'declinado']);
+
+function normalizeLegacyLeadStatusesInCollection(leads) {
+  if (!Array.isArray(leads)) return;
+  for (const lead of leads) {
+    if (!lead || typeof lead !== 'object' || Array.isArray(lead)) continue;
+    if (typeof lead.status === 'string') {
+      const trimmed = lead.status.trim();
+      if (trimmed && !VALID_LEAD_STATUSES.includes(trimmed)) {
+        if (!lead.legacyStatus) lead.legacyStatus = trimmed;
+        lead.status = 'novo';
+      }
+    }
+  }
+}
 
 function leadTotalPages(total, size) {
   const safeSize = LEAD_PAGE_SIZES.includes(size) ? size : LEAD_DEFAULT_PAGE_SIZE;
@@ -144,7 +159,8 @@ export function createLeadsFeature({
     },
 
     async moveLead(leadId, status) {
-      if (!['novo', 'em_analise', 'proposta', 'fechado', 'declinado'].includes(status)) return null;
+      if (!VALID_LEAD_STATUSES.includes(status)) return null;
+      normalizeLegacyLeadStatusesInCollection(store.state.leads);
       const lead = (store.state.leads || []).find(item => String(item.id) === String(leadId));
       if (!lead || lead.status === status) return null;
       const previous = lead.status;
@@ -375,24 +391,33 @@ export function createLeadsFeature({
         },
         { name: 'estimatedFee', label: 'Honorários Estimados (R$)', type: 'number', placeholder: 'Ex: 5000' },
         { name: 'responsible', label: 'Responsável pelo Atendimento', placeholder: 'Ex: Dr. Ricardo' },
-        { name: 'notes', label: 'Observações e Relato do Caso', type: 'textarea', full: true, placeholder: 'Descreva a pretensão do cliente e próximos passos...' }
+        { name: 'notes', label: 'Observações e Relato do Caso', type: 'textarea', full: true, maxlength: 5000, placeholder: 'Descreva a pretensão do cliente e próximos passos...' }
       ];
 
+      const initialStatus = typeof defaults.status === 'string' && VALID_LEAD_STATUSES.includes(defaults.status)
+        ? defaults.status
+        : 'novo';
       openModal?.('lead', editing ? 'Editar atendimento' : 'Novo atendimento', 'Atendimentos', fields, {
         status: 'novo',
         origin: 'Indicação de Cliente',
         responsible: getCurrentUserName?.() || 'Advogado(a)',
-        ...defaults
+        ...defaults,
+        status: initialStatus
       });
     },
 
     saveLead(data, defaults = {}) {
       const editing = Boolean(defaults.id);
+      normalizeLegacyLeadStatusesInCollection(store.state.leads);
+      const nextStatus = typeof data.status === 'string' && VALID_LEAD_STATUSES.includes(data.status)
+        ? data.status
+        : (typeof defaults.status === 'string' && VALID_LEAD_STATUSES.includes(defaults.status) ? defaults.status : 'novo');
       const record = {
         id: defaults.id || uid('lead'),
         registeredAt: defaults.registeredAt || isoDate(),
         ...defaults,
         ...data,
+        status: nextStatus,
         estimatedFee: data.estimatedFee ? Number(data.estimatedFee) : null,
         updatedAt: new Date().toISOString()
       };

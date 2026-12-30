@@ -46,10 +46,12 @@ try {
   assert.equal(createResponse.status, 200, 'Master com CSRF deve conseguir criar backup.');
   const createPayload = await createResponse.json();
   assert.equal(createPayload.ok, true);
-  assert.equal(createPayload.backupData.format, 'atrium-encrypted-backup-v1');
+  assert.equal(createPayload.backupData.format, 'atrium-encrypted-backup-v2');
   testWorkspaceId = createPayload.backupData.workspaceId;
   assert.equal(typeof testWorkspaceId, 'string', 'Backup criado deve declarar o escritório de origem.');
-  const emptyBackupPlaintext = cryptoManager.decrypt(createPayload.backupData.encryptedState);
+  const emptyBackupPlaintext = cryptoManager.decrypt(createPayload.backupData.encryptedState, {
+    aad: Buffer.from(`atrium-backup-v2:${testWorkspaceId}`, 'utf8')
+  });
   const emptyBackupState = JSON.parse(emptyBackupPlaintext);
   assert.equal(emptyBackupState.schemaVersion, CURRENT_SCHEMA_VERSION, 'Backup vazio deve ser restaurável no schema corrente.');
   assert.equal(emptyBackupState.dataVersion, CURRENT_DATA_VERSION, 'Backup vazio deve carregar dataVersion corrente.');
@@ -111,7 +113,7 @@ try {
     server,
     headers: master.headers,
     request: () => restore(server.baseUrl, {
-      format: 'atrium-encrypted-backup-v1',
+      format: 'atrium-encrypted-backup-v2',
       checksum: candidateB.checksum
     }, master.headers)
   });
@@ -121,7 +123,7 @@ try {
     expectedStatus: 400,
     server,
     headers: master.headers,
-    request: () => restore(server.baseUrl, { ...candidateB, format: 'atrium-encrypted-backup-v2' }, master.headers)
+    request: () => restore(server.baseUrl, { ...candidateB, format: 'atrium-encrypted-backup-v99' }, master.headers)
   });
 
   await expectRejectedWithoutMutation({
@@ -218,11 +220,13 @@ try {
     assert.equal(safetyText.includes(marker), false, `Snapshot não pode conter ${marker} em plaintext.`);
   }
   const safetyEnvelope = JSON.parse(safetyText);
-  assert.equal(safetyEnvelope.format, 'atrium-encrypted-backup-v1');
+  assert.equal(safetyEnvelope.format, 'atrium-encrypted-backup-v2');
   assert.equal(safetyEnvelope.purpose, 'pre-restore-safety-snapshot');
   assert.equal(safetyEnvelope.sourceRevision, stateBeforeRace.revision);
   assert.ok(safetyEnvelope.encryptedState, 'Snapshot deve conter payload cifrado.');
-  const safetyPlaintext = cryptoManager.decrypt(safetyEnvelope.encryptedState);
+  const safetyPlaintext = cryptoManager.decrypt(safetyEnvelope.encryptedState, {
+    aad: Buffer.from(`atrium-backup-v2:${safetyEnvelope.workspaceId}`, 'utf8')
+  });
   assert.equal(safetyEnvelope.checksum, sha256(safetyPlaintext), 'Snapshot deve ser recuperável com o checksum vigente.');
   const safetyState = JSON.parse(safetyPlaintext);
   assert.equal(safetyState.settings.officeName, stateBeforeRace.state.settings.officeName);
@@ -249,9 +253,12 @@ try {
   assert.equal((await listAppStateTemps(server.dataDirectory)).length, 0, 'Restore concluído não deve deixar app-state parcial.');
 
   const serverSource = serverSourceText;
+  const privateFsSource = await readFile(path.join(process.cwd(), 'lib', 'core', 'private-fs.mjs'), 'utf8');
   const atomicHelper = sourceBlock(serverSource, 'async function writePrivateJsonAtomically', 'async function createPreRestoreSafetySnapshot');
-  assert.match(atomicHelper, /writeFile\(tmpFile,[\s\S]*mode:\s*0o600/, 'Snapshot deve ser escrito primeiro em temporário privado.');
-  assert.match(atomicHelper, /rename\(tmpFile,\s*targetPath\)/, 'Snapshot deve ser publicado por rename atômico.');
+  assert.match(atomicHelper, /writeFileAtomicDurable\(targetPath,/, 'Snapshot deve delegar à escrita atômica durável.');
+  assert.match(privateFsSource, /open\(tmpPath,\s*'wx',\s*PRIVATE_FILE_MODE\)/, 'Snapshot deve ser escrito primeiro em temporário privado exclusivo (0o600).');
+  assert.match(privateFsSource, /handle\.sync\(\)/, 'Snapshot deve chamar fsync antes do rename atômico.');
+  assert.match(privateFsSource, /renameWithRetry\(tmpPath,\s*targetPath\)/, 'Snapshot deve ser publicado por rename atômico.');
   assert.match(serverSource, /enqueueAppStateMutation\(async \(\) => \{\s*const currentEnv = await readAppStateEnvelope\(\);[\s\S]*?saveAppStateDirectUnlocked\(restoredState,\s*currentEnv\.revision,\s*\{\s*allowDegraded:\s*true\s*\}\)/, 'Restore deve ler o envelope e gravar dentro da fila de mutações, com a revision capturada, inclusive em recovery mode.');
   assert.doesNotMatch(serverSource, /JSON\.stringify\(currentEnv\s*,/, 'Restore não pode serializar currentEnv descriptografado em snapshot.');
   console.log('✓ Estado populado, expectedRevision, temp+rename e ausência de app-state parcial validados.');
@@ -309,14 +316,14 @@ function makeState(label, { sensitive = false } = {}) {
 }
 
 function encryptedBackup(manager, state, workspaceId = testWorkspaceId) {
-  const plaintext = JSON.stringify(state);
+  const plaintext = JSON.stringify({ ...state, __backupWorkspaceId: workspaceId });
   return {
-    format: 'atrium-encrypted-backup-v1',
+    format: 'atrium-encrypted-backup-v2',
     createdAt: new Date().toISOString(),
     createdBy: 'backup-restore-test',
     appVersion: '2.0.0',
     workspaceId,
-    encryptedState: manager.encrypt(plaintext),
+    encryptedState: manager.encrypt(plaintext, { aad: Buffer.from(`atrium-backup-v2:${workspaceId}`, 'utf8') }),
     checksum: sha256(plaintext)
   };
 }
@@ -343,7 +350,7 @@ async function setupMaster(baseUrl) {
   return {
     cookie,
     csrf: verified.csrfToken,
-    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret) }),
+    stepUp: () => ({ password: 'Senha-Restore-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1) }),
     headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': verified.csrfToken }
   };
 }

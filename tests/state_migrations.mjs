@@ -324,7 +324,7 @@ test('10 consecutive runStateMigrations produce zero data duplication', () => {
 console.log('\n📋 Individual Migration Steps');
 
 test('migrate1To2 normalizes OAB extraction', () => {
-  const input = { version: 1, terms: [{ registration: 'OAB/RS 54321' }] };
+  const input = { version: 1, terms: [{ registration: 'OAB/RS 000001' }] };
   const result = migrate1To2(input);
   assert.equal(result.schemaVersion, 2);
   assert.equal(result.terms[0].oabUf, 'RS');

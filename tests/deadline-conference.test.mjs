@@ -43,9 +43,16 @@ const suspended = conferenceDeadline({
 });
 assert.deepEqual(suspended.steps, ['2026-09-24', '2026-09-25', '2026-09-28'], 'Suspensão registrada desloca a contagem.');
 assert.equal(suspended.suspensionsApplied, 2);
-const ignoredSuspension = conferenceDeadline({ startDate: '2026-09-21', days: 1, counting: 'calendar', direction: 'after', suspensions: [{ from: '2026-09-22', to: '2026-09-22' }] });
-assert.equal(ignoredSuspension.proposedDate, '2026-09-22', 'Dias corridos ignoram suspensões.');
-console.log('✓ Feriado nacional e suspensões explícitas deslocam dias úteis; corridos não.');
+const prorrogatedSuspension = conferenceDeadline({ startDate: '2026-09-21', days: 1, counting: 'calendar', direction: 'after', suspensions: [{ from: '2026-09-22', to: '2026-09-22' }] });
+assert.equal(prorrogatedSuspension.rawDate, '2026-09-22', 'Data bruta em dias corridos preserva o vencimento nominal.');
+assert.equal(prorrogatedSuspension.proposedDate, '2026-09-23', 'Vencimento em dia suspenso prorroga para o primeiro dia útil seguinte.');
+assert.equal(prorrogatedSuspension.prorrogated, true);
+assert.equal(prorrogatedSuspension.suspensionsApplied, 0, 'Suspensões não interrompem a contagem em dias corridos.');
+const prorrogatedHoliday = conferenceDeadline({ startDate: '2026-12-15', days: 10, counting: 'calendar', direction: 'after' });
+assert.equal(prorrogatedHoliday.rawDate, '2026-12-25');
+assert.equal(prorrogatedHoliday.proposedDate, '2026-12-28', 'Vencimento no Natal prorroga para segunda-feira (CPC art. 224 §1º).');
+assert.equal(prorrogatedHoliday.prorrogated, true);
+console.log('✓ Feriado nacional e suspensões explícitas deslocam dias úteis e prorrogam vencimento em dias corridos.');
 
 assert.equal(conferenceDeadline({ startDate: '18/09/2026' }).ok, false);
 assert.equal(conferenceDeadline({ startDate: '2026-09-18', days: 0 }).reason, 'invalid-days');

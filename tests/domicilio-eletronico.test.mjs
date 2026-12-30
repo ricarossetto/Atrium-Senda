@@ -175,7 +175,7 @@ console.log('[C6] Normalizador: contrato oficial e referências de prazo/ciênci
       { nome: 'Advogada Teste', numeroOab: '000000', ufOab: 'RS' },
       { nome: 'Advogada Teste', numeroOab: '000000', ufOab: 'RS' }
     ],
-    linksDocumentos: ['https://docs.exemplo.test/intimacao.pdf', 'http://inseguro.test/x.pdf'],
+    linksDocumentos: ['https://docs.pje.jus.br/intimacao.pdf', 'https://externo.exemplo.test/x.pdf', 'http://inseguro.test/x.pdf'],
     autoresReclamantes: [{ nome: 'Parte Autora Teste' }]
   };
   const intimation = normalizeDomicilioComunicacao(raw, { collectedAt: '2026-09-16T12:00:00.000Z' });
@@ -196,7 +196,7 @@ console.log('[C6] Normalizador: contrato oficial e referências de prazo/ciênci
   assert.equal(intimation.publicationLawyers.length, 1, 'Advogados deduplicados.');
   assert.equal(intimation.publicationLawyers[0].oab, '000000');
   assert.match(intimation.lawyers, /OAB\/RS 000000/);
-  assert.deepEqual(intimation.sourceDocuments, ['https://docs.exemplo.test/intimacao.pdf'], 'Somente links https entram no acervo.');
+  assert.deepEqual(intimation.sourceDocuments, ['https://docs.pje.jus.br/intimacao.pdf'], 'Somente links https oficiais *.jus.br entram no acervo.');
   assert.match(intimation.text, /Domicílio Eletrônico/);
   assert.doesNotMatch(intimation.text, /Parte Autora Teste/, 'Partes não entram no texto normalizado (sem PII desnecessária).');
   assert.equal(intimation.event, 'Intimação');

@@ -528,10 +528,10 @@ export function renderTaskListRow({
           <strong>${escapeHtml(clientResolved || 'Cliente não vinculado')}</strong>
         </span>
         ${task.process ? `
-          <span class="task-context-badge process" data-dashboard-process-open="${escapeHtml(task.process)}" title="Acessar processo">
+          <button type="button" class="task-context-badge process" data-dashboard-process-open="${escapeHtml(task.process)}" title="Acessar processo" aria-label="Abrir processo ${escapeHtml(task.process)}">
             ${iconSvg('processes')}
             <b>${escapeHtml(task.process)}</b>
-          </span>
+          </button>
         ` : ''}
         ${task.actionType ? `
           <span class="task-context-badge action-type">

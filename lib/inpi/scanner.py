@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
@@ -29,11 +30,66 @@ from xml.etree import ElementTree as ET
 
 
 BASE_RPI_URL = "https://revistas.inpi.gov.br/rpi/"
+ALLOWED_INPI_HOSTS = frozenset({"revistas.inpi.gov.br"})
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 SECTION = "Secao V - Marcas"
 MAX_HTTP_TEXT_BYTES = 10 * 1024 * 1024
 MAX_ZIP_DOWNLOAD_BYTES = 250 * 1024 * 1024
 MAX_ZIP_XML_BYTES = 512 * 1024 * 1024
+
+
+def validate_inpi_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        raise RuntimeError("URL vazia nao permitida para o INPI")
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme != "https":
+        raise RuntimeError(f"Esquema de URL nao permitido para o INPI: {scheme or 'vazio'}")
+    if parsed.username is not None or parsed.password is not None:
+        raise RuntimeError("Credenciais embutidas na URL do INPI nao sao permitidas")
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if not host or host == "localhost":
+        raise RuntimeError(f"Host nao permitido para o INPI: {host or 'vazio'}")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError(f"Endereco IP direto nao permitido para o INPI: {host}")
+    if host not in ALLOWED_INPI_HOSTS:
+        raise RuntimeError(f"Host fora da lista oficial do INPI: {host}")
+    try:
+        port = parsed.port
+    except ValueError as err:
+        raise RuntimeError(f"Porta invalida na URL do INPI: {err}") from err
+    if port not in (None, 443):
+        raise RuntimeError(f"Porta nao permitida para o INPI: {port}")
+    return raw
+
+
+class _SafeInpiRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_inpi_url(resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _build_inpi_opener() -> urllib.request.OpenerDirector:
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.HTTPSHandler())
+    opener.add_handler(_SafeInpiRedirectHandler())
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
+    return opener
+
+
+_INPI_OPENER = _build_inpi_opener()
+
+
+def _open_inpi_url(request: urllib.request.Request, timeout: int) -> Any:
+    validate_inpi_url(request.full_url)
+    return _INPI_OPENER.open(request, timeout=timeout)
 
 
 def now_iso() -> str:
@@ -136,16 +192,18 @@ def _read_limited(response: Any, max_bytes: int, label: str = "resposta HTTP") -
 
 
 def fetch_text(url: str, max_bytes: int = MAX_HTTP_TEXT_BYTES) -> str:
+    validate_inpi_url(url)
     request = urllib.request.Request(
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,*/*"}
     )
-    with urllib.request.urlopen(request, timeout=90) as response:
+    with _open_inpi_url(request, timeout=90) as response:
         raw = _read_limited(response, max_bytes, "pagina HTML do INPI")
     return raw.decode("utf-8", errors="replace")
 
 
 def fetch_json_post(url: str, payload: dict[str, str], max_bytes: int = MAX_HTTP_TEXT_BYTES) -> Any:
+    validate_inpi_url(url)
     encoded = urllib.parse.urlencode(payload).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -156,12 +214,13 @@ def fetch_json_post(url: str, payload: dict[str, str], max_bytes: int = MAX_HTTP
             "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         },
     )
-    with urllib.request.urlopen(request, timeout=90) as response:
+    with _open_inpi_url(request, timeout=90) as response:
         raw = _read_limited(response, max_bytes, "resposta JSON do INPI")
     return json.loads(raw.decode("utf-8", errors="replace"))
 
 
 def download_file(url: str, destination: Path, retries: int = 5, pause: float = 3.0, max_bytes: int = MAX_ZIP_DOWNLOAD_BYTES) -> None:
+    validate_inpi_url(url)
     ensure_private_dir(destination.parent)
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
@@ -174,15 +233,18 @@ def download_file(url: str, destination: Path, retries: int = 5, pause: float = 
                     "Referer": BASE_RPI_URL,
                 },
             )
-            expected_length = None
-            with urllib.request.urlopen(request, timeout=180) as response, destination.open("wb") as handle:
+            parsed_expected_length: int | None = None
+            with _open_inpi_url(request, timeout=180) as response, destination.open("wb") as handle:
                 expected_length = response.headers.get("Content-Length")
                 if expected_length is not None:
                     try:
-                        if int(expected_length) > max_bytes:
+                        parsed_value = int(expected_length)
+                        if parsed_value > max_bytes:
                             raise RuntimeError(f"ZIP do INPI excedeu o limite permitido ({max_bytes} bytes)")
+                        if parsed_value >= 0:
+                            parsed_expected_length = parsed_value
                     except ValueError:
-                        pass
+                        parsed_expected_length = None
                 downloaded = 0
                 while True:
                     chunk = response.read(65536)
@@ -197,9 +259,9 @@ def download_file(url: str, destination: Path, retries: int = 5, pause: float = 
             if not signature.startswith(b"PK"):
                 preview = destination.read_bytes()[:160].decode("utf-8", errors="replace")
                 raise RuntimeError(f"resposta inesperada do INPI no lugar do ZIP: {preview[:120]}")
-            if expected_length and destination.stat().st_size != int(expected_length):
+            if parsed_expected_length is not None and destination.stat().st_size != parsed_expected_length:
                 raise RuntimeError(
-                    f"download incompleto do ZIP: {destination.stat().st_size} de {expected_length} bytes"
+                    f"download incompleto do ZIP: {destination.stat().st_size} de {parsed_expected_length} bytes"
                 )
             if not zipfile.is_zipfile(destination):
                 raise RuntimeError(f"ZIP invalido ou incompleto ({destination.stat().st_size} bytes)")
@@ -547,12 +609,18 @@ class _LimitedZipStream:
         self._stream = stream
         self._max_bytes = max_bytes
         self._read = 0
+        self._tail = b""
 
     def read(self, size: int = -1) -> bytes:
         data = self._stream.read(size)
         self._read += len(data)
         if self._read > self._max_bytes:
             raise RuntimeError(f"XML descomprimido excedeu o limite permitido ({self._max_bytes} bytes)")
+        if data:
+            window = (self._tail + data).upper()
+            if b"<!DOCTYPE" in window or b"<!ENTITY" in window:
+                raise RuntimeError("XML do INPI contem declaracao DTD/ENTITY nao permitida")
+            self._tail = window[-16:]
         return data
 
 

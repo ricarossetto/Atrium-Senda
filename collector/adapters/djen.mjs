@@ -134,7 +134,10 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       break;
     }
-    if (count === null) count = Number(payload.count || 0);
+    if (count === null) {
+      const parsedCount = Number(payload.count);
+      count = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : 0;
+    }
     const pageItems = Array.isArray(payload.items) ? payload.items.filter(validDjenItem) : [];
 
     if (!pageItems.length) {
@@ -171,29 +174,38 @@ async function fetchPages({ endpoint, variant, uf, processQuery = '', start, end
 export function decodeHtmlEntities(value) {
   if (!value) return '';
   const ENTITY_MAP = {
-    '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&apos;': "'",
-    '&ccedil;': 'ç', '&Ccedil;': 'Ç',
-    '&aacute;': 'á', '&Aacute;': 'Á', '&eacute;': 'é', '&Eacute;': 'É', '&iacute;': 'í', '&Iacute;': 'Í', '&oacute;': 'ó', '&Oacute;': 'Ó', '&uacute;': 'ú', '&Uacute;': 'Ú',
-    '&agrave;': 'à', '&Agrave;': 'À', '&egrave;': 'è', '&Egrave;': 'È', '&igrave;': 'ì', '&Igrave;': 'Ì', '&ograve;': 'ò', '&Ograve;': 'Ò', '&ugrave;': 'ù', '&Ugrave;': 'Ù',
-    '&atilde;': 'ã', '&Atilde;': 'Ã', '&otilde;': 'õ', '&Otilde;': 'Õ', '&ntilde;': 'ñ', '&Ntilde;': 'Ñ',
-    '&acirc;': 'â', '&Acirc;': 'Â', '&ecirc;': 'ê', '&Ecirc;': 'Ê', '&icirc;': 'î', '&Icirc;': 'Î', '&ocirc;': 'ô', '&Ocirc;': 'Ô', '&ucirc;': 'û', '&Ucirc;': 'Û',
-    '&auml;': 'ä', '&Auml;': 'Ä', '&euml;': 'ë', '&Euml;': 'Ë', '&iuml;': 'ï', '&Iuml;': 'Ï', '&ouml;': 'ö', '&Ouml;': 'Ö', '&uuml;': 'ü', '&Uuml;': 'Ü',
-    '&ordf;': 'ª', '&ordm;': 'º', '&deg;': '°', '&sect;': '§', '&copy;': '©', '&reg;': '®', '&trade;': '™',
-    '&ndash;': '–', '&mdash;': '—', '&lsquo;': '‘', '&rsquo;': '’', '&ldquo;': '“', '&rdquo;': '”', '&bull;': '•', '&hellip;': '…'
+    nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+    ccedil: 'ç', Ccedil: 'Ç',
+    aacute: 'á', Aacute: 'Á', eacute: 'é', Eacute: 'É', iacute: 'í', Iacute: 'Í', oacute: 'ó', Oacute: 'Ó', uacute: 'ú', Uacute: 'Ú',
+    agrave: 'à', Agrave: 'À', egrave: 'è', Egrave: 'È', igrave: 'ì', Igrave: 'Ì', ograve: 'ò', Ograve: 'Ò', ugrave: 'ù', Ugrave: 'Ù',
+    atilde: 'ã', Atilde: 'Ã', otilde: 'õ', Otilde: 'Õ', ntilde: 'ñ', Ntilde: 'Ñ',
+    acirc: 'â', Acirc: 'Â', ecirc: 'ê', Ecirc: 'Ê', icirc: 'î', Icirc: 'Î', ocirc: 'ô', Ocirc: 'Ô', ucirc: 'û', Ucirc: 'Û',
+    auml: 'ä', Auml: 'Ä', euml: 'ë', Euml: 'Ë', iuml: 'ï', Iuml: 'Ï', ouml: 'ö', Ouml: 'Ö', uuml: 'ü', Uuml: 'Ü',
+    ordf: 'ª', ordm: 'º', deg: '°', sect: '§', copy: '©', reg: '®', trade: '™',
+    ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', bull: '•', hellip: '…'
   };
 
-  let text = String(value);
-  for (const [entity, char] of Object.entries(ENTITY_MAP)) {
-    text = text.replaceAll(entity, char);
-    text = text.replaceAll(entity.toUpperCase(), char);
-  }
-  text = text.replace(/&#(\d+);/g, (_, dec) => {
-    try { return String.fromCodePoint(Number(dec)); } catch { return _; }
+  // Passagem única para evitar dupla decodificação (ex.: &amp;lt; -> &lt;, nunca <).
+  return String(value).replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/g, (match, dec, hex, named) => {
+    if (dec) {
+      const code = Number(dec);
+      if (Number.isInteger(code) && code >= 0 && code <= 0x10FFFF) {
+        try { return String.fromCodePoint(code); } catch { return match; }
+      }
+      return match;
+    }
+    if (hex) {
+      const code = Number.parseInt(hex, 16);
+      if (Number.isInteger(code) && code >= 0 && code <= 0x10FFFF) {
+        try { return String.fromCodePoint(code); } catch { return match; }
+      }
+      return match;
+    }
+    if (Object.prototype.hasOwnProperty.call(ENTITY_MAP, named)) return ENTITY_MAP[named];
+    const lower = named.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(ENTITY_MAP, lower)) return ENTITY_MAP[lower];
+    return match;
   });
-  text = text.replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
-    try { return String.fromCodePoint(parseInt(hex, 16)); } catch { return _; }
-  });
-  return text;
 }
 
 export function appendDjenItem(item, portal, config, target, options = {}) {
@@ -516,6 +528,8 @@ export function validDjenItem(item) {
     item
     && typeof item === 'object'
     && item.id !== undefined
+    && item.id !== null
+    && String(item.id).trim() !== ''
     && /^\d{20}$/.test(digits)
     && !/^0{20}$/.test(digits)
   );
@@ -549,10 +563,45 @@ export function formatProcessNumber(value) {
   return `${digits.slice(0, 7)}-${digits.slice(7, 9)}.${digits.slice(9, 13)}.${digits.slice(13, 14)}.${digits.slice(14, 16)}.${digits.slice(16)}`;
 }
 
+export function stripHtmlBlockTags(input, tags = ['script', 'style']) {
+  let text = String(input || '');
+  for (const tag of tags) {
+    const openNeedle = `<${tag}`;
+    const closeNeedle = `</${tag}`;
+    const lower = text.toLowerCase();
+    let out = '';
+    let cursor = 0;
+    let changed = false;
+    while (cursor < text.length) {
+      const openIdx = lower.indexOf(openNeedle, cursor);
+      if (openIdx === -1) break;
+      const boundary = lower[openIdx + openNeedle.length] || '';
+      if (boundary && !/[\s>\/]/.test(boundary)) {
+        out += text.slice(cursor, openIdx + openNeedle.length);
+        cursor = openIdx + openNeedle.length;
+        continue;
+      }
+      changed = true;
+      out += text.slice(cursor, openIdx);
+      out += ' ';
+      const closeIdx = lower.indexOf(closeNeedle, openIdx + openNeedle.length);
+      if (closeIdx === -1) {
+        cursor = text.length;
+        break;
+      }
+      const endClose = lower.indexOf('>', closeIdx + closeNeedle.length);
+      cursor = endClose === -1 ? text.length : endClose + 1;
+    }
+    if (changed) {
+      if (cursor < text.length) out += text.slice(cursor);
+      text = out;
+    }
+  }
+  return text;
+}
+
 function htmlToText(value) {
-  const stripped = String(value || '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+  const stripped = stripHtmlBlockTags(String(value || ''), ['script', 'style'])
     .replace(/<[^>]+>/g, ' ');
   return normalizeText(decodeHtmlEntities(stripped));
 }
@@ -561,8 +610,9 @@ function normalizeText(value) { return String(value || '').replace(/\s+/g, ' ').
 
 function saoPauloDateWindow(days, cutoffDate) {
   const end = dateInSaoPaulo(new Date());
-  if (cutoffDate && typeof cutoffDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cutoffDate)) {
-    return { start: cutoffDate > end ? end : cutoffDate, end };
+  const validCutoff = normalizeDateOnly(cutoffDate);
+  if (validCutoff) {
+    return { start: validCutoff > end ? end : validCutoff, end };
   }
   const safeDays = Math.min(365, Math.max(1, Number.isFinite(days) ? Math.trunc(days) : 2));
   const startDate = new Date(`${end}T12:00:00-03:00`);
@@ -579,7 +629,7 @@ async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), Math.min(60_000, Math.max(1_000, timeoutMs)));
   try {
     return await fetchImpl(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'Keller-Central-Juridica/1.0 (+monitoramento-local)' },
+      headers: { Accept: 'application/json', 'User-Agent': 'ATRIUM-Senda/3.6 (+monitoramento-local)' },
       redirect: 'error',
       signal: controller.signal
     });

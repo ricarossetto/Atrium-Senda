@@ -408,7 +408,7 @@ Contratos de erro:
 - **Identidade, papéis, equipes e convites**: `security.json` do workspace (autoridade de autenticação/RBAC). Não criar Store paralelo.
 - **Processo, atribuição, escopo e termos de monitoramento**: `app-state.json` oficial, pelo caminho de mutação/revision existente.
 - **Auditoria**: audit oficial do workspace, com eventos de membro, papel, equipe, convite, atribuição, concessão e escopo privado.
-- Migração aditiva `v12 -> v13`: campos de processo, termos e política de acesso. Backup pré-migração obrigatório. Nenhum campo existente é removido.
+- Migração aditiva futura (próxima versão livre de schema; a `v13` passou a ser a leitura tolerante de registros antigos): campos de processo, termos e política de acesso. Backup pré-migração obrigatório. Nenhum campo existente é removido.
 - **Campos de processo ausentes por decisão:** `captureOwner` e `lastCaptureAt` não são persistidos e não entram no Lote C; a auditoria de captura fica no log de auditoria e o acesso usa `privateOwnerUserId`. `captureDecision` grava seis valores (`added`, `updated`, `historical`, `skipped_office_owned`, `skipped_private_other_owner`, `skipped_private_without_owner`).
 - `security.json` recebe migração idempotente e tolerante a campos ausentes; papéis legados são mapeados para o novo modelo.
 - Modo de acesso por workspace: `shadow` (padrão da migração; calcula e mostra cobertura, não bloqueia) e `enforced`. A virada para `enforced` é ato do gestor, com relatório de processos sem atribuição e confirmação.

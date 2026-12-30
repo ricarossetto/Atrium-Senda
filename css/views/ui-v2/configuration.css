@@ -822,8 +822,13 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
 @media (max-width: 440px) {
   html[data-ui="v2"] #view-configuration.active { padding-inline: var(--v2-space-3); }
   html[data-ui="v2"] #configurationMetrics { grid-template-columns: 1fr 1fr; }
-  html[data-ui="v2"] #configurationList > .configuration-row { align-items: stretch !important; flex-direction: column; }
-  html[data-ui="v2"] .config-row-open { width: 100%; min-height: 58px; }
+  html[data-ui="v2"] #configurationList > .configuration-row {
+    align-items: stretch !important;
+    flex-direction: column;
+    height: auto;
+    overflow: visible;
+  }
+  html[data-ui="v2"] .config-row-open { width: 100%; min-height: 58px; flex: 0 0 auto; }
   html[data-ui="v2"] .btn-delete-config-row { width: 100%; min-height: 44px; }
   html[data-ui="v2"] .configuration-user-row { display: grid !important; }
   html[data-ui="v2"] .diagnostic-v2-definition-grid { grid-template-columns: 1fr 1fr; }
@@ -833,7 +838,8 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   html[data-ui="v2"] .suspension-actions { display: grid; }
   html[data-ui="v2"] .suspension-actions .button { width: 100%; min-height: 44px; }
   html[data-ui="v2"] .suspension-list li { flex-direction: column; align-items: stretch; }
-  html[data-ui="v2"] .suspension-list li .button { width: 100%; min-height: 44px; }  html[data-ui="v2"] #officeSetupForm > footer .button { width: 100%; }
+  html[data-ui="v2"] .suspension-list li .button { width: 100%; min-height: 44px; }
+  html[data-ui="v2"] #officeSetupForm > footer .button { width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -522,10 +522,15 @@ test('R15B-P1-05: Backup/Restore rejeita null e coleções não-array com 400 e 
   await secHelper.init();
   const wrapBackup = rawJsonString => {
     const parsed = JSON.parse(rawJsonString);
+    const workspaceId = legitBackup.backupData.workspaceId;
+    let payloadString = rawJsonString;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      payloadString = rawJsonString.replace(/\}\s*$/, `,"__backupWorkspaceId":${JSON.stringify(workspaceId)}}`);
+    }
     return {
       ...legitBackup.backupData,
-      encryptedState: secHelper.encrypt(rawJsonString),
-      checksum: createHash('sha256').update(JSON.stringify(parsed)).digest('hex')
+      encryptedState: secHelper.encrypt(payloadString, { aad: Buffer.from(`atrium-backup-v2:${workspaceId}`, 'utf8') }),
+      checksum: createHash('sha256').update(payloadString).digest('hex')
     };
   };
 

@@ -7,8 +7,8 @@ console.log('=== TESTE FOCAL: EPROC INSTANCE FILTERING (1G VS 2G) ===\n');
 const syntheticProcesses = [
   { id: 'proc-1g-poa', number: '5001234-56.2025.8.21.0001', court: '1ª Vara Cível de Porto Alegre', client: 'SIGILO', secrecy: true },
   { id: 'proc-1g-canoas', number: '5009876-12.2025.8.21.0008', court: '2ª Vara Cível de Canoas', client: null },
-  { id: 'proc-2g-tjrs-1', number: '5173827-83.2025.8.21.7000', court: 'Tribunal de Justiça do RS', client: 'SIGILO', secrecy: true },
-  { id: 'proc-2g-tjrs-2', number: '5226598-04.2026.8.21.7000', court: 'TJRS 2º Grau', client: 'SIGILO', secrecy: true }
+  { id: 'proc-2g-tjrs-1', number: '5000319-96.2025.8.21.7000', court: 'Tribunal de Justiça do RS', client: 'SIGILO', secrecy: true },
+  { id: 'proc-2g-tjrs-2', number: '5000320-47.2026.8.21.7000', court: 'TJRS 2º Grau', client: 'SIGILO', secrecy: true }
 ];
 
 const mockStateEnvelope = {
@@ -55,10 +55,10 @@ assert.deepEqual(targets2G.map(p => p.id), ['proc-2g-tjrs-1', 'proc-2g-tjrs-2'])
 
 // Cenário do usuário: acervo contendo APENAS processos 2G (.8.21.7000)
 const only2GProcesses = [
-  { id: 'p1', number: '5173827-83.2025.8.21.7000', court: 'TJRS' },
-  { id: 'p2', number: '5226598-04.2026.8.21.7000', court: 'TJRS' },
-  { id: 'p3', number: '5160993-14.2026.8.21.7000', court: 'TJRS' },
-  { id: 'p4', number: '5243737-66.2026.8.21.7000', court: 'TJRS' }
+  { id: 'p1', number: '5000319-96.2025.8.21.7000', court: 'TJRS' },
+  { id: 'p2', number: '5000320-47.2026.8.21.7000', court: 'TJRS' },
+  { id: 'p3', number: '5000318-77.2026.8.21.7000', court: 'TJRS' },
+  { id: 'p4', number: '5000321-32.2026.8.21.7000', court: 'TJRS' }
 ];
 
 const targets1GFor2GOnly = filterForPortal('tjrs-eproc-1g', only2GProcesses);

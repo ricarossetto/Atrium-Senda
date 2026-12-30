@@ -7,27 +7,27 @@ const PORTAL = 'tjrs-eproc-2g';
 const NOW = '2026-10-29T12:00:00.000Z';
 
 const presencial = {
-  processNumber: '5324899-83.2026.8.21.7000',
-  cnj: '53248998320268217000',
+  processNumber: '5000322-17.2026.8.21.7000',
+  cnj: '50003221720268217000',
   portalId: PORTAL,
-  courtUnit: 'FZ',
+  courtUnit: 'JTU',
   panel: '19ª Câmara Cível',
   subject: 'Imissão',
-  event: 'Sessão Presencial Data da sessão: 29/10/2026 09:00 - Sala 503 Sequencial: 224',
+  event: 'Sessão Presencial Data da sessão: 29/10/2026 09:00 - Sala 001 Sequencial: 224',
   sessionMode: 'PRESENCIAL',
   sessionStart: '2026-10-29T09:00:00',
   sessionEnd: '',
   sequential: '224',
-  panelMembers: ['FABIANA ZILLES (FZ)'],
-  location: 'Sala 503',
+  panelMembers: ['JULGADORA TESTE UM (JTU)'],
+  location: 'Sala 001',
   status: 'DESIGNADA'
 };
 
 const assincrona = {
-  processNumber: '5003144-81.2023.8.21.0016',
-  cnj: '50031448120238210016',
+  processNumber: '5000310-08.2023.8.21.0016',
+  cnj: '50003100820238210016',
   portalId: PORTAL,
-  courtUnit: 'CMMR',
+  courtUnit: 'JTC',
   panel: '15ª Câmara Cível',
   subject: 'Honorários Profissionais',
   event: 'Sessão Virtual Assíncrona Período da sessão: 28/10/2026 00:00 a 30/10/2026 17:00',
@@ -35,7 +35,7 @@ const assincrona = {
   sessionStart: '2026-10-28T00:00:00',
   sessionEnd: '2026-10-30T17:00:00',
   sequential: '341',
-  panelMembers: ['ROBERTO CARVALHO FRAGA (RCF)'],
+  panelMembers: ['JULGADOR TESTE QUATRO (JTQ)'],
   location: '',
   status: 'DESIGNADA'
 };

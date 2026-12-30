@@ -19,8 +19,8 @@ console.log('\n===============================================================')
 console.log('  ATRIUM — PDPJ PROVIDER (READ-ONLY, TOKEN HUMANO EFÊMERO)');
 console.log('===============================================================\n');
 
-const CNJ = '0000665-46.2023.8.16.0080';
-const CNJ_DIGITS = '00006654620238160080';
+const CNJ = '5000302-71.2023.8.16.0080';
+const CNJ_DIGITS = '50003027120238160080';
 
 function syntheticToken({ expiresInSeconds = 3600, subject = 'advogada-teste' } = {}) {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
@@ -190,7 +190,7 @@ console.log('[P4] Busca com Bearer, headers de navegador, paginação e normaliz
   assert.equal(found.searchAfter, 'cursor-2');
   assert.equal(found.total, 2);
   const firstCall = calls[0];
-  assert.match(firstCall.url, /numeroProcesso=00006654620238160080/);
+  assert.match(firstCall.url, /numeroProcesso=50003027120238160080/);
   assert.match(firstCall.url, /itensPorPagina=10/);
   assert.equal(firstCall.options.headers.authorization.startsWith('Bearer '), true);
   assert.match(firstCall.options.headers['user-agent'], /Mozilla/);

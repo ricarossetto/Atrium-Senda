@@ -34,7 +34,7 @@ try {
   const member = (await res.json()).users.find(user => user.username === 'membro_etag');
   assert.ok(member?.id, 'membro pendente deve aparecer na lista de usuários');
   res = await postJson(`${server.baseUrl}/api/auth/users/manage`, {
-    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret)
+    userId: member.id, status: 'active', password: 'Senha-Admin-2026!', code: generateTotp(setup.manualSecret, Math.floor(Date.now() / 30_000) + 1)
   }, { ...adminAuth, 'X-CSRF-Token': adminCsrf });
   assert.equal(res.status, 200, 'admin deve aprovar o membro');
 
@@ -80,14 +80,20 @@ try {
   const etagMemberAfterTeam = memberAfterTeam.headers.get('etag');
   assert.notEqual(etagMemberAfterTeam, etagMember, 'ETag deve mudar após alteração de teamIds');
 
-  // Mudança de memberKind/papel deve alterar ETag e nunca devolver 304 stale.
+  // Mudança de memberKind/papel revoga a sessão anterior (R33A-P1-03) e, após novo login,
+  // deve alterar o ETag e nunca devolver 304 stale.
   const roleRes = await fetch(`${server.baseUrl}/api/office/members/${member.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', ...adminAuth, 'X-CSRF-Token': adminCsrf },
     body: JSON.stringify({ memberKind: 'staff', officeRoleId: 'paralegal' })
   });
   assert.equal(roleRes.status, 200, `admin deve alterar memberKind/papel do membro (${roleRes.status}: ${await roleRes.text()})`);
-  const memberAfterKind = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMemberAfterTeam } });
+  const staleSessionRes = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuth, 'If-None-Match': etagMemberAfterTeam } });
+  assert.equal(staleSessionRes.status, 401, 'mudança de papel deve revogar a sessão anterior do membro');
+  const reloginRes = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_etag', password: 'Senha-Membro-2026!' });
+  assert.equal(reloginRes.status, 200, 'membro deve conseguir autenticar novamente após mudança de papel');
+  const memberAuthAfterRole = { Cookie: reloginRes.headers.get('set-cookie').split(';')[0] };
+  const memberAfterKind = await fetch(`${server.baseUrl}/api/state`, { headers: { ...memberAuthAfterRole, 'If-None-Match': etagMemberAfterTeam } });
   assert.equal(memberAfterKind.status, 200, 'mudança de memberKind/papel deve invalidar ETag e responder 200');
   assert.notEqual(memberAfterKind.headers.get('etag'), etagMemberAfterTeam, 'ETag deve mudar após alteração de memberKind');
 
@@ -105,8 +111,8 @@ try {
   assert.equal(adminAfterRev.status, 200, 'mudança de revisão deve invalidar ETag e responder 200');
   assert.notEqual(adminAfterRev.headers.get('etag'), etagBeforeRev, 'ETag deve mudar após nova revisão');
 
-  // Fast-path 304: não executa projeção pesada e invalida na virada de dia UTC.
-  mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T23:59:50.000Z').getTime() });
+  // Fast-path 304: não executa projeção pesada e invalida na virada de dia em America/Sao_Paulo.
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-20T23:59:50-03:00').getTime() });
   try {
     let projectionCalls = 0;
     const makeRes = () => {
@@ -157,19 +163,19 @@ try {
     const day1Etag = res200.getHeader('etag');
     assert.ok(day1Etag && projectionCalls > 0);
 
-    // 304 no mesmo dia UTC não pode executar projeção
+    // 304 no mesmo dia BRT não pode executar projeção
     projectionCalls = 0;
     const res304 = makeRes();
     await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, res304, url);
     assert.equal(res304.statusCode, 304);
     assert.equal(projectionCalls, 0, 'fast-path 304 não deve executar projeção de acesso ou officeStats');
 
-    // Virada de dia UTC (2026-10-21) deve invalidar ETag e responder 200
+    // Virada de dia BRT (2026-10-21 00:00:10 -03:00) deve invalidar ETag e responder 200
     mock.timers.tick(20_000);
     const resNextDay = makeRes();
     await handleStateRoute(fakeCtx, { method: 'GET', headers: { 'if-none-match': day1Etag } }, resNextDay, url);
-    assert.equal(resNextDay.statusCode, 200, 'virada de dia UTC deve invalidar ETag para atualizar overdueTasks');
-    assert.notEqual(resNextDay.getHeader('etag'), day1Etag, 'ETag deve mudar na virada de dia UTC');
+    assert.equal(resNextDay.statusCode, 200, 'virada de dia BRT deve invalidar ETag para atualizar overdueTasks');
+    assert.notEqual(resNextDay.getHeader('etag'), day1Etag, 'ETag deve mudar na virada de dia BRT');
   } finally {
     mock.timers.reset();
   }

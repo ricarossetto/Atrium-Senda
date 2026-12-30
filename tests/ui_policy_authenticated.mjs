@@ -110,7 +110,7 @@ try {
           };
           for (let round = 0; round < 6; round += 1) {
             const settled = await stable();
-            await new Promise(resolve => setTimeout(resolve, 150));
+            await new Promise(resolve => setTimeout(resolve, 60));
             const again = await stable();
             if (settled && again) return;
           }

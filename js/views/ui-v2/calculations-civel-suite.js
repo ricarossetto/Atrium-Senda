@@ -530,8 +530,8 @@ function moneyOut(value, formatCurrency) {
 const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
 
 function csvCell(value) {
-  let s = String(value ?? '');
-  if (typeof value !== 'number' && /^\s*[=+\-@\t\r]/.test(s) && !PURE_NEGATIVE_NUMBER_RE.test(s)) {
+  let s = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  if (typeof value !== 'number' && /^\s*[=+\-@|\t\r]/.test(s) && !PURE_NEGATIVE_NUMBER_RE.test(s)) {
     s = `'${s}`;
   }
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -628,7 +628,7 @@ export function buildCivelCsv(result) {
   } else if (result.modalidade === 'financiamento_sfh') {
     rows.push(['Mes', 'AnoContrato', 'PrestacaoTotal', 'Amortizacao', 'Juros', 'CorrecaoTR', 'SeguroMIP', 'SeguroDFI', 'TCA', 'SaldoDevedorFinal']);
     for (const row of result.cronograma || []) {
-      rows.push([row.mes, row.anoContrato, decBr(row.prestacaoTotal), decBr(row.amortizacao), decBr(row.juros), decBr(row.correcaoTr), decBr(row.seguroMip), decBr(row.seguroDfi), decBr(row.taxaAdministracao), decBr(row.saldoDevedorFinal)]);
+      rows.push([row.mes, row.anoContrato, decBr(row.prestacaoTotal), decBr(row.amortizacao), decBr(row.juros), decBr(row.correcaoTr), decBr(row.seguroMip), decBr(row.seguroDfi), decBr(row.taxaAdm ?? row.taxaAdministracao ?? '0.00'), decBr(row.saldoDevedorFinal)]);
     }
   } else if (result.modalidade === 'juros_tvm') {
     rows.push(['BaseTemporal', 'Rotulo', 'TaxaCompostaPct', 'TaxaSimplesPct']);

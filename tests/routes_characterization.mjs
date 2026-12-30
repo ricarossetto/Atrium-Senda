@@ -260,7 +260,7 @@ const shapeOf = body => (body && typeof body === 'object' && !Array.isArray(body
 
 try {
   const setup = await (await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'titular_rotas', displayName: 'Titular Teste', password: PASSWORD })).json();
-  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const admin = { cookie: verified.headers.get('set-cookie').split(';')[0], csrf: (await verified.json()).csrfToken };
   const registered = await (await postJson(`${server.baseUrl}/api/auth/register`, { username: 'membro_rotas', displayName: 'Membro Teste', email: 'membro.rotas@example.test', password: PASSWORD, officeRoleId: 'associate' }, { Cookie: admin.cookie, 'X-CSRF-Token': admin.csrf })).json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
@@ -269,7 +269,7 @@ try {
   assert.equal((await (await fetch(`${server.baseUrl}/api/auth/users/manage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: admin.cookie, 'X-CSRF-Token': admin.csrf },
-    body: JSON.stringify({ userId: memberForApproval.id, status: 'active', password: PASSWORD, code: generateTotp(setup.manualSecret) })
+    body: JSON.stringify({ userId: memberForApproval.id, status: 'active', password: PASSWORD, code: await freshTotp(setup.manualSecret) })
   })).json()).ok, true, 'aprovação do membro falhou');
   const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_rotas', password: PASSWORD, code: await freshTotp(registered.manualSecret) });
   assert.equal(login.status, 200, 'membro não entrou');

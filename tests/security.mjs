@@ -84,7 +84,7 @@ try {
   response = await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: cookie } });
   const collaborator = (await response.json()).users.find(user => user.username === 'colaborador');
   assert(response.ok && collaborator?.status === 'pending_approval', 'Administrador não visualizou a solicitação pendente.');
-  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: collaborator.id, status: 'active', password, code: generateTotp(payload.manualSecret) }, { Cookie: cookie, 'X-CSRF-Token': csrf });
+  response = await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: collaborator.id, status: 'active', password, code: await freshTotp(payload.manualSecret) }, { Cookie: cookie, 'X-CSRF-Token': csrf });
   assert(response.ok, 'Administrador não conseguiu aprovar o colaborador.');
   const managedUser = (await response.json()).user;
   assert(managedUser?.id === collaborator.id && managedUser.status === 'active', 'Resposta da gestão deve preservar os campos públicos.');
@@ -238,7 +238,7 @@ try {
   const adminCookie = response.headers.get('set-cookie').split(';')[0];
   const allUsers = (await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: adminCookie } })).json()).users;
   const optUserObj = allUsers.find(u => u.username === 'adv_sem_mfa');
-  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: optUserObj.id, status: 'active', password, code: generateTotp(payload.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminLog.csrfToken });
+  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: optUserObj.id, status: 'active', password, code: await freshTotp(payload.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminLog.csrfToken });
 
   // Login do usuário sem MFA (sem fornecer code)
   response = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'adv_sem_mfa', password: optionalUserPwd });
@@ -246,9 +246,12 @@ try {
   assert(response.ok && optLogin.authenticated, 'Usuário sem MFA não conseguiu logar apenas com senha.');
   const optCookie = response.headers.get('set-cookie').split(';')[0];
 
-  // Ativar MFA posteriormente
-  const newSecret = 'JBSWY3DPEHPK3PXP';
-  response = await postJson(`${server.baseUrl}/api/auth/mfa/enable`, { password: optionalUserPwd, code: generateTotp(newSecret), totpSecret: newSecret }, { Cookie: optCookie, 'X-CSRF-Token': optLogin.csrfToken });
+  // Ativar MFA posteriormente (fluxo oficial server-side enroll -> enable)
+  response = await postJson(`${server.baseUrl}/api/auth/mfa/enroll`, {}, { Cookie: optCookie, 'X-CSRF-Token': optLogin.csrfToken });
+  const optEnroll = await response.json();
+  assert(response.ok && optEnroll.manualSecret, 'Falha ao iniciar enroll de MFA.');
+  const newSecret = optEnroll.manualSecret;
+  response = await postJson(`${server.baseUrl}/api/auth/mfa/enable`, { password: optionalUserPwd, code: generateTotp(newSecret) }, { Cookie: optCookie, 'X-CSRF-Token': optLogin.csrfToken });
   const optEnable = await response.json();
   assert(response.ok && optEnable.mfaEnabled, 'Falha ao ativar MFA posteriormente.');
 

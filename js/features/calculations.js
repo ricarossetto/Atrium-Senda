@@ -1,7 +1,7 @@
 import {
   buildCivelSummaryText,
   buildCivelCsv
-} from '../views/ui-v2/calculations-civel-suite.js?v=3.5.1-ui.3';
+} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1-r27b.1';
 import { plural } from '../core/plural.js?v=3.5.0';
 
 function addMonthsIso(iso, delta) {
@@ -12,6 +12,40 @@ function addMonthsIso(iso, delta) {
   const nm = (total % 12) + 1;
   const maxDay = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
   return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(Math.min(d, maxDay)).padStart(2, '0')}`;
+}
+
+function lastDayOfPeriod(period) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(period || '').trim());
+  if (!match) return '';
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return '';
+  const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+function isSecretaryRestrictedUser(view) {
+  const user = view?.AtriumAuth?.currentUser || view?.KellerAuth?.currentUser;
+  if (!user || user.isPrincipal === true) return false;
+  const role = String(user.role || '').trim().toLowerCase();
+  if (role === 'admin' || role === 'master_admin') return false;
+  const perms = Array.isArray(user.permissions) ? user.permissions : [];
+  if (perms.includes('office.manage')) return false;
+  return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+}
+
+function isForcedNaoAplicavelTipo(tipoDesligamento) {
+  return tipoDesligamento === 'justa_causa' || tipoDesligamento === 'termino_contrato';
+}
+
+function normalizeTrabalhistaAviso(tipoDesligamento, aviso) {
+  if (isForcedNaoAplicavelTipo(tipoDesligamento)) {
+    return 'nao_aplicavel';
+  }
+  if (tipoDesligamento === 'pedido_demissao' && aviso === 'indenizado') {
+    return '';
+  }
+  return aviso;
 }
 
 export function createCalculationsFeature({
@@ -30,6 +64,9 @@ export function createCalculationsFeature({
   let initialized = false;
   let catalog = null;
   let catalogAttempted = false;
+  let atualizacaoAteTouched = false;
+  let trabalhistaAvisoAntesForcado = null;
+  const seriesLatestPeriod = new Map();
   let loading = false;
   let error = '';
   let result = null;
@@ -340,6 +377,14 @@ export function createCalculationsFeature({
   function render() {
     const workspace = byId('calculationsWorkspace');
     if (!workspace) return;
+    const view = documentRef?.defaultView || globalThis.window;
+    if (isSecretaryRestrictedUser(view)) {
+      workspace.innerHTML = `<section class="calc-panel calc-restricted-state" role="status">
+        <h3>Acesso restrito às calculadoras</h3>
+        <p class="calc-hint">As calculadoras judiciais não estão disponíveis para o perfil de secretaria. Caso precise de acesso, solicite a um administrador do escritório.</p>
+      </section>`;
+      return;
+    }
     const current = currentForm();
     current.podeSalvar = Boolean(result && resultAba === aba);
     current.salvando = salvando;
@@ -374,7 +419,48 @@ export function createCalculationsFeature({
     });
   }
 
+  async function syncDefaultAtualizacaoAte(serieKey = form.correcao || 'IPCA') {
+    if (atualizacaoAteTouched) return;
+    const key = String(serieKey || '').trim();
+    if (!key || key === 'sem') return;
+    const today = getIsoDate();
+    let latestPeriod = catalog?.series?.find?.(s => s?.key === key)?.ultimaCompetencia
+      || seriesLatestPeriod.get(key)
+      || null;
+    if (!latestPeriod && typeof secureFetch === 'function') {
+      const from = addMonthsIso(today, -18) || today;
+      try {
+        const res = await secureFetch(`/api/calc/series/${encodeURIComponent(key)}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(today)}`, {
+          headers: { Accept: 'application/json' }
+        });
+        if (res?.ok) {
+          const payload = await res.json().catch(() => null);
+          if (payload?.ultimaCompetencia) {
+            latestPeriod = String(payload.ultimaCompetencia);
+            seriesLatestPeriod.set(key, latestPeriod);
+          }
+        }
+      } catch { /* mantém data padrão sem interromper o formulário */ }
+    }
+    if (!latestPeriod || atualizacaoAteTouched) return;
+    const publishedEnd = lastDayOfPeriod(latestPeriod);
+    if (!publishedEnd) return;
+    const targetDate = publishedEnd < today ? publishedEnd : today;
+    if (targetDate && form.atualizacaoAte !== targetDate) {
+      form.atualizacaoAte = targetDate;
+      if (form.itens.length === 1 && !String(form.itens[0]?.valor || '').trim() && form.itens[0]?.data > targetDate) {
+        form.itens[0].data = targetDate;
+      }
+      render();
+    }
+  }
+
   async function loadCatalog() {
+    const view = documentRef?.defaultView || globalThis.window;
+    if (isSecretaryRestrictedUser(view)) {
+      catalogAttempted = true;
+      return;
+    }
     catalogAttempted = true;
     try {
       const response = await secureFetch('/api/calc/catalog', { headers: { Accept: 'application/json' } });
@@ -385,6 +471,9 @@ export function createCalculationsFeature({
       error = err?.message || 'Falha ao carregar o catálogo de cálculos.';
     }
     render();
+    if (catalog) {
+      void syncDefaultAtualizacaoAte(form.correcao || 'IPCA');
+    }
   }
 
   function bindWorkspace() {
@@ -395,6 +484,10 @@ export function createCalculationsFeature({
       const field = event.target?.dataset?.calcField;
       if (field && Object.hasOwn(form, field)) {
         form[field] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        if (field === 'atualizacaoAte') atualizacaoAteTouched = true;
+        if (field === 'correcao' && event.type === 'change' && !atualizacaoAteTouched && form.correcao && form.correcao !== 'sem') {
+          void syncDefaultAtualizacaoAte(form.correcao);
+        }
       }
       const pdfField = event.target?.dataset?.pdfField;
       if (pdfField && Object.hasOwn(pdfMeta, pdfField)) {
@@ -425,7 +518,28 @@ export function createCalculationsFeature({
       }
       const trabField = event.target?.dataset?.trabField;
       if (trabField && Object.hasOwn(trabalhista, trabField)) {
-        trabalhista[trabField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        const prevTipo = trabalhista.tipoDesligamento;
+        const nextValue = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+        trabalhista[trabField] = nextValue;
+        if (trabField === 'aviso') {
+          trabalhistaAvisoAntesForcado = null;
+        }
+        if (trabField === 'tipoDesligamento') {
+          const wasForced = isForcedNaoAplicavelTipo(prevTipo);
+          const nowForced = isForcedNaoAplicavelTipo(trabalhista.tipoDesligamento);
+          if (!wasForced && nowForced) {
+            trabalhistaAvisoAntesForcado = trabalhista.aviso;
+            trabalhista.aviso = 'nao_aplicavel';
+          } else if (wasForced && !nowForced) {
+            const restored = trabalhistaAvisoAntesForcado ?? '';
+            trabalhistaAvisoAntesForcado = null;
+            trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, restored);
+          } else {
+            trabalhista.aviso = normalizeTrabalhistaAviso(trabalhista.tipoDesligamento, trabalhista.aviso);
+          }
+          render();
+          return;
+        }
       }
       const prevField = event.target?.dataset?.prevField;
       if (prevField && Object.hasOwn(previdenciario, prevField)) {
@@ -677,6 +791,9 @@ export function createCalculationsFeature({
         }
         error = '';
         render();
+        if (!atualizacaoAteTouched && form.correcao && form.correcao !== 'sem') {
+          void syncDefaultAtualizacaoAte(form.correcao);
+        }
         return;
       }
       if (action === 'gerar-recorrentes') {
@@ -1303,6 +1420,7 @@ export function createCalculationsFeature({
           ? buildPrevidenciarioInput()
           : (civelSub !== 'judicial' && result?.modalidade ? buildCivelSuiteInput() : buildCivelInput());
       const { resultado } = compactarResultado(result);
+      const actorName = String(getCurrentUserName?.() || '').trim();
       const record = {
         id: resultAba === aba && resultadoSalvoId ? resultadoSalvoId : `calc-${aba}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         tipo: aba,
@@ -1310,7 +1428,7 @@ export function createCalculationsFeature({
         entrada: JSON.parse(JSON.stringify(input)),
         resultado,
         createdAt: new Date().toISOString(),
-        createdBy: getCurrentUserName?.() || null,
+        ...(actorName ? { createdBy: actorName } : {}),
         schemaVersion: 1
       };
       store.upsert('calculations', record);
@@ -1363,7 +1481,10 @@ export function createCalculationsFeature({
         }
       } else {
         civelSub = 'judicial';
-        form.atualizacaoAte = entrada.atualizacaoAte || form.atualizacaoAte;
+        if (entrada.atualizacaoAte) {
+          form.atualizacaoAte = entrada.atualizacaoAte;
+          atualizacaoAteTouched = true;
+        }
         form.correcao = entrada.correcao?.serie ? entrada.correcao.serie : 'sem';
         form.juros = entrada.juros?.tipo || 'sem';
         form.jurosCapitalizacao = entrada.juros?.capitalizacao === 'composto' ? 'composto' : 'simples';
@@ -1396,6 +1517,7 @@ export function createCalculationsFeature({
       }
     }
     if (aba === 'trabalhista') {
+      trabalhistaAvisoAntesForcado = null;
       trabalhista.salario = entrada.salario || '';
       trabalhista.admissao = entrada.admissao || '';
       trabalhista.desligamento = entrada.desligamento || '';

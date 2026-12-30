@@ -1,8 +1,8 @@
 import { Store } from '../core/store.js?v=3.5.1-ui.2';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
-import { materializeCollection } from '../core/recurrence.js?v=3.5.0';
+import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r33b.1';
 import { buildActivityInbox } from '../core/activity-inbox.js?v=3.5.0';
-import { computeTaskPerformance } from '../core/task-performance.js?v=3.5.1-ui.3';
+import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r27b.1';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';
 import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-steps.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
@@ -484,7 +484,7 @@ export function createDashboardFeature({
               <div class="dashboard-task-title">${escapeHtml(task.title)}</div>
               <div class="dashboard-task-process">
                 ${clientName ? `<strong>${iconSvg('contacts')} ${escapeHtml(clientName)}</strong>` : '<span class="dashboard-task-context-empty">Cliente não vinculado</span>'}
-                ${processNumber ? `<span class="dashboard-task-process-badge" data-dashboard-process-open="${escapeHtml(processNumber)}" title="Acessar processo" style="cursor:pointer;">${iconSvg('processes')} <b>${escapeHtml(processNumber)}</b></span>` : '<span class="dashboard-task-context-empty">Processo não vinculado</span>'}
+                ${processNumber ? `<button type="button" class="dashboard-task-process-badge" data-dashboard-process-open="${escapeHtml(processNumber)}" title="Acessar processo" aria-label="Abrir processo ${escapeHtml(processNumber)}">${iconSvg('processes')} <b>${escapeHtml(processNumber)}</b></button>` : '<span class="dashboard-task-context-empty">Processo não vinculado</span>'}
                 ${actionType ? `<span class="dashboard-task-action-type">${iconSvg('court')} <b>${escapeHtml(actionType)}</b></span>` : '<span class="dashboard-task-context-empty">Tipo da ação não informado</span>'}
               </div>
               <div class="dashboard-task-tags">
@@ -840,10 +840,10 @@ export function createDashboardFeature({
         return values;
       }
       remindersEl.innerHTML = values.reminders.map(item => `
-        <div class="dashboard-reminder-item" data-agenda-id="${escapeHtml(item.id)}" style="cursor:pointer;">
+        <button type="button" class="dashboard-reminder-item" data-agenda-id="${escapeHtml(item.id)}">
           <span class="dashboard-reminder-date">${escapeHtml(formatDate(item.date))}</span>
           <div><strong>${escapeHtml(item.title)}</strong><small style="display:block;color:var(--muted);">${escapeHtml(item.client || item.process || 'Compromisso')}</small></div>
-        </div>
+        </button>
       `).join('');
       remindersEl.querySelectorAll('[data-agenda-id]').forEach(element => {
         element.addEventListener('click', () => {

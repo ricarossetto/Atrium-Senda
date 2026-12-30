@@ -102,6 +102,12 @@ try {
   check(response.status === 200, `enable com o segredo do enroll deve ativar (status=${response.status})`);
   payload = await response.json();
   check(payload.mfaEnabled === true, 'resposta deve confirmar mfaEnabled');
+  // A ativacao troca o identificador da sessao: o cookie anterior deixa de valer.
+  const previousSession = session;
+  session = response.headers.getSetCookie().find(value => /^keller_session=[^;]/.test(value)).split(';')[0];
+  csrf = payload.csrfToken;
+  const previousStatus = await fetch(`${base}/api/auth/mfa/status`, { headers: { Cookie: previousSession } });
+  check(previousStatus.status === 401, `cookie anterior a ativacao deve ser recusado (status=${previousStatus.status})`);
   check(Array.isArray(payload.recoveryCodes) && payload.recoveryCodes.length === 8, 'ativacao deve emitir 8 recovery codes');
   response = await fetch(`${base}/api/auth/mfa/status`, { headers: { Cookie: session } });
   payload = await response.json();

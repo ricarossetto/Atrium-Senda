@@ -2,6 +2,24 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
+## Não publicado
+
+### Corrigido
+
+- **Atualização de versões anteriores**: dados gravados pelas versões 3.0 a 3.6 com textos longos, situações antigas de lead ou valores fora do formato atual abrem normalmente. O valor anterior é preservado e o ajuste fica registrado na auditoria.
+- **Cópias de segurança**: a restauração aceita estados grandes, registra autoria na auditoria e pede confirmação antes de gravar uma cópia vazia durante a recuperação.
+- **Arquivo de contas danificado**: itens inválidos não impedem mais a partida. Se as contas existirem sem a configuração concluída, o ATRIUM para e preserva o arquivo.
+- **Importação de planilha pelo terminal**: preserva os registros existentes, mantém homônimos separados, faz uma cópia antes de gravar e não roda com o servidor ligado. Para remover a importação anterior, use `--replace-previous`.
+- **Scripts de manutenção**: diagnóstico, remoção de contatos duplicados e redefinição das conexões judiciais usam o mesmo `.env` e a mesma pasta de dados do servidor, alcançam todos os escritórios e não gravam nada no modo de diagnóstico.
+- **Auditoria de privacidade**: nível desconhecido em `--fail-on` agora é erro, em vez de aprovação silenciosa.
+
+### Segurança
+
+- **Vínculo da cópia com o escritório**: as novas cópias só abrem no escritório de origem. Cópias antigas, sem esse vínculo, exigem confirmação e só são aceitas em instalação com um único escritório.
+- **Proteção contra outros sites**: o servidor recusa domínio desconhecido, requisição iniciada por outra página e corpo que não seja JSON, inclusive na tela de cadastro inicial. Quem acessa por um nome próprio na rede deve informá-lo em `ATRIUM_ALLOWED_HOSTS`.
+- **Contas**: ativar a verificação em duas etapas troca a sessão; mudar o e-mail cancela links de redefinição pendentes; redefinir a senha libera a conta bloqueada; e o tempo de resposta do login não indica se a conta existe.
+- **Convites**: o link volta a funcionar quando o cadastro não é concluído no prazo.
+
 ## 3.6.0 — 2026-12-22
 
 ### Segurança

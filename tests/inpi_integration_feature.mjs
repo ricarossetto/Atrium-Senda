@@ -15,18 +15,18 @@ test('INPI Service - Extração dinâmica de advogados do estado do ATRIUM', asy
 
   const mockState = {
     settings: {
-      officeName: 'Rossetto & Associados',
+      officeName: 'Escritório Teste',
       lawyerName: 'Advogado Teste',
       lawyerOab: 'OAB/RS 000.001'
     },
     terms: [
-      { id: 'term-1', name: 'Luiz Fernando Soares Costa', registration: 'OAB/RS 66.379', active: true },
+      { id: 'term-1', name: 'Advogado Monitorado Teste', registration: 'OAB/RS 000.002', active: true },
       { id: 'term-2', name: 'Termo Inativo Ignorado', registration: 'OAB/RS 99.999', active: false }
     ],
     configuration: {
       users: [
-        { id: 'usr-1', name: 'Nícolas Fernando Barbosa', role: 'Advogado Associado', oab: 'OAB/RS 135.184', status: 'ativo' },
-        { id: 'usr-2', name: 'Samuel Dietrich Batistella', role: 'Advogado Sócio', oab: '136553', status: 'ativo' },
+        { id: 'usr-1', name: 'Advogado Associado Teste', role: 'Advogado Associado', oab: 'OAB/RS 000.003', status: 'ativo' },
+        { id: 'usr-2', name: 'Advogada Sócia Teste', role: 'Advogado Sócio', oab: '000004', status: 'ativo' },
         { id: 'usr-3', name: 'Maria Assistente', role: 'Secretária', oab: '', status: 'ativo' }
       ]
     }
@@ -38,18 +38,18 @@ test('INPI Service - Extração dinâmica de advogados do estado do ATRIUM', asy
 
   const names = monitors.map(m => m.label);
   assert.ok(names.includes('Advogado Teste'), 'Inclui advogado de settings');
-  assert.ok(names.includes('Luiz Fernando Soares Costa'), 'Inclui advogado de terms ativos');
-  assert.ok(names.includes('Nícolas Fernando Barbosa'), 'Inclui advogado da equipe');
-  assert.ok(names.includes('Samuel Dietrich Batistella'), 'Inclui sócio advogado da equipe');
+  assert.ok(names.includes('Advogado Monitorado Teste'), 'Inclui advogado de terms ativos');
+  assert.ok(names.includes('Advogado Associado Teste'), 'Inclui advogado da equipe');
+  assert.ok(names.includes('Advogada Sócia Teste'), 'Inclui sócio advogado da equipe');
   assert.ok(!names.includes('Termo Inativo Ignorado'), 'Não inclui termos inativos');
   assert.ok(!names.includes('Maria Assistente'), 'Não inclui funcionários que não são advogados');
 
-  // Verifica termos de busca do Dr. Ricardo Rossetto
-  const ricardoMonitor = monitors.find(m => m.label === 'Advogado Teste');
-  assert.ok(ricardoMonitor, 'Monitor do Ricardo encontrado');
-  assert.ok(ricardoMonitor.terms.includes('Advogado Teste'));
-  assert.ok(!ricardoMonitor.terms.includes('000001'), 'Número solto da OAB não identifica ninguém: fica fora dos termos');
-  assert.ok(ricardoMonitor.terms.includes('OAB/RS 000001'), 'Termos devem conter variação OAB/RS');
+  // Verifica termos de busca do advogado definido nas configurações
+  const settingsMonitor = monitors.find(m => m.label === 'Advogado Teste');
+  assert.ok(settingsMonitor, 'Monitor do advogado das configurações encontrado');
+  assert.ok(settingsMonitor.terms.includes('Advogado Teste'));
+  assert.ok(!settingsMonitor.terms.includes('000001'), 'Número solto da OAB não identifica ninguém: fica fora dos termos');
+  assert.ok(settingsMonitor.terms.includes('OAB/RS 000001'), 'Termos devem conter variação OAB/RS');
 });
 
 test('INPI Service - Regras de agendamento da RPI (Terças no final da tarde vs 1ª verificação)', async () => {
@@ -353,10 +353,10 @@ test('INPI Service - Conversão de ocorrência da RPI em intimação e sincroniz
     marca: { nome: 'RESERVA CONSÓRCIO' },
     despachos: [{ codigo: 'IPAS005', nome: 'Deferimento do pedido', texto: 'Pedido deferido' }],
     requerentes: [{ nome: 'RESERVA ADMINISTRADORA LTDA', pais: 'BR', uf: 'RJ' }],
-    procuradores: ['Ricardo De Luca Rossetto'],
+    procuradores: ['Advogado Monitorado Teste'],
     classes: [{ codigo: '36', edicao: '12', especificacao: 'Serviços Financeiros' }],
     revista: { numero: '2802', data: '2026-09-15' },
-    monitores: [{ label: 'Ricardo De Luca Rossetto', matchedTerms: ['RICARDO DE LUCA ROSSETTO'] }]
+    monitores: [{ label: 'Advogado Monitorado Teste', matchedTerms: ['ADVOGADO MONITORADO TESTE'] }]
   };
 
   const intimation = service.convertMatchToIntimation(sampleMatch);
@@ -366,7 +366,7 @@ test('INPI Service - Conversão de ocorrência da RPI em intimação e sincroniz
   assert.equal(intimation.treatmentStatus, 'untreated');
   assert.equal(intimation.processNumber, '938701029');
   assert.match(intimation.text, /RESERVA ADMINISTRADORA LTDA/);
-  assert.match(intimation.text, /Ricardo De Luca Rossetto/);
+  assert.match(intimation.text, /Advogado Monitorado Teste/);
   assert.match(intimation.text, /Serviços Financeiros/);
 
   const mockState = { intimations: [] };

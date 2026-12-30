@@ -1,10 +1,16 @@
 import http from 'node:http';
-import { plural } from './lib/plural.mjs';
+import { contar, plural } from './lib/plural.mjs';
 import { SPREADSHEET_LIMITS, assertSafeSpreadsheetBuffer } from './lib/spreadsheet-guard.mjs';
 import { createGracefulShutdown } from './lib/graceful-shutdown.mjs';
 import { renameWithRetry } from './lib/atomic-rename.mjs';
-import { ensurePrivateDir, ensurePrivateFileMode } from './lib/core/private-fs.mjs';
+import { ensurePrivateDir, ensurePrivateFileMode, writeFileAtomicDurable } from './lib/core/private-fs.mjs';
+import { LEGACY_ENCRYPTED_BACKUP_FORMAT, buildEncryptedBackup, decryptBackupPlaintext, invalidBackup, isEmptyBackupState, isSupportedBackupFormat, writeIsolatedRecords } from './lib/state-backup.mjs';
+import { summarizeNormalization } from './lib/legacy-state-normalizer.mjs';
+import { resolveDataDirectory } from './lib/core/cli-environment.mjs';
+import { clearConnectionSecrets, removeBrowserProfiles, resetCollectorArtifacts } from './lib/judicial/connections-reset.mjs';
+import { acquireInstanceLock as acquireManagedInstanceLock } from './lib/core/instance-lock.mjs';
 import { parseCalendar, calendarPayload as buildCalendarPayload } from './lib/core/ics-parser.mjs';
+import { todayIsoInSaoPaulo } from './lib/core/strict-date.mjs';
 import https from 'node:https';
 import { appendFile, readFile, writeFile, mkdir, stat, unlink, rename, rm, readdir, copyFile, chmod, open, statfs, realpath } from 'node:fs/promises';
 import { existsSync, constants as fsConstants, unlinkSync, rmdirSync, mkdirSync, readFileSync } from 'node:fs';
@@ -17,9 +23,9 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { SecurityManager, verifyTotp } from './lib/security.mjs';
-import { isPrivateNetworkAddress, readLimitedResponseText } from './lib/security/network-guard.mjs';
+import { isPrivateNetworkAddress, pruneRateLimitWindows, readLimitedResponseText } from './lib/security/network-guard.mjs';
 import { publicBetaStatus } from './lib/beta/feature-flags.mjs';
-import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, resolveSelectedAssistantContext } from './lib/ai-context.mjs';
+import { buildRelevantOfficeContext, buildSelectedAssistantContextMessage, isSecretOrRestrictedRecord, resolveSelectedAssistantContext, selectedContextHasSecretRecord } from './lib/ai-context.mjs';
 import { applyClientReconciliation, isKnownClientName, normalizeProcessNumber } from './js/core/client-reconciliation.js';
 import { viewFromPathname } from './js/core/routes.js';
 import { applyTaskCompletionTreatment, planTaskCompletionTreatment } from './js/core/publication-task-treatment.js';
@@ -51,12 +57,13 @@ import { createLc142HttpHandler } from './lib/http/calc-lc142-routes.mjs';
 import { createFabricaClient } from './lib/calc/fabrica.mjs';
 import { InpiService } from './lib/inpi/inpi-service.mjs';
 import { createInpiHttpHandler } from './lib/http/inpi-routes.mjs';
+import { assertJsonContentType, createRequestGuard } from './lib/http/request-guard.mjs';
 import { createHealthHttpHandler, isHealthRoute } from './lib/http/health-routes.mjs';
 import { handleAdminRoute, isAdminRoute } from './lib/http/admin-routes.mjs';
 
 import { handleStateRoute, isStateRoute, STATE_ROUTE_MISS } from './lib/http/state-routes.mjs';
 import { handleIntegrationsRoute, isIntegrationsRoute, INTEGRATIONS_ROUTE_MISS } from './lib/http/integrations-routes.mjs';
-import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS } from './lib/http/documents-routes.mjs';
+import { handleDocumentsRoute, isDocumentsRoute, DOCUMENTS_ROUTE_MISS, resolveMaxWorkspaceStorageBytes } from './lib/http/documents-routes.mjs';
 import { GOOGLE_CALENDAR_ROUTE_MISS, handleGoogleCalendarRoute, isGoogleCalendarRoute } from './lib/http/google-calendar-routes.mjs';
 import { createGoogleCalendarApi } from './lib/calendar-sync/google-calendar-api.mjs';
 import { createGoogleCalendarService } from './lib/calendar-sync/google-calendar-service.mjs';
@@ -65,7 +72,7 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -132,13 +139,13 @@ import { parseKnownIssuesStats } from './lib/admin/known-issues-stats.mjs';
 import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSummary, callCompatibleProvider } from './lib/ai/providers.mjs';
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
-import { applyPublicationWorkAction } from './lib/publications/publication-workflow.mjs';
+import { applyPublicationWorkAction, isPublicationRestricted } from './lib/publications/publication-workflow.mjs';
 import { mergeExternalIntimations } from './lib/publications/intimation-merge.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
 import { absorbedIntimationKeys, selectNewPublicationEvents } from './lib/publications/intimation-merge-engine.mjs';
-import { sanitizeRecord, sanitizeArray } from './lib/state-sanitize.mjs';
+import { sanitizeRecord, sanitizeArray, sanitizeString } from './lib/state-sanitize.mjs';
 import {
   intimationReferenceKeys,
   intimationsMayNeedCanonicalMerge,
@@ -177,6 +184,7 @@ import {
   CURRENT_DATA_VERSION,
   CURRENT_RUNTIME_SCHEMA_VERSION,
   CURRENT_UI_SCHEMA_VERSION,
+  resolveStrictSchemaVersion,
   runStateMigrations,
   validateAppState,
   applySafeDefaults,
@@ -190,7 +198,7 @@ import { publicClientAddress } from './lib/http/client-address.mjs';
 const XLSX = xlsxModule.default || xlsxModule;
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const ENV_FILE = path.join(ROOT, '.env');
+const ENV_FILE = path.resolve(process.env.ATRIUM_ENV_FILE || path.join(ROOT, '.env'));
 const COLLECTOR_ENV_FILE = path.join(ROOT, '.env.collector');
 await loadEnv(ENV_FILE);
 const CLOUD_MODE = process.env.NODE_ENV === 'production' || envFlag(process.env.JURISFLOW_CLOUD_MODE || process.env.KELLER_CLOUD_MODE);
@@ -248,7 +256,7 @@ if (!BUILD_ID) BUILD_ID = GIT_SHA.slice(0, 7);
 // Fora do beta, o estado efetivo é sempre desligado; ver lib/beta/feature-flags.mjs.
 const BETA_STATUS = publicBetaStatus(process.env);
 
-const DATA_DIR = path.resolve(process.env.JURISFLOW_DATA_DIR || process.env.KELLER_DATA_DIR || process.env.ATRIUM_DATA_DIR || path.join(ROOT, 'data'));
+const DATA_DIR = resolveDataDirectory(ROOT);
 const DEFAULT_PORTALS_FILE = existsSync(path.join(ROOT, 'collector', 'portals.json')) ? path.join(ROOT, 'collector', 'portals.json') : path.join(ROOT, 'collector', 'portals.example.json');
 const PORTALS_FILE = path.resolve(process.env.JURISFLOW_PORTALS_FILE || process.env.KELLER_PORTALS_FILE || DEFAULT_PORTALS_FILE);
 const COLLECTOR_AGENT_FILE = path.join(ROOT, 'collector', 'agent.mjs');
@@ -322,56 +330,19 @@ const asyncCommands = createAsyncCommandRegistry();
 // dois servidores no mesmo data dir causariam lost update, jobs/schedulers duplicados
 // e notificações repetidas. Fica FORA do data dir (temp por hash) para não interferir
 // em backups, quarentena e control-plane. Lock órfão (PID morto) é assumido com segurança.
-const INSTANCE_LOCK_FILE = path.join(os.tmpdir(), `atrium-instance-${createHash('sha256').update(DATA_DIR).digest('hex').slice(0, 16)}.lock`);
-const INSTANCE_TAKEOVER_LOCK = `${INSTANCE_LOCK_FILE}.takeover`;
-let instanceLockOwned = false;
+let activeInstanceLock = null;
 function releaseInstanceLock() {
-  if (!instanceLockOwned) return;
-  try {
-    if (Number(readFileSync(INSTANCE_LOCK_FILE, 'utf8').trim()) === process.pid) unlinkSync(INSTANCE_LOCK_FILE);
-  } catch {}
-  instanceLockOwned = false;
+  if (!activeInstanceLock) return;
+  try { activeInstanceLock.release(); } catch {}
+  activeInstanceLock = null;
 }
 async function acquireInstanceLock() {
-  const writeLock = async () => {
-    const handle = await open(INSTANCE_LOCK_FILE, 'wx', 0o600);
-    try { await handle.writeFile(String(process.pid), 'utf8'); } finally { await handle.close(); }
-    instanceLockOwned = true;
-  };
-  try {
-    await writeLock();
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error;
-    let takeoverOwned = false;
-    try {
-      for (let attempt = 0; attempt < 40; attempt++) {
-        try {
-          mkdirSync(INSTANCE_TAKEOVER_LOCK, { mode: 0o700 });
-          takeoverOwned = true;
-          break;
-        } catch (error) {
-          if (error?.code !== 'EEXIST' || attempt === 39) throw error;
-          await new Promise(resolve => setTimeout(resolve, 50));
-        }
-      }
-      let holderPid = 0;
-      try { holderPid = Number((await readFile(INSTANCE_LOCK_FILE, 'utf8')).trim()) || 0; } catch {}
-      if (!holderPid) throw new Error('Trava de instância sem PID verificável; recuperação automática recusada.');
-      let alive = false;
-      if (holderPid !== process.pid) {
-        try { process.kill(holderPid, 0); alive = true; } catch (probeError) { alive = probeError?.code === 'EPERM'; }
-      }
-      if (alive) {
-        // Marcador estável para o shell desktop identificar o processo que segura a trava.
-        console.error(`[ATRIUM_INSTANCE_LOCKED] pid=${holderPid}`);
-        throw new Error(`ATRIUM já está em execução neste diretório de dados (PID ${holderPid}). Encerrando para evitar perda de dados.`);
-      }
-      await unlink(INSTANCE_LOCK_FILE).catch(error => { if (error?.code !== 'ENOENT') throw error; });
-      await writeLock();
-    } finally {
-      if (takeoverOwned) rmdirSync(INSTANCE_TAKEOVER_LOCK);
+  activeInstanceLock = await acquireManagedInstanceLock(DATA_DIR, {
+    onLocked: holderPid => {
+      // Marcador estável para o shell desktop identificar o processo que segura a trava.
+      console.error(`[ATRIUM_INSTANCE_LOCKED] pid=${holderPid}`);
     }
-  }
+  });
   process.on('exit', releaseInstanceLock);
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => {
@@ -506,10 +477,15 @@ async function clearJevSecret() {
   await rm(jevSecretsFile(), { force: true });
 }
 
+function readWorkspaceJevApiKeyFromEnv() {
+  if (currentWorkspaceId() !== security.state.defaultWorkspaceId) return '';
+  return readJevApiKeyFromEnv();
+}
+
 async function readJevApiKey() {
-  // A chave é a do escritório (cofre local) ou a do ambiente. Não existe chave global de instalação.
+  // A chave é a do escritório (cofre local) ou a do ambiente (somente workspace padrão).
   const secret = await readJevSecret();
-  return secret?.apiKey || readJevApiKeyFromEnv();
+  return secret?.apiKey || readWorkspaceJevApiKeyFromEnv();
 }
 
 function hashTaskText(value) {
@@ -526,7 +502,7 @@ function hashTaskHistory(history) {
 
 async function readJevKeyStatus() {
   const workspace = await readJevSecret();
-  const fromEnv = readJevApiKeyFromEnv();
+  const fromEnv = readWorkspaceJevApiKeyFromEnv();
   const source = workspace?.apiKey ? 'workspace' : (fromEnv ? 'env' : 'none');
   return {
     ok: true,
@@ -557,7 +533,13 @@ async function testJevKey(apiKey = null) {
     usage: payload?.usage || null
   };
 }
-let aiSecretsIssue = null;
+const aiSecretsIssueByWorkspace = new Map();
+function getAiSecretsIssue() { return aiSecretsIssueByWorkspace.get(currentWorkspaceId()) || null; }
+function setAiSecretsIssue(issue) {
+  const key = currentWorkspaceId();
+  if (issue) aiSecretsIssueByWorkspace.set(key, issue);
+  else aiSecretsIssueByWorkspace.delete(key);
+}
 function feedbackFile() { return path.join(workspaceDataDirectory(), 'feedback', 'beta-feedback.json'); }
 function integrationsFile() { return path.join(workspaceDataDirectory(), 'judicial-integrations.json'); }
 function portalPreferencesFile() { return path.join(workspaceDataDirectory(), 'judicial-portal-preferences.json'); }
@@ -631,8 +613,8 @@ async function judicialOrchestratorForCurrentWorkspace() {
         securityManager: security,
         portalsConfig: defaultPortalsList,
         credentialManagerOptions: workspaceId === security.state.defaultWorkspaceId
-          ? {}
-          : { allowLegacyRootFallback: false, allowEnvironmentFallback: false }
+          ? { workspaceId }
+          : { workspaceId, allowLegacyRootFallback: false, allowEnvironmentFallback: false }
       });
       await instance.init();
       instance.setPortals((await readPortalConfiguration()).portals);
@@ -839,7 +821,7 @@ async function emailServiceForCurrentWorkspace() {
   const workspaceId = currentWorkspaceId();
   if (!emailServiceInstances.has(workspaceId)) {
     emailServiceInstances.set(workspaceId, (async () => {
-      const instance = new EmailService({ dataDirectory: workspaceDataDirectory(workspaceId), securityManager: security });
+      const instance = new EmailService({ dataDirectory: workspaceDataDirectory(workspaceId), securityManager: security, workspaceId });
       await instance.init();
       return instance;
     })());
@@ -918,6 +900,7 @@ const notificationWorker = new NotificationWorker({
     }
     return Array.from(notificationDatabases.values());
   },
+  isWorkspaceFenced: wsId => factoryResetWorkspaces.has(wsId),
   provider: resendProvider,
   pollIntervalMs: 10000,
   claimBatchSize: 10
@@ -1103,7 +1086,8 @@ async function createWorkspaceFactoryResetService(session, req) {
       username: session.username,
       workspaceId,
       password: proof?.password,
-      code: proof?.code
+      code: proof?.code,
+      remoteAddress: publicClientAddress(req)
     }),
     adapters: [coordinationAdapter]
   });
@@ -1143,10 +1127,15 @@ const calcSource = createCalcSource();
 const fabricaCalculos = createFabricaClient({ apiKey: () => process.env.FC_API_KEY || '' });
 const sendCalcBinary = (res, status, bytes, headers = {}) => {
   applySecurityHeaders(res);
-  res.writeHead(status, { ...apiContractHeaders(), ...headers, 'Content-Length': bytes.length });
+  res.writeHead(status, {
+    ...apiContractHeaders(),
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    ...headers,
+    'Content-Length': bytes.length
+  });
   res.end(bytes);
 };
-const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary });
+const handleCalcRequest = createCalcHttpHandler({ source: calcSource, assertAuthenticated, readJson, json, fabrica: fabricaCalculos, sendBinary: sendCalcBinary, readAppStateEnvelope, withDocumentProcessingSlot });
 // Perfil previdenciário LC 142/2013 de grau constante: rotas NOVAS, montadas antes
 // das rotas genéricas de cálculo para que o prefixo específico prevaleça.
 const handleLc142Request = createLc142HttpHandler({
@@ -1191,6 +1180,11 @@ const handleTjrsSidecarRequest = createTjrsSidecarHttpHandler({
   documentStorage,
   credentialManager: workspaceCredentialManager,
   canAccessProcess: isProcessAllowedForSession,
+  canQueryUnregisteredCnj: session => (
+    ['admin', 'master_admin'].includes(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'processes.create')
+  ),
   // H3: o sidecar é físico/global e indexado por CNJ; para workspace não-default
   // exigimos a chave de acesso do processo antes de servir snapshot cacheado.
   requireAccessKeyForPreview: () => currentWorkspaceId() !== security.state.defaultWorkspaceId,
@@ -1213,9 +1207,32 @@ async function omniServicesForCurrentWorkspace() {
   return omniServiceInstances.get(workspaceId);
 }
 await omniServicesForCurrentWorkspace();
+const canUseOmniJudicialLookup = session => (
+  !isInternWorkspaceRestricted(session)
+  && !isSecretaryWorkspaceRestricted(session)
+  && (
+    ['admin', 'master_admin'].includes(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'processes.create')
+    || security.hasOfficePermission(session, 'processes.update')
+    || security.hasOfficePermission(session, 'integrations.manage')
+  )
+);
 const handleOmniRequest = createOmniHttpHandler({
   resolveServices: omniServicesForCurrentWorkspace,
   assertAuthenticated,
+  assertAdmin,
+  canManageWatchlist: session => (
+    !isInternWorkspaceRestricted(session)
+    && !isSecretaryWorkspaceRestricted(session)
+    && (
+      ['admin', 'master_admin'].includes(session?.role)
+      || security.hasOfficePermission(session, 'office.manage')
+      || security.hasOfficePermission(session, 'processes.create')
+      || security.hasOfficePermission(session, 'processes.update')
+    )
+  ),
+  canUseExternalLookup: canUseOmniJudicialLookup,
   readJson,
   readStateEnvelope: readAppStateEnvelope,
   saveState: saveAppStateDirect,
@@ -1253,6 +1270,16 @@ function projectStateForSession(state, session) {
   let projected = filterPrivateScopeState(state, session, { teams });
   if (accessMode === 'enforced') projected = filterOfficeState(projected, session, { teams });
   projected = filterSecretaryRestrictedState(projected, session);
+  const canViewCalendarUrl = isPrivilegedRole(session.role)
+    || session.isPrincipal === true
+    || (typeof security.hasOfficePermission === 'function' && security.hasOfficePermission(session, 'office.manage'));
+  if (projected && typeof projected === 'object' && projected.settings && typeof projected.settings === 'object' && !canViewCalendarUrl) {
+    const nextSettings = { ...projected.settings };
+    nextSettings.calendarConfigured = Boolean(nextSettings.calendarUrl || nextSettings.externalCalendarUrl || nextSettings.calendarConfigured);
+    delete nextSettings.calendarUrl;
+    delete nextSettings.externalCalendarUrl;
+    projected = { ...projected, settings: nextSettings };
+  }
   return projected;
 }
 
@@ -1270,11 +1297,10 @@ function projectRuntimeForSession(runtime, session, state) {
   const processIndex = buildProcessIndex([...(state?.processes || []), ...(runtime.processes || [])]);
   const contactIndex = buildContactIndex(state?.contacts);
   const termsById = monitoringTermsById(state?.terms);
+  const scopeIndices = { termsById, processIndex, contactIndex };
   const keep = (record, predicate) => {
     if (!record || typeof record !== 'object') return true;
-    if (isSuppressedRecord(record)) return false;
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, record, scopeIndices)) return false;
     if (accessMode === 'enforced' && typeof predicate === 'function') return predicate(record);
     return true;
   };
@@ -1319,9 +1345,7 @@ function projectClientLinksForSession(links, session, appState) {
     const number = String(link?.processNumber || link?.process || '').trim();
     const process = processIndex.get(number) || processIndex.get(digits(number)) || null;
     if (!process) return false;
-    if (isSuppressedRecord(process)) return false;
-    const owner = privateOwnerForRecord(process, { termsById, processIndex });
-    if (owner && !ownerMatchesUser(owner, session)) return false;
+    if (!privateScopeAllowed(session, process, { termsById, processIndex })) return false;
     if (accessMode === 'enforced' && !canAccessProcess(session, process, teams)) return false;
     return true;
   });
@@ -1350,10 +1374,8 @@ function filterRequestedContextByAccess(state, requestedContext, session) {
     delete requested.calculation;
   }
   // Espelha a leitura: escopo privado sempre; RBAC de escritório só em `enforced`.
-  const privateAllowed = record => {
-    const owner = privateOwnerForRecord(record, { termsById, processIndex, contactIndex });
-    return !owner || ownerMatchesUser(owner, session);
-  };
+  const scopeIndices = { termsById, processIndex, contactIndex };
+  const privateAllowed = record => privateScopeAllowed(session, record, scopeIndices);
   const enforcedOnly = predicate => record => privateAllowed(record) && (accessMode !== 'enforced' || predicate(record));
   const predicates = {
     process: enforcedOnly(record => canAccessProcess(session, record, teams)),
@@ -1477,6 +1499,22 @@ function assertCanUseAi(session) {
   );
 }
 
+function assertCanDeleteDocument(session, document = null) {
+  if (isPrivilegedRole(session?.role)
+    || security.hasOfficePermission(session, 'office.manage')
+    || security.hasOfficePermission(session, 'documents.delete')) {
+    return;
+  }
+  const privateOwner = String(document?.privateOwnerUserId || document?.ownerUserId || '').trim();
+  if (document?.scope === 'private' && privateOwner && ownerMatchesUser(privateOwner, session)) {
+    return;
+  }
+  throw Object.assign(
+    new Error('Seu perfil não tem permissão para excluir ou restaurar documentos.'),
+    { statusCode: 403 }
+  );
+}
+
 const handleLegalIntelligenceRequest = legalIntelligenceService
   ? createLegalIntelligenceHttpHandler({
     service: legalIntelligenceService,
@@ -1520,6 +1558,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
   assertRevision: assertDocumentRevision,
   resolveIntimationAlias,
   security,
+  hasAiPlan: () => isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1',
   triageStore: { read: readPublicationTriageStore, write: savePublicationTriageStore },
   taskTriageStore: { read: readTaskTriageStore, write: saveTaskTriageStore },
   taskRiskStore: { read: readTaskRiskStore, write: saveTaskRiskStore },
@@ -1536,7 +1575,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
     return resolveClassifierDecision({
       jev: async () => {
         const viaJev = await classifierJevDecision({ state, schemaId: schema });
-        if (viaJev) lastJevFailure = null;
+        if (viaJev) setLastJevFailure(null);
         return viaJev;
       },
       provider: () => classifierProviderDecision({ state, schemaId: schema, sourceText }),
@@ -1548,7 +1587,7 @@ const handleAiClassifierRequest = createAiClassifierHttpHandler({
         timeoutMs: 60000
       }),
       onDegrade: failure => {
-        lastJevFailure = failure;
+        setLastJevFailure(failure);
         console.warn(`[AiClassifier] JEV indisponível (${failure.code}) - seguindo para o provedor do escritório (modo degradado declarado).`);
       }
     });
@@ -1665,6 +1704,18 @@ function stateHealth(workspaceId = currentWorkspaceId()) {
   return workspaceStateHealth.get(key);
 }
 
+const MAX_OFFICE_LOGO_DATA_URL_LENGTH = 1_400_000;
+
+function resolveServerBaseUrl() {
+  const configured = String(process.env.ATRIUM_BASE_URL || process.env.ATRIUM_APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const bound = typeof server?.address === 'function' ? server.address() : null;
+  const rawHost = (bound && typeof bound === 'object' && bound.address) ? String(bound.address) : String(HOST || '127.0.0.1');
+  const safeHost = rawHost === '0.0.0.0' || rawHost === '::' ? '127.0.0.1' : (rawHost.includes(':') ? `[${rawHost}]` : rawHost);
+  const safePort = (bound && typeof bound === 'object' && bound.port) ? bound.port : PORT;
+  return `http://${safeHost}:${safePort}`;
+}
+
 const GOOGLE_CALENDAR_TEST_MODE = process.env.ATRIUM_ALLOW_INSECURE_TEST_ENV === 'true';
 const googleCalendarSync = createGoogleCalendarService({
   api: createGoogleCalendarApi({
@@ -1688,9 +1739,11 @@ const googleCalendarSync = createGoogleCalendarService({
     const user = (security.listUsers(workspaceId) || []).find(item => item.id === userId || item.username === userId);
     return user ? { ...user, workspaceId } : null;
   },
-  redirectUriFor: req => (GOOGLE_CALENDAR_TEST_MODE
-    ? `http://${req.headers.host}/api/google-calendar/callback`
-    : String(process.env.GOOGLE_CALENDAR_REDIRECT_URI || `${(process.env.ATRIUM_BASE_URL || `http://${req.headers.host}`).replace(/\/+$/, '')}/api/google-calendar/callback`)),
+  redirectUriFor: () => {
+    const explicitRedirect = String(process.env.GOOGLE_CALENDAR_REDIRECT_URI || '').trim();
+    if (!GOOGLE_CALENDAR_TEST_MODE && explicitRedirect) return explicitRedirect;
+    return `${resolveServerBaseUrl()}/api/google-calendar/callback`;
+  },
   log: (...args) => console.warn('[GoogleAgenda]', ...args)
 });
 
@@ -1760,6 +1813,7 @@ async function ensureRuntimeSecrets(file, { cloudMode = false } = {}) {
     return;
   }
   const generated = [];
+  const generatedKeys = new Set();
   const specs = [
     ['AUTH_SESSION_SECRET', () => randomBytes(48).toString('base64url')],
     ['AUTH_ENCRYPTION_KEY', () => randomBytes(32).toString('base64')],
@@ -1768,12 +1822,25 @@ async function ensureRuntimeSecrets(file, { cloudMode = false } = {}) {
   for (const [key, create] of specs) {
     const current = process.env[key];
     if (!current || /troque|gerad|exemplo/i.test(current)) {
-      const value = create(); process.env[key] = value; generated.push(`${key}=${value}`);
+      const value = create();
+      process.env[key] = value;
+      generated.push(`${key}=${value}`);
+      generatedKeys.add(key);
     }
   }
   if (!generated.length) return;
   const preamble = existsSync(file) ? '\n' : '# Segredos locais gerados automaticamente. Nunca envie este arquivo ao GitHub.\n';
-  await appendFile(file, `${preamble}${generated.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    await appendFile(file, `${preamble}${generated.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  } catch (error) {
+    const isReadOnlyFs = error?.code === 'EACCES' || error?.code === 'EROFS' || error?.code === 'EPERM';
+    const durableSecretsAlreadyInEnv = !generatedKeys.has('AUTH_SESSION_SECRET') && !generatedKeys.has('AUTH_ENCRYPTION_KEY');
+    if (isReadOnlyFs && durableSecretsAlreadyInEnv) {
+      console.warn(`[ATRIUM] Arquivo ${file} não é gravável (${error.code}); mantendo ${[...generatedKeys].join(', ')} apenas em memória nesta execução.`);
+      return;
+    }
+    throw error;
+  }
 }
 
 function invalidRuntime(reason) {
@@ -1930,8 +1997,7 @@ async function createPreMigrationBackup(rawEncryptedEnvelope) {
   await ensurePrivateDir(dir, { ancestors: [path.dirname(dir)] });
   const filename = `pre-migration-${new Date().toISOString().replace(/[:.]/g, '-')}.atrium-backup`;
   const targetPath = path.join(dir, filename);
-  await writeFile(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2), { encoding: 'utf8', mode: 0o600 });
-  await ensurePrivateFileMode(targetPath);
+  await writeFileAtomicDurable(targetPath, JSON.stringify(rawEncryptedEnvelope, null, 2));
   return targetPath;
 }
 
@@ -1986,8 +2052,23 @@ async function initServerState() {
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
-  const foundVersion = Number(decryptedState.schemaVersion ?? decryptedState.version ?? 1);
+  const rawVersion = Object.prototype.hasOwnProperty.call(decryptedState, 'schemaVersion') && decryptedState.schemaVersion !== undefined
+    ? decryptedState.schemaVersion
+    : (Object.prototype.hasOwnProperty.call(decryptedState, 'version') && decryptedState.version !== undefined ? decryptedState.version : 1);
+  const foundVersion = resolveStrictSchemaVersion(decryptedState);
   const legacyAiKeyBeforeStateMigration = String(decryptedState?.settings?.geminiApiKey || '').trim();
+
+  if (!Number.isInteger(foundVersion) || foundVersion < 0) {
+    const corruptFile = await quarantineCorruptState(rawText, 'INVALID_SCHEMA_VERSION');
+    stateHealth().status = 'RECOVERY_REQUIRED';
+    stateHealth().recoveryDetails = {
+      reason: 'INVALID_SCHEMA_VERSION',
+      file: corruptFile,
+      error: `Versão de schema inválida no estado persistido (${String(rawVersion)}).`,
+      at: new Date().toISOString()
+    };
+    return { status: stateHealth().status, details: stateHealth().recoveryDetails };
+  }
 
   if (foundVersion > CURRENT_SCHEMA_VERSION) {
     stateHealth().status = 'FUTURE_SCHEMA_ERROR';
@@ -2000,7 +2081,19 @@ async function initServerState() {
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
   }
 
-  if (foundVersion < CURRENT_SCHEMA_VERSION) {
+  // Schema corrente com registro fora da regra passa pelo mesmo caminho tolerante: cópia
+  // prévia, normalização e isolamento só do registro com problema.
+  let strictProblem = null;
+  if (foundVersion === CURRENT_SCHEMA_VERSION) {
+    try {
+      validateAppState(decryptedState, CURRENT_SCHEMA_VERSION);
+    } catch (error) {
+      strictProblem = error;
+      console.warn(`[ATRIUM Persistência]: Registro fora da regra ao abrir o acervo. ${error.message}`);
+    }
+  }
+
+  if (foundVersion < CURRENT_SCHEMA_VERSION || strictProblem) {
     try {
       await createPreMigrationBackup(envelope);
     } catch (backupErr) {
@@ -2015,12 +2108,24 @@ async function initServerState() {
     } catch (migErr) {
       const corruptFile = await quarantineCorruptState(rawText, 'MIGRATION_EXECUTION_ERROR');
       stateHealth().status = 'RECOVERY_REQUIRED';
-      stateHealth().recoveryDetails = { reason: 'MIGRATION_FAILED', file: corruptFile, error: migErr.message, at: new Date().toISOString() };
+      stateHealth().recoveryDetails = {
+        reason: strictProblem ? 'VALIDATION_FAILED' : 'MIGRATION_FAILED',
+        file: corruptFile,
+        error: migErr.message,
+        ...(migErr.collection ? { collection: migErr.collection, recordId: migErr.recordId } : {}),
+        at: new Date().toISOString()
+      };
       return { status: stateHealth().status, details: stateHealth().recoveryDetails };
     }
 
     try {
+      const isolatedFile = await writeIsolatedRecords(migrationResult.isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
+      if (migrationResult.adjustments.length > 0) {
+        console.warn(`[ATRIUM Persistência]: ${contar(migrationResult.adjustments.length, 'ajuste', 'ajustes')} em registros antigos ao abrir o acervo: ${summarizeNormalization(migrationResult, 50)}.`
+          + (isolatedFile ? ` ${contar(migrationResult.isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}.` : ''));
+      }
       const aiMigration = await extractLegacyAiKeyForStartup(migrationResult.state, legacyAiKeyBeforeStateMigration);
+      validateAppState(aiMigration.state, CURRENT_SCHEMA_VERSION);
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
       stateHealth().lastMigrationAt = aiMigration.state.migratedAt;
       stateHealth().status = 'READY';
@@ -2042,7 +2147,7 @@ async function initServerState() {
   try {
     validateAppState(decryptedState, CURRENT_SCHEMA_VERSION);
   } catch (valErr) {
-    const corruptFile = await quarantineCorruptState(rawText, 'VALIDATION_FAILED');
+    const corruptFile = await quarantineCorruptState(rawText, 'VALIDATION_ERROR');
     stateHealth().status = 'RECOVERY_REQUIRED';
     stateHealth().recoveryDetails = { reason: 'VALIDATION_FAILED', file: corruptFile, error: valErr.message, at: new Date().toISOString() };
     return { status: stateHealth().status, details: stateHealth().recoveryDetails };
@@ -2050,6 +2155,7 @@ async function initServerState() {
 
   try {
     const aiMigration = await extractLegacyAiKeyForStartup(decryptedState);
+    validateAppState(aiMigration.state, CURRENT_SCHEMA_VERSION);
     if (aiMigration.migrated) {
       await saveAppStateDirect(aiMigration.state, envelope.revision || envelope.updatedAt || null);
     }
@@ -2095,7 +2201,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   value.dataVersion = CURRENT_DATA_VERSION;
 
   validateAppState(value, CURRENT_SCHEMA_VERSION);
-  value = applySafeDefaults(value);
+  value = applySafeDefaults(value, { inPlace: true });
   if (Array.isArray(value.processes)) value.processes = collapseDuplicateProcessRows(value.processes);
 
   const current = options.currentEnvelope ?? await readAppStateEnvelope();
@@ -2105,12 +2211,28 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   if (current.state !== value && current.state?.audit && Array.isArray(current.state.audit)) {
     const mergedAudit = [...(value.audit || [])];
     for (const entry of current.state.audit) {
-      if (!mergedAudit.some(m => (m.id && m.id === entry.id) || (m.at && m.at === entry.at))) {
-        mergedAudit.push(entry);
-      }
+      if (!entry) continue;
+      const duplicate = mergedAudit.some(m => {
+        if (!m) return false;
+        if (m.id && entry.id) return m.id === entry.id;
+        return !m.id && !entry.id && (m.at || m.timestamp) && (m.at || m.timestamp) === (entry.at || entry.timestamp) && m.action === entry.action;
+      });
+      if (!duplicate) mergedAudit.push(entry);
     }
-    mergedAudit.sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime());
-    value.audit = mergedAudit.slice(0, 1000);
+    const auditTime = item => {
+      const ts = Date.parse(item?.at || item?.timestamp || 0);
+      return Number.isFinite(ts) ? ts : 0;
+    };
+    mergedAudit.sort((a, b) => auditTime(b) - auditTime(a));
+    // Separa cota protegida para eventos server-side/admin de forma que um flood
+    // de entradas geradas pelo cliente nunca evicte a trilha de auditoria oficial.
+    const isClientEntry = item => item?.source === 'client';
+    const allProtected = mergedAudit.filter(item => !isClientEntry(item));
+    const allClient = mergedAudit.filter(isClientEntry);
+    const clientEntries = allClient.slice(0, Math.min(300, Math.max(0, 1000 - Math.min(700, allProtected.length))));
+    const maxProtected = Math.max(700, 1000 - clientEntries.length);
+    const protectedEntries = allProtected.slice(0, maxProtected);
+    value.audit = [...protectedEntries, ...clientEntries].sort((a, b) => auditTime(b) - auditTime(a)).slice(0, 1000);
   }
 
   const stateDirectory = workspaceDataDirectory();
@@ -2126,16 +2248,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
   };
 
   const stateFile = appStateFile();
-  const tmpFile = `${stateFile}.tmp-${randomBytes(6).toString('hex')}`;
-  try {
-    await writeFile(tmpFile, JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await ensurePrivateFileMode(tmpFile);
-    // Windows: antivírus/indexador podem segurar o destino por instantes (EPERM/EBUSY).
-    await renameWithRetry(tmpFile, stateFile);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomicDurable(stateFile, JSON.stringify(envelope));
 
   invalidatePublicAppStateCache(workspaceDataDirectory());
   stateHealth().status = 'READY';
@@ -2168,19 +2281,48 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       throw Object.assign(new Error('Estado da aplicação inválido.'), { statusCode: 400 });
     }
     if (value.settings && typeof value.settings === 'object') delete value.settings.geminiApiKey;
-    const current = await readAppStateEnvelope();
+    const current = options.currentEnvelope ?? await readAppStateEnvelope();
     // Financeiro segregado: `createdByUserId` é carimbado pelo servidor com o ator
     // autenticado; o corpo do cliente nunca define autor nem vínculo órfão.
     const actorUserId = String(session?.id || session?.username || '');
-    const financeProcessIndex = buildProcessIndex(current.state?.processes);
+    const financeProcessIndex = buildProcessIndex(Array.isArray(value.processes) ? value.processes : current.state?.processes);
+    const financeContactIndex = buildContactIndex(Array.isArray(value.contacts) ? value.contacts : current.state?.contacts);
     for (const name of FINANCE_COLLECTIONS) {
       if (Array.isArray(value[name])) {
+        const previousRulesById = name === 'officeImportRules'
+          ? new Map((current.state?.officeImportRules || []).map(rule => [String(rule?.id || ''), rule]))
+          : null;
+        const incomingRuleLinks = name === 'officeImportRules'
+          ? value[name].map(rule => ({
+            id: String(rule?.id || ''),
+            rawLink: typeof rule?.linkId === 'string' ? rule.linkId.trim() : ''
+          }))
+          : null;
         value[name] = normalizeFinanceEntries({
           entries: value[name],
           previousEntries: current.state?.[name],
           actorUserId,
-          processIndex: financeProcessIndex
+          processIndex: financeProcessIndex,
+          contactIndex: financeContactIndex,
+          user: session,
+          collectionName: name
         });
+        if (name === 'officeImportRules' && canWriteFinancial(session) && incomingRuleLinks) {
+          for (let idx = 0; idx < value[name].length; idx += 1) {
+            const rawLink = incomingRuleLinks[idx]?.rawLink || '';
+            const ruleId = incomingRuleLinks[idx]?.id || '';
+            const normalizedLink = typeof value[name][idx]?.linkId === 'string' ? value[name][idx].linkId : '';
+            const previousLink = String(previousRulesById?.get(ruleId)?.linkId || '').trim();
+            if ((rawLink.startsWith('process:') || rawLink.startsWith('contact:'))
+              && !normalizedLink
+              && rawLink !== previousLink) {
+              throw Object.assign(
+                new Error('Regra de importação financeira aponta para processo ou contato inexistente ou sem permissão.'),
+                { statusCode: 400 }
+              );
+            }
+          }
+        }
       }
     }
     // Gravar lançamento ou regra financeira exige `finance.write` (ou `office.manage`).
@@ -2248,7 +2390,22 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       }
       value.settings = baseSettings;
     }
+    if (value.settings.officeLogo !== undefined && value.settings.officeLogo !== null && value.settings.officeLogo !== '') {
+      if (typeof value.settings.officeLogo !== 'string') {
+        throw Object.assign(new Error('O logotipo do escritório deve ser uma imagem PNG, JPEG ou WebP em base64 de até 1 MB.'), { statusCode: 400 });
+      }
+      const normalizedLogo = value.settings.officeLogo.trim();
+      if (normalizedLogo && (!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(normalizedLogo) || normalizedLogo.length > MAX_OFFICE_LOGO_DATA_URL_LENGTH)) {
+        throw Object.assign(new Error('O logotipo do escritório deve ser uma imagem PNG, JPEG ou WebP em base64 de até 1 MB.'), { statusCode: 400 });
+      }
+      value.settings.officeLogo = normalizedLogo;
+    }
     value.settings.documentNamingTemplate = String(current.state?.settings?.documentNamingTemplate || '');
+    const officialCalendarUrl = String(current.state?.settings?.calendarUrl || '');
+    const officialExternalCalendarUrl = String(current.state?.settings?.externalCalendarUrl || officialCalendarUrl);
+    value.settings.calendarUrl = officialCalendarUrl;
+    value.settings.externalCalendarUrl = officialExternalCalendarUrl;
+    value.settings.calendarConfigured = Boolean(officialCalendarUrl || officialExternalCalendarUrl || current.state?.settings?.calendarConfigured);
     value.settings.deadlineMode = value.settings.deadlineMode === 'manual' ? 'manual' : 'auto';
 
     // Aliases de fusão são server-authoritative: o flush do navegador não remove o
@@ -2340,7 +2497,7 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     }
     const newEntries = submittedAudit
       .filter(entry => entry && !previousKeys.has(entry.id || `${entry.at || ''}|${entry.action || ''}`))
-      .slice(0, 100)
+      .slice(0, 25)
       .map(entry => ({
         id: typeof entry.id === 'string' && entry.id.length <= 100
           ? entry.id
@@ -2348,9 +2505,14 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         at: new Date().toISOString(),
         action: String(entry.action || 'Alteração de dados').slice(0, 160),
         detail: String(entry.detail || '').slice(0, 500),
-        actor
+        actor,
+        source: 'client'
       }));
-    value.audit = [...mergeAuditEntries, ...newEntries, ...previousAudit].slice(0, 1000);
+    const protectedPrevious = previousAudit.filter(entry => entry?.source !== 'client');
+    const clientPrevious = previousAudit.filter(entry => entry?.source === 'client');
+    const keptServer = [...mergeAuditEntries.map(e => ({ ...e, source: e.source || 'server' })), ...protectedPrevious].slice(0, 700);
+    const keptClient = [...newEntries, ...clientPrevious].slice(0, Math.min(300, Math.max(0, 1000 - keptServer.length)));
+    value.audit = [...keptServer, ...keptClient];
     let saved;
     try {
       saved = await saveAppStateDirectUnlocked(value, expectedRevision, { currentEnvelope: current });
@@ -2446,7 +2608,7 @@ async function readAiSecrets() {
       } catch {
         backup = '';
       }
-      aiSecretsIssue = { code: 'SECRETS_UNREADABLE', at: issuedAt, backup };
+      setAiSecretsIssue({ code: 'SECRETS_UNREADABLE', at: issuedAt, backup });
       console.warn('[ATRIUM IA] Credenciais de IA ilegíveis: arquivo movido para quarentena com backup preservado.');
       return { providers: {}, activeProvider: null };
     }
@@ -2465,7 +2627,7 @@ async function saveAiSecrets(secrets) {
     updatedAt: new Date().toISOString()
   };
   await writePrivateJsonAtomically(aiSecretsFile(), envelope);
-  aiSecretsIssue = null;
+  setAiSecretsIssue(null);
 }
 
 // Testa a chave com o provedor antes de gravar: chave que não responde nunca substitui a anterior.
@@ -2612,7 +2774,13 @@ async function classifierProviderDecision({ state, schemaId, sourceText = null }
   return { ...parsed, usage: result?.usage || null, provider: provider.id, transport: 'provider-degraded' };
 }
 
-let lastJevFailure = null;
+const lastJevFailureByWorkspace = new Map();
+function getLastJevFailure() { return lastJevFailureByWorkspace.get(currentWorkspaceId()) || null; }
+function setLastJevFailure(failure) {
+  const key = currentWorkspaceId();
+  if (failure) lastJevFailureByWorkspace.set(key, failure);
+  else lastJevFailureByWorkspace.delete(key);
+}
 
 const HEADLESS_PROBE_CACHE_TTL_MS = 60_000;
 const HEADLESS_PROBE_TIMEOUT_MS = 2_000;
@@ -2621,10 +2789,11 @@ const headlessProbeCache = new Map();
 async function classifierAvailability() {
   const jevKey = await readJevApiKey().catch(() => '');
   if (jevKey) {
-    if (lastJevFailure) {
+    const failure = getLastJevFailure();
+    if (failure) {
       return {
         ok: true,
-        reason: `modelo de decisão JEV indisponível (${lastJevFailure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
+        reason: `modelo de decisão JEV indisponível (${failure.code}) - usando o provedor de IA do escritório (modo degradado declarado)`
       };
     }
     return { ok: true, reason: 'modelo de decisão JEV (typesafe/jev) via Provider API' };
@@ -2748,6 +2917,7 @@ const errorReportWindows = new Map();
 function enforceErrorReportRateLimit(workspaceId) {
   const key = String(workspaceId || 'local');
   const current = Date.now();
+  pruneRateLimitWindows(errorReportWindows, current, 3_600_000, 1000);
   const bucket = errorReportWindows.get(key);
   const window = !bucket || current - bucket.startedAt >= 3_600_000 ? { startedAt: current, count: 0 } : bucket;
   window.count += 1;
@@ -2919,6 +3089,9 @@ const AI_ATTACHMENT_MAX_BYTES = 20_000_000;
 // limite seguro de persistência"). É limite de transporte, não de conteúdo: cada coleção
 // continua validada por `validateAppState` (máx. 100k itens e caps por domínio).
 const MAX_CLIENT_STATE_BYTES = 16_000_000;
+// O backup embute o estado cifrado em base64 (4/3 do tamanho). A folga cobre o envelope, os
+// campos de confirmação e o que o servidor acrescenta ao estado ao salvar.
+const MAX_BACKUP_RESTORE_BYTES = Math.ceil(MAX_CLIENT_STATE_BYTES * 4 / 3) + 2 * 1024 * 1024;
 const AI_ATTACHMENT_TTL_MS = Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS) > 0
   ? Number(process.env.ATRIUM_AI_ATTACHMENT_TTL_MS)
   : 60 * 60 * 1000;
@@ -2928,6 +3101,7 @@ const aiAttachmentWindows = new Map();
 function enforceAiAttachmentRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiAttachmentWindows, now, 60_000, 1000);
   const current = aiAttachmentWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
@@ -2942,12 +3116,78 @@ const aiChatWindows = new Map();
 function enforceAiChatRateLimit(req) {
   const key = publicClientAddress(req) || 'local';
   const now = Date.now();
+  pruneRateLimitWindows(aiChatWindows, now, 60_000, 1000);
   const current = aiChatWindows.get(key);
   const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
   bucket.count += 1;
   aiChatWindows.set(key, bucket);
   if (bucket.count > 30) {
     throw Object.assign(new Error('Limite temporário de mensagens do assistente atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const spreadsheetImportWindows = new Map();
+
+function enforceSpreadsheetImportRateLimit(req, session) {
+  const key = `${String(session?.id || session?.username || 'anon')}:${publicClientAddress(req) || 'local'}`;
+  const now = Date.now();
+  pruneRateLimitWindows(spreadsheetImportWindows, now, 60_000, 1000);
+  const current = spreadsheetImportWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  spreadsheetImportWindows.set(key, bucket);
+  if (bucket.count > 20) {
+    throw Object.assign(new Error('Limite temporário de importações de planilha atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const resendWebhookWindows = new Map();
+const MAX_RESEND_WEBHOOKS_PER_MINUTE = 20;
+
+function enforceResendWebhookRateLimit(req) {
+  const key = publicClientAddress(req) || 'local';
+  const now = Date.now();
+  pruneRateLimitWindows(resendWebhookWindows, now, 60_000, 1000);
+  const current = resendWebhookWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  resendWebhookWindows.set(key, bucket);
+  if (bucket.count > MAX_RESEND_WEBHOOKS_PER_MINUTE) {
+    throw Object.assign(new Error('Limite temporário de webhooks atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+const docProcessingWindows = new Map();
+const docProcessingInFlight = new Map();
+const MAX_DOC_PROCESSING_PER_MINUTE = 30;
+const MAX_DOC_PROCESSING_CONCURRENT = 3;
+
+function enforceDocumentProcessingRateLimit(req) {
+  const key = publicClientAddress(req) || 'local';
+  const now = Date.now();
+  pruneRateLimitWindows(docProcessingWindows, now, 60_000, 1000);
+  const current = docProcessingWindows.get(key);
+  const bucket = !current || now - current.startedAt >= 60_000 ? { startedAt: now, count: 0 } : current;
+  bucket.count += 1;
+  docProcessingWindows.set(key, bucket);
+  if (bucket.count > MAX_DOC_PROCESSING_PER_MINUTE) {
+    throw Object.assign(new Error('Limite temporário de processamento documental atingido. Aguarde um minuto.'), { statusCode: 429 });
+  }
+}
+
+async function withDocumentProcessingSlot(workspaceId, fn) {
+  const key = String(workspaceId || 'default');
+  const active = Number(docProcessingInFlight.get(key) || 0);
+  if (active >= MAX_DOC_PROCESSING_CONCURRENT) {
+    throw Object.assign(new Error('Muitas operações simultâneas de processamento documental neste escritório. Aguarde instantes e tente novamente.'), { statusCode: 429 });
+  }
+  docProcessingInFlight.set(key, active + 1);
+  try {
+    return await fn();
+  } finally {
+    const next = Number(docProcessingInFlight.get(key) || 1) - 1;
+    if (next <= 0) docProcessingInFlight.delete(key);
+    else docProcessingInFlight.set(key, next);
   }
 }
 
@@ -3012,10 +3252,12 @@ async function saveAiAttachment({ binary, name, session }) {
   const extractionStartedAt = Date.now();
   let extraction;
   try {
-    extraction = await documentIntelligence.extractText(binary, {
-      mime: kind === 'pdf' ? 'application/pdf' : 'text/plain',
-      name: safeName
-    });
+    extraction = await withDocumentProcessingSlot(session?.workspaceId || currentWorkspaceId(), () =>
+      documentIntelligence.extractText(binary, {
+        mime: kind === 'pdf' ? 'application/pdf' : 'text/plain',
+        name: safeName
+      })
+    );
   } catch (error) {
     await recordAiUsage({ kind: 'ocr', operation: 'anexo-assistente', ok: false, durationMs: Date.now() - extractionStartedAt, errorCategory: classifyAiUsageError(error?.message) });
     throw error;
@@ -3139,7 +3381,8 @@ async function appendServerAudit(action, detail, actor = 'Administrador') {
         at: new Date().toISOString(),
         action,
         detail: String(detail || '').slice(0, 500),
-        actor: String(actor || 'Sistema').slice(0, 100)
+        actor: String(actor || 'Sistema').slice(0, 100),
+        source: 'server'
       });
       state.audit = state.audit.slice(0, 1000);
       await saveAppStateDirectUnlocked(state, envelope.revision || null);
@@ -3293,34 +3536,13 @@ async function readPublicAppStateEnvelope() {
 }
 
 async function readJudicialSecrets() {
-  try {
-    const envelope = JSON.parse(await readFile(integrationsFile(), 'utf8'));
-    return JSON.parse(security.decrypt(envelope.encrypted));
-  } catch (error) {
-    if (existsSync(integrationsFile())) throw new Error('A configuração judicial criptografada não pôde ser aberta.', { cause: error });
-    return {
-      certificate: currentWorkspaceId() === security.state.defaultWorkspaceId && process.env.A1_PFX_PATH && process.env.A1_PFX_PASSPHRASE ? {
-        path: process.env.A1_PFX_PATH,
-        passphrase: process.env.A1_PFX_PASSPHRASE,
-        fileName: path.basename(process.env.A1_PFX_PATH),
-        source: 'collector-env'
-      } : null,
-      totpSecrets: {},
-      allowAutomatedTotp: false
-    };
-  }
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  return orchestrator.credentialManager.readRawSecrets();
 }
 
 async function saveJudicialSecrets(value) {
-  await mkdir(workspaceDataDirectory(), { recursive: true });
-  const envelope = {
-    version: 1,
-    algorithm: 'aes-256-gcm',
-    encrypted: security.encrypt(JSON.stringify(value)),
-    updatedAt: new Date().toISOString()
-  };
-  await mkdir(workspaceDataDirectory(), { recursive: true });
-  await writeFile(integrationsFile(), JSON.stringify(envelope, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  await orchestrator.credentialManager.saveRawSecrets(value);
 }
 
 async function readPortalConfiguration() {
@@ -3673,9 +3895,10 @@ async function saveUploadedCertificate(body) {
   let validation;
   try { validation = await validatePfx(destination, passphrase); }
   catch (error) { await unlink(destination).catch(() => {}); throw Object.assign(error, { statusCode: 400 }); }
-  const secrets = await readJudicialSecrets();
-  secrets.certificate = { path: destination, passphrase, fileName, source: 'encrypted-store', configuredAt: new Date().toISOString() };
-  await saveJudicialSecrets(secrets);
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  await orchestrator.credentialManager.updateSecrets(secrets => {
+    secrets.certificate = { path: destination, passphrase, fileName, source: 'encrypted-store', configuredAt: new Date().toISOString() };
+  });
   return { ...validation, fileName };
 }
 
@@ -3697,37 +3920,18 @@ async function resetJudicialConnections() {
   if (collectorRegistry.isLockedBy(workspaceId)) {
     throw Object.assign(new Error('Encerre a primeira conexão em andamento antes de zerar os acessos.'), { statusCode: 409 });
   }
-  const secrets = await readJudicialSecrets();
-  const certificatePreserved = Boolean(secrets.certificate?.path && secrets.certificate?.passphrase);
-  secrets.totpSecrets = {};
-  secrets.allowAutomatedTotp = false;
-  secrets.connectionsResetAt = new Date().toISOString();
-  await saveJudicialSecrets(secrets);
+  const orchestrator = await judicialOrchestratorForCurrentWorkspace();
+  const { certificatePreserved } = await orchestrator.credentialManager.updateSecrets(clearConnectionSecrets);
   await updatePortalCoverage([]);
 
   // H3: perfil/sessões de navegador são do workspace — nunca globais.
-  await rm(path.join(workspaceDataDirectory(workspaceId), 'browser-profiles'), { recursive: true, force: true });
+  await removeBrowserProfiles(workspaceDataDirectory(workspaceId));
 
   // Artefatos legados do coletor raiz só pertencem ao workspace default.
   if (workspaceId === security.state.defaultWorkspaceId) {
     process.env.ALLOW_AUTOMATED_PORTAL_TOTP = 'false';
     delete process.env.PJE_TOTP_SECRET;
-    if (existsSync(COLLECTOR_ENV_FILE)) {
-      const source = await readFile(COLLECTOR_ENV_FILE, 'utf8');
-      const sanitized = source.split(/\r?\n/)
-        .filter(line => !/^(?:PJE_TOTP_SECRET|ALLOW_AUTOMATED_PORTAL_TOTP)=/.test(line))
-        .filter((line, index, values) => line || index < values.length - 1);
-      sanitized.push('ALLOW_AUTOMATED_PORTAL_TOTP=false');
-      await writeFile(COLLECTOR_ENV_FILE, `${sanitized.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
-    }
-
-    const collectorDirectory = path.resolve(ROOT, 'collector');
-    const profileDirectory = path.resolve(collectorDirectory, '.profile');
-    if (path.dirname(profileDirectory) !== collectorDirectory || path.basename(profileDirectory) !== '.profile') {
-      throw new Error('O diretório de sessão judicial não passou na validação de segurança.');
-    }
-    await rm(profileDirectory, { recursive: true, force: true });
-    await mkdir(profileDirectory, { recursive: true, mode: 0o700 });
+    await resetCollectorArtifacts(ROOT);
   }
   return { certificatePreserved, totpRemoved: true, sessionsRemoved: true, enabled: [] };
 }
@@ -3981,6 +4185,9 @@ const allowedFrontendOrigins = new Set(String(process.env.ATRIUM_FRONTEND_ORIGIN
   .map(value => value.trim().replace(/\/$/, ''))
   .filter(Boolean));
 
+const requestGuard = createRequestGuard({ bindHost: HOST, cloudMode: CLOUD_MODE, allowedOrigins: allowedFrontendOrigins });
+if (!requestGuard.enforceHost) console.warn('[ATRIUM Segurança] ATRIUM_BASE_URL ou ATRIUM_ALLOWED_HOSTS não definido: o cabeçalho Host não será conferido no modo nuvem.');
+
 function applyCorsHeaders(req, res) {
   const origin = String(req.headers.origin || '').trim().replace(/\/$/, '');
   if (!origin || !allowedFrontendOrigins.has(origin)) return false;
@@ -4004,8 +4211,32 @@ function json(res, status, payload, headers = {}) {
   });
   res.end(JSON.stringify(payload));
 }
+const MAX_JSON_DEPTH = 40;
+function assertJsonMaxDepth(root, maxDepth = MAX_JSON_DEPTH) {
+  if (!root || typeof root !== 'object') return;
+  const stack = [[root, 1]];
+  while (stack.length) {
+    const [node, depth] = stack.pop();
+    if (depth > maxDepth) {
+      throw Object.assign(new Error('Payload JSON excede a profundidade máxima permitida.'), { statusCode: 400 });
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        const child = node[i];
+        if (child && typeof child === 'object') stack.push([child, depth + 1]);
+      }
+    } else {
+      const values = Object.values(node);
+      for (let i = 0; i < values.length; i += 1) {
+        const child = values[i];
+        if (child && typeof child === 'object') stack.push([child, depth + 1]);
+      }
+    }
+  }
+}
+
 const parsedJsonBodies = new WeakMap();
-async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {}) {
+async function readJson(req, limit = 1_000_000, { allowNonObject = false, maxDepth = MAX_JSON_DEPTH } = {}) {
   const cached = parsedJsonBodies.get(req);
   if (cached) {
     if (cached.size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
@@ -4020,12 +4251,14 @@ async function readJson(req, limit = 1_000_000, { allowNonObject = false } = {})
     if (size > limit) throw Object.assign(new Error('Carga maior que o limite permitido.'), { statusCode: 413, closeConnection: true });
     chunks.push(chunk);
   }
+  if (size > 0) assertJsonContentType(req);
   let body;
   try {
     body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
   } catch {
     throw Object.assign(new Error('Corpo JSON inválido.'), { statusCode: 400 });
   }
+  assertJsonMaxDepth(body, maxDepth);
   parsedJsonBodies.set(req, { body, size });
   if (!allowNonObject && (!body || typeof body !== 'object' || Array.isArray(body))) {
     throw Object.assign(new Error('Corpo JSON deve ser um objeto.'), { statusCode: 400 });
@@ -4463,15 +4696,27 @@ function normalizeSpreadsheetKey(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+const MAX_SAFE_SPREADSHEET_MONEY = 1e12;
+
 function parseSpreadsheetNumber(value) {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  const clean = String(value || '').trim().replace(/[^\d,.-]/g, '');
-  if (!clean) return null;
-  const normalized = clean.includes(',')
-    ? clean.replace(/\./g, '').replace(',', '.')
-    : clean;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= MAX_SAFE_SPREADSHEET_MONEY ? value : null;
+  }
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  const stripped = raw.replace(/^(?:R\$\s*|\$\s*)/i, '').replace(/\s+/g, '');
+  if (!stripped || !/^-?[\d.,]+$/.test(stripped)) return null;
+  let normalized = stripped;
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(stripped)) {
+    normalized = stripped.replace(/\./g, '');
+  } else if (stripped.includes(',')) {
+    if (!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+$/.test(stripped)) return null;
+    normalized = stripped.replace(/\./g, '').replace(',', '.');
+  } else if (!/^-?\d+(?:\.\d+)?$/.test(stripped)) {
+    return null;
+  }
   const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= MAX_SAFE_SPREADSHEET_MONEY ? parsed : null;
 }
 
 function normalizeSpreadsheetFeeType(value) {
@@ -4537,10 +4782,44 @@ async function parseUploadedSpreadsheet(input) {
     const lines = content.split(/\r?\n/).filter(line => line.trim());
     if (!lines.length) throw Object.assign(new Error('Arquivo de texto vazio.'), { statusCode: 400 });
     const delimiter = lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',';
-    matrix = lines.map(line => line.split(delimiter).map(p => p.replace(/^["']|["']$/g, '').trim()));
+    const splitCsvLineRfc4180 = (line, sep) => {
+      const cells = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i += 1) {
+        const ch = line[i];
+        if (inQuotes) {
+          if (ch === '"') {
+            if (line[i + 1] === '"') {
+              current += '"';
+              i += 1;
+            } else {
+              inQuotes = false;
+            }
+          } else {
+            current += ch;
+          }
+        } else if (ch === '"' && current.trim() === '') {
+          inQuotes = true;
+          current = '';
+        } else if (ch === sep) {
+          cells.push(sanitizeString(current).trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      cells.push(sanitizeString(current).trim());
+      return cells;
+    };
+    matrix = lines.map(line => splitCsvLineRfc4180(line, delimiter));
   } else {
     throw Object.assign(new Error('Nenhum dado de planilha enviado.'), { statusCode: 400 });
   }
+
+  matrix = matrix.map(row => (Array.isArray(row)
+    ? row.map(cell => (typeof cell === 'string' ? sanitizeString(cell) : cell))
+    : row));
 
   if (!matrix.length) throw Object.assign(new Error('A planilha não contém dados legíveis.'), { statusCode: 400 });
   if (matrix.length > SPREADSHEET_LIMITS.rows) {
@@ -4551,16 +4830,24 @@ async function parseUploadedSpreadsheet(input) {
     throw Object.assign(new Error(`A planilha tem mais de ${SPREADSHEET_LIMITS.cells.toLocaleString('pt-BR')} células e não foi processada.`), { statusCode: 400 });
   }
 
+  const FORBIDDEN_HEADER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const headerRowIndex = findHeaderRow(matrix);
-  const rawHeaders = (matrix[headerRowIndex] || []).map(c => String(c || '').trim());
-  const headers = rawHeaders.map((h, i) => h || `Coluna_${i + 1}`);
+  const rawHeaders = (matrix[headerRowIndex] || []).map(c => sanitizeString(String(c || '')).trim());
+  const headers = rawHeaders.map((h, i) => {
+    const cleaned = h || `Coluna_${i + 1}`;
+    return FORBIDDEN_HEADER_KEYS.has(cleaned.toLowerCase()) ? '' : cleaned;
+  });
 
   const rows = [];
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const rowArray = matrix[r];
     if (!rowArray || !rowArray.some(c => c !== null && c !== undefined && String(c).trim() !== '')) continue;
-    const rowObj = {};
-    headers.forEach((h, idx) => { rowObj[h] = rowArray[idx] ?? ''; });
+    const rowObj = Object.create(null);
+    headers.forEach((h, idx) => {
+      if (!h) return;
+      const cell = rowArray[idx] ?? '';
+      rowObj[h] = typeof cell === 'string' ? sanitizeString(cell) : cell;
+    });
     rows.push(rowObj);
   }
 
@@ -4625,9 +4912,9 @@ async function parseUploadedSpreadsheet(input) {
         feePercentage: feePct === null ? '' : feePct,
         economicValue: causeValue === null ? '' : causeValue,
         feeStatus: (feeType || feePct !== null) ? 'pendente' : '',
-        registeredAt: distribDate || new Date().toISOString().slice(0, 10),
+        registeredAt: distribDate || todayIsoInSaoPaulo(),
         lastMovement: lastEvent || 'Importado do eproc',
-        lastMovementAt: lastEventDate || new Date().toISOString().slice(0, 10),
+        lastMovementAt: lastEventDate || todayIsoInSaoPaulo(),
         monitoring: 'active',
         source: filename.toLowerCase().includes('eproc') || filename.toLowerCase().includes('relatorio') ? 'eproc TJRS' : 'Planilha'
       });
@@ -4642,7 +4929,7 @@ async function parseUploadedSpreadsheet(input) {
         email,
         city: locality,
         origin: filename.toLowerCase().includes('eproc') || filename.toLowerCase().includes('relatorio') ? 'eproc TJRS' : 'Planilha',
-        registeredAt: distribDate || new Date().toISOString().slice(0, 10)
+        registeredAt: distribDate || todayIsoInSaoPaulo()
       });
     }
 
@@ -4686,7 +4973,7 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
   for (const model of models) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const payload = {
         contents,
         generationConfig: {
@@ -4702,7 +4989,10 @@ async function callGeminiApi(apiKey, systemInstruction, contents) {
 
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         body: JSON.stringify(payload),
         redirect: 'error',
         signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS)
@@ -4936,10 +5226,15 @@ function isSendaAutomatedTestRun() {
     process.argv.some(arg => /tests[\\/]|verify-atrium/i.test(String(arg)))
   );
 }
+const SENDA_BASIC_ALLOWED_STATUS_GET_PATHS = new Set([
+  '/api/ai/status',
+  '/api/ai-classifier/status',
+  '/api/legal-intelligence/status'
+]);
 function assertSendaBasicAllows(req, session) {
   if (isSendaAutomatedTestRun() || process.env.ATRIUM_SENDA_UNLOCK_PRO_DEV === '1') return;
   session.financeBlockedByPlan = true;
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
+  if (req.method === 'OPTIONS') return;
   const rawPath = String(req.url || '').split('?')[0];
   // Normaliza `.`/`..` no caminho como o roteador (new URL) para que travessia
   // (ex.: /api/calc/../documents/x) não escape da isenção do calc nem do bloqueio Basic.
@@ -4949,6 +5244,8 @@ function assertSendaBasicAllows(req, session) {
   } catch {
     pathname = rawPath;
   }
+  const normalizedPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  if (['GET', 'HEAD'].includes(req.method) && SENDA_BASIC_ALLOWED_STATUS_GET_PATHS.has(normalizedPath)) return;
   if (isOutsideSendaBasicScope(pathname)) {
     throw Object.assign(
       new Error('Este recurso (Financeiro, Documentos com OCR e Atrium IA) não faz parte do ATRIUM Senda (Edição Básica Local). Teste gratuitamente por 14 dias o ATRIUM Pro na nuvem em https://atrium.adv.br/discover/'),
@@ -4981,15 +5278,15 @@ function canSessionAccessTask(session, state, task) {
 
 function isRecordAllowedForSession(session, state, record, predicate) {
   if (!record || typeof record !== 'object') return false;
-  if (isSuppressedRecord(record)) return false;
   const processIndex = buildProcessIndex(state?.processes);
   const contactIndex = buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(record, {
+  if (!privateScopeAllowed(session, record, {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex
-  });
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  })) {
+    return false;
+  }
   if (security.officeProfile(session.workspaceId).accessMode === 'enforced' && typeof predicate === 'function') {
     return predicate(record, processIndex, security.listTeams(session.workspaceId), contactIndex);
   }
@@ -5048,7 +5345,7 @@ async function assertReauthentication(req, body, session) {
     username: session.username,
     password: body && body.password,
     code: body && body.code
-  }, remoteAddress(req));
+  }, publicClientAddress(req));
   if (!ok) {
     throw Object.assign(new Error('A ação exige reautenticação: informe a senha e o código de autenticação.'), {
       statusCode: 403,
@@ -5241,6 +5538,7 @@ function appendDocumentAudit(state, action, detail, session, target = null) {
     action: String(action).slice(0, 160),
     detail: String(detail || '').slice(0, 500),
     actor: documentActor(session),
+    ...(target?.id ? { documentId: String(target.id) } : {}),
     ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
@@ -5264,13 +5562,12 @@ function documentVisibleToSession(session, state, document, { teams = null, inde
   if (!document) return false;
   const processIndex = index || buildProcessIndex(state?.processes);
   const contacts = contactIndex || buildContactIndex(state?.contacts);
-  const owner = privateOwnerForRecord(document, {
+  const scopeIndices = {
     termsById: monitoringTermsById(state?.terms),
     processIndex,
     contactIndex: contacts
-  });
-  const sessionId = String(session.id || session.userId || session.username || '');
-  if (owner && !ownerMatchesUser(owner, session)) return false;
+  };
+  if (!privateScopeAllowed(session, document, scopeIndices)) return false;
   if (security.officeProfile(session.workspaceId).accessMode !== 'enforced') return true;
   return canAccessDocument(session, document, processIndex, teams || security.listTeams(session.workspaceId), contacts);
 }
@@ -5299,8 +5596,6 @@ function activeDocumentFromState(state, id) {
 }
 const JUDICIAL_ADMIN_FORBIDDEN_MESSAGE = 'Você não possui permissão para administrar a integração judicial.';
 
-const ENCRYPTED_BACKUP_FORMAT = 'atrium-encrypted-backup-v1';
-
 function canonicalEmptyBackupState() {
   return applySafeDefaults({
     appVersion: APP_VERSION,
@@ -5309,23 +5604,13 @@ function canonicalEmptyBackupState() {
   });
 }
 
-function createEncryptedBackupPayload(state, { createdBy, purpose, sourceRevision, workspaceId } = {}) {
-  const plaintext = JSON.stringify(state);
-  return {
-    format: ENCRYPTED_BACKUP_FORMAT,
-    createdAt: new Date().toISOString(),
-    createdBy: createdBy || 'system',
+function createEncryptedBackupPayload(state, { workspaceId, ...options } = {}) {
+  return buildEncryptedBackup(state, {
+    ...options,
+    security,
     appVersion: APP_VERSION,
-    workspaceId: workspaceId || currentWorkspaceId(),
-    ...(purpose ? { purpose } : {}),
-    ...(sourceRevision ? { sourceRevision } : {}),
-    encryptedState: security.encrypt(plaintext),
-    checksum: createHash('sha256').update(plaintext).digest('hex')
-  };
-}
-
-function invalidBackup(message) {
-  return Object.assign(new Error(message), { statusCode: 400 });
+    workspaceId: workspaceId || currentWorkspaceId()
+  });
 }
 
 const BACKUP_RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -5341,14 +5626,15 @@ function stripReservedKeysDeep(value) {
   return clean;
 }
 
-function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
+function decryptAndValidateBackup(backup, targetWorkspaceId = null, { allowLegacyBackup = false } = {}) {
   if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
     throw invalidBackup('Formato de arquivo de backup inválido.');
   }
-  if (backup.format !== ENCRYPTED_BACKUP_FORMAT) {
+  if (!isSupportedBackupFormat(backup.format)) {
     throw invalidBackup('Formato ou versão do arquivo de backup não é suportado.');
   }
-  if (backup.workspaceId && targetWorkspaceId && backup.workspaceId !== targetWorkspaceId) {
+  const declaredWorkspaceId = typeof backup.workspaceId === 'string' ? backup.workspaceId.trim() : '';
+  if (declaredWorkspaceId && targetWorkspaceId && declaredWorkspaceId !== targetWorkspaceId) {
     throw invalidBackup('Este arquivo de backup pertence a outro escritório e não pode ser restaurado neste ambiente.');
   }
   const encrypted = backup.encryptedState;
@@ -5359,33 +5645,60 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
   if (backup.checksum !== undefined && !/^[a-f0-9]{64}$/i.test(String(backup.checksum))) {
     throw invalidBackup('Checksum do backup possui formato inválido.');
   }
+  if (targetWorkspaceId && !declaredWorkspaceId) {
+    throw invalidBackup('O arquivo de backup não declara o escritório de origem e não pode ser restaurado.');
+  }
 
-  let plaintext;
+  const { plaintext, bound } = decryptBackupPlaintext(backup, {
+    security,
+    workspaceId: declaredWorkspaceId || targetWorkspaceId || '',
+    allowLegacy: allowLegacyBackup === true,
+    workspaceCount: (security.state.workspaces || []).length
+  });
   let restoredState;
   try {
-    plaintext = security.decrypt(encrypted);
     restoredState = JSON.parse(plaintext);
   } catch {
-    throw invalidBackup('Falha ao descriptografar o backup. Verifique se a chave do escritório é a mesma.');
+    throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
   }
 
   if (!restoredState || typeof restoredState !== 'object' || Array.isArray(restoredState)) {
     throw invalidBackup('O estado contido no backup não é um objeto JSON válido.');
   }
 
+  // Sem vínculo autenticado, o conteúdo precisa provar que é um acervo: outros arquivos
+  // cifrados com a mesma chave (cofres, sessões) não podem entrar pela restauração.
+  if (!bound && (!backup.checksum || !Number.isInteger(restoredState.schemaVersion) || !Array.isArray(restoredState.terms))) {
+    throw invalidBackup('O conteúdo do backup antigo não corresponde a um acervo do ATRIUM.');
+  }
+
   if (backup.checksum) {
-    const actualChecksum = createHash('sha256').update(JSON.stringify(restoredState)).digest('hex');
+    const actualChecksum = createHash('sha256').update(plaintext).digest('hex');
     if (actualChecksum !== backup.checksum) {
       throw invalidBackup('Falha de integridade: o checksum do backup não confere.');
     }
   }
 
+  const embeddedWorkspaceId = typeof restoredState.__backupWorkspaceId === 'string'
+    ? restoredState.__backupWorkspaceId.trim()
+    : '';
+  delete restoredState.__backupWorkspaceId;
+
   restoredState = stripReservedKeysDeep(restoredState);
 
-  const foundVersion = Number(restoredState.schemaVersion ?? restoredState.version ?? 1);
+  let isolatedRecords = [];
+  const foundVersion = resolveStrictSchemaVersion(restoredState);
+  if (!Number.isInteger(foundVersion) || foundVersion < 0) {
+    const rawVersion = Object.prototype.hasOwnProperty.call(restoredState, 'schemaVersion') && restoredState.schemaVersion !== undefined
+      ? restoredState.schemaVersion
+      : restoredState.version;
+    throw invalidBackup(`O estado contido no backup possui versão de schema inválida (${String(rawVersion)}).`);
+  }
   if (foundVersion < CURRENT_SCHEMA_VERSION) {
     try {
-      restoredState = runStateMigrations(restoredState, APP_VERSION).state;
+      const migration = runStateMigrations(restoredState, APP_VERSION);
+      restoredState = migration.state;
+      isolatedRecords = migration.isolatedRecords;
     } catch (error) {
       throw invalidBackup(`O estado contido no backup não pôde ser migrado: ${error.message}`);
     }
@@ -5397,30 +5710,21 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null) {
     if (error instanceof FutureSchemaError) throw error;
     throw invalidBackup(`O estado contido no backup é inválido: ${error.message}`);
   }
-  // O vínculo de escritório é obrigatório e verificado após a validação integral do
-  // candidato (preserva o 422 de schema futuro e o 400 de schema inválido).
-  if (targetWorkspaceId) {
-    if (!backup.workspaceId) {
-      throw invalidBackup('O arquivo de backup não declara o escritório de origem e não pode ser restaurado.');
+  // O vínculo de escritório é autenticado pela AAD da cifra GCM e confirmado
+  // pelo marcador embutido dentro do payload cifrado (preserva 422 de schema futuro).
+  if (targetWorkspaceId && (bound || embeddedWorkspaceId)) {
+    if (!declaredWorkspaceId || !embeddedWorkspaceId) {
+      throw invalidBackup('O arquivo de backup não declara o escritório de origem autenticado e não pode ser restaurado.');
     }
-    if (backup.workspaceId !== targetWorkspaceId) {
+    if (declaredWorkspaceId !== targetWorkspaceId || embeddedWorkspaceId !== targetWorkspaceId) {
       throw invalidBackup('Este arquivo de backup pertence a outro escritório e não pode ser restaurado neste ambiente.');
     }
   }
-  return restoredState;
+  return { restoredState, isolatedRecords, legacy: backup.format === LEGACY_ENCRYPTED_BACKUP_FORMAT };
 }
 
 async function writePrivateJsonAtomically(targetPath, payload) {
-  await ensurePrivateDir(path.dirname(targetPath));
-  const tmpFile = `${targetPath}.tmp-${randomBytes(6).toString('hex')}`;
-  try {
-    await writeFile(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await ensurePrivateFileMode(tmpFile);
-    await rename(tmpFile, targetPath);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {});
-    throw error;
-  }
+  await writeFileAtomicDurable(targetPath, JSON.stringify(payload, null, 2));
   return targetPath;
 }
 
@@ -5444,15 +5748,8 @@ async function waitForRestoreConcurrencyTestWindow() {
   const delayMs = Number.isFinite(requested) ? Math.min(Math.max(requested, 0), 5_000) : 0;
   if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
 }
-function remoteAddress(req) { return req.socket.remoteAddress || ''; }
-// Chave de rate limit da recuperação de senha: sempre o endereço real do socket.
-// Cabeçalhos de proxy (cf-connecting-ip/x-real-ip/x-forwarded-for) são controláveis
-// pelo cliente e nunca podem decidir um controle de segurança.
-function recoveryClientAddress(req) {
-  return String(req.socket?.remoteAddress || '').toLowerCase() || 'unknown';
-}
 function passwordResetUrl(token) {
-  const base = String(process.env.ATRIUM_BASE_URL || 'http://127.0.0.1:4173').trim().replace(/\/+$/, '') || 'http://127.0.0.1:4173';
+  const base = String(process.env.ATRIUM_BASE_URL || process.env.ATRIUM_APP_URL || 'http://127.0.0.1:4173').trim().replace(/\/+$/, '') || 'http://127.0.0.1:4173';
   return `${base}/#reset=${encodeURIComponent(String(token))}`;
 }
 
@@ -5512,7 +5809,15 @@ async function serveStatic(req, res) {
   try {
     const info = await stat(target); if (!info.isFile()) throw new Error('not-file');
     const body = await readFile(target); applySecurityHeaders(res);
-    const cacheControl = 'no-store, private';
+    const rawQuery = queryIndex >= 0 ? requestTarget.slice(queryIndex + 1) : '';
+    const hasVersionParam = /(?:^|&)v=[0-9][0-9A-Za-z.\-]*(?:&|$)/.test(rawQuery);
+    const isIconSpriteAsset = !isSpaRoute && targetRelative.startsWith('assets/icons/');
+    const isVersionedStaticUiAsset = !isSpaRoute
+      && hasVersionParam
+      && (targetRelative.startsWith('assets/icons/') || targetRelative.startsWith('css/') || targetRelative.startsWith('js/'));
+    const cacheControl = isVersionedStaticUiAsset
+      ? 'public, max-age=31536000, immutable'
+      : (isIconSpriteAsset ? 'public, max-age=86400' : 'no-store, private');
     res.writeHead(200, { 'Content-Type': mimeTypes[path.extname(target).toLowerCase()] || 'application/octet-stream', 'Cache-Control': cacheControl });
     if (req.method !== 'HEAD') res.end(body); else res.end();
   } catch { json(res, 404, { message: 'Arquivo não encontrado.' }); }
@@ -6041,7 +6346,13 @@ async function runAutoTriageAfterSync() {
 
 async function recordPublicationFunnelSnapshot() {
   const envelope = await readPublicAppStateEnvelope();
-  const officeIntimations = (envelope?.state?.intimations || []).filter(item => item?.scope !== 'private' && !item?.captureSuppressed);
+  const scoped = envelope?.state ? filterPrivateScopeState(applyMonitoringScopes(envelope.state), null) : null;
+  const visibleIds = scoped ? new Set((scoped.intimations || []).map(item => String(item?.id || item?.externalId || ''))) : null;
+  const officeIntimations = (envelope?.state?.intimations || []).filter(item =>
+    item?.scope !== 'private'
+    && !item?.captureSuppressed
+    && (!visibleIds || visibleIds.has(String(item?.id || item?.externalId || '')))
+  );
   const snapshot = computePublicationFunnelSnapshot({ intimations: officeIntimations });
   const history = await readPublicationFunnelHistory();
   const updated = upsertPublicationFunnelSnapshot(history, snapshot);
@@ -6294,6 +6605,7 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     req._atriumResponse = res;
+    requestGuard.assertHost(req);
     const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const corsAllowed = applyCorsHeaders(req, res);
     if (req.method === 'OPTIONS') {
@@ -6302,6 +6614,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(204);
       return res.end();
     }
+    requestGuard.assertMutationOrigin(req);
     const rawRequestPath = String(req.url || '').split(/[?#]/)[0];
     if ((url.pathname.startsWith('/api/') || /^\/api(?:\/|%2f|%5c)/i.test(rawRequestPath)) && hasDotPathSegment(req.url)) {
       return json(res, 400, { message: 'Caminho da requisição inválido.' });
@@ -6321,13 +6634,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { message: 'Versão de API não suportada.', code: 'UNSUPPORTED_API_VERSION' });
     }
     if (req.method === 'GET' && url.pathname === '/api/auth/status') return json(res, 200, security.publicStatus(req));
-    if (req.method === 'POST' && url.pathname === '/api/auth/setup') return json(res, 200, await security.beginSetup(await readJson(req), remoteAddress(req)));
+    if (req.method === 'POST' && url.pathname === '/api/auth/setup') return json(res, 200, await security.beginSetup(await readJson(req), publicClientAddress(req)));
     if (req.method === 'POST' && url.pathname === '/api/auth/setup/verify') {
       const result = await security.finishSetup(await readJson(req));
       return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, recoveryCodes: result.recoveryCodes }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/workspaces/register') {
-      const result = await security.beginWorkspaceRegistration(await readJson(req), remoteAddress(req));
+      const result = await security.beginWorkspaceRegistration(await readJson(req), publicClientAddress(req));
       return json(res, 200, result);
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/workspaces/register/verify') {
@@ -6341,14 +6654,14 @@ const server = http.createServer(async (req, res) => {
       }, { 'Set-Cookie': security.sessionCookie(result.token) });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/login') {
-      const result = await security.login(await readJson(req), remoteAddress(req), req.headers['user-agent'] || '', req);
+      const result = await security.login(await readJson(req), publicClientAddress(req), req.headers['user-agent'] || '', req);
       const cookies = [security.sessionCookie(result.token)];
       if (result.trustedToken) cookies.push(security.trustedDeviceCookie(result.trustedToken));
       return json(res, 200, { authenticated: true, csrfToken: result.csrfToken, user: result.user, trustedDevice: Boolean(result.trustedToken || result.trustedDevice) }, { 'Set-Cookie': cookies });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/password/forgot') {
       const body = await readJson(req);
-      const clientAddress = recoveryClientAddress(req);
+      const clientAddress = publicClientAddress(req);
       const request = await security.requestPasswordReset({
         identifier: body?.identifier || body?.username || body?.email
       }, clientAddress);
@@ -6377,7 +6690,7 @@ const server = http.createServer(async (req, res) => {
       const result = await security.completePasswordReset({
         token: body?.token,
         password: body?.password
-      }, recoveryClientAddress(req));
+      }, publicClientAddress(req));
       try {
         workspaceRequestContext.enterWith({ workspaceId: result.workspaceId });
         await appendServerAudit('Redefinição de senha concluída', `Usuário: ${result.username} · Sessões e dispositivos confiáveis revogados.`, result.username);
@@ -6394,7 +6707,7 @@ const server = http.createServer(async (req, res) => {
         newPassword: body?.newPassword,
         code: body?.code,
         recoveryCode: body?.recoveryCode
-      }, recoveryClientAddress(req));
+      }, publicClientAddress(req));
       await appendServerAudit('Senha alterada pelo usuário', `Usuário: ${session.username} · Sessões anteriores e dispositivos confiáveis revogados.`, session.username);
       return json(res, 200, { ok: true, csrfToken: result.csrfToken, user: result.user }, { 'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()] });
     }
@@ -6438,7 +6751,49 @@ const server = http.createServer(async (req, res) => {
       readJson,
       security,
       assertAuthenticated,
-      getService: workspaceId => notificationServiceForWorkspace(workspaceId)
+      getService: workspaceId => notificationServiceForWorkspace(workspaceId),
+      filterNotifications: async (items, session) => {
+        if (!Array.isArray(items) || !items.length) return [];
+        const envelope = await readAppStateEnvelope().catch(() => null);
+        const rawState = envelope?.state;
+        if (!rawState || typeof rawState !== 'object') return [];
+        const accessMode = security.officeProfile(session.workspaceId).accessMode;
+        const secretaryRestricted = isSecretaryWorkspaceRestricted(session);
+        const teams = security.listTeams(session.workspaceId);
+        const processIndex = buildProcessIndex(rawState.processes);
+        const contactIndex = buildContactIndex(rawState.contacts);
+        const termsById = monitoringTermsById(rawState.terms);
+        const scopeIndices = { termsById, processIndex, contactIndex };
+        const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
+        return items.filter(item => {
+          const isPublicationOrigin = Boolean(
+            item?.fromPublication
+            || item?.intimationId
+            || item?.publicationId
+            || item?.sourceIntimationId
+            || String(item?.eventType || '').toUpperCase().startsWith('PUBLICATION_')
+            || String(item?.source || '').trim().toLowerCase() === 'publication'
+            || String(item?.origin || '').trim().toLowerCase() === 'publication'
+          );
+          if (secretaryRestricted && isPublicationOrigin) return false;
+          const task = item?.taskId ? tasksById.get(String(item.taskId)) : null;
+          if (task) {
+            if (!privateScopeAllowed(session, task, scopeIndices)) return false;
+            if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
+            if (accessMode === 'enforced' && !canAccessTask(session, task, processIndex, teams)) return false;
+            return true;
+          }
+          const procNum = String(item?.process || '').trim();
+          if (procNum) {
+            const proc = processIndex.get(procNum) || processIndex.get(procNum.replace(/\D/g, '')) || null;
+            if (proc) {
+              if (!privateScopeAllowed(session, proc, scopeIndices)) return false;
+              if (accessMode === 'enforced' && !canAccessProcess(session, proc, teams)) return false;
+            }
+          }
+          return true;
+        });
+      }
     }, req, res, url);
     if (outcome !== NOTIFICATION_INBOX_ROUTE_MISS) return;
   }
@@ -6513,13 +6868,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/enable') {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
-      const result = await security.enableUserMfa(session.username, body, remoteAddress(req));
-      return json(res, 200, result);
+      const result = await security.enableUserMfa(session.username, { password: body?.password, code: body?.code }, publicClientAddress(req), req);
+      const { token, ...payload } = result;
+      return json(res, 200, payload, {
+        'Set-Cookie': [...(token ? [security.clearCookie('atrium_session'), security.sessionCookie(token)] : []), security.clearTrustedDeviceCookie()]
+      });
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/mfa/disable') {
       const session = assertAuthenticated(req, true);
       const body = await readJson(req);
-      const result = await security.disableUserMfa(session.username, body, remoteAddress(req));
+      const result = await security.disableUserMfa(session.username, body, publicClientAddress(req));
       return json(res, 200, { ok: true, mfaEnabled: false, csrfToken: result.csrfToken, user: result.user }, {
         'Set-Cookie': [security.clearCookie('atrium_session'), security.sessionCookie(result.token), security.clearTrustedDeviceCookie()]
       });
@@ -6530,6 +6888,7 @@ const server = http.createServer(async (req, res) => {
         assertAuthenticated,
         json,
         readJson,
+        publicClientAddress,
         appUrl: GOOGLE_CALENDAR_TEST_MODE ? '' : String(process.env.ATRIUM_APP_URL || 'http://127.0.0.1:4173').replace(/\/+$/, ''),
         redirect: (response, location) => { applySecurityHeaders(response); response.writeHead(302, { Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); response.end(); }
       }, req, res, url);
@@ -6861,6 +7220,12 @@ const server = http.createServer(async (req, res) => {
       const stepUpBody = await readJson(req, 10_000).catch(() => ({}));
       await assertReauthentication(req, stepUpBody, session);
 
+      const health = stateHealth();
+      if (health.status === 'RECOVERY_REQUIRED' || health.status === 'FUTURE_SCHEMA_ERROR') {
+        const preserved = health.recoveryDetails?.file ? ` O arquivo original está preservado em ${health.recoveryDetails.file}.` : '';
+        throw Object.assign(new Error(`O acervo está em modo de recuperação e não pode ser copiado agora: o backup sairia vazio.${preserved}`), { statusCode: 423 });
+      }
+
       const appEnv = await readAppStateEnvelope();
       const state = appEnv.state || canonicalEmptyBackupState();
       const backupDir = path.join(workspaceDataDirectory(), 'backups');
@@ -6873,6 +7238,7 @@ const server = http.createServer(async (req, res) => {
       const backupFileName = `atrium-backup-${timestamp}-${suffix}.atrium-backup`;
       const backupFilePath = path.join(backupDir, backupFileName);
       await writePrivateJsonAtomically(backupFilePath, backupPayload);
+      await appendServerAudit('Backup criado', `Arquivo: ${backupFileName}`, session.displayName || session.username);
 
       return json(res, 200, {
         ok: true,
@@ -6888,14 +7254,30 @@ const server = http.createServer(async (req, res) => {
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode restaurar backups.'), { statusCode: 403 });
       let body;
       try {
-        body = await readJson(req, 10_000_000);
+        body = await readJson(req, MAX_BACKUP_RESTORE_BYTES);
       } catch (error) {
         if (error instanceof SyntaxError) throw invalidBackup('JSON do arquivo de backup é inválido.');
         throw error;
       }
       await assertReauthentication(req, body, session);
       const backup = body && Object.prototype.hasOwnProperty.call(body, 'backupData') ? body.backupData : body;
-      const restoredState = decryptAndValidateBackup(backup, session?.workspaceId || currentWorkspaceId());
+      const { restoredState, isolatedRecords, legacy } = decryptAndValidateBackup(backup, session?.workspaceId || currentWorkspaceId(), {
+        allowLegacyBackup: body?.allowLegacyBackup === true
+      });
+      const recovering = ['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateHealth().status);
+      if (recovering && isEmptyBackupState(restoredState) && body?.confirmEmptyRestore !== true) {
+        throw invalidBackup('Este backup não tem processos, contatos nem tarefas, e o acervo atual está em modo de recuperação. Restaurá-lo substitui o acervo por um vazio. Se for essa a intenção, confirme a restauração vazia (confirmEmptyRestore).');
+      }
+      const isolatedFile = await writeIsolatedRecords(isolatedRecords, { security, directory: recoveryDirectory(), appVersion: APP_VERSION });
+      const backupCreatedAt = String(backup?.createdAt || '').slice(0, 40) || 'data não informada';
+      restoredState.audit = [{
+        id: `aud-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        at: new Date().toISOString(),
+        action: 'Backup restaurado',
+        detail: `Backup de ${backupCreatedAt}${legacy ? ' · formato antigo (v1)' : ''}${isolatedFile ? ` · ${contar(isolatedRecords.length, 'registro separado', 'registros separados')} em recovery/${path.basename(isolatedFile)}` : ''}`.slice(0, 500),
+        actor: String(session.displayName || session.username || 'Sistema').slice(0, 100),
+        source: 'server'
+      }, ...(Array.isArray(restoredState.audit) ? restoredState.audit : [])];
 
       // Leitura, snapshot e commit na MESMA seção crítica da fila de mutações. Ler o
       // envelope fora dela fazia o restore competir com outro write em curso: o
@@ -7051,7 +7433,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/api/search') {
       const session = assertAuthenticated(req);
       const query = String(url.searchParams.get('q') || '').trim();
-      if (query.length < 2) return json(res, 200, { ok: true, query, results: [], index: currentSearchIndex().status });
+      const indexStatus = currentSearchIndex().status;
+      if (query.length < 2) {
+        return json(res, 200, {
+          ok: true,
+          query,
+          results: [],
+          index: {
+            version: indexStatus.version,
+            sourceRevision: indexStatus.sourceRevision,
+            generatedAt: indexStatus.generatedAt,
+            healthy: true,
+            visibleCount: 0
+          }
+        });
+      }
       if (query.length > 160) throw Object.assign(new Error('A busca global aceita no máximo 160 caracteres.'), { statusCode: 400 });
       const envelope = await readPublicAppStateEnvelope();
       const synchronization = await currentSearchIndex().ensure({ state: envelope.state || {}, revision: envelope.revision || null });
@@ -7072,8 +7468,9 @@ const server = http.createServer(async (req, res) => {
         index: {
           version: currentSearchIndex().status.version,
           sourceRevision: currentSearchIndex().status.sourceRevision,
-          entryCount: currentSearchIndex().status.entryCount,
           generatedAt: currentSearchIndex().status.generatedAt,
+          healthy: true,
+          visibleCount: results.length,
           rebuilt: synchronization.rebuilt,
           synchronized: synchronization.synchronized
         }
@@ -7196,12 +7593,15 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && /^\/api\/documents\/[^/]+\/preview$/.test(url.pathname)) {
       const session = assertAuthenticated(req);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'preview');
       const envelope = await readAppStateEnvelope();
       documentForSession(envelope.state, id, session);
       const document = activeDocumentFromState(envelope.state, id);
       const source = await documentStorage.get(document.checksum);
-      const preview = await documentIntelligence.createPreview(source, { mime: document.mime, name: document.name });
+      const preview = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.createPreview(source, { mime: document.mime, name: document.name })
+      );
       applySecurityHeaders(res);
       res.writeHead(200, {
         'Content-Type': preview.mime,
@@ -7240,6 +7640,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/ocr$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'ocr');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7250,7 +7651,9 @@ const server = http.createServer(async (req, res) => {
       const extractionStartedAt = Date.now();
       let extraction;
       try {
-        extraction = await documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+        extraction = await withDocumentProcessingSlot(session.workspaceId, () =>
+          documentIntelligence.extractText(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+        );
       } catch (error) {
         await recordAiUsage({ kind: 'ocr', operation: 'documento', ok: false, durationMs: Date.now() - extractionStartedAt, errorCategory: classifyAiUsageError(error?.message) });
         throw error;
@@ -7316,6 +7719,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && /^\/api\/documents\/[^/]+\/pdf$/.test(url.pathname)) {
       const session = assertAuthenticated(req, true);
+      enforceDocumentProcessingRateLimit(req);
       const id = documentIdFromPath(url.pathname, 'pdf');
       const body = await readJson(req, 20_000);
       const sourceEnvelope = await readAppStateEnvelope();
@@ -7323,7 +7727,9 @@ const server = http.createServer(async (req, res) => {
       documentForSession(sourceEnvelope.state, id, session);
       const sourceDocument = structuredClone(activeDocumentFromState(sourceEnvelope.state, id));
       const sourceBinary = await documentStorage.get(sourceDocument.checksum);
-      const conversion = documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name });
+      const conversion = await withDocumentProcessingSlot(session.workspaceId, () =>
+        documentIntelligence.convertTextToPdf(sourceBinary, { mime: sourceDocument.mime, name: sourceDocument.name })
+      );
       const stored = await documentStorage.put(conversion.binary);
       try {
         const result = await enqueueAppStateMutation(async () => {
@@ -7338,6 +7744,14 @@ const server = http.createServer(async (req, res) => {
           const name = sanitizeDocumentFilename(`${baseName}-convertido.pdf`, 'documento-convertido.pdf');
           if (state.documents.some(item => !item.deletedAt && item.ownerType === currentSource.ownerType && item.ownerId === currentSource.ownerId && normalizeDocumentFilename(item.name) === normalizeDocumentFilename(name))) {
             throw Object.assign(new Error('Já existe um PDF derivado com este nome para o proprietário selecionado.'), { statusCode: 409 });
+          }
+          const maxWorkspaceBytes = resolveMaxWorkspaceStorageBytes();
+          const usedWorkspaceBytes = state.documents.reduce((sum, item) => sum + (Number(item?.size) || 0), 0);
+          if (usedWorkspaceBytes + conversion.binary.length > maxWorkspaceBytes) {
+            throw Object.assign(
+              new Error('Cota de armazenamento documental do escritório excedida. Exclua documentos permanentemente ou ajuste o limite configurado.'),
+              { statusCode: 413 }
+            );
           }
           const nowIso = new Date().toISOString();
           const processIndex = buildProcessIndex(state.processes);
@@ -7416,11 +7830,13 @@ const server = http.createServer(async (req, res) => {
         if (!document) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const nowIso = new Date().toISOString();
         if (action === 'delete') {
+          assertCanDeleteDocument(session, document);
           if (document.deletedAt) throw Object.assign(new Error('O documento já está na lixeira.'), { statusCode: 409 });
           document.deletedAt = nowIso;
           document.deletedBy = documentActor(session);
           appendDocumentAudit(state, 'Documento movido para a lixeira', document.name, session, document);
         } else {
+          assertCanDeleteDocument(session, document);
           if (!document.deletedAt) throw Object.assign(new Error('O documento não está na lixeira.'), { statusCode: 409 });
           // A restauração revalida as invariantes de unicidade da criação: sem isso
           // upload -> lixeira -> reupload -> restaurar deixaria dois vivos com o
@@ -7459,9 +7875,29 @@ const server = http.createServer(async (req, res) => {
         const index = state.documents.findIndex(item => item?.id === id);
         if (index === -1) throw Object.assign(new Error('Documento não encontrado.'), { statusCode: 404 });
         const document = state.documents[index];
+        assertCanDeleteDocument(session, document);
         if (!document.deletedAt) throw Object.assign(new Error('Mova o documento para a lixeira antes da exclusão permanente.'), { statusCode: 409 });
         state.documents.splice(index, 1);
-        appendDocumentAudit(state, 'Documento excluído permanentemente', document.name, session, document);
+        // Minimização LGPD: remove o nome sensível do documento purgado das entradas de auditoria
+        // anteriores do mesmo documento e registra a exclusão apenas por ID e categoria.
+        const redactedLabel = `[documento removido:${document.id}]`;
+        const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))]
+          .sort((a, b) => b.length - a.length);
+        if (Array.isArray(state.audit) && namesToRedact.length) {
+          for (const entry of state.audit) {
+            if (!entry || typeof entry !== 'object') continue;
+            const sameDoc = entry.documentId === document.id
+              || (/^Documento\b/i.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
+            if (!sameDoc) continue;
+            let detail = String(entry.detail || '');
+            for (const name of namesToRedact) {
+              if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+            }
+            entry.detail = detail.slice(0, 500);
+          }
+        }
+        const auditCategory = document.documentType ? ` · ${document.documentType}` : '';
+        appendDocumentAudit(state, 'Documento excluído permanentemente', `${document.id}${auditCategory}`, session, document);
         const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
         if (!documentContentReferenceExists(state, document.checksum)) await documentStorage.delete(document.checksum);
         const extractedChecksum = document.intelligence?.ocr?.checksum;
@@ -7525,6 +7961,7 @@ const server = http.createServer(async (req, res) => {
         ROOT,
         appStateFile,
         appendServerAudit,
+        applyMonitoringScopes,
         assertAdmin,
         assertReauthentication,
         buildEprocIntegrationHealth,
@@ -7707,11 +8144,18 @@ const server = http.createServer(async (req, res) => {
 
     // 1. Webhook Resend (verificação criptográfica Svix e roteamento estrito por tenant)
     if (req.method === 'POST' && url.pathname === '/api/webhooks/resend') {
+      enforceResendWebhookRateLimit(req);
       const rawBody = await readRawBody(req, 1_000_000);
       const result = await processResendWebhook({
         rawBody,
         headers: req.headers,
-        getTenantDb: (tenantId) => notificationDbForWorkspace(tenantId),
+        getTenantDb: (tenantId) => {
+          const knownWorkspace = (security.state?.workspaces || []).some(
+            ws => ws?.id && String(ws.id) === String(tenantId) && !factoryResetWorkspaces.has(ws.id)
+          );
+          if (!knownWorkspace) return null;
+          return notificationDbForWorkspace(tenantId);
+        },
         secret: process.env.RESEND_WEBHOOK_SECRET
       });
       return json(res, result.status || 200, result);
@@ -7745,6 +8189,9 @@ const server = http.createServer(async (req, res) => {
         if ([EVENT_TYPES.SYNC_FAILED, EVENT_TYPES.A1_CERT_EXPIRING].includes(item.eventType)
           && !['admin', 'master_admin'].includes(session.role)) {
           throw Object.assign(new Error('Esta preferência é restrita aos administradores do escritório.'), { statusCode: 403 });
+        }
+        if (item.eventType === EVENT_TYPES.PUBLICATION_NEW && isSecretaryWorkspaceRestricted(session)) {
+          throw Object.assign(new Error('Seu perfil não tem acesso a notificações de publicações.'), { statusCode: 403 });
         }
         const normalized = normalizeCadence(cadence, item.enabled === undefined ? true : Boolean(item.enabled));
         return { eventType: item.eventType, cadence: normalized, enabled: normalized !== CADENCES.DISABLED };
@@ -7815,14 +8262,14 @@ const server = http.createServer(async (req, res) => {
               piece: String(aiSuggestionInput.piece || '').slice(0, 120)
             }
           : null;
-        const publicationRestricted = Boolean(
-          item.restricted
-          || item.segredoJustica
-          || item.isSecret
-          || item.secrecy
-          || item.domicilioMeta?.segredoJustica === true
-          || Number(item.domicilioMeta?.nivelSigilo) > 0
-        );
+        const linkedProcessForTask = (Array.isArray(state.processes) ? state.processes : []).find(proc => {
+          if (!proc) return false;
+          if (item.processId && String(proc.id || '') === String(item.processId)) return true;
+          const itemDigits = String(item.process || item.processNumber || '').replace(/\D/g, '');
+          const procDigits = String(proc.number || '').replace(/\D/g, '');
+          return Boolean(itemDigits && procDigits && itemDigits === procDigits);
+        }) || null;
+        const publicationRestricted = isPublicationRestricted(item, linkedProcessForTask);
         const publicationPrivate = item.scope === 'private' || Boolean(item.privateOwnerUserId);
         if (!canSessionAccessPublication(session, state, item)) {
           throw Object.assign(new Error('Publicação não encontrada no acervo.'), { statusCode: 404 });
@@ -7842,14 +8289,27 @@ const server = http.createServer(async (req, res) => {
           task.createdBy = String(session.username || session.displayName || '').slice(0, 120);
           task.createdByName = actorName;
         }
+        const explicitBodyDeadline = String(body.task?.deadline || '').trim();
+        const explicitBodyDeadlineSource = String(body.task?.deadlineSource || '').trim().toLowerCase();
+        const bodyDeadlineIsDomicilio = explicitBodyDeadlineSource === 'domicilio';
         const sourceIsDomicilio = String(item.sourceReportedDeadlineSource || '').toLowerCase() === 'domicilio';
         const deadlineIsDomicilio = String(item.deadlineSource || '').toLowerCase() === 'domicilio';
         const humanDeadlineSource = ['manual', 'humano', 'conferencia', 'confirmed', 'human'].includes(String(item.deadlineSource || '').toLowerCase());
         const domicilioOnly = deadlineIsDomicilio || (sourceIsDomicilio && !humanDeadlineSource);
         const domicilioDate = String(item.sourceReportedDeadlineAt || (domicilioOnly ? item.deadline : '') || '').trim();
         if (domicilioOnly) {
-          task.deadline = '';
-          task.deadlineSource = '';
+          const isExplicitManualDeadline = Boolean(explicitBodyDeadline)
+            && !bodyDeadlineIsDomicilio
+            && !aiSuggestion
+            && (['manual', 'human', 'humano', 'conferencia', 'confirmed'].includes(explicitBodyDeadlineSource) || !explicitBodyDeadlineSource);
+          if (!isExplicitManualDeadline) {
+            task.deadline = '';
+            task.deadlineSource = '';
+          } else {
+            task.deadlineSource = explicitBodyDeadlineSource || 'manual';
+            task.humanConfirmedAt = task.humanConfirmedAt || nowIso;
+            task.humanConfirmedBy = task.humanConfirmedBy || actorName;
+          }
           if (domicilioDate) task.sourceReportedDeadlineAt = domicilioDate;
         }
         const previousTaskId = String(item.taskId || '');
@@ -8240,6 +8700,7 @@ const server = http.createServer(async (req, res) => {
         }
         const result = applyPublicationWorkAction(envelope.state, resolvedWorkPublication.id || publicationId, body.action, {
           actorName: session.displayName || session.username,
+          actorUserId: String(session.id || session.userId || session.username || ''),
           nowIso: new Date().toISOString(),
           canAccessPublication: item => isPublicationAllowedForSession(session, envelope.state, item),
           canAccessProcess: proc => isProcessAllowedForSession(session, envelope.state, proc)
@@ -8331,6 +8792,12 @@ const server = http.createServer(async (req, res) => {
       let visible = scoped ? filterPrivateScopeState(scoped, session, { teams }) : scoped;
       if (visible && accessMode === 'enforced') {
         visible = filterOfficeState(visible, session, { teams, processIndex, contactIndex });
+      }
+      if (visible) {
+        visible = filterSecretaryRestrictedState(visible, session);
+      }
+      if (isSecretaryWorkspaceRestricted(session)) {
+        return json(res, 200, { ok: true, groups: [] });
       }
       const plano = planRepeatedTaskGroups({
         tasks: Array.isArray(visible?.tasks) ? visible.tasks : [],
@@ -8494,17 +8961,10 @@ const server = http.createServer(async (req, res) => {
         if (!item) {
           throw Object.assign(new Error('Publicação não encontrada no acervo.'), { statusCode: 404 });
         }
-        // Espelha a leitura por modo: escopo privado sempre; RBAC de escritório só em
-        // `enforced` (em `shadow` a publicação de escritório é visível e tratável pelo membro).
-        {
-          const owner = privateOwnerForRecord(item, { termsById: monitoringTermsById(state.terms), processIndex: buildProcessIndex(state.processes) });
-          const privateDenied = Boolean(owner) && !ownerMatchesUser(owner, session);
-          const suppressedDenied = isSuppressedRecord(item);
-          const officeDenied = security.officeProfile(session.workspaceId).accessMode === 'enforced'
-            && !canAccessPublication(session, item, buildProcessIndex(state.processes), security.listTeams(session.workspaceId));
-          if (privateDenied || suppressedDenied || officeDenied) {
-            throw Object.assign(new Error('Publicação fora do seu escopo de acesso.'), { statusCode: 403 });
-          }
+        // Espelha a leitura por modo: escopo privado sempre (fail-closed sem dono); RBAC de
+        // escritório só em `enforced` (em `shadow` a publicação de escritório é tratável pelo membro).
+        if (!canSessionAccessPublication(session, state, item)) {
+          throw Object.assign(new Error('Publicação fora do seu escopo de acesso.'), { statusCode: 403 });
         }
         const currentStatus = item.treatmentStatus || 'untreated';
         const normalizedNote = body.note ? String(body.note).trim() : '';
@@ -8644,24 +9104,29 @@ const server = http.createServer(async (req, res) => {
 
     // Assistente IA (provedores configuráveis)
     if (req.method === 'GET' && url.pathname === '/api/ai/status') {
-      assertAuthenticated(req);
-      const provider = await readActiveProvider();
+      const session = assertAuthenticated(req);
+      const planIncluded = session.financeBlockedByPlan !== true;
+      const provider = planIncluded ? await readActiveProvider() : null;
       const configured = Boolean(provider);
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         configured,
+        planIncluded,
         model: configured ? (provider.kind === 'gemini' ? 'gemini-3.5-flash-lite' : provider.model) : 'gemini-3.5-flash-lite',
         provider: provider?.id || null,
-        ...(aiSecretsIssue ? { issue: aiSecretsIssue.code, issueAt: aiSecretsIssue.at } : {})
+        ...(secretsIssue && planIncluded ? { issue: secretsIssue.code, issueAt: secretsIssue.at } : {})
       });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/ai/providers') {
-      assertAuthenticated(req);
+      const session = assertAuthenticated(req);
+      assertCanUseAi(session);
       const secrets = await readAiSecrets();
+      const secretsIssue = getAiSecretsIssue();
       return json(res, 200, {
         ok: true,
         active: secrets.activeProvider || null,
-        issue: aiSecretsIssue?.code || null,
+        issue: secretsIssue?.code || null,
         providers: AI_PROVIDER_IDS.map(id => {
           const summary = providerSummary(id);
           const entry = secrets.providers[id];
@@ -8730,7 +9195,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && url.pathname === '/api/ai/jev') {
       const session = assertAdmin(req, true);
       await clearJevSecret();
-      const fromEnv = readJevApiKeyFromEnv();
+      const fromEnv = readWorkspaceJevApiKeyFromEnv();
       await appendServerAudit('Chave do JEV removida', fromEnv ? 'A chave do painel do escritório foi removida; o valor do ambiente segue valendo.' : 'A chave do painel do escritório foi removida e não há valor no ambiente.', session.displayName || session.username || 'Admin');
       return json(res, 200, { ...(await readJevKeyStatus()), ok: true });
     }
@@ -8810,6 +9275,13 @@ const server = http.createServer(async (req, res) => {
       const selectedContext = await resolveSelectedAssistantContext(state, filterRequestedContextByAccess(rawState, body.context, session), {
         loadOcrText: async checksum => (await documentStorage.get(checksum)).toString('utf8')
       });
+      const selectedHasSecret = selectedContextHasSecretRecord(selectedContext, state);
+      if (selectedHasSecret && body.allowSecretExternalAi !== true) {
+        throw Object.assign(
+          new Error('Registro sob segredo de justiça ou sigilo restrito não pode ser enviado a provedor externo de IA sem confirmação explícita.'),
+          { statusCode: 403 }
+        );
+      }
       const relevantOfficeContext = buildRelevantOfficeContext(state, runtime, message, selectedContext);
 
       if (legalIntelligenceService) {
@@ -9008,7 +9480,20 @@ Diretrizes essenciais:
       return res.end('\uFEFF' + csvContent);
     }
     if (req.method === 'POST' && url.pathname === '/api/import/spreadsheet') {
-      assertAuthenticated(req, true);
+      const session = assertAuthenticated(req, true);
+      const authRole = String(session.role || '').trim().toLowerCase();
+      const canImportSpreadsheet = !isInternWorkspaceRestricted(session) && (
+        session.isPrincipal === true
+        || authRole === 'admin'
+        || authRole === 'master_admin'
+        || isSecretaryWorkspaceRestricted(session)
+        || security.hasOfficePermission(session, 'office.manage')
+        || security.hasOfficePermission(session, 'processes.create')
+      );
+      if (!canImportSpreadsheet) {
+        return json(res, 403, { ok: false, message: 'Seu perfil não tem permissão para importar planilhas.' });
+      }
+      enforceSpreadsheetImportRateLimit(req, session);
       const body = await readJson(req, 10_000_000);
       const parsed = await parseUploadedSpreadsheet(body);
       return json(res, 200, { ok: true, ...parsed });
@@ -9084,6 +9569,7 @@ Diretrizes essenciais:
         || security.hasOfficePermission(session, 'reports.read_all')
       );
       let visibleState = envelope?.state ? applyMonitoringScopes(envelope.state) : {};
+      visibleState = filterPrivateScopeState(visibleState, session, { teams });
       if (accessMode === 'enforced') {
         visibleState = filterOfficeState(visibleState, session, { teams });
       }

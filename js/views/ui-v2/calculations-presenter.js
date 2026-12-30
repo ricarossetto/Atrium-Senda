@@ -2,7 +2,7 @@ import {
   renderCivelSubNav,
   renderCivelSuiteForm,
   renderCivelSuiteResult
-} from './calculations-civel-suite.js?v=3.5.1-ui.3';
+} from './calculations-civel-suite.js?v=3.6.1-r27b.1';
 import { plural } from '../../core/plural.js?v=3.5.0';
 
 const SPECIES_LABELS = Object.freeze({
@@ -522,11 +522,27 @@ function renderDescontoRow(desconto, index, escapeHtml) {
   </tr>`;
 }
 
+function isAvisoIncompatible(tipoDesligamento, avisoValue) {
+  if (tipoDesligamento === 'justa_causa' || tipoDesligamento === 'termino_contrato') {
+    return avisoValue !== 'nao_aplicavel';
+  }
+  if (tipoDesligamento === 'pedido_demissao') {
+    return avisoValue === 'indenizado';
+  }
+  return false;
+}
+
 function renderTrabalhistaForm(form, escapeHtml) {
   const desligamentoOptions = DESLIGAMENTOS.map(item =>
     `<option value="${item.value}"${form.tipoDesligamento === item.value ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('');
-  const avisoOptions = AVISOS.map(item =>
-    `<option value="${item.value}"${form.aviso === item.value ? ' selected' : ''}>${escapeHtml(item.label)}</option>`).join('');
+  const effectiveAviso = (form.tipoDesligamento === 'justa_causa' || form.tipoDesligamento === 'termino_contrato')
+    ? 'nao_aplicavel'
+    : (form.tipoDesligamento === 'pedido_demissao' && form.aviso === 'indenizado' ? '' : form.aviso);
+  const avisoOptions = AVISOS.map(item => {
+    const disabled = isAvisoIncompatible(form.tipoDesligamento, item.value);
+    const selected = !disabled && effectiveAviso === item.value;
+    return `<option value="${item.value}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${escapeHtml(item.label)}</option>`;
+  }).join('');
   const feriasOptions = [0, 1, 2, 3, 4, 5].map(quantity =>
     `<option value="${quantity}"${String(form.feriasVencidas) === String(quantity) ? ' selected' : ''}>${quantity}</option>`).join('');
   const descontosRows = form.descontos.map((desconto, index) => renderDescontoRow(desconto, index, escapeHtml)).join('');
