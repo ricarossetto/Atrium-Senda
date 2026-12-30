@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$ReleaseTag = 'v3.6.0',
+    [string]$ReleaseTag = 'v3.6.1',
     [string]$SourceRef = '',
     [switch]$AllowUnverifiedSourceRef,
     [string]$InstallDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ATRIUM')
@@ -39,7 +39,7 @@ function Resolve-OfficialArchive {
     }
 
     if ($ReleaseTag -notmatch '^v\d+\.\d+\.\d+$') {
-        Stop-Install 'Informe uma tag estável no formato v3.6.0.'
+        Stop-Install 'Informe uma tag estável no formato v3.6.1.'
     }
     # O pacote é um ativo da própria release, listado em SHA256SUMS.txt. O .zip que o
     # GitHub gera em /archive/ não tem bytes estáveis e não entra no arquivo de somas.
