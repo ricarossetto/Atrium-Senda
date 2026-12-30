@@ -65,6 +65,62 @@ for (const query of ['perícia rara', 'quartzo', 'âmbar', 'Entidade Jade', 'ID-
   assert.equal(index.search(query).some(item => item.entityType === 'document'), true, `Metadado documental deve ser localizável por ${query}.`);
 }
 assert.equal(index.search('AIzaSyntheticSecretMustNeverBeIndexed123456').length, 0, 'Segredo explícito deve ser descartado do índice.');
+
+// R39A-P2-02: só o valor do segredo fica fora; o registro e o resto do texto continuam localizáveis.
+{
+  const secretIndex = new SearchIndex({ defaultPrompts: [], now: () => '2026-09-01T12:30:00.000Z' });
+  // Montado em partes: bloco sintético inteiro no arquivo reprovaria a auditoria de privacidade.
+  const pemLine = edge => `-----${edge} ${'PRIVATE'} KEY-----`;
+  const pem = `${pemLine('BEGIN')}\nMIISINTETICO77\n${pemLine('END')}`;
+  await secretIndex.ensure({ revision: 'r1', state: {
+    tasks: [
+      { id: 'omega', title: 'Omega audiencia — senha: 4821', description: 'Sala virtual da vara sintética' },
+      { id: 'sigma', title: 'Sigma perícia', description: 'Link com senha: "abre te sesamo" para o perito Benedito' },
+      { id: 'kappa', title: 'Kappa reunião', description: 'token=ZXCV9988 5932-77 e depois confirmar com a recepção' },
+      { id: 'delta', title: 'Delta configuração', description: `{"password":"valorjson31"} ${pem} otpauth://totp/x?secret=JBSWYSINTETICO conferir quartzo` },
+      { id: 'token: 123', title: 'Identificador inválido' }
+    ],
+    contacts: [{ id: 'c1', name: 'Cliente Omega', notes: 'Senha:\n7391\nPrefere contato pela manhã' }]
+  } });
+  const ids = query => secretIndex.search(query).map(item => item.id);
+  assert.ok(ids('omega').includes('omega'), 'a tarefa aparece mesmo com a senha no título');
+  assert.deepEqual(ids('vara sintética'), ['omega']);
+  assert.deepEqual(ids('benedito'), ['sigma']);
+  assert.deepEqual(ids('recepção'), ['kappa']);
+  assert.deepEqual(ids('quartzo'), ['delta']);
+  assert.deepEqual(ids('Identificador inválido'), []);
+  for (const secret of ['4821', 'sesamo', 'ZXCV9988', '5932-77', 'valorjson31', 'MIISINTETICO77', 'JBSWYSINTETICO', '7391']) {
+    assert.deepEqual(ids(secret), [], `o segredo não pode ser localizado: ${secret}`);
+  }
+  const shown = JSON.stringify(['omega', 'sigma', 'kappa', 'delta', 'cliente'].flatMap(query => secretIndex.search(query)));
+  assert.match(shown, /Omega audiencia — senha: \[oculto\]/);
+  assert.doesNotMatch(shown, /4821|sesamo|ZXCV9988|5932-77|valorjson31|MIISINTETICO77|JBSWYSINTETICO|7391/, 'o segredo não aparece no título nem no trecho');
+}
+
+// REV39B-OBS-03: o valor inteiro fica fora, também em blocos ou em frase, e o que vem depois do separador continua localizável.
+{
+  const cases = [
+    ['Senha de aplicativo — senha: abcd efgh ijkl mnop', ['abcd', 'efgh', 'ijkl', 'mnop'], []],
+    ['senha: cavalo de batalha correto, cliente Benedito', ['cavalo', 'batalha', 'correto'], ['benedito']],
+    ['Password = Gr@mpo;azul.99 final; perito Osvaldo', ['gr@mpo', 'azul.99', 'final'], ['osvaldo']],
+    ['Acesso (senha: verde limão) da vara Jade', ['verde', 'limão'], ['vara jade']],
+    ['senha: rubro negro\nligar para Leopoldina', ['rubro', 'negro'], ['leopoldina']],
+    ['senha: roxo claro - portal Ametista', ['roxo', 'claro'], ['ametista']],
+    ['senha: “pardal cinza” do cliente Tobias', ['pardal', 'cinza'], ['tobias']],
+    ['{"senha":"tom\\"bo raso","cidade":"Gramado"}', ['raso'], ['gramado']],
+    ['totp: JBSW YEDP EHPK PXPA para o portal Topázio', ['jbsw', 'yedp', 'ehpk', 'pxpa'], ['topázio']],
+    ['senha: “sem fim aberto', ['fim', 'aberto'], []]
+  ];
+  const caseIndex = new SearchIndex({ defaultPrompts: [], now: () => '2026-09-01T12:30:00.000Z' });
+  await caseIndex.ensure({ revision: 'r1', state: { tasks: cases.map(([description], position) => ({ id: `caso-${position}`, title: `Registro ${position}`, description })) } });
+  for (const [position, [text, hidden, kept]] of cases.entries()) {
+    const found = query => caseIndex.search(query).some(item => item.id === `caso-${position}`);
+    for (const part of hidden) assert.equal(found(part), false, `“${part}” não pode ser localizado em: ${text}`);
+    for (const part of kept) assert.equal(found(part), true, `“${part}” precisa ser localizado em: ${text}`);
+    const shown = JSON.stringify(caseIndex.search(`Registro ${position}`)).toLowerCase();
+    for (const part of hidden) assert.ok(!shown.includes(part), `“${part}” não pode aparecer no resultado de: ${text}`);
+  }
+}
 assert.deepEqual(index.search('previdenciária').map(item => item.relevance), [...index.search('previdenciária').map(item => item.relevance)].sort((a, b) => b - a));
 
 sync = await index.ensure({ state: unitState, revision: 'revision-1' });

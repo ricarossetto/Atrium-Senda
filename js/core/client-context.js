@@ -1,5 +1,5 @@
 import { buildLegalTimeline } from './legal-timeline.js?v=3.5.0';
-import { normalizeProcessNumber } from './client-reconciliation.js?v=3.5.0';
+import { normalizeProcessNumber } from './client-reconciliation.js?v=3.6.1-r40j.2';
 import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const TERMINAL_TASK_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada']);

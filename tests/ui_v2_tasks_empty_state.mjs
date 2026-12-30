@@ -26,10 +26,29 @@ for (const selector of tasksCss.matchAll(/^([^{@\n][^{]*\.u440[^{]*)\{/gm)) {
   assert.ok(selector[1].includes('html[data-ui="v2"]'), `Seletor Lucian fora da UI V2: ${selector[1].trim()}`);
 }
 
+/* Módulos servidos: a tela e tudo o que ela importa, lido do próprio código. O navegador precisa pedir
+ * exatamente esta lista, e a tela de Tarefas não pode alcançar Store, API, portal nem features. */
+const PRESENTER = 'js/views/ui-v2/tasks-presenter.js';
+function moduleGraph(entry, found = new Set()) {
+  if (found.has(entry)) return found;
+  found.add(entry);
+  for (const [, specifier] of read(entry).matchAll(/^\s*(?:import|export)\s+(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]/gm)) {
+    assert.match(specifier, /^\.{1,2}\//, `${entry} só pode importar módulo local: ${specifier}`);
+    moduleGraph(path.posix.join(path.posix.dirname(entry), specifier.split('?')[0]), found);
+  }
+  return found;
+}
+const servedModules = [...moduleGraph(PRESENTER)].sort();
+for (const direct of ['js/views/ui-v2/icons.js', 'js/core/member-avatar.js', 'js/core/office-scope.js']) {
+  assert.ok(servedModules.includes(direct), `${direct} deve estar entre os módulos da tela de Tarefas.`);
+}
+for (const module of servedModules) {
+  assert.match(module, /^js\/(?:core|views\/ui-v2)\//, `A tela de Tarefas não pode depender de ${module}.`);
+  assert.doesNotMatch(module, /^js\/core\/(?:store|api|auth-client)\.js$/, `A tela de Tarefas não pode acessar dados por ${module}.`);
+}
+
 const assets = new Map([
-  ['/js/views/ui-v2/tasks-presenter.js', ['js/views/ui-v2/tasks-presenter.js', 'text/javascript']],
-  ['/js/views/ui-v2/icons.js', ['js/views/ui-v2/icons.js', 'text/javascript']],
-  ['/js/core/member-avatar.js', ['js/core/member-avatar.js', 'text/javascript']],
+  ...servedModules.map(module => [`/${module}`, [module, 'text/javascript']]),
   ['/css/views/ui-v2/tokens.css', ['css/views/ui-v2/tokens.css', 'text/css']],
   ['/css/views/ui-v2/primitives.css', ['css/views/ui-v2/primitives.css', 'text/css']],
   ['/css/views/ui-v2/motion.css', ['css/views/ui-v2/motion.css', 'text/css']],
@@ -76,6 +95,8 @@ const html = `<!doctype html>
 const browser = await chromium.launch({ headless: true });
 const pageErrors = [];
 const consoleErrors = [];
+const requestedModules = new Set();
+const missingAssets = [];
 try {
   const context = await browser.newContext({ viewport: { width: 375, height: 812 }, locale: 'pt-BR', reducedMotion: 'no-preference' });
   await context.route('http://atrium.test/**', async route => {
@@ -84,8 +105,10 @@ try {
       await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
       return;
     }
+    if (url.pathname.endsWith('.js')) requestedModules.add(url.pathname.slice(1));
     const asset = assets.get(url.pathname);
     if (!asset) {
+      missingAssets.push(url.pathname);
       await route.fulfill({ status: 404, body: 'Não encontrado' });
       return;
     }
@@ -106,6 +129,7 @@ try {
       initials: () => 'AT'
     });
   });
+  assert.deepEqual([...requestedModules].sort(), servedModules, 'O navegador deve pedir exatamente os módulos que a tela importa.');
 
   async function renderEmpty(state, status = state === 'completed' ? 'concluida' : 'andamento') {
     await page.evaluate(({ selectedState, selectedStatus }) => {
@@ -291,6 +315,7 @@ try {
   assert.ok(desktop.pageOverflow <= 1 && desktop.contentOverflow <= 1);
 
   assert.deepEqual(pageErrors, [], `Erros de página: ${pageErrors.join(' | ')}`);
+  assert.deepEqual(missingAssets.filter(asset => asset !== '/favicon.ico'), [], 'Nenhum arquivo da tela pode faltar.');
   assert.deepEqual(consoleErrors, [], `Erros de console: ${consoleErrors.join(' | ')}`);
   await context.close();
 } finally {

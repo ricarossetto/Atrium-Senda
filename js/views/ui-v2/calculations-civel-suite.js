@@ -1,3 +1,4 @@
+import { buildCsv } from '../../core/csv.js?v=3.6.1-r40b.5';
 import { plural } from '../../core/plural.js?v=3.5.0';
 export const CIVEL_TOOLS = Object.freeze([
   { id: 'judicial', label: 'Planilha Judicial (Lei 14.905/24)' },
@@ -527,16 +528,6 @@ function moneyOut(value, formatCurrency) {
   return String(formatted ?? value ?? '');
 }
 
-const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
-
-function csvCell(value) {
-  let s = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
-  if (typeof value !== 'number' && /^\s*[=+\-@|\t\r]/.test(s) && !PURE_NEGATIVE_NUMBER_RE.test(s)) {
-    s = `'${s}`;
-  }
-  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 function decBr(value) {
   return String(value ?? '').replace('.', ',');
 }
@@ -648,5 +639,5 @@ export function buildCivelCsv(result) {
       rows.push([it.especie, it.descricao || it.id, it.data, it.jurosDe || it.data, decBr(it.valorOriginal), decBr(it.fatorCorrecao), decBr(it.valorCorrigido), decBr(it.juros), decBr(it.jurosCompensatorios || '0.00'), decBr(it.total)]);
     }
   }
-  return rows.map(r => r.map(csvCell).join(';')).join('\r\n');
+  return buildCsv(rows);
 }

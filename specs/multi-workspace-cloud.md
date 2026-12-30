@@ -40,6 +40,9 @@ A redefinição de um escritório (`POST /api/admin/workspace/factory-reset`) at
 - `lib/workspaces/factory-reset-service.mjs` protege `system` e `tenants` de forma oficial e não removível por `preservedEntries` do chamador quando o alvo é a raiz de dados.
 - Um erro ou interrupção no meio da redefinição faz rollback apenas dos dados do tenant; o control-plane permanece byte a byte no lugar.
 - `recoverInterruptedFactoryResets` processa apenas operações interrompidas (`running`). Manifesto de tenant que contenha control-plane ou workspace divergente é bloqueado para recuperação manual (`RESET_RECOVERY_REQUIRED`); operações `completed` não recebem self-heal.
+- Queda antes de mover qualquer dado (manifesto sem a cópia da identidade e sem itens movidos) descarta a operação, e o servidor parte normalmente. Se houver item movido e faltar a identidade, a partida continua bloqueada para recuperação manual.
+- Depois de recuperar uma operação, a cópia da identidade é apagada na hora, e a pasta da operação, na partida seguinte.
+- `system/error-reports.json` guarda relatos de todos os escritórios. A redefinição remove só os do escritório redefinido e, se for revertida, devolve-os.
 
 ## Cadastro
 

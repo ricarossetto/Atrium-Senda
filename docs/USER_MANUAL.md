@@ -132,7 +132,7 @@ Exportações administrativas geram arquivos locais. Revise o conteúdo antes de
 
 Monitoramento apresenta saúde do Store, runtime derivado, fontes e integrações. Estados de atenção devem ser investigados; não apague arquivos de recovery/quarentena para fazer o aviso desaparecer.
 
-Use **Recriar dados derivados** apenas quando indicado. Essa ação não substitui processos, contatos ou tarefas oficiais.
+Use **Recriar dados derivados** apenas quando indicado. Essa ação não substitui processos, contatos ou tarefas oficiais: o que foi coletado e ainda não estava no acervo é guardado nele antes. Se uma coleta estiver em andamento, aguarde terminar.
 
 ## Integrações judiciais
 
@@ -156,7 +156,7 @@ O sino abre pendências baseadas em publicações, tarefas e avisos internos rea
 
 ## Auditoria
 
-A Auditoria registra ações relevantes, ator, data e detalhe permitido. Use filtros e exportação para conferência. Não espere que segredos, senhas, chave Gemini ou conteúdo sensível proibido apareçam no log — essa ausência é intencional.
+A Auditoria registra ações relevantes, ator, data e detalhe permitido. Use filtros e exportação para conferência. O arquivo exportado leva todos os eventos que você pode ver, com o total e o período; o ATRIUM guarda até 1.000 eventos, sendo até 300 das ações registradas pela tela, sempre os mais recentes de cada grupo. Não espere que segredos, senhas, chave Gemini ou conteúdo sensível proibido apareçam no log — essa ausência é intencional.
 
 ## Configurações
 
@@ -174,7 +174,13 @@ Ao restaurar, o backend:
 4. cria snapshot pré-restauração;
 5. grava o novo estado de forma atômica.
 
-Não restaure backup desconhecido. Faça uma cópia do diretório `data/` antes de atualização ou recuperação.
+A cópia só restaura na mesma instalação. Se o computador se perder, ela sozinha não basta, nem com a chave: guarde também uma cópia da pasta de dados inteira, feita com o ATRIUM desligado. Veja [Recuperar em outro computador](INSTALLATION.md#recuperar-em-outro-computador).
+
+Depois de restaurar, o ATRIUM informa os documentos que voltaram sem o arquivo e os arquivos que ficaram sem registro. Também volta a buscar no DJEN as publicações desde a data da cópia, em até 60 dias.
+
+As cópias também ficam guardadas na pasta de dados. Em **Configurações → Sistema → Cópias de segurança**, o administrador principal vê a lista, exclui as que não precisa mais e pode definir um prazo de guarda. Sem prazo definido, nada é excluído. Com prazo, as três cópias mais recentes sempre ficam. Dados excluídos do acervo continuam nas cópias antigas até que elas saiam.
+
+Não restaure backup desconhecido. Faça uma cópia da pasta de dados antes de atualização ou recuperação.
 
 ## Tema claro e escuro
 

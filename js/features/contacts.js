@@ -1,5 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
-import { buildClientContext } from '../core/client-context.js?v=3.5.0';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
+import { buildClientContext } from '../core/client-context.js?v=3.6.1-r40j.2';
 import { contactScopeKey, findStrongDuplicateIndexes, pickKeeperIndex } from '../core/contact-identity.js?v=3.6.1-r27b.2';
 import { renderContactsV2Workspace } from '../views/ui-v2/contacts-presenter.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
@@ -777,7 +777,7 @@ export function createContactsFeature({
       };
       store.upsert('contacts', record);
       contactsDataVersion++;
-      store.audit(editing ? 'Contato atualizado' : 'Contato cadastrado', record.name);
+      store.audit(editing ? 'Contato atualizado' : 'Contato cadastrado', record.name, { type: 'contact', id: record.id });
       for (const partner of pendingQsaImports) {
         if (!partner?.name || registryPartnerMatch(store.state.contacts, partner.name)) continue;
         const providerLabel = partner.providerLabel || 'CNPJá Open';
@@ -789,7 +789,7 @@ export function createContactsFeature({
           registryProvenance: [{ source: registrySource, appliedFields: ['name', 'profession'], appliedAt: new Date().toISOString() }]
         };
         store.upsert('contacts', related);
-        store.audit('Contato cadastrado', related.name);
+        store.audit('Contato cadastrado', related.name, { type: 'contact', id: related.id });
       }
       if (pendingQsaImports.length) showToast(`${plural(pendingQsaImports.length, 'vínculo societário revisado', 'vínculos societários revisados')} no cadastro.`, 'success');
       return record;

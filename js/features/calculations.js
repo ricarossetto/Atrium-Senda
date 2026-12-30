@@ -1,7 +1,7 @@
 import {
   buildCivelSummaryText,
   buildCivelCsv
-} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1-r38b.1';
+} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1-r40b.5';
 import { plural } from '../core/plural.js?v=3.5.0';
 
 function addMonthsIso(iso, delta) {
@@ -1442,7 +1442,7 @@ export function createCalculationsFeature({
       if (!flushed) throw new Error('Não foi possível salvar no servidor. O cálculo permanece apenas nesta sessão; tente novamente.');
       resultadoSalvoId = record.id;
       pendingDelete = null;
-      store.audit?.('Cálculo salvo', `${aba} · ${record.titulo}`);
+      store.audit?.('Cálculo salvo', `${aba} · ${record.titulo}`, { type: 'calculation', id: record.id });
       showToast?.('Cálculo salvo no estado do escritório.', 'success');
     } catch (err) {
       error = err?.message || 'Falha ao salvar o cálculo.';
@@ -1577,16 +1577,19 @@ export function createCalculationsFeature({
   async function confirmarExclusao() {
     if (!store || !pendingDelete) return { ok: false };
     const id = pendingDelete;
+    const removed = (store.state.calculations || []).find(item => item?.id === id);
     const before = Array.isArray(store.state.calculations) ? store.state.calculations.length : 0;
     store.state.calculations = (store.state.calculations || []).filter(item => item?.id !== id);
+    // Na mesma gravação da exclusão: é quando o servidor ainda sabe se o cálculo era particular.
+    const entry = store.audit?.('Cálculo excluído', `${removed?.tipo || 'cálculo'} · ${removed?.titulo || id}`, { type: 'calculation', id });
     const flushed = await store.flush();
     if (!flushed) {
+      if (entry) store.state.audit = (store.state.audit || []).filter(item => item.id !== entry.id);
       error = 'Falha ao excluir o cálculo no servidor; a lista será restaurada ao recarregar.';
       pendingDelete = null;
       render();
       return { ok: false, error };
     }
-    store.audit?.('Cálculo excluído', id);
     if (resultadoSalvoId === id) resultadoSalvoId = null;
     pendingDelete = null;
     error = '';

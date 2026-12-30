@@ -69,7 +69,7 @@ assert.equal(feature.init(), false, 'init é idempotente.');
 // Abertura com o painel de sincronização fechado.
 assert.equal(await feature.open({ scope: 'Sincronização eproc · trf4-eproc-2g', message: '5 erro(s) durante a coleta eproc.', details: 'Job: job-123' }), true);
 assert.equal(feature.isOpen, true);
-assert.match(elements.get('errorReportCode').textContent, /^ATR-20260921-[0-9A-F]{8}$/);
+assert.match(elements.get('errorReportCode').textContent, /^ATR-20260920-[0-9A-F]{8}$/, 'O dia do código é o de Brasília: 01h37 UTC do dia 21 ainda é dia 20.');
 assert.equal(elements.get('errorReportScope').textContent, 'Sincronização eproc · trf4-eproc-2g');
 assert.equal(elements.get('errorReportMessage').textContent, '5 erro(s) durante a coleta eproc.');
 assert.equal(elements.get('errorReportDetails').textContent, 'Job: job-123');

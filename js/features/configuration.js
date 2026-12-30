@@ -1207,7 +1207,7 @@ export function createConfigurationFeature({
             </div>
           </header>
           <footer>
-            <small>Migração em 1 minuto: exporte seu arquivo <code>.atrium-backup</code> na aba Segurança/Backup e importe direto em <strong>atrium.adv.br</strong> sem perder nenhum processo ou contato.</small>
+            <small>Já tem dados aqui? A cópia <code>.atrium-backup</code> só abre nesta instalação. Combine a transferência com a equipe do ATRIUM Pro antes de mudar: <strong>contato@atrium.adv.br</strong>.</small>
           </footer>
         </section>
         <section class="configuration-experimental-block is-density-block" aria-labelledby="experimentalDensityHeading">

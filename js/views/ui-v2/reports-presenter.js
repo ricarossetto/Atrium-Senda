@@ -1,3 +1,5 @@
+import { sortProductivityRows } from '../../core/task-performance.js?v=3.6.1-r40b.5';
+
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 /**
  * ATRIUM — Presenter da aba Relatórios (produtividade de tarefas)
@@ -50,12 +52,7 @@ function filterSelect(name, label, entries, selected, escapeHtml) {
 
 export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'desc' }, escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])), formatDate = value => String(value ?? ''), formatMinutes = value => String(value ?? '') } = {}) {
   const { totals, rows, completions, byType, filters, filterOptions, range } = report;
-  const sortedRows = [...rows].sort((left, right) => {
-    const direction = sort.dir === 'asc' ? 1 : -1;
-    if (sort.key === 'responsible') return left.responsible.localeCompare(right.responsible, 'pt-BR') * direction;
-    const key = sort.key === 'completed' ? 'completed' : 'points';
-    return ((left[key] || 0) - (right[key] || 0)) * direction || left.responsible.localeCompare(right.responsible, 'pt-BR');
-  });
+  const sortedRows = sortProductivityRows(rows, sort);
 
   const kpis = [
     ['Concluídas', totals.completed],
@@ -83,11 +80,11 @@ export function renderReportsWorkspace({ report, sort = { key: 'points', dir: 'd
   const completionRows = completions.slice(0, 200).map(item => `
     <tr>
       <td>${escape(item.responsible, escapeHtml)}</td>
-      <td>${escape(item.completedBy || '—', escapeHtml)}</td>
-      <td>${escape(item.title, escapeHtml)}</td>
+      <td>${escape(item.completedBy.slice(0, 120) || '—', escapeHtml)}</td>
+      <td>${escape(item.title.slice(0, 200), escapeHtml)}</td>
       <td>${escape(item.type, escapeHtml)}</td>
-      <td>${escape(item.client || '—', escapeHtml)}</td>
-      <td>${escape(item.process || '—', escapeHtml)}</td>
+      <td>${escape(item.client.slice(0, 200) || '—', escapeHtml)}</td>
+      <td>${escape(item.process.slice(0, 40) || '—', escapeHtml)}</td>
       <td>${escape(localDateInput(item.completedAt) ? formatDate(localDateInput(item.completedAt)) : formatDate(item.completedAt), escapeHtml)}</td>
       <td class="reports-number">${escape(durationLabel(item.durationMinutes, formatMinutes), escapeHtml)}</td>
       <td class="reports-number">${escape(delayLabel(item.delayDays), escapeHtml)}</td>

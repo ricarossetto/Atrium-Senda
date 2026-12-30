@@ -1,4 +1,5 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
+import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,
@@ -201,8 +202,8 @@ export function createAgendaFeature({
       const isMaster = Boolean(defaults.recurrence?.seriesId && !defaults.recurrence?.exceptionOf);
       const fields = [
         { name: 'title', label: 'Compromisso', required: true, full: true }, { name: 'date', label: 'Data', type: 'date', required: true }, { name: 'time', label: 'Horário', type: 'time' },
-        { name: 'client', label: 'Cliente / partes', type: 'combobox', identityName: 'contactId', suggestions: (store.state.contacts || []).map(contact => ({ id: contact.id, value: contact.name, label: 'Contato / cliente' })) },
-        { name: 'process', label: 'Processo', type: 'combobox', identityName: 'processId', suggestions: (store.state.processes || []).map(process => ({ id: process.id, value: process.number || process.client || 'Processo sem número', label: process.client || 'Processo' })) }, { name: 'location', label: 'Local' },
+        { name: 'client', label: 'Cliente / partes', type: 'combobox', identityName: 'contactId', suggestions: reachableChoices(store.state.contacts, defaults).map(contact => ({ id: contact.id, value: contact.name, label: 'Contato / cliente' })) },
+        { name: 'process', label: 'Processo', type: 'combobox', identityName: 'processId', suggestions: reachableChoices(store.state.processes, defaults).map(process => ({ id: process.id, value: process.number || process.client || 'Processo sem número', label: process.client || 'Processo' })) }, { name: 'location', label: 'Local' },
         { name: 'source', label: 'Origem', type: 'select', options: [{value:'Interna',label:'Interna'},{value:'Agenda externa',label:'Agenda externa'},{value:'Importação',label:'Importação'},...(defaults.source === 'Agenda pessoal' ? [{value:'Agenda pessoal',label:'Agenda pessoal'}] : [])] },
         { name: 'description', label: 'Observações', type: 'textarea', full: true }
       ];
@@ -268,7 +269,7 @@ export function createAgendaFeature({
           following: 'Série de compromissos dividida',
           series: 'Série de compromissos atualizada'
         };
-        store.audit(labels[scope], `${fields.title || defaults.title || 'Compromisso'} · ${formatDate(occurrence.date)} · ${describeRecurrence(defaults.recurrence?.rule)}`);
+        store.audit(labels[scope], `${fields.title || defaults.title || 'Compromisso'} · ${formatDate(occurrence.date)} · ${describeRecurrence(defaults.recurrence?.rule)}`, { type: 'appointment', id: occurrence.seriesId });
         return result.items.find(item => item.id === (result.exceptionId || result.newSeriesId || result.seriesId)) || null;
       }
       const record = {
@@ -293,7 +294,8 @@ export function createAgendaFeature({
         editing
           ? (frequency ? 'Série de compromissos atualizada' : 'Compromisso atualizado')
           : (frequency ? 'Compromisso recorrente cadastrado' : 'Compromisso cadastrado'),
-        `${record.title} · ${formatDate(record.date)}${frequency ? ` · ${describeRecurrence(record.recurrence?.rule)}` : ''}`
+        `${record.title} · ${formatDate(record.date)}${frequency ? ` · ${describeRecurrence(record.recurrence?.rule)}` : ''}`,
+        { type: 'appointment', id: record.id }
       );
       return record;
     },

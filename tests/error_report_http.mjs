@@ -80,7 +80,7 @@ try {
     if (response.status === 429) { limited = true; break; }
   }
   assert.equal(limited, true, 'O limite de 20 relatos por hora precisa proteger a rota.');
-  console.log('  ✓ Limite por workspace ativo (429).');
+  console.log('  ✓ Limite por pessoa ativo (429).');
 
   console.log('\n>>> API DO RELATO DE ERRO: PASS <<<\n');
 } finally {

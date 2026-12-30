@@ -16,6 +16,7 @@ import { readDomicilioSession } from '../lib/judicial/domicilio/domicilio-sessio
 import { authStateRequiresHumanAction, classifyJudicialAuthState, findAuthenticatedJudicialPage, JUDICIAL_AUTH_STATES } from './auth-state.mjs';
 import { resolveAgentWorkspace } from '../lib/collectors/collector-context.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
+import { normalizeBounded } from '../lib/bounded-normalize.mjs';
 
 let cachedChromium = null;
 async function loadChromium() {
@@ -963,7 +964,7 @@ async function tryAutomatedTotp(page, portal) {
 }
 
 function normalizeLine(value) { return String(value || '').replace(/\s+/g, ' ').trim(); }
-function normalizeSearch(value) { return normalizeLine(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+function normalizeSearch(value) { return normalizeBounded(normalizeLine(value), 'NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
 function parseBrazilianDate(text) { const match = text.match(DATE_RE); return match ? `${match[3]}-${match[2]}-${match[1]}` : ''; }
 function inferClient(text, number) { return normalizeLine(text.replace(number, '')).slice(0, 120) || 'Cliente não identificado'; }
 function hash(value) { let hashValue = 2166136261; for (const char of value) { hashValue ^= char.charCodeAt(0); hashValue = Math.imul(hashValue, 16777619); } return (hashValue >>> 0).toString(36); }

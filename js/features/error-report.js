@@ -1,4 +1,4 @@
-import { buildErrorReportPayload, redactErrorReportText } from '../core/error-report.js?v=3.5.0';
+import { buildErrorReportPayload, redactErrorReportText } from '../core/error-report.js?v=3.6.1-r40j.4';
 
 /**
  * ATRIUM — Relato de erro com código próprio e envio opcional ao suporte.

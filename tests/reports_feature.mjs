@@ -79,12 +79,12 @@ const csv = buildProductivityCsv(report);
 assert.match(csv, /Produtividade por respons/);
 assert.match(csv, /Conclusões do período/);
 assert.match(csv, /Advogado Colaborador/);
-assert.match(csv, /Equipe A,1,25,100,25%/);
+assert.match(csv, /"Equipe A";1;25;100;25%/);
 assert.match(csv, /Cliente Alfa/);
-assert.ok(csv.includes('"Título, com vírgula"') === false, 'Sem vírgula não cita célula.');
+assert.ok(csv.includes('"Título, com vírgula"') === false, 'O CSV só traz o que está no relatório.');
 const tricky = computeProductivityReport([{ id: 'x', title: 'Título, "aspas"', status: 'concluida', responsible: 'Á', completedBy: 'B', points: 1, completedAt: '2026-09-05T12:00:00.000Z', createdAt: '2026-09-05T12:00:00.000Z' }], { configuration: {}, now });
 const trickyCsv = buildProductivityCsv(tricky);
-assert.match(trickyCsv, /"Título, ""aspas"""/, 'CSV cita células com vírgula/aspas.');
+assert.match(trickyCsv, /"Título, ""aspas"""/, 'Aspas são duplicadas dentro da célula.');
 console.log('✓ CSV tem dois blocos e citação correta de células perigosas.');
 
 // Feature: init, render, filtros, ordenação e exportação.

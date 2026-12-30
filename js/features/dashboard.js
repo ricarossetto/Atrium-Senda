@@ -1,15 +1,15 @@
-import { Store } from '../core/store.js?v=3.5.1-ui.2';
+import { Store } from '../core/store.js?v=3.6.1-r40j.1';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
 import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r33b.1';
-import { buildActivityInbox } from '../core/activity-inbox.js?v=3.5.0';
-import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r27b.1';
+import { buildActivityInbox } from '../core/activity-inbox.js?v=3.6.1-r40i.3';
+import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r40b.5';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';
 import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-steps.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
+import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
-import { officeScopeItems } from '../core/office-scope.js?v=3.5.0';
+import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
 export function createDashboardFeature({
   store = Store,
@@ -60,7 +60,6 @@ export function createDashboardFeature({
   let dashboardTaskLimit = readStoredTaskLimit();
   let showAllDashboardTasks = false;
   const byId = id => documentRef?.getElementById(id);
-  const normalizedProcessNumber = value => String(value || '').replace(/\D/g, '');
   const normalizedName = value => String(value || '').trim().toLocaleLowerCase('pt-BR');
 
   // Data/hora de um evento da Agenda em milissegundos locais (ou NaN).
@@ -74,21 +73,11 @@ export function createDashboardFeature({
   };
 
   // Índice O(n) para resolver o contexto processo↔tarefa sem varreduras
-  // repetidas: mesma semântica de first-match do find/filter originais.
+  // repetidas: pelo vínculo e pelo acervo do registro, e pelo nome do cliente.
   function buildProcessLookup(processes) {
-    const byId = new Map();
-    const byNumber = new Map();
     const byClient = new Map();
-    // Chaves de id sem coerção: o find original usa === estrito.
-    const idKeyOf = value => (value === undefined || value === null || value === '' ? null : value);
     for (const item of processes || []) {
       if (!item) continue;
-      const id = idKeyOf(item.id);
-      if (id !== null && !byId.has(id)) byId.set(id, item);
-      const externalId = idKeyOf(item.externalId);
-      if (externalId !== null && !byId.has(externalId)) byId.set(externalId, item);
-      const number = normalizedProcessNumber(item.number);
-      if (number && !byNumber.has(number)) byNumber.set(number, item);
       const client = normalizedName(item.client);
       if (client) {
         const bucket = byClient.get(client);
@@ -96,7 +85,7 @@ export function createDashboardFeature({
         else if (bucket.length < 2) bucket.push(item);
       }
     }
-    return { byId, byNumber, byClient };
+    return { findProcess: linkedProcessFinder(processes), byClient };
   }
 
   // Reconstruído por chamada: processes é mutado in place por sync/save,
@@ -136,16 +125,11 @@ export function createDashboardFeature({
       || resolveIntimationFromLookup(intimations, task.sourceIntimationId);
     const processId = task.processId || intimation?.processId || '';
     const processNumber = task.process || intimation?.process || '';
-    const normalizedNumber = normalizedProcessNumber(processNumber);
-    let process = (processId && lookup.byId.get(processId)) || null;
-
-    if (!process && normalizedNumber) {
-      process = lookup.byNumber.get(normalizedNumber) || null;
-    }
+    let process = lookup.findProcess({ ...task, processId, process: processNumber });
 
     if (!process && task.client) {
       const bucket = lookup.byClient.get(normalizedName(task.client));
-      if (bucket && bucket.length === 1) process = bucket[0];
+      if (bucket && bucket.length === 1 && reachableFrom(collectionKey(task), bucket[0])) process = bucket[0];
     }
 
     return {
@@ -523,7 +507,8 @@ export function createDashboardFeature({
           const processClick = event.target.closest('[data-dashboard-process-open]');
           if (processClick && onOpenProcess) {
             const raw = processClick.dataset.dashboardProcessOpen;
-            const proc = (store.state.processes || []).find(p => p.number === raw || p.number?.replace(/\D/g, '') === raw?.replace(/\D/g, ''));
+            const task = (store.state.tasks || []).find(candidate => candidate.id === item.dataset.dashboardTaskId);
+            const proc = findLinkedProcess(store.state.processes, { ...task, process: raw }, { anyCollection: true });
             if (proc) {
               event.stopPropagation();
               onOpenProcess(proc);
@@ -575,7 +560,7 @@ export function createDashboardFeature({
         ))
         .sort((left, right) => left.at - right.at)
         .map(({ event }) => {
-          const process = lookup.byNumber.get(normalizedProcessNumber(event.process || event.processNumber)) || null;
+          const process = lookup.findProcess(event);
           return { ...event, clientResolved: event.client || process?.client || '' };
         });
       const coversToday = event => {

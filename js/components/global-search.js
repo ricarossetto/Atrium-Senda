@@ -1,4 +1,5 @@
 import { iconSvg } from '../views/ui-v2/primitives.js?v=3.5.0';
+import { linkedProcessFinder } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 
 const GROUPS = Object.freeze({
@@ -217,23 +218,9 @@ export function createGlobalSearch({
   function localResults(state, query) {
     const needle = normalizeText(query);
     const processes = state.processes || [];
-    // Índice O(n) por chamada: processFor roda por registro vinculado e o
-    // find por registro é O(m) — mesma semântica de first-match, com String().
-    const processById = new Map();
-    const processByNumber = new Map();
-    for (const process of processes) {
-      if (!process) continue;
-      const id = String(process.id || '');
-      if (id && !processById.has(id)) processById.set(id, process);
-      const number = String(process.number || process.protocol || '').replace(/\D/g, '');
-      if (number && !processByNumber.has(number)) processByNumber.set(number, process);
-    }
-    const processFor = record => {
-      const processId = record?.processId || (record?.ownerType === 'process' ? record.ownerId : '');
-      const byId = processId ? processById.get(String(processId)) : null;
-      const processNumber = String(record?.process || record?.processNumber || '').replace(/\D/g, '');
-      return byId || (processNumber ? processByNumber.get(processNumber) || null : null);
-    };
+    // Índice O(n) por chamada: processFor roda por registro vinculado.
+    const findProcess = linkedProcessFinder(processes);
+    const processFor = record => findProcess({ ...record, processId: record?.processId || (record?.ownerType === 'process' ? record.ownerId : '') });
     const processContext = record => {
       const process = processFor(record);
       return process ? `${process.number || ''} · ${process.client || 'Cliente não vinculado'}` : '';

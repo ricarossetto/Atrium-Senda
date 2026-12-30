@@ -4,6 +4,9 @@ import {
   readResponseTextWithLimit,
   DEFAULT_MAX_HTTP_BODY_BYTES
 } from '../../lib/core/http-body-limit.mjs';
+import { normalizeBounded } from '../../lib/bounded-normalize.mjs';
+import { applyMonitoringScopes, monitoringTermsById } from '../../lib/office/monitoring-scope.mjs';
+import { pointsToReservedContact, releaseReservedClients } from '../../lib/office/reserved-client.mjs';
 
 const API_BASE = 'https://api-publica.datajud.cnj.jus.br';
 export const OFFICIAL_DEFAULT_KEY = 'cDZHYzlZa0JadVREZDJCendQbXY6SkJlTzNjLV9TRENyQk1RdnFKZGRQdw==';
@@ -365,17 +368,70 @@ async function fetchCurrentPublicKey(fetchImpl, portal) {
   return key;
 }
 
+const ownerKey = record => (record?.scope === 'private' ? `private:${String(record.privateOwnerUserId || record.ownerUserId || '').trim()}` : 'office');
+
+/**
+ * Cadastros do mesmo número, por acervo: o do escritório e o particular de cada pessoa são registros
+ * diferentes (`specs/office-teams-access.md`). Quem ainda não tem escopo gravado recebe, só para esta
+ * separação, o que a leitura do estado lhe daria. Sem cadastro, há um grupo vazio para o processo novo.
+ */
+function registrationsOf(number, target, terms, { withParties = false } = {}) {
+  const cnj = digits(number);
+  const records = target.processes.filter(item => item && digits(item.number) === cnj);
+  const live = records.filter(item => !item.captureSuppressed);
+  const known = live.length ? live : records;
+  const cited = target.intimations.filter(item => item && digits(item.process) === cnj);
+  // Sem parte para comparar, só importam os contatos já ligados a este número.
+  const contacts = withParties ? target.contacts : target.contacts.filter(contact => (contact?.relatedProcessNumbers || []).some(value => digits(value) === cnj));
+  const termIds = uniqueStrings(cited.flatMap(item => item.monitoredTermIds || []));
+  const resolved = applyMonitoringScopes({
+    terms,
+    intimations: cited,
+    processes: known.length ? known : [{ number, source: 'DataJud/CNJ', monitoredTermIds: termIds }],
+    contacts
+  });
+  const groups = new Map();
+  resolved.processes.forEach((scoped, index) => {
+    const key = ownerKey(scoped);
+    if (!groups.has(key)) groups.set(key, { key, scope: scoped.scope, owner: String(scoped.privateOwnerUserId || '').trim(), records: [] });
+    if (known[index]) groups.get(key).records.push(known[index]);
+  });
+  // O particular que passou ao escritório por uma publicação dele não vem antes do cadastro do próprio escritório.
+  for (const group of groups.values()) group.records.sort((left, right) => Number(ownerKey(left) !== group.key) - Number(ownerKey(right) !== group.key));
+  return {
+    // O escritório primeiro: o contato que ele reconhece é o que vale para todos.
+    groups: [...groups.values()].sort((left, right) => Number(right.key === 'office') - Number(left.key === 'office')),
+    publications: resolved.intimations,
+    keyOf: record => ownerKey(applyMonitoringScopes({ terms, intimations: resolved.intimations, processes: [record] }).processes[0]),
+    contactOwners: new Map(contacts.map((contact, index) => [contact, ownerKey(resolved.contacts[index])]))
+  };
+}
+
 function mergeDatajudRecord(record, number, alias, portal, config, target) {
   target.processes = Array.isArray(target.processes) ? target.processes : [];
   target.intimations = Array.isArray(target.intimations) ? target.intimations : [];
   target.tasks = Array.isArray(target.tasks) ? target.tasks : [];
   target.contacts = Array.isArray(target.contacts) ? target.contacts : [];
   const normalizedNumber = formatProcessNumber(record.numeroProcesso || number) || number;
-  const existing = target.processes.find(item => digits(item.number) === digits(normalizedNumber));
+  const terms = uniqueTerms([...(target.terms || []), ...(config.monitoredTerms || []), config.monitoredTerm].filter(Boolean));
+  const poles = Array.isArray(record.dadosBasicos?.polo) ? record.dadosBasicos.polo : (Array.isArray(record.polos) ? record.polos : []);
+  // Versões anteriores podiam gravar no registro da equipe o cliente particular de alguém: ele sai antes da coleta.
+  releaseReservedClients(target, [normalizedNumber]);
+  const registrations = registrationsOf(normalizedNumber, target, terms, { withParties: poles.length > 0 });
+  // Um por número: a contagem é lida por toda a equipe e não pode dizer que há também um cadastro particular.
+  return registrations.groups
+    .map(group => mergeIntoRegistration(record, normalizedNumber, group, registrations, { alias, portal, terms, target, poles }))
+    .some(Boolean);
+}
+
+/** Atualiza os registros de um acervo e cria a tarefa dele, só com os termos, contatos e publicações que ele pode ver. */
+function mergeIntoRegistration(record, normalizedNumber, group, registrations, { alias, portal, terms, target, poles }) {
+  const reaches = key => key === 'office' || key === group.key;
+  const existing = group.records[0];
   const movements = [...(Array.isArray(record.movimentos) ? record.movimentos : [])].sort((a, b) => timestamp(b?.dataHora) - timestamp(a?.dataHora));
   const latest = movements[0] || {};
   const latestAt = toIso(latest.dataHora);
-  const previousAt = toIso(existing?.lastMovementAt);
+  const previousAt = toIso(group.records.map(item => item.lastMovementAt).sort((a, b) => timestamp(b) - timestamp(a))[0]);
   const flatAssuntos = flattenAssuntos(record.assuntos);
   const subject = uniqueStrings(flatAssuntos.map(item => normalizeText(item?.nome || '')).filter(Boolean)).join(' · ');
   const subjectCodes = uniqueStrings(flatAssuntos
@@ -387,9 +443,12 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
   const policeReports = normalizeStringList(record.numeroBoletimOcorrencia ?? record.dadosBasicos?.numeroBoletimOcorrencia);
   const policeInquiries = normalizeStringList(record.numeroInqueritoPolicial ?? record.dadosBasicos?.numeroInqueritoPolicial);
   const now = new Date().toISOString();
+  // Cada cadastro tem identificador externo próprio: ao gravar, o registro de quem salva que repete o
+  // identificador de um registro oculto para ele é descartado.
+  const recordId = `${portal.id}:process:${normalizedNumber}${group.key === 'office' ? '' : `:${group.key}`}`;
   const incomingProcess = {
-    id: `${portal.id}:process:${normalizedNumber}`,
-    externalId: `${portal.id}:process:${normalizedNumber}`,
+    id: recordId,
+    externalId: recordId,
     number: normalizedNumber,
     source: portal.name || 'DataJud/CNJ',
     datajudAlias: `api_publica_${alias}`,
@@ -443,9 +502,10 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
       }))
     } : {})
   };
-  const monitoredTerms = uniqueTerms([...(target.terms || []), ...(config.monitoredTerms || []), config.monitoredTerm].filter(Boolean));
-  const polos = Array.isArray(record.dadosBasicos?.polo) ? record.dadosBasicos.polo : (Array.isArray(record.polos) ? record.polos : []);
-  const parties = polos.flatMap(polo => {
+  const monitoredTerms = terms.filter(term => reaches(ownerKey(term)));
+  const termsById = monitoringTermsById(terms);
+  const visibleTermIds = ids => ids.filter(id => !termsById.has(String(id)) || reaches(ownerKey(termsById.get(String(id)))));
+  const parties = poles.flatMap(polo => {
     const pole = normalizePole(polo.polo || polo.tipoPolo);
     return (Array.isArray(polo.partes) ? polo.partes : []).map(party => {
       const matchedTerms = monitoredTerms.filter(term => partyMatchesTerm(party, term));
@@ -454,11 +514,11 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
   });
   const representedPoles = [...new Set(parties.filter(item => item.matchedTerms.length).map(item => item.pole).filter(Boolean))];
   const representedPole = representedPoles.length === 1 ? representedPoles[0] : '';
-  const relatedTermIds = target.intimations
-    .filter(item => digits(item.process) === digits(normalizedNumber))
+  const relatedTermIds = registrations.publications
+    .filter(item => reaches(ownerKey(item)))
     .flatMap(item => item.monitoredTermIds || []);
   const matchedTermIds = parties.flatMap(item => item.matchedTerms.map(termIdentity));
-  incomingProcess.monitoredTermIds = uniqueStrings([...(existing?.monitoredTermIds || []), ...relatedTermIds, ...matchedTermIds]);
+  incomingProcess.monitoredTermIds = uniqueStrings([...group.records.flatMap(item => item.monitoredTermIds || []), ...visibleTermIds(relatedTermIds), ...matchedTermIds]);
 
   const discoveredContacts = parties.map(({ party, pole, matchedTerms }) => {
     const selfRepresentedProfessional = matchedTerms.some(term => partyIdentityMatchesTerm(party, term));
@@ -483,35 +543,50 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
   }).filter(Boolean);
   const clients = discoveredContacts.filter(contact => contact.contactRole === 'cliente');
   const opponents = discoveredContacts.filter(contact => contact.contactRole === 'adverso');
-  target.contacts = mergeExternalContacts(target.contacts || [], discoveredContacts);
-  const relatedCanonicalClients = target.contacts.filter(contact => contact.contactRole === 'cliente'
+  const contacts = mergeRegistrationContacts(discoveredContacts, group, registrations, target, reaches);
+  const relatedClients = contacts.filter(contact => contact.contactRole === 'cliente'
     && (contact.relatedProcessNumbers || []).some(processNumber => digits(processNumber) === digits(normalizedNumber)));
-  const canonicalClients = clients.length ? clients : relatedCanonicalClients;
-  if (canonicalClients.length === 1) {
-    incomingProcess.client = canonicalClients[0].name;
-    const canonicalClientIndex = contactMatchIndex(target.contacts, canonicalClients[0]);
-    const canonicalClient = canonicalClientIndex >= 0 ? target.contacts[canonicalClientIndex] : null;
-    if (canonicalClient?.id) incomingProcess.contactId = canonicalClient.id;
+  const officialClients = clients.length ? clients : relatedClients;
+  if (officialClients.length === 1) {
+    incomingProcess.client = officialClients[0].name;
+    const officialClientIndex = contactMatchIndex(contacts, officialClients[0]);
+    const officialClient = officialClientIndex >= 0 ? contacts[officialClientIndex] : null;
+    if (officialClient?.id) incomingProcess.contactId = officialClient.id;
   }
   if (opponents.length === 1) {
     incomingProcess.counterpart = opponents[0].name;
     incomingProcess.opposingParty = opponents[0].name;
   }
 
-  const before = JSON.stringify(existing || null);
-  const processRecord = mergeExternalProcessRecord(existing, incomingProcess);
-  if (existing) Object.assign(existing, processRecord);
-  else target.processes.push(processRecord);
+  const takenIds = new Set(registrations.groups.filter(other => other !== group).flatMap(other => other.records.flatMap(item => [item.id, item.externalId])).filter(Boolean));
+  const ownership = group.scope === 'private' ? { scope: 'private', ...(group.owner ? { privateOwnerUserId: group.owner } : {}) } : {};
+  const before = JSON.stringify(group.records);
+  if (existing) {
+    for (const item of group.records) {
+      const merged = mergeExternalProcessRecord(item, incomingProcess);
+      // Processo cuja origem cita o CNJ segue o dono da publicação: a consulta não pode trocar o cadastro de acervo.
+      if (merged.source !== item.source && registrations.keyOf(merged) !== registrations.keyOf(item)) merged.source = item.source;
+      if (merged.externalId !== item.externalId && takenIds.has(merged.externalId)) delete merged.externalId;
+      Object.assign(item, merged);
+    }
+  } else target.processes.push(mergeExternalProcessRecord(null, { ...incomingProcess, ...ownership }));
+  const processRecord = existing || target.processes.at(-1);
 
+  // Particular sem escopo gravado: os demais já passaram pelo reparo, que mantém o cliente provado do escritório.
+  const reservedClients = new Set(registrations.groups
+    .filter(other => !reaches(other.key))
+    .flatMap(other => other.records.filter(item => ownerKey(item) === 'office').map(item => normalizeIdentity(item.client)))
+    .filter(Boolean));
   const isNewMovement = latestAt && (!previousAt || timestamp(latestAt) > timestamp(previousAt));
   const recentEnough = latestAt && Date.now() - timestamp(latestAt) <= Math.max(1, Number(portal.movementLookbackDays || 7)) * 86_400_000;
   if (isNewMovement && recentEnough) {
-    const eventId = `datajud:${digits(normalizedNumber)}:${String(latest.codigo || 'mov')}:${latestAt}`;
+    // A tarefa do cadastro particular tem identidade própria: não se funde à do escritório nem à de outra pessoa.
+    const eventId = `datajud:${digits(normalizedNumber)}:${String(latest.codigo || 'mov')}:${latestAt}${group.key === 'office' ? '' : `:${group.key}`}`;
     const task = {
       id: `task:${eventId}`, externalId: `task:${eventId}`,
       title: 'Revisar nova movimentação no DataJud',
       description: normalizeText([movementText, processRecord.actionType, subject, court].filter(Boolean).join(' · ')),
-      status: 'triagem', source: portal.name || 'DataJud/CNJ', client: processRecord.client || '', process: normalizedNumber,
+      status: 'triagem', source: portal.name || 'DataJud/CNJ', client: pointsToReservedContact(target, processRecord) ? '' : processRecord.client || '', process: normalizedNumber,
       deadline: '', priority: 'normal',
       responsible: incomingProcess.monitoredTermIds.length === 1
         ? monitoredTerms.find(term => termIdentity(term) === incomingProcess.monitoredTermIds[0])?.shortName
@@ -519,6 +594,7 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
           || 'Advogado(a)'
         : 'Equipe jurídica',
       monitoredTermIds: incomingProcess.monitoredTermIds,
+      ...(group.scope === 'private' ? { ...ownership, ...(processRecord.id ? { processId: processRecord.id } : {}) } : {}),
       createdAt: now
     };
     const taskIndex = target.tasks.findIndex(item => (item.externalId || item.id) === task.externalId);
@@ -528,12 +604,37 @@ function mergeDatajudRecord(record, number, alias, portal, config, target) {
       for (const [field, value] of Object.entries(task)) {
         if (meaningful(value) && !meaningful(mergedTask[field])) mergedTask[field] = value;
       }
+      // Versões anteriores podiam gravar na tarefa do escritório o cliente do cadastro particular.
+      if (mergedTask.client !== task.client && reservedClients.has(normalizeIdentity(mergedTask.client))) mergedTask.client = task.client;
       mergedTask.source = mergeSources(currentTask.source, task.source);
       mergedTask.monitoredTermIds = uniqueStrings([...(currentTask.monitoredTermIds || []), ...task.monitoredTermIds]);
       target.tasks[taskIndex] = mergedTask;
     } else target.tasks.push(task);
   }
-  return before !== JSON.stringify(processRecord);
+  return !existing || before !== JSON.stringify(group.records);
+}
+
+/**
+ * Junta as partes localizadas aos contatos que este acervo pode ver e devolve esses contatos. O cadastro
+ * particular não escreve em contato do escritório, que é lido pela equipe, nem no de outra pessoa.
+ */
+function mergeRegistrationContacts(discovered, group, registrations, target, reaches) {
+  const ownerOf = contact => registrations.contactOwners.get(contact) || 'office';
+  if (!discovered.length) return [...registrations.contactOwners.keys()].filter(contact => reaches(ownerOf(contact)));
+  const visible = target.contacts.filter(contact => reaches(ownerOf(contact)));
+  const outside = target.contacts.filter(contact => !reaches(ownerOf(contact)));
+  const taken = new Set(outside.flatMap(contact => [contact.id, contact.externalId]).filter(Boolean).map(String));
+  const incoming = discovered.filter(contact => {
+    if (taken.has(contact.id) || taken.has(contact.externalId)) return false;
+    if (group.key === 'office') return true;
+    const index = contactMatchIndex(visible, contact);
+    return index < 0 || ownerOf(visible[index]) === group.key;
+  }).map(contact => (group.scope === 'private' && group.owner ? { ...contact, scope: 'private', privateOwnerUserId: group.owner } : contact));
+  const ownerById = new Map(visible.map(contact => [String(contact.id || ''), ownerOf(contact)]));
+  const contacts = mergeExternalContacts(visible, incoming);
+  for (const contact of contacts) registrations.contactOwners.set(contact, ownerById.get(String(contact.id || '')) || group.key);
+  target.contacts = [...contacts, ...outside];
+  return contacts;
 }
 
 export function mergeExternalProcesses(left = [], right = []) {
@@ -816,7 +917,7 @@ function termIdentity(term) {
 function normalizePole(value) { return normalizeText(value || '').toUpperCase(); }
 function normalizeDocument(value) { return String(value || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase(); }
 function normalizeIdentity(value) {
-  return normalizeText(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return normalizeBounded(normalizeText(value), 'NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 function uniqueStrings(values) { return [...new Set((Array.isArray(values) ? values : []).map(value => String(value || '').trim()).filter(Boolean))]; }
 

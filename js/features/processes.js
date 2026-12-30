@@ -1,7 +1,7 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
-import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
+import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
 import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r35b.1';
@@ -10,7 +10,7 @@ import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
-import { isOfficeScopeItem } from '../core/office-scope.js?v=3.5.0';
+import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -37,6 +37,40 @@ function ensureCnjHint(documentRef, field) {
     container.appendChild(hint);
   }
   return hint;
+}
+
+const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
+const isGenericClient = value => !String(value || '').trim() || GENERIC_CLIENT.test(String(value).trim());
+const comparableName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Leva o cliente do processo às tarefas, publicações e compromissos dele no mesmo acervo. O mesmo número pode ser do
+ * escritório e particular de alguém. Fica o cliente que alguém informou no registro: só muda o vazio, o genérico ou o
+ * que repetia o cliente anterior do processo.
+ */
+export function propagateProcessClient(state, process, previousClient = '') {
+  if (!state || isGenericClient(process?.client)) return 0;
+  const collection = collectionKey(process);
+  const contact = process.contactId ? (state.contacts || []).find(item => String(item?.id || '') === String(process.contactId) && reachableFrom(collection, item)) : null;
+  // Processo que ainda aponta para o contato particular de alguém: o cliente dele não é do acervo.
+  if (process.contactId && !contact && (state.contacts || []).some(item => String(item?.id || '') === String(process.contactId))) return 0;
+  const number = String(process.number || process.protocol || '').replace(/\D/g, '');
+  const previous = comparableName(previousClient);
+  let updated = 0;
+  for (const name of ['tasks', 'intimations', 'agenda']) {
+    for (const record of state[name] || []) {
+      if (!record || collectionKey(record) !== collection) continue;
+      const linked = Boolean(record.processId) && record.processId === process.id;
+      if (!linked && !(number && String(record.process || record.processNumber || '').replace(/\D/g, '') === number)) continue;
+      const replace = isGenericClient(record.client) || (previous && comparableName(record.client) === previous);
+      if (replace) record.client = process.client;
+      if (!record.processId) record.processId = process.id;
+      const sameClient = comparableName(record.client) === comparableName(process.client);
+      if (name === 'tasks' && contact && sameClient && !record.contactId) record.contactId = contact.id;
+      updated += 1;
+    }
+  }
+  return updated;
 }
 
 export function createProcessesFeature({
@@ -406,9 +440,12 @@ export function createProcessesFeature({
       const incoming = safeExternalRecord(record);
       const identity = processIdentity(incoming);
       if (!identity) return null;
-      if (isProcessSuppressed(store.state, incoming.number)) return null;
+      if (isProcessSuppressed(store.state, incoming)) return null;
       store.state.processes = Array.isArray(store.state.processes) ? store.state.processes : [];
-      const index = store.state.processes.findIndex(item => processIdentity(item) === identity);
+      // O mesmo número pode ter um cadastro do escritório e um particular: cada um recebe só a sua atualização.
+      const sameNumber = store.state.processes.filter(item => processIdentity(item) === identity);
+      const target = sameNumber.find(item => sameCollection(item, incoming)) || (['private', 'office'].includes(incoming.scope) ? null : sameNumber[0]);
+      const index = target ? store.state.processes.indexOf(target) : -1;
       const merged = mergeExternalProcess(index >= 0 ? store.state.processes[index] : null, incoming);
       if (!merged.id) merged.id = incoming.id || uid('proc');
       if (index >= 0) store.state.processes[index] = merged;
@@ -476,7 +513,7 @@ export function createProcessesFeature({
 
         const nbChip = item.nb ? `<span class="nb-chip" title="Número do Benefício INSS">NB ${escapeHtml(item.nb)}</span>` : '';
         const riskChip = item.risk ? `<span class="risk-chip ${item.risk === 'remoto' ? 'remoto' : item.risk === 'possivel' ? 'possivel' : 'provavel'}" title="Probabilidade de Êxito">${item.risk === 'remoto' ? 'Risco Alto' : item.risk === 'possivel' ? 'Risco Médio' : 'Êxito Provável'}</span>` : '';
-        const tjrsButton = canConsultTjrs(item) ? `<button type="button" class="btn-tjrs-consult" data-tjrs-consult="${escapeHtml(item.number)}" title="Atualizar o processo com os dados disponíveis no TJRS">${iconSvg('court')}Atualizar TJRS</button>` : '';
+        const tjrsButton = canConsultTjrs(item) ? `<button type="button" class="btn-tjrs-consult" data-tjrs-consult="${escapeHtml(item.number)}" data-tjrs-process-id="${escapeHtml(item.id)}" title="Atualizar o processo com os dados disponíveis no TJRS">${iconSvg('court')}Atualizar TJRS</button>` : '';
 
         const clientPosition = item.clientPosition ? `<small style="color:var(--gold-soft);">${escapeHtml(item.clientPosition)}</small> ` : '';
         const opposingParty = item.opposingParty ? `<small> vs ${escapeHtml(item.opposingParty)}</small>` : '';
@@ -597,9 +634,9 @@ export function createProcessesFeature({
       if (button) {
         button.textContent = 'Dados exportados';
         button.classList.add('is-complete');
-        button.title = 'Exportar novamente o backup técnico deste processo';
+        button.title = 'Exportar novamente os dados deste processo';
       }
-      showToast?.('Backup técnico exportado em JSON. Ele serve para guardar ou transferir os dados do processo; os autos em PDF ficam em “Baixar Autos com A1”.', 'success');
+      showToast?.('Dados do processo exportados em JSON, com andamentos, publicações, tarefas e lista de documentos. Agenda, financeiro, cálculos, arquivos e registros particulares não entram. Os autos em PDF ficam em “Baixar Autos com A1”.', 'success');
       return dossier;
     },
 
@@ -777,7 +814,7 @@ export function createProcessesFeature({
         store.state.processes = (store.state.processes || []).filter(record => record.id !== item.id);
         unlinkProcessReferences(store.state, item);
         if (isExternallyDiscoveredProcess(item)) addProcessSuppression(store.state, item);
-        store.audit('Processo excluído', `${number} · registros vinculados preservados e desvinculados`);
+        store.audit('Processo excluído', `${number} · registros vinculados preservados e desvinculados`, { type: 'process', id: item.id });
         if (!await store.flush()) throw new Error('Não foi possível persistir a exclusão do processo.');
         getPresenter().close({ restoreFocus: false });
         feature.render(byId('processSearch')?.value || '');
@@ -810,6 +847,11 @@ export function createProcessesFeature({
         return false;
       }
       feature.render(byId('processSearch')?.value || '');
+      // O servidor devolve o item que esta pessoa não pode mudar: a tela não anuncia o que não aconteceu.
+      if (processSuppressions(store.state).some(item => normalizeCnj(item?.cnj || item) === cnj)) {
+        showToast?.('A descoberta deste processo para o escritório só pode ser reativada por quem o excluiu ou por quem administra o escritório.', 'error');
+        return false;
+      }
       showToast?.('Descoberta automática reativada para esse processo.', 'success');
       return true;
     },
@@ -817,7 +859,8 @@ export function createProcessesFeature({
     async consultTjrs(button, fallbackItem = null) {
       const processNumber = button?.dataset?.tjrsConsult || fallbackItem?.number;
       const cleanTarget = normalizeCnj(processNumber);
-      const process = fallbackItem || store.state.processes.find(item => item.number === processNumber || (cleanTarget && normalizeCnj(item.number) === cleanTarget));
+      const process = fallbackItem || store.state.processes.find(item => String(item.id) === button?.dataset?.tjrsProcessId)
+        || findLinkedProcess(store.state.processes, { process: cleanTarget || processNumber }, { anyCollection: true });
       if (!process?.id) {
         showToast?.('Processo local não encontrado para atualização.', 'error');
         return false;
@@ -1040,7 +1083,7 @@ export function createProcessesFeature({
         if (Array.isArray(result.processes)) {
           store.state.processes = result.processes;
         } else if (result.process?.id) {
-          const idx = store.state.processes.findIndex(p => p.id === result.process.id || p.number === result.process.number);
+          const idx = store.state.processes.findIndex(p => collectionKey(p) === collectionKey(result.process) && (p.id === result.process.id || p.number === result.process.number));
           if (idx >= 0) {
             store.state.processes[idx] = { ...store.state.processes[idx], ...result.process };
           }
@@ -1772,7 +1815,9 @@ export function createProcessesFeature({
           return null;
         }
         if (numberChanged) {
-          const duplicate = (store.state?.processes || []).find(item => item && item.id !== defaults.id && cleanCnj(item.number || item.protocol) === numberDigits);
+          // O mesmo número pode ser do escritório e particular de alguém: só é repetido dentro do mesmo acervo.
+          const collection = collectionKey(defaults);
+          const duplicate = (store.state?.processes || []).find(item => item && item.id !== defaults.id && collectionKey(item) === collection && cleanCnj(item.number || item.protocol) === numberDigits);
           if (duplicate) {
             showToast?.(`Este número CNJ já está cadastrado${duplicate.client ? ` para ${duplicate.client}` : ''}. Abra o processo existente em vez de duplicar.`, 'error');
             return null;
@@ -1865,38 +1910,13 @@ export function createProcessesFeature({
       };
       store.upsert('processes', record);
 
-      // Propaga o cliente real para todas as tarefas, intimações e agenda vinculadas a este processo
-      if (record.client && !/^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i.test(record.client.trim())) {
-        const normProc = (record.number || record.protocol || '').replace(/\D/g, '');
-        (store.state.tasks || []).forEach(task => {
-          const taskNorm = (task.process || task.processNumber || '').replace(/\D/g, '');
-          if (task.processId === record.id || (normProc && taskNorm === normProc)) {
-            task.client = record.client;
-            if (!task.processId) task.processId = record.id;
-            if (record.contactId && !task.contactId) task.contactId = record.contactId;
-          }
-        });
-        (store.state.intimations || []).forEach(item => {
-          const itemNorm = (item.process || item.processNumber || '').replace(/\D/g, '');
-          if (item.processId === record.id || (normProc && itemNorm === normProc)) {
-            item.client = record.client;
-            if (!item.processId) item.processId = record.id;
-          }
-        });
-        (store.state.agenda || []).forEach(evt => {
-          const evtNorm = (evt.process || evt.processNumber || '').replace(/\D/g, '');
-          if (evt.processId === record.id || (normProc && evtNorm === normProc)) {
-            evt.client = record.client;
-            if (!evt.processId) evt.processId = record.id;
-          }
-        });
-      }
+      propagateProcessClient(store.state, record, defaults.client);
 
-      const persistedRecord = store.state.processes.find(item => item.id === record.id) || record;
+      const persistedRecord = store.state.processes.find(item => item.id === record.id && collectionKey(item) === collectionKey(record)) || record;
       delete persistedRecord.accessKey;
       delete persistedRecord.chaveAcesso;
       if (accessKey) processAccessKeys.set(record.id, accessKey);
-      store.audit(editing ? 'Processo atualizado' : 'Processo cadastrado', `${record.number || record.protocol || 'sem número'} · ${record.client}${record.feeType ? ` · ${record.feeType}` : ''}`);
+      store.audit(editing ? 'Processo atualizado' : 'Processo cadastrado', `${record.number || record.protocol || 'sem número'} · ${record.client}${record.feeType ? ` · ${record.feeType}` : ''}`, { type: 'process', id: record.id });
       pendingTjrsDraft = null;
       pendingTjrsAppliedFields = new Map();
       return record;
@@ -1959,7 +1979,7 @@ export function createProcessesFeature({
         process.lastMovementAt = date;
       }
       process.updatedAt = createdAt;
-      const audit = store.audit('Andamento manual registrado', `${process.number || process.protocol || 'sem número'} · ${description.slice(0, 120)}`);
+      const audit = store.audit('Andamento manual registrado', `${process.number || process.protocol || 'sem número'} · ${description.slice(0, 120)}`, { type: 'process', id: process.id });
       if (await store.flush() !== true) {
         process.movements = previousMovements;
         if (previousLastMovement === undefined) delete process.lastMovement; else process.lastMovement = previousLastMovement;
@@ -2061,9 +2081,12 @@ function cleanAccessKey(value) {
   return String(value || '').trim().slice(0, 500);
 }
 
-function isProcessSuppressed(state, number) {
-  const cnj = normalizeCnj(number);
-  return Boolean(cnj && processSuppressions(state).some(item => normalizeCnj(item?.cnj || item) === cnj));
+/** A exclusão de um processo particular não impede a descoberta do mesmo número para o escritório, nem o contrário. */
+function isProcessSuppressed(state, record) {
+  const cnj = normalizeCnj(record?.number);
+  const scope = record?.scope === 'private' ? 'private' : 'office';
+  return Boolean(cnj && processSuppressions(state).some(item => normalizeCnj(item?.cnj || item) === cnj
+    && (!['private', 'office'].includes(item?.scope) || item.scope === scope)));
 }
 
 function isExternallyDiscoveredProcess(item) {
@@ -2072,13 +2095,17 @@ function isExternallyDiscoveredProcess(item) {
 
 function addProcessSuppression(state, item) {
   const cnj = normalizeCnj(item.number);
-  if (!cnj || isProcessSuppressed(state, cnj)) return;
+  if (!cnj || isProcessSuppressed(state, item)) return;
   state.settings ||= {};
   state.settings.processDiscoverySuppressions = [...processSuppressions(state), {
     cnj,
     deletedAt: new Date().toISOString(),
     source: String(item.source || 'Descoberta judicial').slice(0, 160),
-    reason: 'user-deleted'
+    reason: 'user-deleted',
+    // O servidor confere o escopo pelo processo retirado e grava de quem é o item.
+    ...(item.scope === 'private'
+      ? { scope: 'private', ...(item.privateOwnerUserId ? { privateOwnerUserId: item.privateOwnerUserId } : {}) }
+      : { scope: 'office' })
   }];
 }
 
@@ -2104,10 +2131,35 @@ function restoreProcessCollections(state, snapshot) {
   for (const key of PROCESS_ROLLBACK_COLLECTIONS) state[key] = snapshot[key];
 }
 
+/** Mesmo acervo: o do escritório, onde também está o registro sem escopo gravado, ou o particular da mesma pessoa. */
+function sameCollection(left, right) {
+  if ((left?.scope === 'private') !== (right?.scope === 'private')) return false;
+  const [owner, other] = [left, right].map(record => (record?.scope === 'private' ? String(record.privateOwnerUserId || record.ownerUserId || '') : ''));
+  return !owner || !other || owner === other;
+}
+
+/**
+ * Desfaz os vínculos do processo excluído. O número pode estar também no outro acervo: o vínculo por
+ * identificador diz de qual processo é, e o vínculo só pelo número segue o acervo do registro.
+ */
 export function unlinkProcessReferences(state, item) {
   if (!state || !item) return;
   const number = String(item.number || '').trim();
   const cnj = normalizeCnj(number);
+  const others = (Array.isArray(state.processes) ? state.processes : []).filter(process => process && process.id !== item.id);
+  const otherIds = new Set(others.map(process => String(process.id || '')).filter(Boolean));
+  const homonyms = others.filter(process => (cnj ? normalizeCnj(process.number) === cnj : String(process.number || '').trim() === number));
+  const isPrivate = record => record?.scope === 'private';
+  const belongsToItem = record => {
+    if (sameCollection(record, item)) return true;
+    // Registro ainda sem escopo gravado: na leitura do acervo, o escritório tem preferência.
+    if (isPrivate(item)) return !record.scope && !homonyms.some(process => !isPrivate(process));
+    // Registro particular sobre um processo que só o escritório tem.
+    return isPrivate(record) && !homonyms.some(process => sameCollection(process, record));
+  };
+  // Contato do escritório ligado a vários processos pode citar o número do particular de quem o editou.
+  const contactFollowsItem = contact => belongsToItem(contact)
+    || (isPrivate(item) && !isPrivate(contact) && contact.relatedProcessNumbers.length > 1 && !homonyms.some(process => !isPrivate(process)));
   const nowIso = new Date().toISOString();
   for (const collection of ['tasks', 'intimations', 'documents', 'agenda', 'financialEntries']) {
     if (!Array.isArray(state[collection])) continue;
@@ -2115,7 +2167,10 @@ export function unlinkProcessReferences(state, item) {
       if (!record || typeof record !== 'object') return record;
       const directId = String(record.processId || '') === String(item.id);
       const owner = record.ownerType === 'process' && String(record.ownerId || '') === String(item.id);
-      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj);
+      const linkedElsewhere = !directId && !owner && (otherIds.has(String(record.processId || ''))
+        || (record.ownerType === 'process' && otherIds.has(String(record.ownerId || ''))));
+      const linkedNumber = Boolean(cnj && normalizeCnj(record.process || record.processNumber) === cnj)
+        && (directId || owner || (!linkedElsewhere && belongsToItem(record)));
       let workActionsChanged = false;
       let nextWorkActions = record.linkedWorkActions;
       if (collection === 'intimations' && Array.isArray(record.linkedWorkActions)) {
@@ -2144,7 +2199,7 @@ export function unlinkProcessReferences(state, item) {
   }
   if (Array.isArray(state.contacts) && (cnj || number)) {
     state.contacts = state.contacts.map(contact => {
-      if (!contact || !Array.isArray(contact.relatedProcessNumbers)) return contact;
+      if (!contact || !Array.isArray(contact.relatedProcessNumbers) || !contactFollowsItem(contact)) return contact;
       const filtered = contact.relatedProcessNumbers.filter(entry => {
         const entryText = String(entry || '').trim();
         if (!entryText) return false;
@@ -2158,6 +2213,23 @@ export function unlinkProcessReferences(state, item) {
   }
 }
 
+/** Registro do escritório que continua valendo: fora da lixeira e não absorvido por outro. */
+function currentOfficeItems(list) {
+  return officeScopeItems(list).filter(record => !record.deletedAt && !record.mergedInto && !record.absorbedInto);
+}
+
+/** O arquivo diz o que não leva, para ninguém contar com ele como cópia completa do processo. */
+export const PROCESS_DOSSIER_OMISSIONS = Object.freeze([
+  'cadastro dos contatos',
+  'compromissos da agenda',
+  'lançamentos financeiros',
+  'cálculos',
+  'arquivos dos documentos',
+  'registros particulares',
+  'itens da lixeira e registros unificados em outro',
+  'senhas e chaves de acesso'
+]);
+
 function buildProcessDossier(state, item) {
   const number = String(item?.number || '').trim();
   const cnj = normalizeCnj(number);
@@ -2169,14 +2241,15 @@ function buildProcessDossier(state, item) {
     format: 'atrium-process-dossier',
     version: 1,
     exportedAt: new Date().toISOString(),
+    notIncluded: [...PROCESS_DOSSIER_OMISSIONS],
     scope: { processId: String(item?.id || ''), processNumber: number },
     process: safe(item),
     provenance: safe({ source: item?.source || '', externalId: item?.externalId || null, datajudAlias: item?.datajudAlias || null, collectedAt: item?.collectedAt || null, datajudUpdatedAt: item?.datajudUpdatedAt || null }),
     movements: safe(Array.isArray(item?.movements) ? item.movements : []),
     linked: {
-      intimations: safe((state.intimations || []).filter(linked)),
-      tasks: safe((state.tasks || []).filter(linked)),
-      documents: safe((state.documents || []).filter(linked).map(document => ({
+      intimations: safe(currentOfficeItems(state.intimations).filter(linked)),
+      tasks: safe(currentOfficeItems(state.tasks).filter(linked)),
+      documents: safe(currentOfficeItems(state.documents).filter(linked).map(document => ({
         id: document.id,
         name: document.name || document.fileName || document.title || '',
         type: document.type || document.mimeType || '',
@@ -2185,7 +2258,9 @@ function buildProcessDossier(state, item) {
         source: document.source || ''
       })))
     },
-    audit: safe((state.audit || []).filter(entry => number && String(entry?.detail || '').includes(number)))
+    audit: safe(officeScopeItems(state.audit).filter(entry => entry.scope !== 'restricted'
+      && ((entry.entityType === 'process' && String(entry.entityId || '') === String(item?.id))
+        || (number && String(entry.detail || '').includes(number)))))
   };
 }
 
@@ -2194,7 +2269,7 @@ function stripSecrets(value) {
   if (!value || typeof value !== 'object') return value;
   const result = {};
   for (const [key, item] of Object.entries(value)) {
-    if (/(?:passphrase|password|secret|token|cookie|apiKey|certificate|pfx)/i.test(key)) continue;
+    if (/passphrase|password|senha|secret|token|cookie|api_?key|access_?key|chave_?(?:de_?)?acesso|private_?key|certificate|certificado|credential|credencial|pfx|totp/i.test(key)) continue;
     result[key] = stripSecrets(item);
   }
   return result;

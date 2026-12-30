@@ -21,7 +21,7 @@ assert.equal((portalSource.match(/createContactsFeature\s*\(/g) || []).length, 1
 assert.doesNotMatch(`${featureSource}\n${portalSource}`, /createClientsFeature|clientStore|state\.clients/);
 assert.doesNotMatch(presenterSource, /\bStore\b|\bfetch\s*\(|\bsave\s*\(|\bflush\s*\(|\baudit\s*\(|setInterval/);
 assert.match(featureSource, /item\.name} \$\{item\.document} \$\{item\.mobile} \$\{item\.phone} \$\{item\.email} \$\{item\.origin} \$\{item\.contactRole/);
-assert.match(featureSource, /store\.audit\(editing \? 'Contato atualizado' : 'Contato cadastrado', record\.name\)/);
+assert.match(featureSource, /store\.audit\(editing \? 'Contato atualizado' : 'Contato cadastrado', record\.name, \{ type: 'contact', id: record\.id \}\)/);
 
 const expectedFields = ['name', 'contactRole', 'leadOrigin', 'document', 'rg', 'birthDate', 'profession', 'maritalStatus', 'gender', 'nationality', 'birthPlace', 'motherName', 'fatherName', 'mobile', 'phone', 'email', 'origin', 'city', 'state', 'address', 'district', 'zip', 'notes'].sort();
 const session = await startUiV2Session();

@@ -11,6 +11,9 @@
  * - pendentes/atrasadas pela coluna viva (sem `completedAt`);
  * - alcance da meta = pontos do mês / `goal` (não mostra fração sem meta).
  */
+import { formatCnj } from './cnj.js?v=3.5.0';
+import { buildCsv } from './csv.js?v=3.6.1-r40b.5';
+
 function monthKeyOf(date) {
   return { year: date.getFullYear(), month: date.getMonth() };
 }
@@ -243,12 +246,12 @@ export function computeProductivityReport(tasks = [], { configuration = {}, now 
     timeLoggedMinutes += logged;
     completions.push({
       id: task.id || '',
-      title: String(task.title || '').slice(0, 200),
-      client: String(task.client || '').slice(0, 200),
-      process: String(task.process || task.processNumber || '').slice(0, 40),
+      title: String(task.title || ''),
+      client: String(task.client || ''),
+      process: String(task.process || task.processNumber || ''),
       type: taskTypeOf(task),
       responsible: responsibilityOf(task),
-      completedBy: String(task.completedBy || '').slice(0, 120),
+      completedBy: String(task.completedBy || ''),
       completedAt: task.completedAt,
       points: taskPoints(task),
       durationMinutes,
@@ -257,7 +260,10 @@ export function computeProductivityReport(tasks = [], { configuration = {}, now 
     });
   }
 
-  completions.sort((left, right) => String(right.completedAt).localeCompare(String(left.completedAt)));
+  // Mais recentes primeiro; no empate, título e id. A ordem não depende da ordem do acervo.
+  completions.sort((left, right) => Date.parse(right.completedAt) - Date.parse(left.completedAt)
+    || left.title.localeCompare(right.title, 'pt-BR')
+    || String(left.id).localeCompare(String(right.id)));
 
   const rowsByResponsible = new Map();
   for (const item of completions) {
@@ -331,50 +337,68 @@ export function computeProductivityReport(tasks = [], { configuration = {}, now 
   });
 }
 
-const PURE_NEGATIVE_NUMBER_RE = /^ *-(?:\d{1,3}(?:\.\d{3})*|\d+)(?:,\d+|\.\d+)? *$/;
-
-function csvCell(value) {
-  let text = String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
-  if (typeof value !== 'number' && /^\s*[=+\-@|\t\r]/.test(text) && !PURE_NEGATIVE_NUMBER_RE.test(text)) {
-    text = `'${text}`;
-  }
-  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+/** Ordem da tabela por responsável: a mesma na tela e no CSV. */
+export function sortProductivityRows(rows, sort = { key: 'points', dir: 'desc' }) {
+  const direction = sort.dir === 'asc' ? 1 : -1;
+  const byName = (left, right) => left.responsible.localeCompare(right.responsible, 'pt-BR');
+  if (sort.key === 'responsible') return [...rows].sort((left, right) => byName(left, right) * direction);
+  const key = sort.key === 'completed' ? 'completed' : 'points';
+  return [...rows].sort((left, right) => ((left[key] || 0) - (right[key] || 0)) * direction || byName(left, right));
 }
 
-export function buildProductivityCsv(report) {
-  const lines = [];
-  lines.push(['Produtividade por responsável'].map(csvCell).join(','));
-  lines.push(['Responsável', 'Concluídas', 'Pontos', 'Meta', 'Alcance', 'Tempo médio (min)', 'Atraso médio (dias)', 'Tempo apontado (min)', 'Pendentes', 'Atrasadas'].map(csvCell).join(','));
-  for (const row of report.rows) {
-    lines.push([
+// O período é calculado no relógio de quem emite (`resolveReportRange`), então o rótulo também é.
+const PERIOD_DATE = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const BRASILIA_DATE_TIME = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function formatted(value, format) {
+  const date = new Date(value ?? NaN);
+  return Number.isFinite(date.getTime()) ? format.format(date).replace(', ', ' ') : '';
+}
+
+/**
+ * CSV do relatório na ordem da tela. Traz período, filtros e data de emissão, e todas as linhas do
+ * período com os textos inteiros: a tela lista só as 200 conclusões mais recentes.
+ */
+export function buildProductivityCsv(report, { sort, now = new Date() } = {}) {
+  const { range = {}, filters = {} } = report;
+  const chosen = (value, all) => (!value || value === 'all' ? all : value);
+  const rows = [
+    ['Relatório de produtividade'],
+    ['Período', `${range.label ? `${range.label}: ` : ''}${formatted(range.start, PERIOD_DATE)} a ${formatted(range.end, PERIOD_DATE)}`],
+    ['Responsável', chosen(filters.responsible, 'Todos')],
+    ['Tipo de atividade', chosen(filters.taskType, 'Todos')],
+    ['Emitido em', `${formatted(now, BRASILIA_DATE_TIME)} (horário de Brasília)`],
+    [],
+    ['Produtividade por responsável'],
+    ['Responsável', 'Concluídas', 'Pontos', 'Meta', 'Alcance', 'Tempo médio (min)', 'Atraso médio (dias)', 'Tempo apontado (min)', 'Pendentes', 'Atrasadas'],
+    ...sortProductivityRows(report.rows, sort).map(row => [
       row.responsible,
       row.completed,
       row.points,
-      row.goal ?? '',
+      row.goal,
       row.reach != null ? `${Math.round(row.reach * 100)}%` : '',
-      row.avgDurationMinutes ?? '',
-      row.avgDelayDays ?? '',
+      row.avgDurationMinutes,
+      row.avgDelayDays,
       row.timeLoggedMinutes,
       row.pending,
       row.late
-    ].map(csvCell).join(','));
-  }
-  lines.push('');
-  lines.push(['Conclusões do período'].map(csvCell).join(','));
-  lines.push(['Responsável', 'Concluído por', 'Tarefa', 'Tipo', 'Cliente', 'Processo', 'Concluída em', 'Duração (min)', 'Atraso (dias)', 'Pontos'].map(csvCell).join(','));
-  for (const item of report.completions) {
-    lines.push([
+    ]),
+    [],
+    ['Conclusões do período', report.completions.length],
+    ['Responsável', 'Concluído por', 'Tarefa', 'Tipo', 'Cliente', 'Processo', 'Concluída em', 'Duração (min)', 'Atraso (dias)', 'Pontos'],
+    ...report.completions.map(item => [
       item.responsible,
       item.completedBy,
       item.title,
       item.type,
       item.client,
-      item.process,
-      item.completedAt,
-      item.durationMinutes ?? '',
-      item.delayDays ?? '',
+      // Vinte dígitos seguidos virariam número arredondado na planilha.
+      /^\d{20}$/.test(item.process) ? formatCnj(item.process) : item.process,
+      formatted(item.completedAt, BRASILIA_DATE_TIME),
+      item.durationMinutes,
+      item.delayDays,
       item.points
-    ].map(csvCell).join(','));
-  }
-  return `\uFEFF${lines.join('\r\n')}`;
+    ])
+  ];
+  return `\uFEFF${buildCsv(rows)}`;
 }

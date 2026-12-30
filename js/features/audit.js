@@ -1,5 +1,5 @@
-import { Store, isoDate } from '../core/store.js?v=3.5.1-ui.2';
-import { readableAuditDetail } from '../views/ui-v2/audit-presenter.js?v=3.5.0';
+import { Store, isoDate } from '../core/store.js?v=3.6.1-r40j.1';
+import { readableAuditDetail } from '../views/ui-v2/audit-presenter.js?v=3.6.1-r40d.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 
 export const AUDIT_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
@@ -10,12 +10,28 @@ function auditTotalPages(total, size) {
   return Math.max(1, Math.ceil((Number(total) || 0) / safeSize));
 }
 
+/**
+ * Pede ao servidor o registro completo. O que acabou de ser feito na tela precisa estar gravado
+ * antes: sem essa confirmação o arquivo sairia sem os últimos eventos, então não há arquivo.
+ */
+export function createLedgerLoader({ flush, fetchLedger }) {
+  return async () => {
+    if (await flush() !== true) throw new Error('As últimas alterações desta tela ainda não foram salvas no servidor. Verifique a conexão e tente de novo.');
+    const response = await fetchLedger();
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.message || 'O servidor não gerou o arquivo.');
+    if (!Array.isArray(data?.events) || !Number.isInteger(data.total) || data.events.length !== data.total) throw new Error('O arquivo chegou incompleto. Tente de novo.');
+    return data;
+  };
+}
+
 export function createAuditFeature({
   store = Store,
   documentRef = globalThis.document,
   escapeHtml,
   formatDateTime,
   exportJson,
+  loadLedger = null,
   getIsoDate = isoDate,
   showToast,
   presentation
@@ -208,8 +224,22 @@ export function createAuditFeature({
       showToast?.('Filtros de auditoria redefinidos.', 'info');
     },
 
-    export() {
-      exportJson?.(store.state.audit, `atrium-auditoria-${getIsoDate()}.json`);
+    /** O registro completo vem do servidor: a tela pode ter só parte dele. */
+    async export() {
+      const filename = `atrium-auditoria-${getIsoDate()}.json`;
+      if (!loadLedger) {
+        exportJson?.(store.state.audit, filename);
+        return true;
+      }
+      try {
+        const ledger = await loadLedger();
+        exportJson?.(ledger, filename);
+        showToast?.(`Auditoria exportada: ${ledger.total.toLocaleString('pt-BR')} ${ledger.total === 1 ? 'evento' : 'eventos'}.`, 'success');
+        return true;
+      } catch (error) {
+        showToast?.(`Não foi possível exportar a auditoria. ${error?.message || 'Verifique a conexão e tente de novo.'}`, 'error');
+        return false;
+      }
     }
   };
 

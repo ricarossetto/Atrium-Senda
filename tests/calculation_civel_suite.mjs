@@ -231,9 +231,9 @@ const txtSummary = buildCivelSummaryText(encargosRes);
 assert.ok(txtSummary.includes('Multa contratual'));
 assert.ok(txtSummary.includes('Custas finais'));
 const csvJudicial = buildCivelCsv(encargosRes);
-assert.ok(csvJudicial.includes('Especie;Descricao;DataBase'));
+assert.ok(csvJudicial.includes('"Especie";"Descricao";"DataBase"'));
 const csvSfh = buildCivelCsv(sfh);
-assert.ok(csvSfh.includes('Mes;AnoContrato;PrestacaoTotal'));
+assert.ok(csvSfh.includes('"Mes";"AnoContrato";"PrestacaoTotal"'));
 assert.ok(csvSfh.includes('120;10;1452,60'));
 
 console.log('Central de Cálculos Cíveis e Financeiros aprovada: Correção/Reversa, PRICE/SAC, SFH/SACRE 120m, Equivalência/TVM, Reajuste Locatício, Importador .HTM, Lei 14.905, Juros Compostos, Desapropriação, Art. 523, Poupança 2012 e Exportação CSV PASS.');

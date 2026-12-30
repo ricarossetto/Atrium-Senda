@@ -43,6 +43,7 @@ Garantir a separação entre e-mail judicial manual e notificações operacionai
 - Um único e-mail por destinatário/dia, às **19h BRT** (`America/Sao_Paulo`), após o ciclo de sincronização das 19h e sem depender do sucesso dele.
 - O digest contém somente conclusões de tarefas do recorte desde o último digest, com título, autor da conclusão, data/hora, processo/cliente acessível e link. Sem texto judicial completo, anexo, prazo inferido ou instrução de ato.
 - A audiência é a união dos envolvidos na tarefa e no processo (delegado, seguidores, responsáveis/equipes do processo e criador), filtrada pelo acesso. Sem envolvidos resolvidos, vai para gestores/`tasks.assign`, nunca para todos os membros.
+- A notificação de conclusão na tela e no resumo depende da tarefa de origem. Tarefa excluída ou na lixeira não aparece; o texto exibido vem da tarefa atual, não da cópia guardada no evento. Excluir a tarefa apaga o evento do banco, e todo evento de conclusão é apagado depois de 90 dias (`TASK_COMPLETION_RETENTION_DAYS`).
 - Sem conclusões no recorte, não há e-mail. Retry não duplica o e-mail lógico; falha de entrega é registrada.
 - O digest não entra no boletim das 20h e não consome a quota de três boletins/dia. A preferência do digest é própria; o padrão é ligado.
 - Implementado em 6.45.3: evento `TASK_COMPLETED`, central autenticada, digest transacional das 19h e scheduler. A UI de preferências do digest e a política de opt-out permanecem no escopo de `specs/office-teams-access.md`; nenhuma automação de prazo, ciência ou tratamento é criada.
@@ -80,6 +81,8 @@ Preferências e destinatários por workspace, eventos deduplicados, outbox com r
 - O escritorio canonico `ws-4c0597cc-8aab-4a1c-8b2f-700c793eab32` e o `defaultWorkspaceId` e persiste em `data/` (raiz); o `data/notifications.sqlite` da raiz e o banco canonico desse tenant — nao e residuo legado.
 - Workspaces nao padrao usam `NotificationDatabase.forWorkspace` em `data/workspaces/<id>/notifications.sqlite` (criado on-demand); nenhum existe hoje.
 - Webhooks do Resend resolvem o tenant exclusivamente por routing tags assinadas (`atrium_tenant`/`atrium_outbox`); outbox ids anteriores a um restore/reset respondem `OUTBOX_NOT_FOUND` fail-safe, sem varredura entre tenants.
+- Registrar o evento do provedor e atualizar a entrega é uma transação só. Se a entrega ainda não foi registrada ou o banco falha, nada é gravado e a resposta é `503`, para o provedor reenviar o mesmo evento. Envio já encerrado sem entrega registrada não pede reenvio, mas devolução permanente e reclamação continuam bloqueando o endereço.
+- A situação da entrega só avança: `SENT` < `DELAYED` < `DELIVERED` < `FAILED` < `SUPPRESSED` < `BOUNCED` < `COMPLAINED`. Evento atrasado guarda a própria data sem rebaixar a situação. Cobertura: `tests/hardening_r39_webhook_email.test.mjs`.
 - Nenhuma migracao de layout e necessaria para o funcionamento; o historico de outbox/deliveries existente e preservado.
 ## Security boundary
 
@@ -88,6 +91,7 @@ Segredos SMTP/Resend não retornam à UI; destinatários e conteúdo são valida
 ## Failure semantics
 
 Falha de transporte não produz sucesso nem alteração automática da publicação; erro sensível é sanitizado e retry usa a outbox sem manter transação aberta durante HTTP.
+- Boletim ou publicação já enviados não viram erro se a auditoria não puder ser gravada, por exemplo com o acervo ilegível logo depois do envio. A resposta continua de sucesso, a mesma chave de repetição não reenvia, e o registro do servidor guarda só o nome da ação, sem destinatário nem conteúdo. Teste: `tests/hardening_r40d_boletim.test.mjs`.
 
 ## Persistence semantics
 

@@ -682,7 +682,12 @@ test('R35A-P2-02 & R35A-P3-03: mapas de rate-limit limitados e NotificationWorke
   ]);
   assert.match(calcSrc, /pruneRateLimitWindows\(windows,\s*now,\s*60_000,\s*1000\)/);
   assert.match(regSrc, /pruneRateLimitWindows\(windows,\s*now,\s*60_000,\s*1000\)/);
-  assert.match(srvSrc, /pruneRateLimitWindows\(errorReportWindows,\s*current,\s*3_600_000,\s*1000\)/);
+  // A poda por hora vive no limitador comum; os mapas do relato de erro e do feedback passam por ele.
+  assert.match(srvSrc, /const HOUR_MS = 3_600_000;/);
+  assert.match(srvSrc, /function reserveHourlySlot\(limits\) \{[\s\S]{0,200}pruneRateLimitWindows\(windows,\s*current,\s*HOUR_MS,\s*1000\)/);
+  for (const windows of ['errorReportWindows', 'errorReportOfficeWindows', 'feedbackWindows']) {
+    assert.match(srvSrc, new RegExp(`reserveHourlySlot\\(\\[[\\s\\S]{0,400}\\{ windows: ${windows},`), windows);
+  }
   assert.match(srvSrc, /isWorkspaceFenced:\s*wsId\s*=>\s*factoryResetWorkspaces\.has\(wsId\)/);
 
   // Exercita calc-routes e registry-routes com 1050 IPs distintos (sem erro)

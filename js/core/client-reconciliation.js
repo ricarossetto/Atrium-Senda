@@ -1,3 +1,5 @@
+import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40i.3';
+
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
 
@@ -14,7 +16,79 @@ function normalizedName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-export function applyClientReconciliation(state, links = []) {
+/**
+ * Avisa o servidor de que uma pessoa trocou o cliente de um registro já gravado. Ele confere e grava a data em
+ * `clientTypedAt`, para a coleta não confundir o nome digitado com um que ela mesma copiou.
+ */
+export function markTypedClient(records, defaults, now = new Date().toISOString()) {
+  const record = defaults?.id ? (Array.isArray(records) ? records : []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;
+  if (!record || !isKnownClientName(record.client) || normalizedName(record.client) === normalizedName(defaults.client)) return false;
+  record.clientTypedAt = now;
+  return true;
+}
+
+/**
+ * O mesmo para o registro criado agora: vale o cliente que a pessoa informou, e não o que o formulário já trazia nem o
+ * que veio do processo escolhido.
+ */
+export function markNewClient(records, created, defaults, processes, now = new Date().toISOString()) {
+  if (!created?.id || defaults?.id) return false;
+  const process = findLinkedProcess(processes, created);
+  if (process && normalizedName(process.client) === normalizedName(created.client)) return false;
+  return markTypedClient(records, { ...created, client: defaults?.client }, now);
+}
+
+/**
+ * Publicação que a pessoa cadastra em um processo que, para ela, só existe como particular: recebe o cliente dele junto
+ * com o vínculo, que a mantém dela mesmo que o escritório venha a ter o processo. Só o cliente ficaria à vista da equipe.
+ */
+export function linkOwnPublication(record, processes) {
+  if (!record || record.processId || isKnownClientName(record.client)) return record;
+  const process = findLinkedProcess(processes, record, { anyCollection: true });
+  if (!process || collectionKey(process) === 'office' || !isKnownClientName(process.client)) return record;
+  return { ...record, processId: process.id, client: process.client, ...(process.contactId ? { contactId: process.contactId } : {}) };
+}
+
+export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
+
+export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
+
+/** O registro que esta tela enviou não está mais nela? `records` já é a versão gravada. */
+export function recordWasDiscarded(records, sent) {
+  return Boolean(sent?.id) && !(Array.isArray(records) ? records : []).some(item => item?.id === sent.id);
+}
+
+/**
+ * O servidor devolveu o cliente, o vínculo ou o número do processo que esta tela acabou de enviar, ou descartou o
+ * registro inteiro? `records` já é a versão gravada.
+ */
+export function clientWasRefused(records, sent) {
+  if (!sent?.id) return false;
+  if (recordWasDiscarded(records, sent)) return true;
+  const saved = records.find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent));
+  return Boolean(saved) && (normalizedName(saved.client) !== normalizedName(sent.client)
+    || ['contactId', 'clientContactId', 'processId'].some(field => Boolean(sent[field]) && String(saved[field] || '') !== String(sent[field]))
+    || ['process', 'processNumber'].some(field => Boolean(normalizeProcessNumber(sent[field])) && normalizeProcessNumber(saved[field]) !== normalizeProcessNumber(sent[field])));
+}
+
+/**
+ * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
+ * falso, o registro não existe em nenhum outro lugar: o formulário precisa continuar aberto.
+ */
+export function refusalNotice(store, collection, sent) {
+  if (!collection || !store.lastFlush?.discardedCollections?.includes?.(collection)) return null;
+  const records = store.state[collection];
+  if (recordWasDiscarded(records, sent)) return { saved: false, message: DISCARDED_RECORD_MESSAGE };
+  return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
+}
+
+/**
+ * Aplica os vínculos entre cliente e processo. O mesmo número pode ter um cadastro do escritório e um
+ * particular por pessoa: o vínculo diz de qual acervo é (`scope` e `privateOwnerUserId`; sem eles, do
+ * escritório) e só alcança processo, tarefas, compromissos e contatos desse acervo. `collectionOf` informa o
+ * acervo de cada registro quando ele ainda não está gravado no próprio registro.
+ */
+export function applyClientReconciliation(state, links = [], { collectionOf = collectionKey } = {}) {
   if (!state || typeof state !== 'object' || !Array.isArray(links)) return { linkedProcesses: 0, updatedRecords: 0 };
   const contacts = Array.isArray(state.contacts) ? state.contacts : [];
   const collections = ['intimations', 'tasks', 'agenda', 'events', 'documents', 'financial'];
@@ -26,32 +100,42 @@ export function applyClientReconciliation(state, links = []) {
     const clientName = String(link?.clientName || '').replace(/\s+/g, ' ').trim();
     const confidence = Number(link?.confidence);
     if (processNumber.length !== 20 || !isKnownClientName(clientName) || !Number.isFinite(confidence) || confidence < MINIMUM_CONFIDENCE) continue;
-    const process = (state.processes || []).find(item => normalizeProcessNumber(item.number) === processNumber);
-    if (!process || isKnownClientName(process.client) || process.contactId) continue;
+    const collection = collectionKey(link);
+    const registered = (state.processes || []).filter(item => normalizeProcessNumber(item.number) === processNumber && collectionOf(item) === collection);
+    const process = registered.find(item => link.processId && String(item.id || '') === String(link.processId)) || registered[0];
+    // O processo pode chegar do servidor já com este vínculo: faltam as tarefas e os demais registros da tela.
+    const alreadyLinked = Boolean(process?.clientLinkProvenance && link.contactId && String(process.contactId || '') === String(link.contactId)
+      && normalizedName(process.client) === normalizedName(clientName));
+    if (!process || (!alreadyLinked && (isKnownClientName(process.client) || process.contactId))) continue;
 
-    const contactById = link.contactId ? contacts.find(item => String(item.id || '') === String(link.contactId)) : null;
-    const contactByName = contacts.find(item => normalizedName(item.name) === normalizedName(clientName));
+    // O particular pode usar um contato do escritório; o escritório nunca usa o de uma pessoa.
+    const reachable = contacts.filter(item => [collection, 'office'].includes(collectionOf(item)))
+      .sort((left, right) => Number(collectionOf(right) === collection) - Number(collectionOf(left) === collection));
+    const contactById = link.contactId ? reachable.find(item => String(item.id || '') === String(link.contactId)) : null;
+    const contactByName = reachable.find(item => normalizedName(item.name) === normalizedName(clientName));
     const contact = contactById || contactByName;
     // Vínculo durável exige contato oficial com papel 'cliente' e nome coincidente;
     // nome sugerido pelo modelo sem contato correspondente não é gravado.
     if (!contact || contact.contactRole !== 'cliente' || normalizedName(contact.name) !== normalizedName(clientName)) continue;
-    process.client = contact.name;
-    if (contact.id) process.contactId = contact.id;
-    process.clientLinkProvenance = {
-      method: link.method || 'ai-grounded',
-      confidence,
-      evidence: String(link.evidence || '').slice(0, 280),
-      model: String(link.model || '').slice(0, 80),
-      linkedAt: link.linkedAt || new Date().toISOString()
-    };
-    linkedProcesses += 1;
-    updatedRecords += 1;
+    if (!alreadyLinked) {
+      process.client = contact.name;
+      if (contact.id) process.contactId = contact.id;
+      process.clientLinkProvenance = {
+        method: link.method || 'ai-grounded',
+        confidence,
+        evidence: String(link.evidence || '').slice(0, 280),
+        model: String(link.model || '').slice(0, 80),
+        linkedAt: link.linkedAt || new Date().toISOString()
+      };
+      linkedProcesses += 1;
+      updatedRecords += 1;
+    }
 
-    for (const collection of collections) {
-      for (const record of Array.isArray(state[collection]) ? state[collection] : []) {
+    for (const name of collections) {
+      for (const record of Array.isArray(state[name]) ? state[name] : []) {
         const sameProcess = normalizeProcessNumber(record.process || record.processNumber || record.number) === processNumber
           || (record.processId && [process.id, process.externalId].filter(Boolean).includes(record.processId));
-        if (!sameProcess) continue;
+        if (!sameProcess || collectionOf(record) !== collection) continue;
         let changed = false;
         if (!isKnownClientName(record.client)) { record.client = process.client; changed = true; }
         if (!record.process) { record.process = process.number; changed = true; }

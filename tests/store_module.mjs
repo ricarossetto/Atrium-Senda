@@ -524,7 +524,7 @@ async function assertSafeHttpReasons() {
     { status: 400, backendMessage: 'Estado incompatível com a versão atual.', expected: /Estado incompatível/ },
     { status: 401, backendMessage: 'MARCADOR_SIGILOSO', expected: /sessão expirou/ },
     { status: 403, backendMessage: 'MARCADOR_SIGILOSO', expected: /não tem permissão/ },
-    { status: 413, backendMessage: 'MARCADOR_SIGILOSO', expected: /excedem o limite/ },
+    { status: 413, backendMessage: 'MARCADOR_SIGILOSO', expected: /passaram do limite de 16 MB por gravação\. .*ainda não foram salvas/ },
     { status: 423, backendMessage: 'MARCADOR_SIGILOSO', expected: /modo de recuperação/ },
     { status: 500, backendMessage: 'C:\\dados\\Cliente Teste\\MARCADOR_SIGILOSO', expected: /não conseguiu concluir/ }
   ];

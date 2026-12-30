@@ -116,7 +116,9 @@ export function applyTaskCompletionTreatment(state, plan, { actor = 'Sistema', n
       at: nowIso,
       action: 'Publicação tratada ao concluir tarefa',
       detail: `${textOrEmpty(treatment.taskTitle) || treatment.taskId} · ${textOrEmpty(publication.process) || textOrEmpty(publication.id) || treatment.publicationId}`.slice(0, 500),
-      actor: ator
+      actor: ator,
+      entityType: 'publication',
+      entityId: textOrEmpty(publication.id) || textOrEmpty(publication.externalId)
     });
   }
   if (!treated.length) return { changed: false, treated, auditEntries: [] };

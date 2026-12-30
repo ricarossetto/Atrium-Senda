@@ -1,20 +1,21 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.5.1-ui.2';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
 import { isProFeatureIncluded } from '../core/plan-access.js?v=3.5.0';
 import { plural } from '../core/plural.js?v=3.5.0';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveTaskAssignees, matchMemberByName, memberIdOf, memberKeys } from '../core/task-assignees.js?v=3.5.0';
-import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.5.0';
+import { collectionKey, findLinkedProcess, reachableChoices, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
+import { findProcessForRecord, userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
 import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b6.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
-import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
+import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r40i.3';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createRiskConfirm } from '../components/risk-confirm.js?v=3.5.1-ui.1';
 import { refreshCompletionNotifications } from '../core/notification-inbox.js?v=3.5.0';
-import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.5.0';
+import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 
@@ -1334,10 +1335,8 @@ export function createTasksFeature({
         if (processButton) {
           event.stopPropagation();
           const raw = processButton.dataset.dashboardProcessOpen;
-          const rawDigits = String(raw || '').replace(/\D/g, '');
-          const proc = (store.state.processes || []).find(item =>
-            item.number === raw || (rawDigits && String(item.number || '').replace(/\D/g, '') === rawDigits)
-          );
+          const task = (store.state.tasks || []).find(item => String(item.id) === String(processButton.dataset.processTaskId));
+          const proc = findLinkedProcess(store.state.processes, { ...task, process: raw }, { anyCollection: true });
           if (proc) onOpenProcess?.(proc);
           return;
         }
@@ -1935,7 +1934,7 @@ export function createTasksFeature({
         description: 'Apontamento via Cronômetro TimeSheet'
       });
       task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
-      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
+      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`, { type: 'task', id: task.id });
       const entry = { minutes };
       unsavedTimeSheets.push(entry);
       this.renderKanban();
@@ -1989,7 +1988,7 @@ export function createTasksFeature({
       }
       task.updatedAt = new Date().toISOString();
       const undoTreatment = status === 'concluida' ? onTaskCompleted?.(task, previous) : null;
-      const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`);
+      const audit = store.audit('Tarefa movimentada', `${task.title}: ${previous} → ${status}`, { type: 'task', id: task.id });
       if (!await store.flush()) {
         if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
           onRenderAll?.();
@@ -2080,7 +2079,7 @@ export function createTasksFeature({
       task.active = false;
       task.deletedAt = new Date().toISOString();
       task.deletedBy = getCurrentUserName?.() || 'Advogado(a)';
-      const audit = store.audit('Tarefa excluída', task.title);
+      const audit = store.audit('Tarefa excluída', task.title, { type: 'task', id: task.id });
       if (await store.flush()) return true;
       task.active = true;
       delete task.deletedAt;
@@ -2096,7 +2095,7 @@ export function createTasksFeature({
       task.active = true;
       delete task.deletedAt;
       delete task.deletedBy;
-      store.audit('Tarefa restaurada', task.title);
+      store.audit('Tarefa restaurada', task.title, { type: 'task', id: task.id });
       return store.flush();
     },
 
@@ -2123,7 +2122,7 @@ export function createTasksFeature({
       task.completedAt = new Date().toISOString();
       task.completedBy = getCurrentUserName?.() || 'Advogado(a)';
       const undoTreatment = onTaskCompleted?.(task, previousStatus) ?? null;
-      const audit = store.audit('Tarefa concluída', task.title);
+      const audit = store.audit('Tarefa concluída', task.title, { type: 'task', id: task.id });
       if (!await store.flush()) {
         if (store.lastFlush?.reason === 'conflict' || store.canonicalRefreshPending) {
           onRenderAll?.();
@@ -2152,7 +2151,7 @@ export function createTasksFeature({
       task.status = 'triagem';
       delete task.completedAt;
       delete task.completedBy;
-      const audit = store.audit('Tarefa reaberta', task.title);
+      const audit = store.audit('Tarefa reaberta', task.title, { type: 'task', id: task.id });
       if (!await store.flush()) {
         task.status = previousStatus;
         if (previousCompletedAt) task.completedAt = previousCompletedAt;
@@ -2185,13 +2184,7 @@ export function createTasksFeature({
       const cleanTitle = decodeHtmlEntities(defaults.title || '');
       const hasPublicationContext = Boolean(defaults.intimationId || defaults.sourceIntimationId || /djen|datajud|publica/i.test(String(defaults.source || '')));
 
-      const rawProcessNumber = String(defaults.process || defaults.processNumber || '').trim();
-      const cleanProcessDigits = rawProcessNumber.replace(/\D/g, '');
-      const linkedProcess = processes.find(p =>
-        (defaults.processId && String(p.id) === String(defaults.processId)) ||
-        (rawProcessNumber && String(p.number || p.protocol || '').trim() === rawProcessNumber) ||
-        (cleanProcessDigits && String(p.number || '').replace(/\D/g, '') === cleanProcessDigits)
-      );
+      const linkedProcess = findLinkedProcess(processes, defaults, { anyCollection: true });
 
       let completionBarHtml = '';
       if (defaults.id) {
@@ -2283,7 +2276,7 @@ export function createTasksFeature({
           type: 'combobox',
           identityName: 'processId',
           placeholder: 'Pesquisar número, cliente, ação ou tribunal',
-          suggestions: processes.map(process => ({
+          suggestions: reachableChoices(processes, defaults).map(process => ({
             id: process.id,
             value: process.number || process.protocol || process.client || 'Processo sem número',
             label: [process.client, process.actionType || process.subject, process.court || process.county].filter(Boolean).join(' · ') || 'Processo cadastrado'
@@ -2295,7 +2288,7 @@ export function createTasksFeature({
           type: 'combobox',
           identityName: 'contactId',
           placeholder: 'Pesquisar nome, documento, telefone, e-mail ou cidade',
-          suggestions: contacts.map(contact => ({
+          suggestions: reachableChoices(contacts, defaults).map(contact => ({
             id: contact.id,
             value: contact.name || 'Contato sem nome',
             label: [contact.contactRole === 'cliente' ? 'Cliente' : (contact.contactRole || 'Contato'), contact.document, contact.mobile || contact.phone, contact.email, contact.city].filter(Boolean).join(' · ')
@@ -2339,13 +2332,15 @@ export function createTasksFeature({
       processField?.addEventListener('atrium:combobox-select', event => {
         const process = processes.find(item => String(item.id) === String(event.detail?.identity));
         if (!process) return;
-        const linkedContact = contacts.find(contact => String(contact.id) === String(process.contactId))
-          || contacts.find(contact => String(contact.name || '').trim().toLocaleLowerCase('pt-BR') === String(process.client || '').trim().toLocaleLowerCase('pt-BR'));
+        // O contato vem do acervo do processo escolhido: homônimo do particular não responde pelo escritório.
+        const reachable = contacts.filter(contact => reachableFrom(collectionKey(process), contact));
+        const linkedContact = reachable.find(contact => String(contact.id) === String(process.contactId))
+          || reachable.find(contact => String(contact.name || '').trim().toLocaleLowerCase('pt-BR') === String(process.client || '').trim().toLocaleLowerCase('pt-BR'));
         const clientInput = byId('field-client');
         const clientIdentity = clientInput?.closest('[data-modal-combobox-field]')?.querySelector('[data-combobox-identity]');
         const actionTypeInput = byId('field-actionType');
         if (clientInput) clientInput.value = linkedContact?.name || process.client || '';
-        if (clientIdentity) clientIdentity.value = linkedContact?.id || process.contactId || '';
+        if (clientIdentity) clientIdentity.value = linkedContact?.id || '';
         if (actionTypeInput) actionTypeInput.value = process.actionType || process.subject || '';
       });
 
@@ -2593,7 +2588,7 @@ export function createTasksFeature({
       const addMinutes = Number(data.addMinutes);
       const record = this.buildTask(data, defaults);
       store.upsert('tasks', record);
-      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`);
+      store.audit(defaults.id ? 'Tarefa atualizada' : 'Tarefa atribuída', `${record.title}${record.process ? ` · ${record.process}` : ''}${record.points ? ` · ${record.points} pontos` : ''}${addMinutes > 0 ? ` · ${formatMinutes(addMinutes)} apontados` : ''}`, { type: 'task', id: record.id });
       return record;
     },
 

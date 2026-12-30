@@ -1,7 +1,10 @@
-import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0';
-import { rebaseClientState } from './state-rebase.js?v=3.5.1-ui.1';
+import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
+import { collectionKey, linkedProcessFinder, recordKey } from './office-scope.js?v=3.6.1-r40i.3';
+import { rebaseClientState, rebaseStateAfterSave } from './state-rebase.js?v=3.6.1-r40j.1';
 
 const STORAGE_KEY = 'jurisflow_storage_v1';
+/** Quantos eventos de auditoria a tela mantém: o mesmo limite do servidor. */
+const AUDIT_RETENTION = 1000;
 
 export const EXTERNAL_CALENDAR_SOURCE_ID = 'external-calendar';
 export const LEGACY_EXTERNAL_CALENDAR_SOURCE_ID = 'advbox-calendar';
@@ -18,6 +21,7 @@ const EXTERNAL_CALENDAR_DEFAULT_SOURCE = Object.freeze({
 
 export const STORE_PERSISTENCE_CONFLICT_EVENT = 'atrium:store-persistence-conflict';
 export const ATRIUM_STORE_PERSISTENCE_ERROR_EVENT = 'atrium:store-persistence-error';
+export const STORE_SIZE_WARNING_EVENT = 'atrium:store-size-warning';
 export const STORE_PERSISTENCE_ERROR_MESSAGE = 'Não foi possível salvar: o servidor não confirmou a gravação.';
 
 export const isoDate = (offset = 0, baseDate = new Date()) => {
@@ -200,6 +204,8 @@ export const Store = {
   flushPromise: Promise.resolve(),
   lastFlush: null,
   lastRebaseFailure: null,
+  intimationsBaseline: null,
+  sizeWarningShown: false,
   canonicalRefreshPending: false,
   canonicalRefreshSourceRevision: null,
   async load({ expectedFingerprint, expectedRevision, canApply = () => true } = {}) {
@@ -340,6 +346,7 @@ export const Store = {
     }
     if (!guarded) this.ensureShape({ seedConfigurationDefaults });
     this.persistedFingerprint = persisted ? this.persistenceFingerprint() : null;
+    this.intimationsBaseline = this.persistedFingerprint;
     this.canonicalRefreshPending = false;
     this.canonicalRefreshSourceRevision = null;
     if (!guarded && serverReachable && !persisted && this.stateStatus === 'NEW_INSTALL') this.save();
@@ -423,27 +430,14 @@ export const Store = {
     // Reconciliação e higienização automática de clientes reais nos processos, tarefas e intimações
     const isGenericClient = (c) => !c || /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i.test(String(c).trim());
     const processes = this.state.processes || [];
-    const processById = new Map();
-    const processByCnj = new Map();
-    processes.forEach((proc, index) => {
+    processes.forEach(proc => {
       if (isGenericClient(proc.client)) {
         if (proc.author && !isGenericClient(proc.author)) proc.client = proc.author;
         else if (proc.clientName && !isGenericClient(proc.clientName)) proc.client = proc.clientName;
       }
-      if (proc?.id != null) {
-        const key = String(proc.id);
-        if (!processById.has(key)) processById.set(key, { proc, index });
-      }
-      const cnjDigits = String(proc?.number || '').replace(/\D/g, '');
-      if (cnjDigits && !processByCnj.has(cnjDigits)) processByCnj.set(cnjDigits, { proc, index });
     });
-    const findLinkedProcess = record => {
-      const idMatch = record?.processId ? processById.get(String(record.processId)) : null;
-      const cnjDigits = String(record?.process || record?.processNumber || '').replace(/\D/g, '');
-      const cnjMatch = cnjDigits ? processByCnj.get(cnjDigits) : null;
-      if (idMatch && cnjMatch) return idMatch.index <= cnjMatch.index ? idMatch.proc : cnjMatch.proc;
-      return idMatch?.proc || cnjMatch?.proc || null;
-    };
+    // O que entra aqui é gravado: o registro do escritório nunca recebe cliente nem vínculo do particular de alguém.
+    const findLinkedProcess = linkedProcessFinder(processes);
     (this.state.tasks || []).forEach(task => {
       if (isGenericClient(task.client)) {
         const proc = findLinkedProcess(task);
@@ -564,6 +558,27 @@ export const Store = {
       discardedCollections: Array.isArray(last?.discardedCollections) ? [...last.discardedCollections] : []
     };
   },
+  /**
+   * Publicações diferentes da última versão conhecida do servidor. `null` pede o envio da lista
+   * completa: primeira gravação, ou sem base para comparar. A base é o que foi lido ou gravado
+   * por último, não `persistedFingerprint`: este também muda quando a tela só adota uma revisão,
+   * e uma publicação ainda não enviada pareceria salva. No pior caso vão registros a mais.
+   */
+  changedIntimations() {
+    if (!this.revision || !this.intimationsBaseline || !Array.isArray(this.state?.intimations)) return null;
+    let base;
+    try {
+      base = JSON.parse(this.intimationsBaseline).intimations;
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(base)) return null;
+    // O mesmo `id` pode estar no escritório e no particular: cada publicação é comparada com a do próprio acervo.
+    const known = new Set(base.map(item => `${recordKey(item)}|${JSON.stringify(item)}`));
+    // Registro sem identificador não pode ser reconhecido pelo servidor.
+    if (this.state.intimations.some(item => !item?.id)) return null;
+    return this.state.intimations.filter(item => !known.has(`${recordKey(item)}|${JSON.stringify(item)}`));
+  },
   async performFlush() {
     if (this.canonicalRefreshPending) {
       globalThis.dispatchEvent(new CustomEvent(STORE_PERSISTENCE_CONFLICT_EVENT, {
@@ -576,11 +591,11 @@ export const Store = {
       return { ok: true, discardedCollections: [], revision: this.revision };
     }
     try {
-      let response = await persistState(this.state, this.revision);
+      let response = await persistState(this.state, this.revision, { changedIntimations: this.changedIntimations() });
       for (let attempt = 0; response.status === 409 && attempt < 3; attempt += 1) {
         if (!(await this.rebaseOnServerState())) break;
         sent = this.persistenceFingerprint();
-        response = await persistState(this.state, this.revision);
+        response = await persistState(this.state, this.revision, { changedIntimations: this.changedIntimations() });
       }
       if (response.status === 409) {
         globalThis.dispatchEvent(new CustomEvent(STORE_PERSISTENCE_CONFLICT_EVENT, {
@@ -596,43 +611,19 @@ export const Store = {
       const payload = await response.json().catch(() => ({}));
       this.revision = payload.revision || this.revision;
       localStorage.removeItem(STORAGE_KEY);
+      if (payload.sizeWarning && !this.sizeWarningShown) {
+        this.sizeWarningShown = true;
+        globalThis.dispatchEvent(new CustomEvent(STORE_SIZE_WARNING_EVENT, { detail: Object.freeze(payload.sizeWarning) }));
+      }
       this.persistedFingerprint = sent;
+      this.intimationsBaseline = sent;
       // O servidor grava o flush inteiro, mas pode devolver coleções à versão oficial
       // (ex.: financeiro sem `finance.write`). Repassar isso é o que impede a tela de
       // anunciar sucesso de uma gravação que não aconteceu.
       const discardedCollections = Array.isArray(payload.discardedCollections)
         ? payload.discardedCollections.filter(name => typeof name === 'string')
         : [];
-      if (discardedCollections.length > 0 && this.state) {
-        try {
-          const syncResponse = await fetchState();
-          if (syncResponse.ok) {
-            const syncPayload = await syncResponse.json().catch(() => null);
-            if (syncPayload?.state && typeof syncPayload.state === 'object' && !Array.isArray(syncPayload.state)) {
-              for (const collection of discardedCollections) {
-                if (collection === 'processesFinance' || collection === 'processes') {
-                  if (Array.isArray(syncPayload.state.processes)) this.state.processes = syncPayload.state.processes;
-                } else if (collection in syncPayload.state) {
-                  this.state[collection] = syncPayload.state[collection];
-                }
-              }
-              if (discardedCollections.some(name => ['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].includes(name)) && Array.isArray(syncPayload.state.processes)) {
-                this.state.processes = syncPayload.state.processes;
-              }
-              if (Array.isArray(syncPayload.state.audit)) this.state.audit = syncPayload.state.audit;
-              this.revision = syncPayload.revision || this.revision;
-              this.ensureShape();
-              this.persistedFingerprint = null;
-            } else {
-              this.persistedFingerprint = null;
-            }
-          } else {
-            this.persistedFingerprint = null;
-          }
-        } catch {
-          this.persistedFingerprint = null;
-        }
-      }
+      if (discardedCollections.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, discardedCollections);
       return { ok: true, discardedCollections, revision: this.revision };
     } catch (error) {
       const detail = error?.persistenceDetail || persistenceFailureDetail(null, '');
@@ -642,6 +633,45 @@ export const Store = {
         }));
       }
       return { ok: false, discardedCollections: [], reason: 'error' };
+    }
+  },
+  /**
+   * O servidor recusou parte da gravação: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
+   * (`sent`). A revisão lida só é adotada com o estado inteiro reaplicado. Se outra pessoa mudou a mesma informação nesse
+   * intervalo, só as coleções recusadas são trocadas e a revisão continua a desta gravação: a próxima recebe o conflito
+   * e o informa, sem sobrescrever ninguém. Sem leitura utilizável, a tela fica como está e grava de novo na próxima vez.
+   */
+  async adoptStateAfterRefusal(sent, discardedCollections) {
+    this.persistedFingerprint = null;
+    let localState = null;
+    try {
+      const response = await fetchState();
+      const fresh = response.ok ? await response.json() : null;
+      // Sem revisão, a sessão foi encerrada durante a leitura: o estado de quem saiu não volta para a tela.
+      if (!this.revision || !fresh?.state || typeof fresh.state !== 'object' || Array.isArray(fresh.state)) return;
+      const refused = discardedCollections.map(name => (name === 'processesFinance' ? 'processes' : name));
+      if (['financialEntries', 'officeExpenses', 'officeRecurringExpenses'].some(name => refused.includes(name))) refused.push('processes');
+      const delivered = Object.keys(fresh.state);
+      const base = JSON.parse(sent);
+      localState = this.state;
+      this.state = fresh.state;
+      this.ensureShape();
+      const serverFingerprint = this.persistenceFingerprint();
+      const theirs = Object.fromEntries(delivered.map(name => [name, this.state[name]]));
+      const { state, conflicts } = rebaseStateAfterSave({ base, mine: localState, theirs, refused });
+      if (conflicts.length) {
+        const settled = [...refused, 'audit'].filter(name => name in base && name in theirs);
+        this.state = { ...localState, ...Object.fromEntries(settled.map(name => [name, state[name]])) };
+        this.persistedFingerprint = JSON.stringify({ ...base, ...Object.fromEntries(settled.map(name => [name, theirs[name]])) });
+      } else {
+        this.state = state;
+        this.revision = fresh.revision || this.revision;
+        this.persistedFingerprint = serverFingerprint;
+      }
+      this.intimationsBaseline = this.persistedFingerprint;
+    } catch {
+      if (localState) this.state = localState;
+      this.persistedFingerprint = null;
     }
   },
   /**
@@ -678,6 +708,7 @@ export const Store = {
         this.state = { ...rebased, documents: documents ?? localDocuments, communications: communications ?? localCommunications };
         this.revision = fresh.revision;
         this.persistedFingerprint = nextFingerprint;
+        this.intimationsBaseline = nextFingerprint;
         return true;
       } catch {
         this.lastRebaseFailure = 'error';
@@ -689,11 +720,16 @@ export const Store = {
       return false;
     }
   },
-  audit(action, detail, actor = 'Advogado') {
-    const author = globalThis.KellerAuth?.currentUser?.displayName || actor;
-    const entry = { id: uid('audit'), at: new Date().toISOString(), action, detail, actor: author };
+  /**
+   * `target` ({ type, id }) aponta o registro citado: é por ele que o servidor sabe se o evento é
+   * particular. Sem ele, o servidor tenta reconhecer o registro pelo texto (`specs/audit-policy.md`).
+   */
+  audit(action, detail, target = null, actor = 'Advogado') {
+    const link = target && typeof target === 'object' && target.type && target.id ? { entityType: String(target.type), entityId: String(target.id) } : {};
+    const author = globalThis.KellerAuth?.currentUser?.displayName || (typeof target === 'string' ? target : actor);
+    const entry = { id: uid('audit'), at: new Date().toISOString(), action, detail, actor: author, ...link };
     this.state.audit.unshift(entry);
-    this.state.audit = this.state.audit.slice(0, 250);
+    this.state.audit = this.state.audit.slice(0, AUDIT_RETENTION);
     this.save();
     return entry;
   },
@@ -722,9 +758,12 @@ export const Store = {
     if (!Array.isArray(this.state[collection])) this.state[collection] = [];
     const extVal = record?.[externalKey];
     const hasExternal = extVal !== undefined && extVal !== null && String(extVal).trim() !== '';
+    const sameKey = item => item?.[externalKey] === extVal;
+    // Dados antigos podem ter o mesmo identificador no escritório e no particular: vale o do mesmo acervo.
     let index = hasExternal
-      ? this.state[collection].findIndex(item => item?.[externalKey] === extVal)
+      ? this.state[collection].findIndex(item => sameKey(item) && collectionKey(item) === collectionKey(record))
       : -1;
+    if (hasExternal && index < 0) index = this.state[collection].findIndex(sameKey);
     if (index < 0 && externalKey !== 'id') {
       const idVal = record?.id;
       const hasId = idVal !== undefined && idVal !== null && String(idVal).trim() !== '';
@@ -748,7 +787,7 @@ function persistenceFailureDetail(status, backendMessage) {
   if (numericStatus === 400) reason = safeBackendMessage || 'o estado é incompatível com a versão atual.';
   else if (numericStatus === 401) reason = 'a sessão expirou. Entre novamente antes de salvar.';
   else if (numericStatus === 403) reason = 'a sessão atual não tem permissão para gravar.';
-  else if (numericStatus === 413) reason = 'os dados excedem o limite seguro de persistência.';
+  else if (numericStatus === 413) reason = 'os dados desta tela passaram do limite de 16 MB por gravação. Suas alterações continuam aqui, mas ainda não foram salvas. Avise quem administra o escritório.';
   else if (numericStatus === 423) reason = 'o sistema está em modo de recuperação e bloqueou a gravação.';
   else if (numericStatus && numericStatus >= 500) reason = 'o servidor não conseguiu concluir a gravação.';
   else if (numericStatus) reason = safeBackendMessage || `o servidor recusou a gravação (HTTP ${numericStatus}).`;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
+import { DISCARDED_RECORD_MESSAGE } from '../js/core/client-reconciliation.js';
 import { collectAgendaActivities, createAgendaFeature } from '../js/features/agenda.js';
 import { postJson, startTestServer } from './helpers.mjs';
 
@@ -41,7 +42,7 @@ for (const [wrapper, target] of wrapperContracts) {
     `App.${wrapper} deve ser somente um wrapper fino.`
   );
 }
-assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda.');
+assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*savedRecord = getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda e guardar o registro devolvido.');
 assert.equal((portalSource.match(/createAgendaFeature\(/g) || []).length, 1, 'Deve existir uma única instância oficial da Agenda.');
 assert.equal((featureSource.match(/render\(\)\s*\{/g) || []).length, 1, 'A implementação concreta de render deve existir uma única vez.');
 assert.match(portalSource, /get agendaSelectedDate\(\) \{ return getAgendaFeature\(\)\.selectedDate; \}/);
@@ -349,6 +350,30 @@ try {
   assert.ok(persistedSummary.audits.includes('Compromisso cadastrado'));
   assert.ok(persistedSummary.audits.includes('Compromisso atualizado'));
 
+  // O retorno de saveRecord é o que permite reconhecer a recusa: sem ele, o portal diria que salvou e fecharia o formulário.
+  let refusedWrites = 0;
+  const refuseAgenda = async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    refusedWrites += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, discardedCollections: ['agenda'] }) });
+  };
+  await page.route('**/api/state', refuseAgenda);
+  await page.click('#newAgendaButton');
+  await page.locator('#modalTitle', { hasText: 'Novo compromisso' }).waitFor();
+  await page.locator('#modalForm [name="title"]').fill('Compromisso Recusado Sintético');
+  await page.locator('#modalForm [name="date"]').fill(fixture.today);
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.unroute('**/api/state', refuseAgenda);
+  assert.equal(refusedWrites, 1, 'A recusa deve responder a uma única gravação.');
+  assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Compromisso recusado deve manter o formulário aberto.');
+  assert.equal(await page.locator('#modalForm [name="title"]').inputValue(), 'Compromisso Recusado Sintético', 'O que foi digitado deve continuar no formulário.');
+  const agendaTitled = title => page.evaluate(expected => window.Atrium.Store.state.agenda.filter(record => record.title === expected).length, title);
+  assert.equal(await agendaTitled('Compromisso Recusado Sintético'), 0, 'Compromisso recusado não pode aparecer como gravado.');
+  await page.locator('#modalForm [name="title"]').fill('Compromisso Corrigido Sintético');
+  await page.click('#modalForm button[type="submit"]');
+  await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('#appShell:not(.hidden)').waitFor();
   await page.evaluate(() => window.Atrium.App.switchView('agenda'));
@@ -360,6 +385,8 @@ try {
   }));
   assert.equal(reloaded.edited.externalId, 'agenda-ext-1');
   assert.ok(reloaded.created.id && reloaded.created.updatedAt, 'CRUD deve sobreviver ao reload real.');
+  assert.equal(await agendaTitled('Compromisso Recusado Sintético'), 0, 'O servidor não pode ter guardado o compromisso recusado.');
+  assert.equal(await agendaTitled('Compromisso Corrigido Sintético'), 1, 'Depois da recusa, o mesmo formulário deve salvar uma única vez.');
   assert.deepEqual(pageErrors, [], `Erros de página detectados: ${pageErrors.join(' | ')}`);
 
   await context.close();

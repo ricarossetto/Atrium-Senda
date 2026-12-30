@@ -53,7 +53,8 @@ O relato de erro é redigido antes do envio. O envio ao suporte da plataforma é
 
 - Exporte um backup sintético.
 - Confira o checksum SHA-256 antes de restaurar.
-- Restaure em um diretório vazio e compare os registros.
+- Restaure na mesma instalação em que a cópia foi criada e compare os registros. Em uma instalação nova, a restauração é recusada: a cópia depende do identificador do escritório guardado na pasta de dados.
+- Para testar a recuperação em outro diretório, copie a pasta de dados sintética inteira, com o ATRIUM desligado, e use o mesmo `.env`.
 - Guarde a chave de criptografia separada do arquivo.
 - Registre qualquer divergência sem editar dados reais para ocultar o problema.
 

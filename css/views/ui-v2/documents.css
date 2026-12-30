@@ -145,6 +145,8 @@ html[data-ui="v2"] #documentsTemplateGrid .document-template-card:last-child .do
 
 html[data-ui="v2"] .document-archive {
   margin-top: var(--v2-space-8);
+  /* A lista responde à largura do acervo, que muda com o menu lateral aberto ou recolhido. */
+  container: document-archive / inline-size;
   border: 1px solid var(--v2-color-border);
   border-radius: var(--v2-radius-lg);
   background: var(--v2-color-surface);
@@ -184,11 +186,20 @@ html[data-ui="v2"] .document-record-copy { min-width: 0; }
 html[data-ui="v2"] .document-record-copy strong,
 html[data-ui="v2"] .document-record-copy span,
 html[data-ui="v2"] .document-record-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* O nome identifica o arquivo e o aviso diz o que fazer: os dois quebram a linha em vez de cortar o texto. */
+html[data-ui="v2"] .document-record-copy strong,
+html[data-ui="v2"] .document-record-copy .document-unavailable-status { overflow-wrap: anywhere; white-space: normal; }
 html[data-ui="v2"] .document-record-copy strong { color: var(--v2-color-foreground); font-size: 13px; }
 html[data-ui="v2"] .document-record-copy span { margin-top: 3px; color: var(--v2-color-foreground-secondary); font-size: 12px; }
 html[data-ui="v2"] .document-record-copy small { margin-top: 2px; color: var(--v2-color-foreground-muted); font-size: 12px; }
 html[data-ui="v2"] .document-record-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--v2-space-2); max-width: 390px; }
 html[data-ui="v2"] .document-record-actions .button { min-height: 40px; padding-inline: 10px; font-size: 12px; }
+/* Sem espaço para o nome e as ações lado a lado, as ações descem para baixo do texto. */
+@container document-archive (max-width: 1100px) {
+  html[data-ui="v2"] .document-record { grid-template-columns: 38px minmax(0, 1fr); }
+  html[data-ui="v2"] .document-record-actions { grid-column: 2; justify-content: flex-start; max-width: none; }
+}
+html[data-ui="v2"] .document-unavailable-status { color: var(--v2-color-danger) !important; font-weight: 700; }
 html[data-ui="v2"] .document-intelligence-status { color: var(--v2-color-success) !important; font-weight: 700; }
 html[data-ui="v2"] .document-metadata-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 html[data-ui="v2"] .document-metadata-tags > span { display: inline-flex; width: auto; padding: 3px 7px; overflow: visible; color: var(--v2-color-primary); background: var(--v2-color-primary-subtle); border: 1px solid color-mix(in srgb, var(--v2-color-primary) 24%, var(--v2-color-border)); border-radius: var(--v2-radius-round); font-size: 12px; font-weight: 750; white-space: normal; }
@@ -1179,6 +1190,12 @@ html[data-ui="v2"] .document-library-toolbar {
   padding: var(--v2-space-4) var(--v2-space-5);
   border-bottom: 1px solid var(--v2-color-border-subtle);
   background: var(--v2-color-surface-secondary);
+}
+/* Entre o celular e a mesa, o envio fica acima da lista, e "Salvar padrão" ocupa só a largura do rótulo. */
+@container document-archive (max-width: 860px) {
+  html[data-ui="v2"] .document-archive-layout { grid-template-columns: minmax(0, 1fr); }
+  html[data-ui="v2"] .document-upload-panel { border-right: 0; border-bottom: 1px solid var(--v2-color-border); }
+  html[data-ui="v2"] .document-library-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
 }
 html[data-ui="v2"] .document-library-areas {
   display: flex;

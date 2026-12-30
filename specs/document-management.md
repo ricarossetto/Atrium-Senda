@@ -17,13 +17,14 @@ Definir o contrato do gerador de minutas e do acervo documental vinculado a clie
 - Metadata oficial vive em `state.documents`; bytes nunca são duplicados dentro do estado.
 - Cada documento pertence diretamente a exatamente um `contact` ou `process` existente.
 - Conteúdo idêntico usa um único blob SHA-256, mesmo quando há referências legítimas por proprietários distintos.
-- Regras documentais dependem do contrato `put/get/exists/delete/metadata/health`, não de paths ou filesystem; o provider CURRENT é local, privado e cifrado.
+- Regras documentais dependem do contrato `put/get/exists/delete/metadata/health` (com `list` no provider local, para conferência), não de paths ou filesystem; o provider CURRENT é local, privado e cifrado.
 - Soft delete precede a exclusão permanente; restore não recria nem altera os bytes.
 - Padrões de nome aceitam somente `{processo}`, `{cliente}`, `{tipo}`, `{data}`, `{tribunal}` e `{oab}`.
 - Preview, OCR e conversão são sempre ações explícitas; renderizar o acervo não inicia processamento.
 - OCR nunca substitui o original: o texto derivado usa blob cifrado próprio e metadata rastreia source, checksum, data, motor/versão, idioma, páginas e supervisão.
 - Preview decide o formato por magic bytes/conteúdo, não por MIME fornecido pelo navegador, e nunca executa HTML, SVG ou script.
 - O acervo renderiza no máximo uma página por vez (padrão 100 por página; opções 100, 500 ou 1000 no rodapé) para preservar a responsividade com milhares de metadatas. Paginação é preferência de apresentação local, sem Store paralelo, revision, request, auditoria ou timer: filtros de Ativos/Lixeira e de proprietário resetam para a página 1; a navegação entre páginas a preserva. O contador do cabeçalho segue exibindo o total do recorte; o foco profundo (`focusDocument`) ajusta a página do documento.
+- Na lista do acervo, o nome do arquivo e o aviso de arquivo indisponível aparecem inteiros, com quebra de linha. O leiaute segue a largura do acervo, e não a da janela, porque o menu lateral pode estar recolhido: até 1100 px, as ações ficam abaixo do texto; até 860 px, o formulário de envio fica acima da lista.
 - Conversão PDF deste contrato aceita somente texto UTF-8/Markdown inerte e cria novo documento derivado; não promete conversão universal.
 
 ## Allowed operations
@@ -65,6 +66,22 @@ Owner ausente/inválido, payload vazio, limite excedido, placeholder desconhecid
 
 Metadata e auditoria são gravadas atomicamente no estado criptografado com revisão. Original, texto extraído e PDF derivado são blobs distintos endereçados por checksum; nenhum derivado substitui o source. Um blob só é removido após a metadata ter sido purgada e quando não houver qualquer outra referência ao checksum.
 
+### Restauração de cópia de segurança
+
+- A cópia leva os dados dos documentos, não os arquivos. Ao restaurar, o servidor compara os dois lados antes de gravar e informa os totais na resposta, em `documents` (`unavailable`, `orphans`, `orphanBytes`), e na auditoria.
+- Documento sem arquivo recebe `contentUnavailableAt`. Baixar, visualizar, extrair texto ou gerar PDF responde `410` com a orientação. Enviar o mesmo conteúdo para o mesmo proprietário devolve o arquivo ao registro existente. Texto extraído cujo arquivo não existe é removido dos dados, porque pode ser refeito.
+- Arquivo sem documento continua cifrado em disco. Os dados do documento que saiu do acervo ficam cifrados em `recovery/orphan-documents.json`, só para identificar o arquivo e dizer se ele é particular.
+- `GET /api/system/backup/orphan-documents` lista esses arquivos; `POST …/recover` devolve o documento ao acervo e `POST …/delete` exclui o arquivo definitivamente. As três rotas são só do administrador principal; as duas últimas exigem CSRF e confirmação de senha, conferem de novo a referência dentro da fila de gravação e entram na auditoria. Documento particular de outra pessoa aparece sem nome. O registro da exclusão na auditoria traz só o começo do código do arquivo, nunca o nome.
+- Vincular um arquivo ao acervo abre o conteúdo a quem vê o registro escolhido. Por isso `recover` recusa com `409`, e a lista devolve `recoverable: false` com o motivo em `note`, quando:
+  - o arquivo não tem dados guardados (por exemplo, depois de restaurar sobre um acervo que não abriu): pode ser de documento particular;
+  - o mesmo arquivo é usado por um documento particular e por outro do escritório;
+  - o documento é particular e, no acervo atual, o vínculo dele não existe mais ou não é particular da mesma pessoa.
+- Nesses casos o arquivo só pode ser excluído. Quem tem o original pode enviá-lo de novo pelo caminho normal, que aplica o sigilo do registro escolhido.
+- Lista ilegível não é lista vazia: `GET` informa em `warning`, `recover` responde `423` e a lista não é regravada. Na restauração seguinte, ela é guardada como `recovery/orphan-documents-corrupt-*.json` antes de começar outra (`documents.preservedList`); se isso falhar, a restauração é cancelada com `503`.
+- Arquivo sem dados conhecidos só entra na lista depois de 10 minutos, para não confundir com extração ou conversão em andamento.
+
 ## Relevant tests
+
+`tests/hardening_r39_restauracao.test.mjs`, `tests/hardening_r39b_r2_documentos.test.mjs`, `tests/hardening_r39b_r12_telas.test.mjs`,
 
 `tests/documents_feature.mjs`, `tests/document_type_ids.mjs`, `tests/document_storage_provider.mjs`, `tests/document_storage.mjs`, `tests/document_intelligence.mjs`, `tests/ui_v2_documents.mjs`, `tests/ui_v2_documents_accessibility.mjs`, `tests/ui_v2_document_storage.mjs`, `tests/ui_v2_document_intelligence.mjs`, `tests/visual_ui_v2_documents.mjs`, `tests/ui_v2_documents_pagination.mjs` e `tests/state_migrations.mjs`.
