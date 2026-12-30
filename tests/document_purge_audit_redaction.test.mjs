@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
 import { CURRENT_SCHEMA_VERSION, runStateMigrations } from '../lib/state-migrations.mjs';
 import { generateTotp } from '../lib/security.mjs';
 import { postJson, startTestServer } from './helpers.mjs';
 
+const TEST_PASSWORD = 'Senha-Sintetica-R75C!123';
+
 async function setupMaster(baseUrl, username = 'master.r75c') {
   let res = await postJson(`${baseUrl}/api/auth/setup`, {
     username,
-    password: 'Senha-Sintetica-R75C!123',
+    password: TEST_PASSWORD,
     displayName: 'Advogada Teste R75C'
   });
   assert.equal(res.status, 200);
@@ -20,7 +26,7 @@ async function setupMaster(baseUrl, username = 'master.r75c') {
   assert.equal(res.status, 200);
   const verified = await res.json();
   const cookie = res.headers.get('set-cookie').split(';')[0];
-  return { cookie, headers: { Cookie: cookie, 'X-CSRF-Token': verified.csrfToken } };
+  return { cookie, headers: { Cookie: cookie, 'X-CSRF-Token': verified.csrfToken }, totpSecret: setup.manualSecret };
 }
 
 async function createConversation(server) {
@@ -84,9 +90,17 @@ async function createConversation(server) {
     revision = body.revision;
   };
 
-  const state = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } })).json()).state;
+  const envelope = async () => (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: auth.cookie } })).json());
+  const state = async () => (await envelope()).state;
+  const saveState = async nextState => {
+    const current = await envelope();
+    res = await postJson(`${server.baseUrl}/api/state`, { state: nextState, revision: current.revision }, auth.headers);
+    assert.equal(res.status, 200, await res.clone().text());
+    revision = (await res.json()).revision;
+    return revision;
+  };
 
-  return { auth, upload, derive, purge, state };
+  return { auth, upload, derive, purge, envelope, state, saveState };
 }
 
 function findEntry(audit, action, documentId) {
@@ -177,6 +191,20 @@ test('R75B-AUD-01: purgar derivado e depois origem redige o nome da origem na en
   });
 });
 
+
+function decryptStateFile(envelope, keyBase64) {
+  const decipher = createDecipheriv('aes-256-gcm', Buffer.from(keyBase64, 'base64'), Buffer.from(envelope.encrypted.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(envelope.encrypted.tag, 'base64'));
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.encrypted.ciphertext, 'base64')), decipher.final()]).toString('utf8'));
+}
+
+function encryptStateFile(state, keyBase64) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(keyBase64, 'base64'), iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(state), 'utf8'), cipher.final()]);
+  return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
+}
+
 function findEntryByDetail(audit, action, detail) {
   return (audit || []).find(entry => entry.action === action && entry.detail === detail);
 }
@@ -233,6 +261,120 @@ test('R75D-AUD-01: purgar ato.txt em p1 não redige contrato-ato.txt nem contrat
     assert.equal(findEntry(state.audit, 'Documento adicionado', activeSource.id).detail, 'contrato-ato.txt · process:p-r75c-2');
     assert.equal(findEntry(state.audit, 'PDF documental derivado', activeDerived.id).detail, `${activeDerived.name} · origem contrato-ato.txt`);
     assert.equal(findEntry(state.audit, 'Documento adicionado', plainActive.id).detail, 'contrato.txt · process:p-r75c-2');
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  });
+});
+
+test('R75F-AUD-01: entrada legada de derivado purgado redige a origem após reabrir estado persistente', async () => {
+  const dataDirectory = await mkdtemp(path.join(tmpdir(), 'atrium-r75g-legacy-'));
+  let server = await startTestServer({ dataDirectory, env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
+  const runtime = { sessionSecret: server.sessionSecret, encryptionKey: server.encryptionKey };
+  try {
+    const ctx = await createConversation(server);
+    const sourceName = 'origem-legado-r75g.txt';
+    const source = await ctx.upload(sourceName);
+    const derived = await ctx.derive(source.id);
+    const activeSame = await ctx.upload(sourceName, 'p-r75c-2');
+    const activeDerived = await ctx.derive(activeSame.id);
+    const activeSub = await ctx.upload(`contrato-${sourceName}`, 'p-r75c-2');
+    await ctx.purge(derived.id);
+
+    const persisted = await ctx.envelope();
+    const legacyEntry = findEntry(persisted.state.audit, 'PDF documental derivado', derived.id);
+    assert.ok(legacyEntry && legacyEntry.sourceDocumentId === source.id);
+    assert.equal(legacyEntry.detail, `[documento removido:${derived.id}] · origem ${sourceName}`);
+    const statePath = path.join(dataDirectory, 'app-state.json');
+    const fileEnvelope = JSON.parse(await readFile(statePath, 'utf8'));
+    const legacyState = decryptStateFile(fileEnvelope, runtime.encryptionKey);
+    const persistedLegacyEntry = findEntry(legacyState.audit, 'PDF documental derivado', derived.id);
+    assert.ok(persistedLegacyEntry && persistedLegacyEntry.sourceDocumentId === source.id);
+    delete persistedLegacyEntry.sourceDocumentId;
+    fileEnvelope.encrypted = encryptStateFile(legacyState, runtime.encryptionKey);
+    await writeFile(statePath, JSON.stringify(fileEnvelope));
+    await server.stop();
+
+    server = await startTestServer({
+      dataDirectory,
+      env: {
+        ATRIUM_SENDA_UNLOCK_PRO_DEV: '1',
+        AUTH_SESSION_SECRET: runtime.sessionSecret,
+        AUTH_ENCRYPTION_KEY: runtime.encryptionKey
+      }
+    });
+    const loginRes = await postJson(`${server.baseUrl}/api/auth/login`, {
+      username: 'master.r75c',
+      password: TEST_PASSWORD,
+      code: generateTotp(ctx.auth.totpSecret, Math.floor(Date.now() / 30_000) + 1)
+    });
+    assert.equal(loginRes.status, 200, await loginRes.clone().text());
+    const login = await loginRes.json();
+    const cookie = loginRes.headers.get('set-cookie').split(';')[0];
+    const headers = { Cookie: cookie, 'X-CSRF-Token': login.csrfToken };
+
+    let envelope = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json();
+    assert.equal(findEntry(envelope.state.audit, 'PDF documental derivado', derived.id).sourceDocumentId, undefined);
+    assert.equal(envelope.state.documents.some(doc => doc.id === derived.id), false);
+    assert.ok(envelope.state.documents.some(doc => doc.id === source.id));
+
+    let res = await postJson(`${server.baseUrl}/api/documents/${source.id}/delete`, { revision: envelope.revision }, headers);
+    assert.equal(res.status, 200, await res.clone().text());
+    envelope = await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json();
+    res = await fetch(`${server.baseUrl}/api/documents/${source.id}`, {
+      method: 'DELETE',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: envelope.revision, confirm: true })
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+    const state = (await (await fetch(`${server.baseUrl}/api/state`, { headers: { Cookie: cookie } })).json()).state;
+
+    const redactedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
+    assert.equal(redactedEntry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', source.id)?.detail.includes(source.id));
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${sourceName} · process:p-r75c-2`);
+    assert.equal(findEntry(state.audit, 'PDF documental derivado', activeDerived.id).detail, `${activeDerived.name} · origem ${sourceName}`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSub.id).detail, `contrato-${sourceName} · process:p-r75c-2`);
+    assert.equal(findEntry(state.audit, 'Login realizado').detail, 'Acesso sintético de teste R75C');
+  } finally {
+    await server?.stop().catch(() => {});
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('R75F-AUD-02: purgar documento redige entrada vinculada só por entityType/entityId sem tocar ativos', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const name = 'recuperado-sigiloso-r75g.txt';
+    const target = await ctx.upload(name, 'p-r75c');
+    const activeSame = await ctx.upload(name, 'p-r75c-2');
+    const activeSub = await ctx.upload(`contrato-${name}`, 'p-r75c-2');
+
+    const envelope = await ctx.envelope();
+    envelope.state.audit.unshift(
+      {
+        id: 'aud-recuperado-r75g', at: '2026-12-20T11:00:00.000Z', action: 'Documento recuperado do disco',
+        detail: `${name} · 1 registro`, actor: 'Advogada Teste R75C', entityType: 'document', entityId: target.id
+      },
+      {
+        id: 'aud-recuperado-r75g-ativo', at: '2026-12-20T11:01:00.000Z', action: 'Documento recuperado do disco',
+        detail: `${name} · 1 registro`, actor: 'Advogada Teste R75C', entityType: 'document', entityId: activeSame.id
+      },
+      {
+        id: 'aud-recuperado-r75g-sub', at: '2026-12-20T11:02:00.000Z', action: 'Documento recuperado do disco',
+        detail: `contrato-${name} · 1 registro`, actor: 'Advogada Teste R75C', entityType: 'document', entityId: activeSub.id
+      }
+    );
+    await ctx.saveState(envelope.state);
+    await ctx.purge(target.id);
+    const state = await ctx.state();
+
+    const entryById = id => (state.audit || []).find(entry => entry.id === id);
+    assert.equal(entryById('aud-recuperado-r75g').detail, `[documento removido:${target.id}] · 1 registro`);
+    assert.equal(entryById('aud-recuperado-r75g-ativo').detail, `${name} · 1 registro`);
+    assert.equal(entryById('aud-recuperado-r75g-sub').detail, `contrato-${name} · 1 registro`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', target.id).detail, `[documento removido:${target.id}] · process:p-r75c`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', target.id)?.detail.includes(target.id));
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSame.id).detail, `${name} · process:p-r75c-2`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSub.id).detail, `contrato-${name} · process:p-r75c-2`);
     assert.ok(findEntry(state.audit, 'Login realizado'));
   });
 });

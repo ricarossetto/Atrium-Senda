@@ -7906,12 +7906,17 @@ const server = http.createServer(async (req, res) => {
           const documentAuditAction = /^(Documento\b|PDF documental derivado\b)/i;
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
-            const ownEntry = entry.documentId === document.id;
+            const ownEntry = entry.documentId === document.id
+              || (entry.entityType === 'document' && entry.entityId === document.id);
             const derivedFromPurged = !ownEntry
               && derivedAction.test(String(entry.action || ''))
               && (entry.sourceDocumentId === document.id
-                || (!entry.sourceDocumentId && state.documents.some(item => item?.id === entry.documentId
-                  && (item.sourceDocumentId === document.id || item.derivation?.sourceDocumentId === document.id))));
+                || (!entry.sourceDocumentId && (
+                  state.documents.some(item => item?.id === entry.documentId
+                    && (item.sourceDocumentId === document.id || item.derivation?.sourceDocumentId === document.id))
+                  // Entrada legada (sem sourceDocumentId) de derivado já purgado: só o sufixo exato é redigido.
+                  || !state.documents.some(item => item?.id === entry.documentId)
+                )));
             const legacyUnlinked = !entry.documentId && !entry.entityId && !entry.entityType
               && documentAuditAction.test(String(entry.action || ''));
             if (!ownEntry && !derivedFromPurged && !legacyUnlinked) continue;
