@@ -23,7 +23,7 @@ Levar compromissos e prazos do ATRIUM à agenda pessoal de cada pessoa e trazer 
 
 ## Allowed operations
 
-Conectar, confirmar, escolher títulos e prazos, sincronizar agora e desconectar, cada pessoa na própria conta. O agendador envia alterações em até 30 segundos e lê o Google a cada 2 minutos.
+Conectar, confirmar, escolher títulos e prazos, sincronizar agora e desconectar, cada pessoa na própria conta. O agendador envia alterações em até 30 segundos e lê o Google a cada 2 minutos. Na tela, a consulta de situação também se repete a cada 2 minutos, só enquanto a sessão está aberta: sair ou perder a sessão cancela a consulta e ela volta no próximo login.
 
 ## Forbidden operations
 

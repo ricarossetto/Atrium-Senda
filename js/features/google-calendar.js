@@ -32,17 +32,22 @@ export function createGoogleCalendarFeature({
   let initialized = false;
   let status = null;
   let pollTimer = null;
+  let returnTimer = null;
+  // Muda a cada encerramento de sessão: resposta pedida antes dele é descartada.
+  let sessionEpoch = 0;
   let busy = false;
   let activeTab = 'google';
   const byId = id => documentRef?.getElementById(id);
 
   async function request(path, body) {
+    const epoch = sessionEpoch;
     const response = await secureFetch(`/api/google-calendar/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     });
     const data = await response.json().catch(() => ({}));
+    if (epoch !== sessionEpoch) throw new Error('A sessão foi encerrada.');
     if (!response.ok) throw new Error(data.message || 'Não foi possível falar com o servidor. Tente de novo em instantes.');
     return data;
   }
@@ -213,7 +218,7 @@ export function createGoogleCalendarFeature({
       try {
         adopt(await request('confirm', { connectionId }));
         showToast('Google Agenda conectada. A primeira sincronização começou.', 'success');
-        windowRef.setTimeout?.(() => feature.refreshStatus(), 8000);
+        returnTimer = windowRef.setTimeout?.(() => feature.refreshStatus(), 8000);
       } catch (error) {
         showToast(error.message, 'error');
       }
@@ -262,10 +267,31 @@ export function createGoogleCalendarFeature({
       byId('googleCalendarDisconnect')?.addEventListener('click', () => this.disconnect());
       byId('googleCalendarPrivacy')?.addEventListener('change', event => this.saveSettings({ privacy: event.target.value }));
       byId('googleCalendarTaskScope')?.addEventListener('change', event => this.saveSettings({ taskScope: event.target.value }));
+      const epoch = sessionEpoch;
       await this.refreshStatus();
       await handleReturn();
-      startPolling();
+      if (epoch === sessionEpoch) startPolling();
       return true;
+    },
+
+    /** Fim da sessão: nenhuma consulta periódica continua e a conta conectada sai da memória. */
+    clearSessionState() {
+      sessionEpoch += 1;
+      if (pollTimer) windowRef?.clearInterval?.(pollTimer);
+      if (returnTimer) windowRef?.clearTimeout?.(returnTimer);
+      pollTimer = null;
+      returnTimer = null;
+      status = null;
+      busy = false;
+    },
+
+    /** Nova entrada na mesma página: a consulta periódica volta só depois do login. */
+    async resumeSession() {
+      if (!initialized || pollTimer) return false;
+      const epoch = sessionEpoch;
+      await this.refreshStatus();
+      if (epoch === sessionEpoch) startPolling();
+      return epoch === sessionEpoch;
     },
 
     activateTab(tab = 'google') {

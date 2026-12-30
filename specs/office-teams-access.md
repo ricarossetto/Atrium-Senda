@@ -132,7 +132,7 @@ A seção abaixo registra a entrega original e permanece válida; o estado conso
 6. **Permissão administrativa não implica acesso jurídico.** `office.manage` governa pessoas e configuração; `processes.read_all` e `finance.read` são permissões separadas.
 7. **O escopo privado é pessoal.** O gestor vê que o membro possui monitoramento privado e contagens agregadas, mas não vê conteúdo, CNJ, partes, textos ou clientes do escopo privado. Compartilhar um processo privado com o escritório é ação explícita do dono.
 8. **Backend é a autoridade.** Filtro de tela, “meus itens” e seleção de responsável no frontend nunca substituem a verificação do servidor.
-9. **Compatibilidade não é permissão.** Papéis legados (`master_admin`, `admin`, `collaborator`) continuam aceitos durante a migração, mas o novo contrato usa `officeRoleId` + permissões.
+9. **Compatibilidade não é permissão.** Papéis legados (`master_admin`, `admin`, `collaborator`) continuam aceitos durante a migração, mas o novo contrato usa `officeRoleId` + permissões. O papel legado é sempre derivado do papel do escritório (`officeRoleToLegacyRole`): quem tem `office.manage` recebe `admin` no cadastro, no convite e na edição do membro. Contas de gestor gravadas como `collaborator` por versões anteriores são corrigidas na carga, de forma idempotente e sem rebaixar ninguém.
 10. **Nenhuma mudança neste modelo cria prazo, ciência, tratamento automático ou ato processual.** As regras de `specs/human-deadline-policy.md` e `specs/publication-treatment.md` permanecem intactas.
 
 ## Papéis e permissões
@@ -221,6 +221,25 @@ Esta matriz reproduz o `defaultPermissions` de `lib/office/role-catalog.mjs:33-9
 `processes.archive`, `tasks.read_all`, `agenda.read_all`, `documents.read_all` e `reports.read_all` não entram no padrão de nenhum papel além de principal e gestor; ficam disponíveis apenas por concessão explícita (`permissionOverrides`).
 
 Permissões `C` são ajustáveis pelo gestor, mas **ainda não pela tela**. O backend já aceita a lista em `PATCH /api/office/members/:id`: `updateOfficeMember` (`lib/security.mjs:753-777`) grava `permissionOverrides` filtrado por `OFFICE_PERMISSIONS`, e `resolveOfficePermissions` aplica o resultado. A ficha do membro hoje edita apenas tipo e papel; a matriz de permissões `C` é o Lote B. Toda alteração de membro entra na auditoria como atualização de membro. Nenhum papel pode receber permissão fora do catálogo.
+
+### Configurações do escritório no envio do navegador
+
+O navegador envia o estado inteiro em `POST /api/state`. O servidor confere `configuration` seção por seção contra a versão oficial (`lib/office/configuration-guard.mjs`):
+
+| Quem | O que pode alterar |
+|---|---|
+| titular, `admin`, `master_admin`, `office.manage` ou `settings.manage` | todas as seções |
+| `integrations.manage` | `integrations`, além de incluir modelo de tarefa |
+| demais papéis | somente incluir modelo em `taskDefinitions` (`specs/task-management.md`) |
+| secretaria | nenhuma seção |
+
+Seção alterada, omitida ou criada por quem não a administra mantém a versão oficial, sai da auditoria e volta como `configuration` em `discardedCollections`. O preenchimento automático que o próprio navegador faz ao abrir (seção ausente ou integração de fábrica nova) não é gravado nem tratado como recusa.
+
+A tela de Configurações espelha essa tabela (`configurationAccess` em `js/features/configuration.js`): quem não administra a seção vê os itens com a indicação "somente consulta", sem editar, excluir, alternar situação ou incluir, salvo "Novo tipo de tarefa". Para quem administra, "Excluir" pede confirmação na própria linha ("Confirmar exclusão" ou "Cancelar"). O foco vai para "Cancelar", a confirmação só vale 700 ms depois do pedido, tecla segurada não aciona os botões e, até 440 px, a pergunta ocupa o lugar do "Excluir": toque duplo, clique repetido ou Enter segurado não excluem. O nome do item continua inteiro à vista enquanto a pergunta está aberta: ele quebra em mais linhas, de 441 a 1240 px a pergunta e os dois botões descem juntos para a linha de baixo (a pergunta usa a largura que sobra e quebra dentro dela), e a tela rola até eles quando preciso. Depois da exclusão, a lista ignora cliques até as linhas novas aparecerem na tela e por mais 700 ms: a linha seguinte sobe, e o segundo clique de um clique duplo mudaria a situação dela ou abriria a sua edição. O mesmo vale quando a exclusão falha e o item volta, depois de "Cancelar" (a linha encolhe e as de baixo sobem; passada a espera, "Excluir" do mesmo item volta a responder), e para o segundo clique em "Excluir" que cai fora da pergunta. Nas duas esperas conta o instante em que o clique foi dado (`event.timeStamp`), não o instante em que foi tratado: com a página lenta, ele pode ficar na fila por mais de 700 ms. Trocar de seção ou a lista mudar cancela o pedido. A decisão continua sendo do servidor.
+
+### Quem aciona o Certificado A1
+
+Secretaria e estágio sem `office.manage` recebem `403` em `enrich-single` e nas rotas de `download-autos` que usam o Certificado A1 do escritório. Os demais papéis continuam limitados aos processos que enxergam.
 
 ## Atribuição processual
 
@@ -311,7 +330,7 @@ Implementação 6.45.3:
 
 - Desativar membro: bloqueia login, preserva autoria histórica, retira de equipes ativas e mantém registros.
 - Remover membro: exige `members.manage`, step-up/CSRF e plano de transferência de processos/tarefas; nunca apaga autoria.
-- Último gestor ativo não pode ser removido, rebaixado ou desativado. O titular não pode ser desativado, removido nem rebaixado por nenhum caminho — diretório (`PATCH /api/office/members/:id`), desligamento (`/offboard`), gestão de usuários (`POST /api/admin/users/role`, `/api/auth/users/manage`) ou auto-exclusão (`POST /api/auth/profile/delete`). A recusa é **409** com a mensagem de proteção do titular (`lib/office/role-catalog.mjs`, `PRINCIPAL_PROTECTION_MESSAGE`), aplicada pelo predicado `assertPrincipalMutationAllowed`. A transferência de titularidade é escopo separado e **ainda não está disponível**.
+- Último gestor ativo não pode ser removido, rebaixado ou desativado. O titular não pode ser desativado, removido nem rebaixado por nenhum caminho — diretório (`PATCH /api/office/members/:id`), desligamento (`/offboard`), gestão de usuários (`POST /api/admin/users/role`, `/api/auth/users/manage`) ou auto-exclusão (`POST /api/auth/profile/delete`). A recusa é **409** com a mensagem de proteção do titular (`lib/office/role-catalog.mjs`, `PRINCIPAL_PROTECTION_MESSAGE`), aplicada pelo predicado `assertPrincipalMutationAllowed`. A transferência de titularidade é escopo separado e **ainda não está disponível**. Quem virou administrador só pelo papel de gestão (cadastro, convite ou carga da conta) não herda a titularidade quando o titular tenta excluir a própria conta: a tentativa continua recebendo 409.
 - Offboarding: lista processos/tarefas do membro; gestor escolhe novos responsáveis/equipes; a transferência é auditada e o membro perde acesso ao concluir. **CURRENT** (`lib/http/office-routes.mjs:110-156`): protege o titular (`:120`) e o último gestor (`:121-122`), transfere `responsibleUserIds`/`assigneeUserId`/`followerUserIds` (`:125-152`), desativa preservando autoria (`:153`) e grava auditoria (`:154`). A UI fica em `js/features/configuration.js:426,587-591`.
 - Toda mudança de papel, equipe, concessão ou status entra na auditoria com ator, alvo e antes/depois, sem PII desnecessária. **CURRENT:** os eventos são gravados em `lib/http/office-routes.mjs:56,67,89,99,106,154,177,185,212` e `lib/http/process-access-routes.mjs:95-99,128`; a consulta paginada (`GET /api/office/access-audit`) está no Lote D.
 
@@ -521,7 +540,7 @@ Continua FUTURE: tela de permissões finas (B-3), tela da carteira do sócio (E-
 
 ## Atualização 6.63.9
 
-Configurações, Escritório, ganhou a tela de papéis (permissões por risco; papel padrão somente leitura; papel próprio com criar, editar e desativar) e a carteira por responsável, visível para `office.manage` e `finance.read`. O servidor continua decidindo quem concede o quê. Teste: `tests/ui_v2_office_roles_portfolio.mjs`.
+Configurações, Escritório, ganhou a tela de papéis (permissões por risco; papel padrão somente leitura; papel próprio com criar, editar e desativar) e a carteira por responsável, visível para `office.manage` e `finance.read`. O servidor continua decidindo quem concede o quê. Criar, alterar ou desativar papel com permissão sensível (`office.manage`, `roles.manage`, `settings.manage`, `integrations.manage`, `members.manage`), assim como mudar o papel de um membro nesses casos, exige reautenticação: a tela pede a senha e, se a segunda etapa estiver ativa, o código, e repete a ação uma vez. Cancelar ou errar não muda nada e mantém o que foi preenchido; a tela rola até a mensagem, que fica depois da lista de papéis. O pedido começa com o cursor em "Senha de acesso"; o código vem em seguida e é opcional. Testes: `tests/ui_v2_office_roles_portfolio.mjs` e `tests/hardening_r38_routes_xss_storage_calc.test.mjs`.
 
 ## Atualização 6.63.11
 

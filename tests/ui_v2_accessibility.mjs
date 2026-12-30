@@ -32,12 +32,16 @@ try {
   await page.keyboard.press('Enter');
   await page.locator('#view-contacts.active').waitFor();
 
+  await page.locator('#profileButton').focus();
   await search.focus();
   await search.fill('Registro Acessível Sintético');
   await page.locator('#globalSearchPalette:not(.hidden)').waitFor();
   await page.keyboard.press('Escape');
+  await page.locator('#globalSearchPalette.hidden').waitFor({ state: 'attached' });
   assert.equal(await search.getAttribute('aria-expanded'), 'false');
-  assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'globalSearch');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'globalSearch', 'O primeiro Escape fecha só a lista: quem digita continua no campo.');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'profileButton', 'O segundo Escape sai da busca e devolve o foco a quem a chamou.');
 
   await page.evaluate(() => window.Atrium.App.switchView('dashboard'));
   const trigger = page.locator('#btnDashboardNewTask');

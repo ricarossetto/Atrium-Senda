@@ -542,6 +542,9 @@ try {
       await page.locator('#authLoginForm [name="code"]').fill(await freshTotp(setupData.manualSecret));
       await page.locator('#authLoginForm button[type="submit"]').click();
       await page.locator('#appShell:not(.hidden)').waitFor();
+      // A tela aparece antes de a inicialização terminar, e é a inicialização que grava a
+      // apresentação atual no lugar da antiga. Ajustar antes disso seria desfeito no meio do teste.
+      await page.waitForFunction(() => localStorage.getItem('atrium:ui:mode') === 'v2', null, { timeout: 30_000 });
 
       // Fechar tour e configurar tema claro
       await page.evaluate(() => {

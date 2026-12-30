@@ -229,11 +229,40 @@ function getDirectSetupTarget(name) {
   };
 }
 
+// O servidor mantém o catálogo quando a pessoa não administra as configurações e avisa pela
+// lista de descartes do envio; o Store já trouxe de volta a versão oficial.
+export const CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil pode incluir modelos de tarefa (nome novo, de até 120 caracteres; instruções de até 5.000), mas não alterar nem excluir os existentes. O catálogo do escritório foi mantido.';
+export const configurationChangeRefused = store => Boolean(store?.lastFlush?.discardedCollections?.includes?.('configuration'));
+
+/** Toque duplo e clique repetido chegam antes disso; quem leu a pergunta e decidiu, depois. */
+export const DELETE_CONFIRMATION_DELAY_MS = 700;
+/** O mesmo vale depois: a lista sobe e o segundo clique em "Confirmar exclusão" cairia no item vizinho. */
+export const LIST_SETTLE_DELAY_MS = 700;
+/** Clique "atrasado" além disso é relógio do evento em outra base ou parado, não fila de página lenta. */
+const MAX_CLICK_QUEUE_MS = 10_000;
+
+const OFFICE_CONFIGURATION_REFUSED_MESSAGE = 'Seu perfil não administra as configurações do escritório. Nada foi alterado.';
+
+/**
+ * Espelha a regra do servidor (`lib/office/configuration-guard.mjs`) para a tela só oferecer o
+ * que a pessoa pode fazer. Quem decide continua sendo o servidor.
+ */
+export function configurationAccess(user) {
+  if (!user) return { canEdit: () => true, canAdd: () => true };
+  const permissions = Array.isArray(user.permissions) ? user.permissions : [];
+  const isOwner = user.isPrincipal === true || ['admin', 'master_admin'].includes(String(user.role || '').trim().toLowerCase()) || permissions.includes('office.manage');
+  const isSecretary = !isOwner && String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+  const managesAll = isOwner || (!isSecretary && permissions.includes('settings.manage'));
+  const canEdit = section => managesAll || (!isSecretary && section === 'integrations' && permissions.includes('integrations.manage'));
+  return { canEdit, canAdd: section => canEdit(section) || (!isSecretary && section === 'taskDefinitions') };
+}
+
 export function createConfigurationFeature({
   store,
   documentRef = globalThis.document,
   secureFetch,
   requestAuthUsers = null,
+  getCurrentUser = () => null,
   escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c])),
   normalizeText = value => String(value ?? '').toLowerCase(),
   openModal = () => {},
@@ -250,6 +279,7 @@ export function createConfigurationFeature({
   dashboardWidgets = null,
   onDashboardWidgetsChanged = () => {},
   presentation = null,
+  now = () => globalThis.performance.now(),
   warn = () => {}
 } = {}) {
   let configurationSection = 'taskDefinitions';
@@ -265,9 +295,41 @@ export function createConfigurationFeature({
   let currentPermissions = [];
   let officeLoaded = false;
   let initialized = false;
+  // Exclusão à espera de confirmação: vale para o item, não para a posição na lista.
+  let pendingDelete = null;
+  // Fim do redesenho em que uma exclusão, ou a desistência dela, mudou as linhas de lugar, e quantos ainda não apareceram na tela.
+  let listMovedAt = Number.NEGATIVE_INFINITY;
+  let unpaintedMoves = 0;
   let lastMetricsSig = '';
   const byId = id => documentRef.getElementById(id);
   const windowRef = documentRef.defaultView || globalThis.window;
+  const access = () => configurationAccess(getCurrentUser());
+  const recordsOf = section => (Array.isArray(store.state.configuration?.[section]) ? store.state.configuration[section] : []);
+  const isPendingDelete = index => pendingDelete !== null && pendingDelete.section === configurationSection && pendingDelete.index === index
+    && pendingDelete.key === JSON.stringify(recordsOf(configurationSection)[index]);
+  const focusInList = (...selectors) => {
+    for (const selector of selectors) {
+      const target = byId('configurationList')?.querySelector?.(selector);
+      if (target) { target.focus({ preventScroll: true }); return; }
+    }
+  };
+  const renderKeepingSearch = () => feature.render(byId('configurationSearch')?.value || '');
+  /** Instante em que a pessoa clicou. Com a página lenta, o clique espera na fila e é tratado bem depois. */
+  const clickedAt = event => {
+    const current = now();
+    const given = Number(event?.timeStamp);
+    return given > 0 && given <= current && current - given <= MAX_CLICK_QUEUE_MS ? given : current;
+  };
+  /** Chamar depois do redesenho: a espera conta daqui e recomeça quando o navegador termina de pintar as linhas. */
+  const markListMoved = () => {
+    listMovedAt = now();
+    if (typeof windowRef?.requestAnimationFrame !== 'function') return;
+    unpaintedMoves += 1;
+    windowRef.requestAnimationFrame(() => windowRef.setTimeout(() => {
+      unpaintedMoves -= 1;
+      listMovedAt = now();
+    }, 0));
+  };
   const newMemberResult = result => {
     const qrSrc = safeImageSource(result?.qrCode);
     return `${qrSrc ? `<img class="office-new-member-qr" src="${escapeHtml(qrSrc)}" alt="QR Code para configurar o autenticador do membro" width="160" height="160">` : ''}<p class="office-note">Código de configuração (válido por 10 minutos): <strong class="office-new-member-token">${escapeHtml(result.setupToken || '')}</strong></p><p class="office-note">Segredo para o aplicativo autenticador: <strong>${escapeHtml(result.manualSecret || '')}</strong></p><p class="office-note">Entregue ao membro o usuário, a senha inicial, o código de configuração e o QR/segredo. Ele insere os dados na tela de login (Ativar conta), conclui a ativação do autenticador e o acesso é liberado após a aprovação em Configurações > Usuários.</p>`;
@@ -290,6 +352,7 @@ export function createConfigurationFeature({
         const button = event.target.closest('button[data-config-section]');
         if (!button) return;
         configurationSection = button.dataset.configSection;
+        pendingDelete = null;
         if (byId('configurationSearch')) byId('configurationSearch').value = '';
         if (configurationSection === 'users') feature.loadAuthUsers().then(() => feature.render());
         else feature.render();
@@ -317,6 +380,14 @@ export function createConfigurationFeature({
         }
       });
       byId('configurationList')?.addEventListener('click', event => {
+        const instant = clickedAt(event);
+        // Segundo clique de um clique duplo em "Excluir": só vale o que estiver dentro da pergunta.
+        const askedJustNow = pendingDelete !== null && instant - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS && !event.target.closest('[data-delete-confirmation]');
+        if (unpaintedMoves > 0 || instant - listMovedAt < LIST_SETTLE_DELAY_MS || askedJustNow) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         const registryAction = event.target.closest('[data-registry-config-action]')?.dataset.registryConfigAction;
         if (registryAction) {
           event.preventDefault();
@@ -350,9 +421,23 @@ export function createConfigurationFeature({
         if (deleteButton) {
           event.preventDefault();
           event.stopPropagation();
-          feature.deleteRecord(Number(deleteButton.dataset.deleteConfig));
+          feature.requestDelete(Number(deleteButton.dataset.deleteConfig));
           return;
         }
+        if (event.target.closest('[data-confirm-delete-config]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          feature.confirmDelete(instant);
+          return;
+        }
+        if (event.target.closest('[data-cancel-delete-config]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          feature.cancelDelete();
+          return;
+        }
+        // Toque na pergunta ou no espaço entre os botões: não abre a edição do item.
+        if (event.target.closest('[data-delete-confirmation]')) return;
         const authDeleteButton = event.target.closest('[data-auth-user-delete]');
         if (authDeleteButton) {
           event.preventDefault();
@@ -395,8 +480,8 @@ export function createConfigurationFeature({
         const row = event.target.closest('[data-config-index]');
         if (!row) return;
         const index = Number(row.dataset.configIndex);
-        const records = Array.isArray(store.state.configuration?.[configurationSection]) ? store.state.configuration[configurationSection] : [];
-        if (records[index] !== undefined) feature.openModal(records[index], index);
+        const records = recordsOf(configurationSection);
+        if (records[index] !== undefined && access().canEdit(configurationSection)) feature.openModal(records[index], index);
       });
       byId('modalForm')?.addEventListener('click', event => {
         const modalIntegrationBtn = event.target.closest('[data-modal-open-dedicated-integration]');
@@ -406,6 +491,10 @@ export function createConfigurationFeature({
           byId('modalClose')?.click?.() || byId('modalCancel')?.click?.();
           setTimeout(() => feature.triggerDirectIntegration(targetName), 80);
         }
+      });
+      // Enter ou espaço segurado em "Excluir" repete o acionamento no botão que recebe o foco.
+      byId('configurationList')?.addEventListener('keydown', event => {
+        if (event.repeat && ['Enter', ' '].includes(event.key) && event.target.closest?.('[data-delete-config], [data-delete-confirmation]')) event.preventDefault();
       });
       byId('configurationList')?.addEventListener('submit', event => {
         if (event.target.matches('[data-registry-bank-form]')) {
@@ -715,19 +804,36 @@ export function createConfigurationFeature({
           showToast(error?.message || 'Não foi possível desligar o membro.', 'error');
         }
       }));
+      // Papel com permissão sensível exige senha e, se ativo, código: o pedido aparece na hora e a ação é
+      // repetida uma vez com esses dados. Cancelar ou errar não muda nada, e o formulário fica como está.
+      const changeRoles = async (path, method, body, { cancelled, failed, report }) => {
+        try {
+          const response = await withReauth(stepUp => secureFetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ ...body, ...stepUp })
+          }));
+          if (response.reauthCancelled) { report(cancelled, 'warning'); return false; }
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            report(payload.code === 'REAUTH_REQUIRED' ? `${failed} Confira a senha e o código do autenticador e tente de novo.` : payload.message || failed, 'error');
+            return false;
+          }
+        } catch {
+          report(failed, 'error');
+          return false;
+        }
+        await feature.loadOfficeData(true);
+        feature.render();
+        return true;
+      };
       documentRef.querySelectorAll('[data-office-member-save]').forEach(button => button.addEventListener('click', async () => {
         const memberId = button.dataset.officeMemberSave;
         const kind = documentRef.querySelector(`[data-office-member-kind="${CSS.escape(memberId)}"]`)?.value;
         const roleId = documentRef.querySelector(`[data-office-member-role="${CSS.escape(memberId)}"]`)?.value;
-        const response = await secureFetch(`/api/office/members/${encodeURIComponent(memberId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ memberKind: kind, officeRoleId: roleId })
+        await changeRoles(`/api/office/members/${encodeURIComponent(memberId)}`, 'PATCH', { memberKind: kind, officeRoleId: roleId }, {
+          cancelled: 'Alteração cancelada. O membro continua como estava.', failed: 'Não foi possível atualizar o membro.', report: showToast
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showToast(payload.message || 'Não foi possível atualizar o membro.', 'error'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
       }));
       const selectedPermissions = container => [...container.querySelectorAll('[data-office-role-permission]:checked')].map(input => input.value);
       const criticalSelected = permissions => permissions.some(id => officeRoleCatalog.permissions.find(permission => permission.id === id)?.risk === 'critico');
@@ -735,7 +841,10 @@ export function createConfigurationFeature({
         || windowRef.confirm('Este papel dá controle administrativo do escritório. Conceda apenas a quem responde pela operação. Continuar?');
       const showRoleError = message => {
         const feedback = byId('officeRoleFeedback');
-        if (feedback) feedback.textContent = message;
+        if (!feedback) return;
+        feedback.textContent = message;
+        // Com vários papéis na lista, a mensagem nasce abaixo da dobra.
+        feedback.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
       };
       documentRef.querySelector('[data-office-audit-more]')?.addEventListener('click', async () => {
         const loaded = await feature.loadOfficeAccessAudit(Number(officeAccessAudit?.page || 1) + 1);
@@ -746,41 +855,25 @@ export function createConfigurationFeature({
         event.preventDefault();
         const permissions = selectedPermissions(event.currentTarget);
         if (!confirmCritical(permissions)) return;
-        const response = await secureFetch('/api/office/roles', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({
-            name: byId('officeRoleName')?.value.trim() || '',
-            description: byId('officeRoleDescription')?.value.trim() || '',
-            permissions
-          })
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível criar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
+        await changeRoles('/api/office/roles', 'POST', {
+          name: byId('officeRoleName')?.value.trim() || '',
+          description: byId('officeRoleDescription')?.value.trim() || '',
+          permissions
+        }, { cancelled: 'Criação cancelada. Nenhum papel foi criado.', failed: 'Não foi possível criar o papel.', report: showRoleError });
       });
       documentRef.querySelectorAll('[data-office-role-save]').forEach(button => button.addEventListener('click', async () => {
         const roleId = button.dataset.officeRoleSave;
         const permissions = selectedPermissions(button.closest('[data-office-role-id]'));
         if (!confirmCritical(permissions)) return;
-        const response = await secureFetch(`/api/office/roles/${encodeURIComponent(roleId)}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ permissions })
+        await changeRoles(`/api/office/roles/${encodeURIComponent(roleId)}`, 'PATCH', { permissions }, {
+          cancelled: 'Alteração cancelada. O papel continua como estava.', failed: 'Não foi possível salvar o papel.', report: showRoleError
         });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível salvar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
       }));
       documentRef.querySelectorAll('[data-office-role-deactivate]').forEach(button => button.addEventListener('click', async () => {
         if (!windowRef.confirm(`Desativar o papel "${button.dataset.officeRoleName}"? Quem usa esse papel precisa receber outro.`)) return;
-        const response = await secureFetch(`/api/office/roles/${encodeURIComponent(button.dataset.officeRoleDeactivate)}`, { method: 'DELETE', headers: { Accept: 'application/json' } });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) { showRoleError(payload.message || 'Não foi possível desativar o papel.'); return; }
-        await feature.loadOfficeData(true);
-        feature.render();
+        await changeRoles(`/api/office/roles/${encodeURIComponent(button.dataset.officeRoleDeactivate)}`, 'DELETE', {}, {
+          cancelled: 'Desativação cancelada. O papel continua ativo.', failed: 'Não foi possível desativar o papel.', report: showRoleError
+        });
       }));
       byId('officeTeamForm')?.addEventListener('submit', async event => {
         event.preventDefault();
@@ -927,7 +1020,7 @@ export function createConfigurationFeature({
       const label = CONFIGURATION_SECTIONS.find(([key]) => key === configurationSection)?.[1] || 'Configuração';
       const isAuthUsers = configurationSection === 'users';
       const isSpecialSection = ['office', 'registry', 'diagnostic', 'backups', 'experimental'].includes(configurationSection);
-      byId('newConfigurationButton')?.classList.toggle('hidden', isAuthUsers || isSpecialSection);
+      byId('newConfigurationButton')?.classList.toggle('hidden', isAuthUsers || isSpecialSection || !access().canAdd(configurationSection));
       // O botão diz o que cria na seção aberta; "Novo item" fica só para seções sem nome próprio.
       const newButton = byId('newConfigurationButton');
       if (newButton) newButton.textContent = NEW_ITEM_LABELS[configurationSection] || 'Novo item';
@@ -980,7 +1073,7 @@ export function createConfigurationFeature({
         return;
       }
 
-      if (configurationSection === 'integrations') {
+      if (configurationSection === 'integrations' && access().canEdit('integrations')) {
         const defaultIntegrations = Array.isArray(globalThis.OFFICE_DEFAULT_DATA?.integrations) ? globalThis.OFFICE_DEFAULT_DATA.integrations : [];
         if (!Array.isArray(config.integrations)) config.integrations = [];
         let added = false;
@@ -997,7 +1090,7 @@ export function createConfigurationFeature({
       const needle = normalizeText(query);
       const records = raw.map((item, index) => ({ item, index })).filter(({ item }) => !needle || normalizeText(typeof item === 'string' ? item : Object.values(item || {}).flat().join(' ')).includes(needle));
       if (byId('configurationHeading')) byId('configurationHeading').textContent = label;
-      if (byId('configurationCount')) byId('configurationCount').textContent = `${records.length} ${records.length === 1 ? 'item' : 'itens'}`;
+      if (byId('configurationCount')) byId('configurationCount').textContent = `${records.length} ${records.length === 1 ? 'item' : 'itens'}${isAuthUsers || access().canEdit(configurationSection) ? '' : ' · somente consulta'}`;
       const list = byId('configurationList');
       const emptyIcon = iconSvg('check');
       // Carga por integrante: leitura local do Store, contada por id oficial (sem rota nova).
@@ -1285,8 +1378,14 @@ export function createConfigurationFeature({
       return false;
     },
 
+    refusedMessage(section = configurationSection) {
+      const permitted = access();
+      return section === 'taskDefinitions' && permitted.canAdd(section) ? CONFIGURATION_REFUSED_MESSAGE : OFFICE_CONFIGURATION_REFUSED_MESSAGE;
+    },
+
     async toggleRecordStatus(index) {
       const section = configurationSection;
+      if (!access().canEdit(section)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
       const list = store.state.configuration?.[section];
       if (!Array.isArray(list) || index < 0 || index >= list.length) return false;
       const record = list[index];
@@ -1306,12 +1405,13 @@ export function createConfigurationFeature({
       try {
         const flushed = await store.flush();
         if (flushed === false) throw new Error('Não foi possível salvar a alteração de status.');
-        feature.render();
+        renderKeepingSearch();
+        if (configurationChangeRefused(store)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
         showToast(`Status atualizado para ${record.status}.`, 'success');
         return true;
       } catch {
         store.state = stateSnapshot;
-        feature.render();
+        renderKeepingSearch();
         showToast('Não foi possível salvar a alteração de status.', 'error');
         return false;
       }
@@ -1319,14 +1419,28 @@ export function createConfigurationFeature({
 
     row(item, index) {
       const v2 = documentRef.documentElement?.dataset?.ui === 'v2';
+      const editable = access().canEdit(configurationSection);
+      // Sem permissão, a linha só informa: não abre edição nem oferece exclusão.
+      const readOnlyRow = (name, detail, meta = '', status = '', actions = '') => `
+        <article class="configuration-row" role="listitem">
+          <div class="config-row-info"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(detail)}</span>${meta}</div>
+          ${status}
+          ${actions}
+        </article>`;
+      const deleteActions = name => isPendingDelete(index)
+        ? `<div class="configuration-row-actions" role="group" aria-label="Excluir ${escapeHtml(name)}?" data-delete-confirmation><span class="configuration-delete-question" aria-hidden="true">Excluir este item?</span><button type="button" class="button ghost danger-text" data-confirm-delete-config aria-label="Confirmar exclusão de ${escapeHtml(name)}">Confirmar exclusão</button><button type="button" class="button ghost" data-cancel-delete-config aria-label="Cancelar exclusão de ${escapeHtml(name)}">Cancelar</button></div>`
+        : v2
+          ? `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(name)}">${iconSvg('delete')} Excluir</button>`
+          : `<button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>`;
       if (typeof item === 'string') {
+        if (!editable) return readOnlyRow(item, 'Seção da caixa de entrada', '<small>Ativa</small>');
         if (v2) return `
           <article class="configuration-row" role="listitem" data-config-index="${index}">
             <button type="button" class="config-row-open" aria-label="Editar ${escapeHtml(item)}">
               <span class="config-row-info"><strong>${escapeHtml(item)}</strong><span>Seção da caixa de entrada</span><small>Ativa</small></span>
               <span class="configuration-edit-affordance" aria-hidden="true">Editar <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-chevron-right"></use></svg></span>
             </button>
-            <button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(item)}">${iconSvg('delete')} Excluir</button>
+            ${deleteActions(item)}
           </article>`;
         return `
           <div class="configuration-row" data-config-index="${index}">
@@ -1335,7 +1449,7 @@ export function createConfigurationFeature({
               <span>Seção da caixa de entrada</span>
               <small>Ativa · clique para editar</small>
             </div>
-            <button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>
+            ${deleteActions(item)}
           </div>`;
       }
       if (!item || typeof item !== 'object') return '';
@@ -1343,6 +1457,12 @@ export function createConfigurationFeature({
       let secondary = '';
       let meta = '';
       let extraActions = '';
+      let status = '';
+      const statusControl = (tone, label, toggle, title) => {
+        if (editable) return `<button type="button" class="configuration-status-pill ${tone}" ${toggle}="${index}" title="${title}">${escapeHtml(label)}</button>`;
+        status = `<span class="configuration-status-badge ${tone}">${escapeHtml(label)}</span>`;
+        return '';
+      };
 
       let effectiveSection = configurationSection;
       if ('monthlyClosings' in item || 'financialGoal' in item) {
@@ -1371,7 +1491,7 @@ export function createConfigurationFeature({
         secondary = parts.length ? parts.join(' · ') : 'Judicial · SLA 5 dias úteis · NORMAL';
         const statusClass = item.status === 'inativo' ? 'warning' : 'success';
         const statusLabel = item.status === 'inativo' ? 'Inativa' : 'Ativa';
-        meta = `${Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : ''}<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-status="${index}" title="Alternar status">${statusLabel}</button>`;
+        meta = `${Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : ''}${statusControl(statusClass, statusLabel, 'data-toggle-status', 'Alternar status')}`;
       } else if (effectiveSection === 'notificationAssignments') {
         const channels = item.channels === 'inapp_only' ? 'In-App' : item.channels === 'critical_banner' ? 'Banner' : item.channels ? 'In-App + E-mail' : '';
         const timing = item.timing === '24h' ? '24h antes' : item.timing === '48h' ? '48h antes' : item.timing === '08h_dia' ? '08h' : item.timing ? 'Imediato' : '';
@@ -1380,13 +1500,13 @@ export function createConfigurationFeature({
         secondary = parts.length ? parts.join(' · ') : '—';
         const statusClass = item.status === 'pausada' ? 'warning' : 'success';
         const statusLabel = item.status === 'pausada' ? 'Pausada' : 'Ativa';
-        meta = `<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-status="${index}" title="Alternar notificação">${statusLabel}</button>`;
+        meta = statusControl(statusClass, statusLabel, 'data-toggle-status', 'Alternar notificação');
       } else if (effectiveSection === 'integrations') {
         const freq = item.syncFrequency === 'hourly' ? '1 hora' : item.syncFrequency === 'daily' ? 'Diária' : item.syncFrequency === 'manual' ? 'Manual' : item.syncFrequency ? 'Automática' : '';
         secondary = `${item.method || 'API Oficial'}${freq ? ' · Frequência: ' + freq : ''}`;
         const statusClass = (item.status === 'Ativo' || item.status === 'ativo') ? 'success' : item.status === 'Preparado' ? 'neutral' : 'warning';
         const statusLabel = item.status || 'Ativo';
-        meta = `<button type="button" class="configuration-status-pill ${statusClass}" data-toggle-integration="${index}" title="Alternar status da integração">${escapeHtml(statusLabel)}</button>`;
+        meta = statusControl(statusClass, statusLabel, 'data-toggle-integration', 'Alternar status da integração');
         const directTarget = getDirectSetupTarget(primary);
         const actionLabel = directTarget.type === 'inpi' ? 'Abrir Painel RPI' : (directTarget.type !== 'general' ? directTarget.actionLabel : 'Configurar Conexão');
         extraActions = `<button type="button" class="button ghost configuration-action-btn" data-direct-integration="${escapeHtml(primary)}" title="${escapeHtml(actionLabel)} de ${escapeHtml(primary)}">${escapeHtml(actionLabel)}</button>`;
@@ -1419,6 +1539,7 @@ export function createConfigurationFeature({
         meta = Number.isFinite(item.points) ? `<span class="config-points">${item.points} pontos</span>` : item.monthlyClosings == null && 'monthlyClosings' in item ? '<small>Meta não definida</small>' : `<small>${escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       }
 
+      if (!editable) return readOnlyRow(primary, secondary, meta, status, extraActions);
       if (v2) return `
         <article class="configuration-row" role="listitem" data-config-index="${index}">
           <button type="button" class="config-row-open" aria-label="Editar ${escapeHtml(primary)}">
@@ -1426,7 +1547,7 @@ export function createConfigurationFeature({
             <span class="configuration-edit-affordance" aria-hidden="true">Editar <svg class="atrium-icon" aria-hidden="true" focusable="false"><use href="assets/icons/atrium-ui-icons.svg?v=3.5.0#atrium-icon-chevron-right"></use></svg></span>
           </button>
           ${extraActions}
-          <button type="button" class="btn-delete-config-row" data-delete-config="${index}" aria-label="Excluir ${escapeHtml(primary)}">${iconSvg('delete')} Excluir</button>
+          ${deleteActions(primary)}
         </article>`;
       return `
         <div class="configuration-row" data-config-index="${index}">
@@ -1436,7 +1557,7 @@ export function createConfigurationFeature({
             ${meta}
           </div>
           ${extraActions}
-          <button type="button" class="btn-delete-config-row" data-delete-config="${index}" title="Excluir este item">×</button>
+          ${deleteActions(primary)}
         </div>`;
     },
 
@@ -1507,8 +1628,49 @@ export function createConfigurationFeature({
       return record;
     },
 
+    requestDelete(index) {
+      const record = recordsOf(configurationSection)[index];
+      if (record === undefined || !access().canEdit(configurationSection)) return false;
+      pendingDelete = { section: configurationSection, index, key: JSON.stringify(record), requestedAt: Number.POSITIVE_INFINITY };
+      renderKeepingSearch();
+      pendingDelete.requestedAt = now();
+      focusInList('[data-cancel-delete-config]');
+      // A linha cresce: na borda da lista, os botões poderiam ficar fora da vista.
+      byId('configurationList')?.querySelector?.('[data-delete-confirmation]')?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
+      return true;
+    },
+
+    cancelDelete() {
+      const index = pendingDelete?.index;
+      pendingDelete = null;
+      renderKeepingSearch();
+      // A linha encolhe e as de baixo sobem: o segundo clique de um clique duplo cairia nelas.
+      markListMoved();
+      focusInList(`[data-delete-config="${index}"]`);
+    },
+
+    async confirmDelete(instant = now()) {
+      const index = pendingDelete?.index;
+      // Segundo clique, ou lista que mudou desde o pedido: não exclui outro item no lugar.
+      if (pendingDelete === null || !isPendingDelete(index)) { pendingDelete = null; renderKeepingSearch(); return false; }
+      // Acionamento emendado no "Excluir": a pergunta continua na tela.
+      if (instant - pendingDelete.requestedAt < DELETE_CONFIRMATION_DELAY_MS) return false;
+      pendingDelete = null;
+      const removal = feature.deleteRecord(index);
+      renderKeepingSearch();
+      markListMoved();
+      const removed = await removal;
+      // Exclusão recusada ou que falhou: o item voltou e as linhas mudaram de lugar outra vez.
+      if (!removed) markListMoved();
+      if (!documentRef.activeElement || documentRef.activeElement === documentRef.body) {
+        focusInList(`[data-delete-config="${index}"]`, `[data-delete-config="${index - 1}"]`, '[data-delete-config]');
+      }
+      return removed;
+    },
+
     async deleteRecord(index) {
       const section = configurationSection;
+      if (!access().canEdit(section)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
       const list = store.state.configuration?.[section];
       if (!Array.isArray(list) || index < 0 || index >= list.length) return false;
       const snapshot = [...list];
@@ -1517,12 +1679,13 @@ export function createConfigurationFeature({
       store.save();
       try {
         if (!await store.flush()) throw new Error('Não foi possível persistir a exclusão. Tente novamente.');
-        feature.render();
+        renderKeepingSearch();
+        if (configurationChangeRefused(store)) { showToast(feature.refusedMessage(section), 'warning'); return false; }
         showToast('Item removido com sucesso.', 'success');
         return true;
       } catch (error) {
         store.state.configuration[section] = snapshot;
-        feature.render();
+        renderKeepingSearch();
         showToast(error.message || 'Não foi possível excluir o item.', 'error');
         return false;
       }

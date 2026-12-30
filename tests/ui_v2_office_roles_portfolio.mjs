@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { freshTotp } from './helpers.mjs';
 import { prepareUiV2Page, startUiV2Session, switchUiV2View } from './ui_v2_helpers.mjs';
 
 console.log('--- Iniciando Testes: papéis com permissões e carteira por responsável ---');
@@ -46,10 +47,20 @@ try {
   assert.match(await criado.innerText(), /1 permissão/);
   assert.equal(dialogs.length, 0, 'sem risco crítico não há confirmação');
 
-  // Conceder permissão crítica pede confirmação e fica salva.
+  // Conceder permissão crítica pede confirmação, senha e código (R38D-F-03). Cancelar não muda o papel.
   await criado.locator('summary').click();
   await criado.locator('[data-office-role-permission][value="roles.manage"]').check();
   await criado.locator('[data-office-role-save]').click();
+  const reautenticacao = page.locator('#modalBackdrop[data-modal-mode="reauth"]:not(.hidden)');
+  await reautenticacao.waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => /O papel continua como estava/.test(document.getElementById('officeRoleFeedback')?.textContent || ''));
+  assert.match(await criado.innerText(), /1 permissão/);
+  await criado.locator('[data-office-role-save]').click();
+  await reautenticacao.waitFor();
+  await page.locator('#modalForm [name="password"]').fill(session.adminPassword);
+  await page.locator('#modalForm [name="code"]').fill(await freshTotp(session.manualSecret));
+  await page.locator('#modalForm button[type="submit"]').click();
   await page.waitForFunction(() => /2 permissões/.test(document.querySelector('[data-office-role-id^="role-"]')?.innerText || ''));
   assert.match(dialogs[0], /controle administrativo/);
 

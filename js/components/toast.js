@@ -1,6 +1,10 @@
 const EXIT_MS = 150;
 
 export const Toast = Object.freeze({
+  /** Fim da sessão: nenhum aviso da tela anterior fica por cima da tela de entrada. */
+  clear() {
+    document.getElementById('toastRegion')?.replaceChildren();
+  },
   show(message, type = '', action = null) {
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;

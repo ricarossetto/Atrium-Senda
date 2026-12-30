@@ -74,7 +74,7 @@ O módulo de Cálculos do ATRIUM produz memória de cálculo auditável para dé
 - O presenter é puro: não acessa Store, rede, storage ou CSRF; a feature usa o `secureFetch` oficial e mantém o estado do formulário apenas em memória.
 - Valores em moeda são formatados em pt-BR; o conteúdo digitado é escapado no HTML; o formulário informa o limite de ferramenta de apoio (não abre prazo, não produz ciência).
 - A importação de CNIS aceita texto colado, PDF/planilha anexada (`data-prev-file`), extração oficial (selo "Fábrica de Cálculos (TRF3)") e OCR local sob demanda; os vínculos extraídos entram na aba Tempo de contribuição e os avisos da fonte permanecem visíveis para conferência humana.
-- O catálogo é carregado sob demanda ao abrir a view; salvar, abrir e excluir usam o Store oficial e a lista de salvos aparece abaixo do formulário.
+- O catálogo é carregado sob demanda ao abrir a view; salvar, abrir e excluir usam o Store oficial e a lista de salvos aparece abaixo do formulário. Os instantes são gravados em UTC e exibidos no fuso de quem lê, no formato brasileiro ("Salvo em", "Atualizada em" e "Calculado em").
 
 ## Operações proibidas
 
@@ -87,7 +87,7 @@ O módulo de Cálculos do ATRIUM produz memória de cálculo auditável para dé
 
 ## Modelo de estado
 
-Cálculos salvos vivem na coleção opcional `calculations` do app-state do workspace, com `id`, `tipo` (`civel`, `trabalhista`, `previdenciario`), `titulo`, `entrada` (input oficial do motor), `resultado` (memória congelada), `createdAt`, `createdBy`, `schemaVersion` do registro. O servidor valida cada registro em `validateAppState` (máximo de 200 registros e 150k caracteres por registro); a sanitização remove chaves perigosas e, quando o resultado excede o teto, compacta a memória mensal dos juros sinalizando `memoriaCompactada` sem alterar totais. Não existe segundo Store nem arquivo paralelo.
+Cálculos salvos vivem na coleção opcional `calculations` do app-state do workspace, com `id`, `tipo` (`civel`, `trabalhista`, `previdenciario`), `titulo`, `entrada` (input oficial do motor), `resultado` (memória congelada), `createdAt`, `createdBy`, `schemaVersion` do registro. O servidor valida cada registro em `validateAppState` (máximo de 200 registros e 150k caracteres por registro); a sanitização remove chaves perigosas e, quando o resultado excede o teto, compacta a memória mensal dos juros sinalizando `memoriaCompactada` sem alterar totais. Nos resultados cíveis, os campos que o motor emite como número (dias, parcela, mês, ano do contrato, ciclo e prazo) só são aceitos como número: texto ou marcação é recusado na gravação, e um registro antigo fora da regra é separado em `recovery/` ao abrir o acervo, sem impedir a abertura. A tela escapa todo valor do resultado, inclusive os numéricos. Não existe segundo Store nem arquivo paralelo.
 
 ## Fronteira de segurança
 

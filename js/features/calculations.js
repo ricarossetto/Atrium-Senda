@@ -1,7 +1,7 @@
 import {
   buildCivelSummaryText,
   buildCivelCsv
-} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1-r27b.1';
+} from '../views/ui-v2/calculations-civel-suite.js?v=3.6.1-r38b.1';
 import { plural } from '../core/plural.js?v=3.5.0';
 
 function addMonthsIso(iso, delta) {
@@ -217,6 +217,8 @@ export function createCalculationsFeature({
     textoCnis: '',
     importAvisos: [],
     importFonte: '',
+    // O painel é redesenhado a cada mudança: sem guardar, ele fecharia junto com os avisos da leitura.
+    importAberto: false,
     precisaOcr: false,
     competencias: [{ id: 'competencia-1', competencia: '', salario: '' }]
   };
@@ -607,6 +609,10 @@ export function createCalculationsFeature({
       if (event.target?.dataset?.lc142Field) lc142SyncField(event);
       if (event.target?.dataset?.lc142DrawerField) lc142SyncDrawerField(event);
     };
+    // "toggle" não sobe pelos elementos; é ouvido na captura.
+    workspace.addEventListener('toggle', event => {
+      if (event.target?.matches?.('[data-prev-import]')) previdenciario.importAberto = event.target.open === true;
+    }, true);
     workspace.addEventListener('input', syncField);
     workspace.addEventListener('change', syncField);
     workspace.addEventListener('change', event => {
@@ -1737,6 +1743,7 @@ export function createCalculationsFeature({
       if (payload.modo === 'ocr-necessario') {
         previdenciario.precisaOcr = true;
         previdenciario.importAvisos = Array.isArray(payload.avisos) ? payload.avisos : [];
+        previdenciario.importAberto = true;
         showToast?.('PDF sem camada de texto utilizável: rode o OCR local para extrair.', 'warning');
       } else {
         previdenciario.precisaOcr = false;
@@ -1753,15 +1760,20 @@ export function createCalculationsFeature({
         if (payload.dadosSegurado?.nome) avisos.unshift(`Segurado identificado no documento: ${payload.dadosSegurado.nome}.`);
         if (merged.added > 0) avisos.push(`${merged.added} ${plural(merged.added, 'vínculo', 'vínculos')} ${plural(merged.added, 'adicionado', 'adicionados')} à aba Tempo de contribuição; confira antes de calcular.`);
         previdenciario.importAvisos = avisos;
+        if (avisos.length > 0) previdenciario.importAberto = true;
         if (resultAba === 'previdenciario') result = null;
         const fonte = payload.fonte === 'fabrica' ? ' pela Fábrica de Cálculos' : '';
-        showToast?.(`${competencias.length} ${plural(competencias.length, 'competência', 'competências')} ${plural(competencias.length, 'extraída', 'extraídas')}${fonte}; confira antes de calcular.`, 'success');
+        const deFora = Number.isSafeInteger(payload.linhasDeFora) ? payload.linhasDeFora : 0;
+        showToast?.(`${competencias.length} ${plural(competencias.length, 'competência', 'competências')} ${plural(competencias.length, 'extraída', 'extraídas')}${fonte}${deFora > 0
+          ? `. ${deFora} ${plural(deFora, 'linha ficou', 'linhas ficaram')} de fora, no todo ou em parte: confira os avisos antes de calcular.`
+          : '; confira antes de calcular.'}`, deFora > 0 ? 'warning' : 'success');
       }
     } catch (err) {
       error = err?.message || 'Falha ao interpretar o CNIS.';
     }
     importando = false;
     render();
+    if (!error) byId('calculationsWorkspace')?.querySelector?.('[data-prev-import-avisos]')?.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
     return { ok: !error, error };
   }
 

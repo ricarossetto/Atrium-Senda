@@ -77,7 +77,8 @@ nunca há contorno.    **Estado em 2026-10-04:** `pje-trt4-1g` validado em produ
 - `lib/judicial/pje/sync/**` — serviço de jobs, snapshot/diff, ingestão, `JudicialCommunication`,
   verificação por runtime/dimensão.
 - API: `GET /api/integrations/judicial/pje`, `/pje/portals`, `POST /pje/config`, `POST /pje/sync`,
-  `GET /pje/jobs/:jobId`, `GET /api/judicial/communications` (+`/:id`).
+  `GET /pje/jobs/:jobId`, `GET /api/judicial/communications` (+`/:id`). As três leituras `/pje`, `/pje/portals` e
+  `/pje/jobs/:jobId` respondem `403` à secretaria e ao estágio, como `/api/integrations/judicial` e `/eproc/status`.
 - Config por workspace: `data/pje-workspace-config.json` (`pjeEnabled`, `enabledPortals`,
   `runtimePreference`, `automaticSyncEnabled`, `syncIntervalMinutes` 60–1440).
 - Telemetria: `data/pje/audit/sync-audit.jsonl` (sem segredos) e `data/pje/jobs.json` com recovery de

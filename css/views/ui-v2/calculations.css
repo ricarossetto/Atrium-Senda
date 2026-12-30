@@ -476,6 +476,14 @@ html[data-theme="light"] .calc-items select {
     min-height: 44px;
     padding: var(--v2-space-2) 0;
   }
+
+  /*
+   * Depois da leitura do CNIS, a tela rola até o fim desta lista, e a navegação inferior é fixa
+   * nesse lugar. A reserva é a mesma do aviso temporário (76px mais a safe area), com um respiro.
+   */
+  .calc-import [data-prev-import-avisos] {
+    scroll-margin-bottom: calc(76px + var(--v2-space-3) + var(--atrium-safe-bottom, 0px));
+  }
 }
 
 .calc-detalhe-avancado[open] > summary {

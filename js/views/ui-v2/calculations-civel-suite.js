@@ -389,7 +389,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
     const r = result.resumo || {};
     const passos = (result.passos || []).map(p => `<tr>
       <td>${escapeHtml(p.periodo)}</td>
-      <td class="calc-money">${p.diasCobertos}/${p.diasNoMes}</td>
+      <td class="calc-money">${escapeHtml(p.diasCobertos)}/${escapeHtml(p.diasNoMes)}</td>
       <td class="calc-money">${escapeHtml(p.variacaoMensalPct)}%</td>
       <td class="calc-money">${escapeHtml(p.variacaoAplicadaPct)}%</td>
       <td class="calc-money">${escapeHtml(p.fatorAcumulado)}</td>
@@ -403,7 +403,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
     return `<h3>Resumo (${result.direcao === 'reversa' ? 'Desatualização Reversa' : 'Atualização Monetária'} · ${escapeHtml(result.serie)})</h3>
       <div class="calc-summary" aria-live="polite">
         <div class="calc-tile"><span>Valor nominal</span><strong>${escapeHtml(displayMoney(r.valorOriginal, formatCurrency))}</strong></div>
-        <div class="calc-tile"><span>Fator (${result.diasCorridos} dias)</span><strong>${escapeHtml(r.fatorCorrecao)} (${escapeHtml(r.percentualCorrecao)}%)</strong></div>
+        <div class="calc-tile"><span>Fator (${escapeHtml(result.diasCorridos)} dias)</span><strong>${escapeHtml(r.fatorCorrecao)} (${escapeHtml(r.percentualCorrecao)}%)</strong></div>
         <div class="calc-tile"><span>Valor corrigido</span><strong>${escapeHtml(displayMoney(r.valorCorrigido, formatCurrency))}</strong></div>
         <div class="calc-tile"><span>Juros / Multa / Hon.</span><strong>${escapeHtml(displayMoney(r.juros, formatCurrency))} · ${escapeHtml(displayMoney(r.multa, formatCurrency))} · ${escapeHtml(displayMoney(r.honorarios, formatCurrency))}</strong></div>
         <div class="calc-tile is-total"><span>Total</span><strong>${escapeHtml(displayMoney(r.total, formatCurrency))}</strong></div>
@@ -417,7 +417,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
     const r = result.resumo || {};
     const comp = result.comparativo;
     const rows = (result.cronograma || []).map(row => `<tr>
-      <td>${row.parcela}</td>
+      <td>${escapeHtml(row.parcela)}</td>
       <td>${escapeHtml(row.fase === 'carencia' ? 'Carência' : 'Amortização')}</td>
       <td class="calc-money">${escapeHtml(displayMoney(row.saldoInicial, formatCurrency))}</td>
       <td class="calc-money">${escapeHtml(displayMoney(row.juros, formatCurrency))}</td>
@@ -447,7 +447,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
     const r = result.resumo || {};
     const comp = result.comparativo;
     const rows = (result.cronograma || []).map(row => `<tr>
-      <td>${row.mes} (${row.anoContrato}ºa)</td>
+      <td>${escapeHtml(row.mes)} (${escapeHtml(row.anoContrato)}ºa)</td>
       <td class="calc-money"><strong>${escapeHtml(displayMoney(row.prestacaoTotal, formatCurrency))}</strong></td>
       <td class="calc-money">${escapeHtml(displayMoney(row.amortizacao, formatCurrency))}</td>
       <td class="calc-money">${escapeHtml(displayMoney(row.juros, formatCurrency))}</td>
@@ -460,7 +460,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
         <div class="calc-tile"><span>1ª / Maior prestação</span><strong>${escapeHtml(displayMoney(r.primeiraPrestacaoTotal, formatCurrency))} · ${escapeHtml(displayMoney(r.maiorPrestacaoTotal, formatCurrency))}</strong></div>
         <div class="calc-tile"><span>Última prestação</span><strong>${escapeHtml(displayMoney(r.ultimaPrestacaoTotal, formatCurrency))}</strong></div>
         <div class="calc-tile"><span>Total Juros / TR</span><strong>${escapeHtml(displayMoney(r.totalJuros, formatCurrency))} · TR ${escapeHtml(displayMoney(r.totalCorrecaoTr, formatCurrency))}</strong></div>
-        <div class="calc-tile is-total"><span>Total pago (${result.prazoMeses}m)</span><strong>${escapeHtml(displayMoney(r.total, formatCurrency))}</strong></div>
+        <div class="calc-tile is-total"><span>Total pago (${escapeHtml(result.prazoMeses)}m)</span><strong>${escapeHtml(displayMoney(r.total, formatCurrency))}</strong></div>
       </div>
       ${comp ? `<h3>Comparativo Triplo SFH (SACRE × SAC × PRICE)</h3>
       <div class="calc-result-table"><table><thead><tr><th scope="col">Sistema</th><th scope="col" class="calc-money">1ª Prestação</th><th scope="col" class="calc-money">Maior</th><th scope="col" class="calc-money">Última</th><th scope="col" class="calc-money">Total Juros</th><th scope="col" class="calc-money">Total Geral</th></tr></thead><tbody>
@@ -498,7 +498,7 @@ export function renderCivelSuiteResult(result, escapeHtmlRaw, formatCurrency) {
   if (result.modalidade === 'reajuste_aluguel') {
     const r = result.resumo || {};
     const rows = (result.ciclos || []).map(c => `<tr>
-      <td>${c.ciclo}º</td>
+      <td>${escapeHtml(c.ciclo)}º</td>
       <td>${escapeHtml(c.deCompetencia)} a ${escapeHtml(c.ateCompetencia)}</td>
       <td class="calc-money">${escapeHtml(displayMoney(c.valorAnterior, formatCurrency))}</td>
       <td class="calc-money">${escapeHtml(c.percentualCiclo)}%${c.deflacaoCongelada ? ' (piso 0%)' : ''}</td>

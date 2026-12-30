@@ -16,10 +16,10 @@ import { resetOfficeDirectoryCache } from './core/office-directory.js?v=3.5.0';
 import { resetTaskTriageForTests } from './core/task-triage.js?v=3.6.1-r28b.1';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.6.1-r28b.1';
 import { searchContent } from './core/api.js?v=3.5.0';
-import { createReauthRunner } from './core/reauth.js?v=3.5.0';
+import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.5.1-ui.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r30b.1';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r38b10.5';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -31,7 +31,7 @@ import { computeFirstSteps } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { showSkeleton, revealInto } from './views/ui-v2/skeleton.js?v=3.5.0';
 import { createSetupWizardFeature } from './features/setup-wizard.js?v=3.5.0';
 import { createTheme } from './components/theme.js?v=3.5.0';
-import { Toast } from './components/toast.js?v=3.5.0';
+import { Toast } from './components/toast.js?v=3.6.1-r38b2.1';
 import { createUiMode } from './views/ui-v2/mode.js?v=3.5.0';
 import { resolveDensityFromPlan } from './views/ui-v2/plan-density.js?v=3.5.0';
 import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
@@ -50,7 +50,7 @@ import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r28b.1';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r38b5.1';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -64,7 +64,7 @@ import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.5.0';
 import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r33b.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
 import { createAuditFeature } from './features/audit.js?v=3.5.1-ui.2';
-import { createConfigurationFeature } from './features/configuration.js?v=3.6.1-r25b.1';
+import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r38b11.1';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r27b.2';
 import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r33b.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.5.0';
@@ -81,9 +81,9 @@ import {
 import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r28b.1';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
-import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.5.0';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r33b.1';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r28b.2';
+import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r38b10.5';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r38b5.1';
 import { createImporterFeature } from './features/importer.js?v=3.5.0';
 import { createErrorReportFeature } from './features/error-report.js?v=3.5.0';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
@@ -92,12 +92,12 @@ import { createLeadsFeature } from './features/leads.js?v=3.6.1-r30b.1';
 import { createLinksFeature } from './features/links.js?v=3.5.1-ui.2';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r30b.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.5.1-ui.2';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r35b.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r38b10.5';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
 import { createProcessesFeature } from './features/processes.js?v=3.6.1-r35b.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r30b.1';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r28b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r38b6.1';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r32b.1';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
@@ -1296,6 +1296,7 @@ function getAssistantContextSearchComponent() {
       store: Store,
       documentRef: document,
       secureFetch: (...args) => window.AtriumAuth.secureFetch(...args),
+      getCurrentUser: () => window.AtriumAuth?.currentUser || null,
       escapeHtml,
       normalizeText,
       openModal: (...args) => App.openModal(...args),
@@ -2419,8 +2420,8 @@ function getAssistantContextSearchComponent() {
     startTimeSheet(taskId) {
       return getTasksFeature().startTimeSheet(taskId);
     },
-    stopTimeSheet() {
-      return getTasksFeature().stopTimeSheet();
+    stopTimeSheet(options) {
+      return getTasksFeature().stopTimeSheet(options);
     },
     formatElapsedTimer() {
       return getTasksFeature().formatElapsedTimer();
@@ -2829,7 +2830,13 @@ function getAssistantContextSearchComponent() {
         if (Store.lastFlush?.reason === 'error') persistenceError.alreadyNotified = true;
         throw persistenceError;
       }
+      const submittedSection = this.modalMode?.defaults?._section;
       this.closeModal();
+      if (submittedMode === 'configuration' && configurationChangeRefused(Store)) {
+        this.renderAll();
+        this.toast(getConfigurationFeature().refusedMessage(submittedSection), 'warning');
+        return;
+      }
       this.toast('Registro salvo com sucesso.', 'success');
       } catch (error) {
         if (submittedMode !== 'feedback' && typeof this.modalMode?.defaults?.onSubmit !== 'function') Store.state = modalStateBeforeSubmit;
@@ -3420,8 +3427,14 @@ function getAssistantContextSearchComponent() {
       }
     } catch {}
   };
-  const clearClientSession = () => {
+  const clearClientSession = event => {
     sessionCleared = true;
+    // Antes de limpar o estado: depois dele não dá para saber quanto tempo ficou sem gravar.
+    try {
+      const unsavedMinutes = getTasksFeature().discardTimeSheet();
+      if (event?.detail) event.detail.unsavedMinutes = unsavedMinutes;
+    } catch {}
+    try { getGoogleCalendarFeature().clearSessionState(); } catch {}
     try { App.stopSyncProgressPolling(); } catch {}
     Store.clearSession({ scrub: true });
     clearCompletionNotifications();
@@ -3429,16 +3442,16 @@ function getAssistantContextSearchComponent() {
     resetTaskTriageForTests();
     resetProcessTriageForTests();
     fieldTeamMembersAt = 0;
-    try { getTasksFeature().stopTimeSheet(); } catch {}
     try { documentsFeature?.clearSessionState?.(); } catch {}
     try { assistantFeature?.clearConversation?.({ silent: true }); } catch {}
     try { App.closeModal(); } catch {}
     try { getOfficeIdentityFeature().close(); } catch {}
     scrubAppShellDom();
+    try { Toast.clear(); } catch {}
   };
   window.addEventListener('keller:logged-out', clearClientSession);
-  window.addEventListener('keller:auth-expired', () => {
-    clearClientSession();
+  window.addEventListener('keller:auth-expired', event => {
+    clearClientSession(event);
     getSystemStatusComponent().setState('reauth', 'Sessão expirada. Entre novamente para continuar.');
   });
   // No celular a barra de situação já mostra o erro, durável, logo abaixo do topo; o toast
@@ -3500,6 +3513,7 @@ function getAssistantContextSearchComponent() {
             App.checkAiStatus();
             void App.loadSetupStatus();
           }
+          void getGoogleCalendarFeature().resumeSession();
           App.applyPlanDensity();
           App.applyRoleNavigation();
           getUiShellComponent().applyMode(getUiModeComponent().currentMode);

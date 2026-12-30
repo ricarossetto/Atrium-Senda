@@ -383,6 +383,29 @@ html[data-ui="v2"] .configuration-status-badge.warning { color: var(--v2-color-w
 html[data-ui="v2"] .configuration-status-badge.neutral { color: var(--v2-color-foreground-secondary); background: var(--v2-color-surface-secondary); }
 html[data-ui="v2"] .configuration-row-actions { display: flex; justify-content: flex-end; }
 html[data-ui="v2"] .configuration-row-actions .button { min-height: 40px; }
+/* Confirmação de exclusão dos catálogos, na própria linha. */
+html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions { flex: 0 0 auto; gap: var(--v2-space-2); }
+html[data-ui="v2"] .configuration-delete-question { display: none; }
+/* Quem confirma precisa ver o que exclui: o nome quebra em mais linhas, não é cortado. */
+html[data-ui="v2"] #configurationList > [data-config-index]:has(> [data-delete-confirmation]) .config-row-info :is(strong, span) { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+html[data-ui="v2"] #configurationList [data-delete-confirmation] { scroll-margin-block: var(--v2-space-3); }
+@media (max-width: 860px) {
+  /* A barra de navegação inferior fica por cima da página. */
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] { scroll-margin-bottom: calc(96px + var(--atrium-safe-bottom, 0px)); }
+}
+/* Sem largura para nome, situação e os dois botões, a pergunta desce para a linha de baixo. Até 440px, a linha já é uma coluna. */
+@media (min-width: 441px) and (max-width: 1240px) {
+  html[data-ui="v2"] #configurationList > [data-config-index]:has(> [data-delete-confirmation]) { flex-wrap: wrap; }
+  html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions[data-delete-confirmation] { flex: 1 0 100%; flex-wrap: wrap; align-items: center; }
+  /* A pergunta fica com a largura que sobra e quebra dentro dela: nenhum botão desce sozinho para uma terceira linha. */
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .configuration-delete-question { display: block; flex: 1 1 0; min-width: 0; color: var(--v2-color-foreground); font-size: 12px; line-height: 1.4; }
+  /* Mesma letra e mesmo respiro do "Excluir" da linha. */
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .button { flex: 0 0 auto; padding-inline: var(--v2-space-3); font-size: 12px; font-weight: 700; white-space: nowrap; }
+}
+/* Menu lateral aberto e lista ao lado das seções: é onde a linha fica mais estreita. */
+@media (min-width: 901px) and (max-width: 960px) {
+  html[data-ui="v2"] #configurationList [data-delete-confirmation] > .button { padding-inline: var(--v2-space-2); }
+}
 html[data-ui="v2"] .configuration-protected-access { color: var(--v2-color-muted-foreground); font-size: 12px; }
 
 html[data-ui="v2"] .configuration-status-pill {
@@ -722,7 +745,7 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   html[data-ui="v2"] .registry-bank-directory { grid-template-columns: minmax(0, 1fr); }
   html[data-ui="v2"] .registry-cpf-validation { grid-template-columns: minmax(0, 1fr); }
   html[data-ui="v2"] .registry-bank-results { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
-  html[data-ui="v2"] #view-configuration.active { display: flex; flex-direction: column; gap: var(--v2-space-4); }
+  html[data-ui="v2"] #view-configuration.active { display: flex; flex-direction: column; align-items: stretch; gap: var(--v2-space-4); }
   html[data-ui="v2"] .configuration-v2-header { align-items: start; }
   html[data-ui="v2"] .configuration-v2-header-mark { display: none; }
   html[data-ui="v2"] #configurationTabs {
@@ -830,6 +853,11 @@ html[data-ui="v2"] .registry-config-error { color: var(--v2-color-danger); }
   }
   html[data-ui="v2"] .config-row-open { width: 100%; min-height: 58px; flex: 0 0 auto; }
   html[data-ui="v2"] .btn-delete-config-row { width: 100%; min-height: 44px; }
+  /* A pergunta ocupa o lugar do "Excluir" e os botões descem: o segundo toque de um toque duplo cai em texto. */
+  html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions { flex-wrap: wrap; }
+  html[data-ui="v2"] #configurationList .configuration-delete-question { display: flex; align-items: center; flex: 1 0 100%; min-height: 44px; color: var(--v2-color-foreground); font-size: 13px; cursor: default; }
+  html[data-ui="v2"] #configurationList > [data-config-index] > .configuration-row-actions .button { flex: 1; min-height: 44px; }
+  html[data-ui="v2"] #configurationList > .configuration-row > .configuration-status-badge { align-self: flex-start; }
   html[data-ui="v2"] .configuration-user-row { display: grid !important; }
   html[data-ui="v2"] .diagnostic-v2-definition-grid { grid-template-columns: 1fr 1fr; }
   html[data-ui="v2"] .office-logo-picker { grid-template-columns: 1fr; }
@@ -1139,7 +1167,7 @@ html[data-ui="v2"] #view-configuration .office-form-grid > .button { justify-sel
 html[data-ui="v2"] #view-configuration .office-members-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 html[data-ui="v2"] #view-configuration .office-members-fieldset legend { margin-bottom: 6px; color: var(--v2-color-foreground-secondary); font-size: 12px; font-weight: 600; }
 html[data-ui="v2"] #view-configuration .office-check-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-html[data-ui="v2"] #view-configuration .office-check { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: 999px; font-size: 12px; font-weight: 500; }
+html[data-ui="v2"] #view-configuration :is(.office-check, .office-form label.office-check) { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: 999px; font-size: 12px; font-weight: 500; }
 html[data-ui="v2"] #view-configuration .office-check input { accent-color: var(--v2-color-primary); }
 html[data-ui="v2"] #view-configuration .office-form label.office-invite-email-check { display: inline-flex; justify-self: start; width: auto; align-items: center; gap: 8px; padding: 8px 10px; color: var(--v2-color-foreground); background: var(--v2-color-surface-secondary); border: 1px solid var(--v2-color-border); border-radius: var(--v2-radius-sm); font-size: 12px; font-weight: 500; }
 @media (max-width: 760px) {
@@ -1164,6 +1192,8 @@ html[data-ui="v2"] #view-configuration .office-note,
 html[data-ui="v2"] #view-configuration .office-muted { color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.5; }
 html[data-ui="v2"] #view-configuration .office-note { margin: 0; padding-top: var(--v2-space-2); border-top: 1px solid var(--v2-color-border-subtle); }
 html[data-ui="v2"] #view-configuration .office-feedback { min-height: 18px; margin: 0; color: var(--v2-color-foreground-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+/* Ao rolar até a mensagem, ela não fica atrás do topo nem da barra de navegação inferior. */
+html[data-ui="v2"] #view-configuration #officeRoleFeedback { scroll-margin-block: 168px calc(96px + var(--atrium-safe-bottom, 0px)); }
 @media (max-width: 760px) {
   html[data-ui="v2"] #view-configuration .office-grid,
   html[data-ui="v2"] #view-configuration .office-form-grid { grid-template-columns: minmax(0, 1fr); }

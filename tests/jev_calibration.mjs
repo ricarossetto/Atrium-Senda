@@ -153,7 +153,7 @@ const EXCERPT = 'Intimação — oferecida denúncia contra o denunciado pelos c
   const routes = readFileSync(new URL('../lib/http/ai-classifier-routes.mjs', import.meta.url), 'utf8');
   const routeIndex = routes.indexOf("url.pathname === '/api/ai-classifier/correct'");
   assert.ok(routeIndex > 0, 'rota de correção existe');
-  const block = routes.slice(routeIndex, routeIndex + 6_000);
+  const block = routes.slice(routeIndex, routeIndex + 7_000);
   assert.match(block, /assertAuthenticated\(req, true\)/, 'exige sessão e CSRF');
   assert.match(block, /question\.labels\.includes\(label\)/, 'valida o rótulo contra o esquema');
   assert.match(block, /redactedExcerptOf\(record\)/, 'trecho vem do acervo redigido, nunca do cliente');

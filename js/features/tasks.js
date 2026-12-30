@@ -7,6 +7,7 @@ import { findProcessForRecord, userInvolvedInProcess } from '../core/office-invo
 import { isAvatarDataUrl, memberAvatarHtml } from '../core/member-avatar.js?v=3.5.0';
 import { resolveIntimationId, findIntimationRecord } from '../core/publication-scope.js?v=3.5.0';
 import { formatCnj } from '../core/cnj.js?v=3.5.0';
+import { MAX_TASK_MODEL_NAME, sameTaskModelName, visibleTaskModelName } from '../core/task-model-name.js?v=3.6.1-r38b6.1';
 import { refreshTaskTriage, taskTriageBadge } from '../core/task-triage.js?v=3.6.1-r28b.1';
 import { KANBAN_COLUMN_LIMIT, createTasksV2Presenter } from '../views/ui-v2/tasks-presenter.js?v=3.6.1-r22a.1';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
@@ -81,6 +82,15 @@ export function createTasksFeature({
   let activeTimeSheetTaskId = null;
   let timeSheetStartedAt = null;
   let timeSheetInterval = null;
+  // Apontamentos já lançados na tarefa que o servidor ainda não confirmou.
+  let unsavedTimeSheets = [];
+  const elapsedTimeSheetMinutes = () => Math.max(1, Math.round((now() - timeSheetStartedAt) / 60000));
+  const resetTimeSheetClock = () => {
+    windowRef.clearInterval(timeSheetInterval);
+    activeTimeSheetTaskId = null;
+    timeSheetStartedAt = null;
+    timeSheetInterval = null;
+  };
   let tasksPresenter;
   let kanbanColumnsDraft = [];
   let taskViewMode = 'list';
@@ -1891,7 +1901,7 @@ export function createTasksFeature({
 
     startTimeSheet(taskId) {
       if (activeTimeSheetTaskId === taskId) return;
-      this.stopTimeSheet();
+      void this.stopTimeSheet();
       activeTimeSheetTaskId = taskId;
       timeSheetStartedAt = now();
       windowRef.clearInterval(timeSheetInterval);
@@ -1904,30 +1914,53 @@ export function createTasksFeature({
       showToast?.('Cronômetro TimeSheet iniciado na tarefa!', 'success');
     },
 
-    stopTimeSheet() {
-      if (!activeTimeSheetTaskId) return;
-      const elapsedMs = now() - timeSheetStartedAt;
-      const minutes = Math.max(1, Math.round(elapsedMs / 60000));
+    // Desliga o relógio na hora e só anuncia o tempo depois que o servidor confirma a gravação.
+    // Com `endingSession`, a perda é informada pela tela de entrada: aqui não haverá nova tentativa.
+    async stopTimeSheet({ endingSession = false } = {}) {
+      if (!activeTimeSheetTaskId) return null;
+      const minutes = elapsedTimeSheetMinutes();
       const task = store.state.tasks.find(item => item.id === activeTimeSheetTaskId);
-      if (task) {
-        if (!Array.isArray(task.timeLogs)) task.timeLogs = [];
-        task.timeLogs.push({
-          id: uid('tlog'),
-          minutes,
-          date: isoDate(),
-          author: getCurrentUserName?.() || 'Advogado',
-          description: 'Apontamento via Cronômetro TimeSheet'
-        });
-        task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
-        store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
-        store.save();
+      resetTimeSheetClock();
+      if (!task) {
+        this.renderKanban();
+        if (!endingSession) showToast?.(`O tempo do cronômetro (${minutes} min) não foi salvo: a tarefa não está mais disponível. Anote o tempo e lance em outra tarefa.`, 'error');
+        return { minutes, saved: false, recorded: false };
       }
-      windowRef.clearInterval(timeSheetInterval);
-      activeTimeSheetTaskId = null;
-      timeSheetStartedAt = null;
-      timeSheetInterval = null;
+      if (!Array.isArray(task.timeLogs)) task.timeLogs = [];
+      task.timeLogs.push({
+        id: uid('tlog'),
+        minutes,
+        date: isoDate(),
+        author: getCurrentUserName?.() || 'Advogado',
+        description: 'Apontamento via Cronômetro TimeSheet'
+      });
+      task.timeSpentMinutes = (task.timeSpentMinutes || 0) + minutes;
+      store.audit('TimeSheet registrado', `${task.title}: +${minutes} min`);
+      const entry = { minutes };
+      unsavedTimeSheets.push(entry);
       this.renderKanban();
-      showToast?.(`TimeSheet: ${minutes} min adicionados à tarefa.`, 'success');
+      const saved = await Promise.resolve().then(() => store.flush()).catch(() => false) === true;
+      // Sessão encerrada durante a gravação: a tela já foi limpa e o aviso cabe a quem a encerrou.
+      if (!saved && !unsavedTimeSheets.includes(entry)) return { minutes, saved, recorded: true };
+      if (saved) {
+        // O envio leva o estado inteiro: o que foi lançado antes também foi gravado.
+        unsavedTimeSheets = unsavedTimeSheets.slice(unsavedTimeSheets.indexOf(entry) + 1);
+        showToast?.(`TimeSheet: ${minutes} min adicionados à tarefa.`, 'success');
+      } else if (!endingSession) {
+        showToast?.(`O tempo do cronômetro (${minutes} min) ainda não foi salvo no servidor. Mantenha esta página aberta: o ATRIUM tenta de novo na próxima alteração.`, 'error');
+      }
+      return { minutes, saved, recorded: true };
+    },
+
+    /** Encerra o cronômetro quando a sessão acaba e devolve os minutos que o servidor não recebeu. */
+    discardTimeSheet() {
+      const pendingWasSaved = typeof store.persistenceFingerprint === 'function'
+        && store.persistenceFingerprint() === store.persistedFingerprint;
+      const pending = pendingWasSaved ? 0 : unsavedTimeSheets.reduce((total, entry) => total + entry.minutes, 0);
+      const minutes = (activeTimeSheetTaskId ? elapsedTimeSheetMinutes() : 0) + pending;
+      unsavedTimeSheets = [];
+      resetTimeSheetClock();
+      return minutes;
     },
 
     formatElapsedTimer() {
@@ -2466,15 +2499,14 @@ export function createTasksFeature({
     },
 
     async saveTaskModelDefinition(container, field) {
-      const name = String(container?.querySelector('#newTaskModelName')?.value || '').trim().slice(0, 120);
+      const name = visibleTaskModelName(container?.querySelector('#newTaskModelName')?.value).slice(0, MAX_TASK_MODEL_NAME).trim();
       if (!name) {
         showToast?.('Informe o nome da tarefa-modelo.', 'warning');
         return false;
       }
       if (!Array.isArray(store.state.configuration?.taskDefinitions)) store.state.configuration.taskDefinitions = [];
       const definitions = store.state.configuration.taskDefinitions;
-      const normalizeName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-      if (definitions.some(item => normalizeName(item?.name) === normalizeName(name))) {
+      if (definitions.some(item => sameTaskModelName(item?.name, name))) {
         showToast?.('Já existe um modelo de tarefa com este nome.', 'warning');
         return false;
       }
@@ -2494,6 +2526,14 @@ export function createTasksFeature({
         if (index >= 0) definitions.splice(index, 1);
         if (Array.isArray(store.state.audit) && audit?.id) store.state.audit = store.state.audit.filter(entry => entry.id !== audit.id);
         showToast?.('Não foi possível salvar o modelo de tarefa. Tente novamente.', 'error');
+        return false;
+      }
+      // O servidor pode manter o catálogo (limite de inclusões, perfil sem permissão): sem isto
+      // a tela anunciaria um modelo que não existe para mais ninguém.
+      const official = store.state.configuration?.taskDefinitions;
+      const included = official !== definitions && (official || []).some(item => sameTaskModelName(item?.name, name));
+      if (store.lastFlush?.discardedCollections?.includes?.('configuration') && !included) {
+        showToast?.('O modelo não foi incluído: o servidor manteve o catálogo do escritório. Peça a inclusão a quem administra as configurações.', 'warning');
         return false;
       }
       container?.classList.add('hidden');

@@ -67,7 +67,7 @@ function makeHarness({ tasks = [], intimations = [], processes = [], configurati
     __revision: 'rev-1'
   };
   const seen = { csrf: [], buildInputs: [], schemaIds: [], lastJson: null, writes: 0 };
-  const sessao = { userId: 'u-ana', username: 'ana', displayName: 'Advogada Teste', role, mfaVerified: true, workspaceId: 'ws-beta' };
+  const sessao = { userId: 'u-ana', username: 'ana', displayName: 'Advogada Teste', role, mfaVerified: true, workspaceId: 'ws-beta', permissions: ['publications.treat'] };
   const deps = {
     assertAuthenticated: (req, csrf) => {
       seen.csrf.push(Boolean(csrf));

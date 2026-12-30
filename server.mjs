@@ -72,7 +72,10 @@ import { handleProfileRoute, isProfileRoute, PROFILE_ROUTE_MISS } from './lib/ht
 import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_INBOX_ROUTE_MISS } from './lib/http/notification-inbox-routes.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
-import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canWriteFinancial, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections } from './lib/office/access-control.mjs';
+import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
+import { officeDefaultData } from './lib/office/office-defaults.mjs';
+import { retainFeedbackEntries } from './lib/feedback-retention.mjs';
 import { FINANCE_COLLECTIONS, normalizeFinanceEntries, discardedFinanceCollections } from './lib/office/finance-entry-scope.mjs';
 import { applyMonitoringScopes, formatMonitoredProcessNumber, isProcessMonitoringTerm, monitoringTermProcessDigits, monitoringTermsById, normalizeMonitoringTerms, ownerMatchesUser, privateOwnerForRecord } from './lib/office/monitoring-scope.mjs';
 import { collapseDuplicateProcessRows } from './lib/office/process-rows.mjs';
@@ -1469,20 +1472,12 @@ async function saveAgenticPlans(file) {
   }
 }
 
-function canTreatPublications(session) {
-  return Boolean(
-    isPrivilegedRole(session?.role)
-    || security.hasOfficePermission(session, 'office.manage')
-    || security.hasOfficePermission(session, 'publications.treat')
-  );
-}
-
 function assertCanTreatPublications(session) {
   if (canTreatPublications(session)) {
     return;
   }
   throw Object.assign(
-    new Error('Seu perfil não tem permissão para tratar ou unificar publicações.'),
+    new Error(TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE),
     { statusCode: 403 }
   );
 }
@@ -2390,6 +2385,22 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       }
       value.settings = baseSettings;
     }
+    // Catálogos do escritório (tipos de tarefa, etapas, metas, integrações etc.): cada seção só
+    // muda por quem a administra. O que foi barrado volta para a tela pela lista de descartes.
+    const secretaryConfiguration = Boolean(session) && isSecretaryWorkspaceRestricted(session);
+    const canManageConfiguration = !secretaryConfiguration
+      && (canEditAdminSettings || security.hasOfficePermission(session, 'settings.manage'));
+    let refusedConfiguration = [];
+    if (!canManageConfiguration) {
+      // A secretaria já chega aqui com a versão oficial; o corpo original diz se ela tentou mudar.
+      const guarded = protectConfiguration(current.state?.configuration, options.submittedConfiguration ?? value.configuration, {
+        canManageIntegrations: !secretaryConfiguration && security.hasOfficePermission(session, 'integrations.manage'),
+        canAddTaskModels: !secretaryConfiguration,
+        defaults: officeDefaultData()
+      });
+      value.configuration = guarded.configuration;
+      refusedConfiguration = guarded.refused;
+    }
     if (value.settings.officeLogo !== undefined && value.settings.officeLogo !== null && value.settings.officeLogo !== '') {
       if (typeof value.settings.officeLogo !== 'string') {
         throw Object.assign(new Error('O logotipo do escritório deve ser uma imagem PNG, JPEG ou WebP em base64 de até 1 MB.'), { statusCode: 400 });
@@ -2485,7 +2496,8 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
     const financeReverted = Array.isArray(options.discardedFinance) && options.discardedFinance.length > 0;
     const submittedAudit = (Array.isArray(value?.audit) ? value.audit : [])
       .filter(entry => entry && !mergeAuditIds.has(entry.id))
-      .filter(entry => !financeReverted || !FINANCE_AUDIT_NARRATIVE.test(String(entry?.action || '')));
+      .filter(entry => !financeReverted || !FINANCE_AUDIT_NARRATIVE.test(String(entry?.action || '')))
+      .filter(entry => !describesRefusedConfiguration(entry, refusedConfiguration));
     const actor = String(session?.displayName || session?.username || 'Usuário autenticado').slice(0, 100);
     const completionTransitions = [];
     for (const task of Array.isArray(value.tasks) ? value.tasks : []) {
@@ -2558,7 +2570,9 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
       console.warn('[NotificationEngine] Aviso ao processar eventos do cliente:', notifErr.message);
     }
 
-    return saved;
+    return refusedConfiguration.length > 0
+      ? { ...saved, discardedCollections: [...(saved?.discardedCollections || []), 'configuration'] }
+      : saved;
 }
 
 async function saveClientAppState(value, expectedRevision, session, options = {}) {
@@ -3363,10 +3377,43 @@ async function saveFeedbackEntries(entries) {
   const envelope = {
     version: 1,
     algorithm: 'aes-256-gcm',
-    encrypted: security.encrypt(JSON.stringify(entries.slice(0, 100))),
+    encrypted: security.encrypt(JSON.stringify(retainFeedbackEntries(entries))),
     updatedAt: new Date().toISOString()
   };
   await writePrivateJsonAtomically(feedbackFile(), envelope);
+}
+
+// Uma gravação por vez: dois envios ao mesmo tempo não podem apagar um ao outro.
+let feedbackWriteChain = Promise.resolve();
+function recordFeedbackEntry(entry) {
+  const write = feedbackWriteChain.then(async () => saveFeedbackEntries([entry, ...await readFeedbackEntries()]));
+  feedbackWriteChain = write.catch(() => {});
+  return write;
+}
+
+const FEEDBACK_WINDOW_MS = 3_600_000;
+const FEEDBACK_LIMIT_PER_WINDOW = 10;
+const feedbackWindows = new Map();
+/**
+ * Reserva uma das vagas da janela para um registro já validado. A vaga é tomada antes da gravação,
+ * para envios simultâneos não passarem do limite, e devolvida por `release` se a gravação falhar.
+ * Só registro aceito conta: envio inválido ou recusado não consome o limite da pessoa.
+ */
+function reserveFeedbackSlot(session) {
+  const key = `${session?.workspaceId || currentWorkspaceId()}:${session?.id || session?.username || ''}`;
+  const current = Date.now();
+  pruneRateLimitWindows(feedbackWindows, current, FEEDBACK_WINDOW_MS, 1000);
+  const bucket = feedbackWindows.get(key);
+  const window = !bucket || current - bucket.startedAt >= FEEDBACK_WINDOW_MS ? { startedAt: current, count: 0 } : bucket;
+  if (window.count >= FEEDBACK_LIMIT_PER_WINDOW) {
+    throw Object.assign(new Error('Você enviou muitos feedbacks em sequência. Aguarde alguns minutos antes de enviar outro.'), {
+      statusCode: 429,
+      retryAfter: Math.max(1, Math.ceil((window.startedAt + FEEDBACK_WINDOW_MS - current) / 1000))
+    });
+  }
+  window.count += 1;
+  feedbackWindows.set(key, window);
+  return { release: () => { window.count = Math.max(0, window.count - 1); } };
 }
 
 async function appendServerAudit(action, detail, actor = 'Administrador') {
@@ -7345,15 +7392,13 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/system/feedback') {
       const session = assertAuthenticated(req, true);
-      const body = await readJson(req);
+      const body = await readJson(req, 100_000);
       const allowedFeedbackTypes = new Set(['sugestao', 'bug', 'dificuldade', 'performance']);
       const feedbackType = allowedFeedbackTypes.has(body.type) ? body.type : 'sugestao';
       const message = String(body.message || '').trim().slice(0, 10_000);
       const component = String(body.component || 'Geral').trim().slice(0, 100) || 'Geral';
 
       if (!message) throw Object.assign(new Error('A mensagem de feedback não pode estar vazia.'), { statusCode: 400 });
-
-      const feedbackList = await readFeedbackEntries();
 
       const entry = {
         id: `fb-${Date.now()}-${randomBytes(4).toString('hex')}`,
@@ -7365,8 +7410,13 @@ const server = http.createServer(async (req, res) => {
         createdAt: new Date().toISOString()
       };
 
-      feedbackList.unshift(entry);
-      await saveFeedbackEntries(feedbackList);
+      const slot = reserveFeedbackSlot(session);
+      try {
+        await recordFeedbackEntry(entry);
+      } catch (error) {
+        slot.release();
+        throw error;
+      }
 
       return json(res, 200, { ok: true, id: entry.id, message: 'Feedback registrado localmente com sucesso.' });
     }
