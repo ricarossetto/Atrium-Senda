@@ -1,4 +1,5 @@
 import { cleanCnj, formatCnj } from './cnj.js?v=3.5.0';
+import { NESTED_FINANCE_FIELDS, normalizeImportedNestedFinanceStatus } from './finance-status-rules.js?v=3.6.1-r76f.1';
 import { withoutProcessFinance } from './plan-access.js?v=3.6.1-r42c.1';
 import { isoDate, uid } from './store.js?v=3.6.1-r41l.1';
 
@@ -88,8 +89,32 @@ export function applyJsonImport(store, payload, { upsertTask, financeBlocked = f
     return filled(record.processId) && id ? { ...record, processId: id } : record;
   };
 
+  /** Situações aninhadas legadas do arquivo seguem a tabela do backend; valor desconhecido fica para o flush recusar. */
+  const withNormalizedNestedStatuses = record => {
+    let result = record;
+    for (const field of NESTED_FINANCE_FIELDS) {
+      const items = record[field];
+      if (!Array.isArray(items)) continue;
+      let copied = null;
+      items.forEach((item, index) => {
+        if (!isRecord(item) || !filled(item.status)) return;
+        const { status, changed } = normalizeImportedNestedFinanceStatus(field, item.status);
+        if (!changed) return;
+        copied ||= items.slice();
+        const next = { ...item, status };
+        if (next.legacyStatus === undefined) next.legacyStatus = item.status;
+        copied[index] = next;
+      });
+      if (copied) {
+        if (result === record) result = { ...record };
+        result[field] = copied;
+      }
+    }
+    return result;
+  };
+
   const importProcess = source => {
-    const { financeSummary, ...given } = onlyFilled(source);
+    const { financeSummary, ...given } = withNormalizedNestedStatuses(onlyFilled(source));
     const existing = findProcess(listOf('processes'), given, numberKeyOf);
     // O número já cadastrado continua como está escrito; o novo entra na forma oficial.
     if (cleanCnj(given.number).length === 20) {

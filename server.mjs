@@ -2560,12 +2560,12 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         if (Array.isArray(value.processes)) {
           for (const proc of value.processes) {
             if (!proc || typeof proc !== 'object') continue;
+            const previous = previousProcessOf(proc);
             if (!canAssignProcesses) {
-              const previous = previousProcessOf(proc);
               if (previous) {
-                proc.responsibleUserIds = Array.isArray(previous.responsibleUserIds)
-                  ? structuredClone(previous.responsibleUserIds)
-                  : [];
+                if (Array.isArray(previous.responsibleUserIds)) proc.responsibleUserIds = structuredClone(previous.responsibleUserIds);
+                else delete proc.responsibleUserIds;
+                if (previous.assignmentStatus === undefined) delete proc.assignmentStatus;
               } else {
                 proc.responsibleUserIds = Array.isArray(proc.responsibleUserIds)
                   ? proc.responsibleUserIds.filter(id => String(id || '').trim())
@@ -2573,11 +2573,33 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
               }
               continue;
             }
-            const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
-            const textBlank = typeof proc.responsible === 'string' && !String(proc.responsible).trim();
-            proc.responsibleUserIds = resolved.length
-              ? resolved
-              : (textBlank ? [] : (Array.isArray(proc.responsibleUserIds) ? proc.responsibleUserIds.filter(id => String(id || '').trim()) : []));
+            const previousIds = Array.isArray(previous?.responsibleUserIds)
+              ? previous.responsibleUserIds.map(id => String(id || '').trim()).filter(Boolean)
+              : null;
+            const hasAssignmentLink = record => Boolean(record?.assignmentStatus)
+              || (Array.isArray(record?.assignedTeamIds) && record.assignedTeamIds.length > 0)
+              || (Array.isArray(record?.accessGrants) && record.accessGrants.length > 0);
+            const previousHasAssignmentLink = hasAssignmentLink(previous);
+            // Lista oficial (preenchida ou vazia com vínculo de atribuição) prevalece sobre o texto legado.
+            const previousOfficial = Boolean(previousIds?.length)
+              || (Array.isArray(previous?.responsibleUserIds) && previousHasAssignmentLink);
+            const incomingIds = Array.isArray(proc.responsibleUserIds)
+              ? proc.responsibleUserIds.map(id => String(id || '').trim()).filter(Boolean)
+              : [];
+            // Processo novo pode trazer vínculo oficial no próprio corpo; legado existente sem vínculo mantém o fallback.
+            const newOfficialLink = !previous && hasAssignmentLink(proc);
+            if (previousOfficial || incomingIds.length || newOfficialLink) {
+              proc.responsibleUserIds = incomingIds;
+            } else {
+              const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
+              if (resolved.length) {
+                proc.responsibleUserIds = resolved;
+              } else {
+                // Lista vazia sem vínculo oficial foi materializada pelo merge: volta a ausente para o texto legado seguir como fallback.
+                delete proc.responsibleUserIds;
+                if (!previous?.assignmentStatus) delete proc.assignmentStatus;
+              }
+            }
           }
         }
       }

@@ -86,7 +86,7 @@ import { createExternalCalendarFeature } from './features/external-calendar.js?v
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
 import { createFinancialFeature } from './features/financial.js?v=3.6.1-r76d.1';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r73b.1';
-import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
+import { applyJsonImport } from './core/json-import.js?v=3.6.1-r76f.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
