@@ -621,8 +621,12 @@ try {
     assert.match(officeAfter.icon, /#atrium-icon-restore$/);
     assert.equal(officeAfter.name, 'Escritório Sintético M13', 'Maximizar não pode perder o formulário em edição.');
     assert.ok(officeBefore.width < officeAfter.width, 'O painel normal era mais estreito.');
+    // O nome foi alterado e não salvo: fechar pede confirmação.
+    let discardQuestion = '';
+    page.once('dialog', dialog => { discardQuestion = dialog.message(); void dialog.accept(); });
     await page.keyboard.press('Escape');
     await page.locator('#officeSetupBackdrop').waitFor({ state: 'hidden' });
+    assert.match(discardQuestion, /alterações/i, 'Fechar com alteração não salva deve pedir confirmação.');
     assert.equal(await page.evaluate(selector => document.querySelector(selector).hasAttribute('data-panel-size'), officeSelector), false, 'Fechar deve limpar o estado maximizado.');
     assert.deepEqual(pageErrors, [], `Identidade gerou pageerror: ${pageErrors.join(' | ')}`);
     console.log('  ✓ Identidade maximiza, preserva formulário e limpa ao fechar.');

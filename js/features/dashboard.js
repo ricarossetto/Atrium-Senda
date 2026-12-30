@@ -1,6 +1,6 @@
-import { Store } from '../core/store.js?v=3.6.1-r40j.1';
+import { Store } from '../core/store.js?v=3.6.1-r41l.1';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
-import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r33b.1';
+import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r41d.1';
 import { buildActivityInbox } from '../core/activity-inbox.js?v=3.6.1-r40i.3';
 import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r40b.5';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';
@@ -8,6 +8,7 @@ import { firstStepsHiddenUserKey, renderFirstSteps } from '../views/ui-v2/first-
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { createInvolvementIndex, renderOfficeInvolved, taskInvolvedPeople, teamForPeople, teamForTask } from '../core/office-involved.js?v=3.6.1-r40i.3';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
+import { expectedFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
 import { officeOabKeys } from '../core/publication-parties.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, linkedProcessFinder, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
@@ -474,7 +475,7 @@ export function createDashboardFeature({
               <div class="dashboard-task-tags">
                 <span class="task-tag ${typeBadge}">${typeLabel}</span>
                 ${task.responsible ? `<span class="task-tag user">${iconSvg('contacts')} ${escapeHtml(task.responsible)}</span>` : ''}
-                ${points ? `<span class="task-tag points" style="background:rgba(212,175,55,0.15);color:var(--gold);font-weight:600;">${iconSvg('tasks')} ${points} pts${difficultyText ? ` (${difficultyText})` : ''}</span>` : ''}
+                ${points ? `<span class="task-tag points" style="background:rgba(212,175,55,0.15);color:var(--gold);font-weight:600;">${iconSvg('tasks')} ${Number(points).toLocaleString('pt-BR')} pts${difficultyText ? ` (${difficultyText})` : ''}</span>` : ''}
                 ${task.priority === 'urgente' ? '<span class="task-tag" style="background:rgba(239,68,68,0.15);color:var(--danger);font-weight:700;">URGENTE</span>' : ''}
               </div>
             </div>
@@ -607,21 +608,7 @@ export function createDashboardFeature({
         }
         const isPaid = process.feeStatus === 'pago' || process.feeStatus === 'quitado' || process.feeStatus === 'repassado' || process.requisitionStatus === 'repassado' || process.requisitionStatus === 'pago';
         if (isPaid) return;
-        if (process.feeType === 'fixo' && process.feeAmount) {
-          feesPending += Number(process.feeAmount);
-        } else if (process.feeType === 'mensal' && process.feeMonthly) {
-          feesPending += Number(process.feeMonthly);
-        } else if (process.feeType === 'misto') {
-          if (process.feeAmount) feesPending += Number(process.feeAmount);
-          if (process.feeMonthly) feesPending += Number(process.feeMonthly);
-        } else if (process.feePercentage) {
-          const feePercentage = Number(process.feePercentage);
-          const baseValue = Number(process.requisitionAmount ?? process.rpvAmount ?? process.economicValue ?? 0);
-          if (baseValue > 0) feesPending += baseValue * feePercentage / 100;
-          else if (process.feeAmount) feesPending += Number(process.feeAmount);
-        } else if (process.feeAmount) {
-          feesPending += Number(process.feeAmount);
-        }
+        feesPending += expectedFees(process);
       });
 
       const thirtyDaysAgo = Date.now() - 30 * 86400000;

@@ -1,4 +1,4 @@
-import { fetchState, importLegacyState, persistState } from './api.js?v=3.5.0-r39b.1';
+import { fetchState, importLegacyState, persistState } from './api.js?v=3.6.1-r41b.1';
 import { collectionKey, linkedProcessFinder, recordKey } from './office-scope.js?v=3.6.1-r40i.3';
 import { rebaseClientState, rebaseStateAfterSave } from './state-rebase.js?v=3.6.1-r40j.1';
 
@@ -201,6 +201,9 @@ export const Store = {
   recoveryDetails: null,
   serverMeta: null,
   saveTimer: null,
+  /** Quantas vezes algo pediu gravação, e a última resposta de `hasUnsavedChanges` para esse ponto. */
+  changeCount: 0,
+  unsavedCheck: null,
   flushPromise: Promise.resolve(),
   lastFlush: null,
   lastRebaseFailure: null,
@@ -213,6 +216,8 @@ export const Store = {
     const previousState = this.state;
     const previousRevision = this.revision;
     const previousStateStatus = this.stateStatus;
+    // Depois de sair da conta ou de uma carga que falhou, o estado na memória é só um molde vazio.
+    const officeOnScreen = Boolean(previousState) && !['LOAD_FAILED', 'RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR', null].includes(previousStateStatus);
     const previousRecoveryDetails = this.recoveryDetails;
     const previousServerMeta = this.serverMeta;
     const previousFingerprint = this.persistedFingerprint;
@@ -249,13 +254,21 @@ export const Store = {
             dataVersion: serverPayload.dataVersion
           };
         }
+      } else if (!guarded && !officeOnScreen && response.status === 503) {
+        // O servidor respondeu que o arquivo do acervo não abre: não é falta de conexão, é recuperação.
+        const failure = await response.json().catch(() => null);
+        if (failure?.code === 'STATE_UNREADABLE') {
+          serverReachable = true;
+          this.revision = null;
+          this.stateStatus = 'RECOVERY_REQUIRED';
+        }
       }
     } catch (e) {
       console.error('Falha ao carregar estado do servidor:', e);
       serverReachable = false;
     }
 
-    if (!serverReachable && previousState) {
+    if (!serverReachable && previousState && previousStateStatus) {
       this.state = previousState;
       this.revision = previousRevision;
       this.stateStatus = previousStateStatus;
@@ -458,6 +471,7 @@ export const Store = {
     });
   },
   save() {
+    this.changeCount += 1;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -490,6 +504,18 @@ export const Store = {
     if (!this.state || typeof this.state !== 'object') return null;
     const { documents, communications, ...clientState } = this.state;
     return JSON.stringify(clientState);
+  },
+  /**
+   * Há alteração à espera de gravação? A comparação serializa o acervo inteiro, e a barra de estado pergunta a cada 8 s
+   * enquanto houver falha: sem mudança desde a última conferência, vale a resposta dela.
+   */
+  hasUnsavedChanges() {
+    if (this.stateStatus !== 'READY') return false;
+    const last = this.unsavedCheck;
+    if (last && last.state === this.state && last.changes === this.changeCount && last.persisted === this.persistedFingerprint) return last.unsaved;
+    const unsaved = this.persistenceFingerprint() !== this.persistedFingerprint;
+    this.unsavedCheck = { state: this.state, changes: this.changeCount, persisted: this.persistedFingerprint, unsaved };
+    return unsaved;
   },
   async canonicalMutation(operation, { canApply = () => true } = {}) {
     if (this.canonicalRefreshPending || await this.flush() !== true) return { ok: false, reason: 'flush' };
@@ -538,6 +564,7 @@ export const Store = {
   },
   async flushRequest() {
     const result = await this.performFlush();
+    this.unsavedCheck = null;
     this.lastFlush = result;
     return result.ok;
   },
@@ -623,8 +650,13 @@ export const Store = {
       const discardedCollections = Array.isArray(payload.discardedCollections)
         ? payload.discardedCollections.filter(name => typeof name === 'string')
         : [];
-      if (discardedCollections.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, discardedCollections);
-      return { ok: true, discardedCollections, revision: this.revision };
+      // `restoredRecords`: a edição foi recusada e o registro voltou à versão gravada. `releasedRecords`: a edição foi
+      // gravada, mas quem editou deixou de ver o registro (delegou a tarefa, retirou o processo). `partialRecords`: do
+      // resumo financeiro de um processo, só os honorários e a requisição foram gravados.
+      const [restoredRecords, releasedRecords, partialRecords] = [payload.restoredRecords, payload.releasedRecords, payload.partialRecords].map(list => (Array.isArray(list) ? list.filter(item => item?.collection && item?.id) : []));
+      const changedByServer = [...new Set([...discardedCollections, ...releasedRecords.map(item => String(item.collection))])];
+      if (changedByServer.length > 0 && this.state) await this.adoptStateAfterRefusal(sent, changedByServer);
+      return { ok: true, discardedCollections, restoredRecords, releasedRecords, partialRecords, revision: this.revision };
     } catch (error) {
       const detail = error?.persistenceDetail || persistenceFailureDetail(null, '');
       if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
@@ -636,7 +668,7 @@ export const Store = {
     }
   },
   /**
-   * O servidor recusou parte da gravação: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
+   * O servidor recusou parte da gravação, ou ela tirou da pessoa o acesso a um registro: busca a versão gravada e reaplica nela o que a pessoa mudou desde o envio
    * (`sent`). A revisão lida só é adotada com o estado inteiro reaplicado. Se outra pessoa mudou a mesma informação nesse
    * intervalo, só as coleções recusadas são trocadas e a revisão continua a desta gravação: a próxima recebe o conflito
    * e o informa, sem sobrescrever ninguém. Sem leitura utilizável, a tela fica como está e grava de novo na próxima vez.
@@ -741,6 +773,7 @@ export const Store = {
     this.recoveryDetails = null;
     this.serverMeta = null;
     this.persistedFingerprint = null;
+    this.unsavedCheck = null;
     this.lastFlush = null;
     this.lastRebaseFailure = null;
     this.canonicalRefreshPending = false;

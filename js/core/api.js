@@ -42,3 +42,17 @@ export async function searchContent(query, limit = 24) {
   if (!response.ok) throw new Error(payload.message || 'A busca global não pôde ser concluída.');
   return Array.isArray(payload.results) ? payload.results : [];
 }
+
+export const CONNECTION_FAILURE_MESSAGE = 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.';
+
+/**
+ * O navegador rejeita o pedido com TypeError e texto em inglês quando não alcança o servidor.
+ * Aqui a falha ganha a mensagem do ATRIUM; os demais erros seguem como vieram.
+ */
+export async function reachServer(request) {
+  try {
+    return await request;
+  } catch (cause) {
+    throw cause instanceof TypeError ? new Error(CONNECTION_FAILURE_MESSAGE, { cause }) : cause;
+  }
+}

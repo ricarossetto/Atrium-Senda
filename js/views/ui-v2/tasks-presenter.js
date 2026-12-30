@@ -524,7 +524,7 @@ export function renderTaskListRow({
         <span class="task-tag type-tag ${typeBadge}">${typeLabel}</span>
         <span class="task-tag priority-tag priority-${escapeHtml(task.priority || 'normal')}">${escapeHtml(priority)}</span>
         ${task.responsible ? `<span class="task-tag owner-tag" data-task-owner-tag="${escapeHtml(task.id)}">${memberAvatarHtml(memberFor(task) || { displayName: task.responsible }, escapeHtml)} ${escapeHtml(task.responsible)}</span>` : ''}
-        ${points > 0 ? `<span class="task-tag points-tag">${iconSvg('tasks')} ${points} pts</span>` : ''}
+        ${points > 0 ? `<span class="task-tag points-tag">${iconSvg('tasks')} ${points.toLocaleString('pt-BR')} pts</span>` : ''}
         ${triageChips.join('')}${riskChip}
       </div>
     </div>
@@ -601,7 +601,7 @@ export function renderTaskCard({
       </div>
       <span class="task-badges">
         <span class="task-priority priority-${escapeHtml(task.priority || 'normal')}">${escapeHtml(priority)}</span>
-        <b class="task-points" title="Pontuação informada">${points} pts</b>
+        <b class="task-points" title="Pontuação informada">${points.toLocaleString('pt-BR')} pts</b>
       </span>
     </div>
     <button type="button" class="task-card-open" data-task-open="${escapeHtml(task.id)}">

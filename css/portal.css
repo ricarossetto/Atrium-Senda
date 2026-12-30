@@ -107,6 +107,8 @@ button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 .hidden { display: none !important; }
+/* O `display` destas classes, às vezes com seletor de tela, venceria o atributo `hidden`. */
+:is(.button, .icon-button, .office-plan-badge)[hidden] { display: none !important; }
 .user-pref-select { font-size: 12px; padding: 4px 8px; border-radius: 6px; background: var(--bg-card); color: var(--ivory); border: 1px solid var(--line); }
 .mobile-only { display: none !important; }
 
@@ -751,6 +753,8 @@ td small { color: var(--text-secondary); }
 .setup-section-heading h3 { margin: 3px 0 6px; font: 600 24px var(--font-serif); }
 .setup-section-heading p:last-child { max-width: 720px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .setup-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.button.danger { color: var(--text-primary); background: rgba(224,103,103,.16); border-color: rgba(224,103,103,.6); }
+.button.danger:hover:not(:disabled) { background: rgba(224,103,103,.26); }
 .button.danger-outline { color: #efaaaa; background: rgba(224,103,103,.035); border-color: rgba(224,103,103,.28); }
 .button.danger-outline:hover { color: #ffd0d0; background: rgba(224,103,103,.09); border-color: rgba(224,103,103,.5); }
 .setup-form-row { display: grid; grid-template-columns: 1.2fr 1fr auto; gap: 11px; align-items: end; }
@@ -2546,6 +2550,10 @@ td small { color: var(--text-secondary); }
   border-radius: 10px;
 }
 
+/* Aviso vazio não ocupa uma célula da grade, mas continua na página para o leitor de tela. */
+.financial-entry-notice:empty,
+.doc-preview-notice:empty { position: absolute; }
+
 .ai-assistant-container,
 .ai-assistant-header,
 .ai-message,
@@ -3812,9 +3820,12 @@ color: var(--text-secondary);
   border: 1px dashed var(--gold);
 }
 
+/* A borda esquerda fica de fora: a cor dela diz se o aviso é de sucesso, atenção ou erro. */
 [data-theme="light"] .toast {
   background: #ffffff;
-  border: 1px solid var(--border-strong);
+  border-top-color: var(--border-strong);
+  border-right-color: var(--border-strong);
+  border-bottom-color: var(--border-strong);
   color: var(--text-primary);
   box-shadow: var(--shadow);
 }

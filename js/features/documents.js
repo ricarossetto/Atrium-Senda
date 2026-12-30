@@ -50,6 +50,101 @@ export const DOCUMENT_CATALOG = Object.freeze([
   })
 ]);
 
+const FEE_TYPE_ALIASES = Object.freeze({ 'quota litis': 'exito', êxito: 'exito' });
+const CONTRACT_FEE_TYPES = Object.freeze(['exito', 'fixo', 'misto', 'mensal', 'horas']);
+const isInformed = value => String(value ?? '').trim() !== '';
+
+function contractFeeType(process) {
+  const type = String(process?.feeType ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+  return FEE_TYPE_ALIASES[type] || type;
+}
+
+/**
+ * O pedido a quem emite um documento que soma a parte fixa e o êxito: o texto não diz de onde o valor fixo veio.
+ * O conselho é o mesmo nos dois documentos, para que seguir um não estrague o outro. Sem mensalidade, o honorário é só de
+ * êxito, e basta dizer isso no tipo: o valor fica, porque, sem requisição, é o único registro do êxito em reais, e apagá-lo
+ * deixaria a cláusula do contrato incompleta. Com mensalidade, o processo continua misto, e é o valor que precisa sair.
+ */
+const doubleCountNotice = (process, sum) => `Confira os honorários antes de emitir: ${sum}. Se ${reais(process.feeAmount)} for o próprio êxito, ele está somado duas vezes: ${doubleCountAdvice(process)}.`;
+
+/**
+ * Cláusula de honorários com o que o processo informa. O que falta fica como lacuna, à vista de quem revisa a minuta.
+ * `notice`: a cláusula soma um valor fixo ao percentual, com ou sem requisição, e o valor pode ser o próprio êxito.
+ */
+function contractFees(process) {
+  const hasPercentage = isInformed(process?.feePercentage);
+  const hasAmount = isInformed(process?.feeAmount);
+  const hasMonthly = isInformed(process?.feeMonthly);
+  const percentage = percent(hasPercentage ? process.feePercentage : '[PERCENTUAL]');
+  const amount = hasAmount ? reais(process.feeAmount) : 'R$ [VALOR DOS HONORÁRIOS]';
+  const monthly = hasMonthly ? reais(process.feeMonthly) : 'R$ [VALOR MENSAL]';
+  // Processo sem tipo de honorários: a cláusula segue os valores que ele tem.
+  const type = contractFeeType(process)
+    || (hasPercentage ? (hasAmount || hasMonthly ? 'misto' : 'exito') : hasAmount ? 'fixo' : hasMonthly ? 'mensal' : 'exito');
+  const only = clause => ({ clause, notice: '' });
+  if (type === 'exito') return only(`Honorários contratuais de ${percentage} (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`);
+  if (type === 'fixo') return only(`Honorários fixos no valor de ${amount}, a serem adimplidos conforme cronograma acordado.`);
+  if (type === 'mensal') return only(`Honorários mensais no valor de ${monthly}, a serem adimplidos conforme cronograma acordado.`);
+  if (type === 'horas') return only('Honorários por hora de trabalho, no valor de R$ [VALOR DA HORA] por hora, a serem adimplidos conforme cronograma acordado.');
+  const parts = hasMonthly ? (hasAmount ? `valor fixo de ${amount} e mensal de ${monthly}` : `valor mensal de ${monthly}`) : `valor fixo de ${amount}`;
+  return {
+    clause: `Honorários mistos no ${parts}, acrescidos de ${percentage} sobre o êxito econômico auferido.`,
+    notice: Number(process?.feeAmount) > 0 && Number(process?.feePercentage) > 0
+      ? doubleCountNotice(process, `o contrato soma ${mixedFeeParts(process, `${percentage} sobre o êxito`).join(' + ')}`) : ''
+  };
+}
+
+/**
+ * O cliente pode já ter pago estes honorários fora da requisição: estão quitados, têm recebimento ou parcelas, ou são
+ * mensalidade em dia. O sistema não sabe se o pagamento saiu da própria requisição, e o recibo não pode descontar de novo.
+ * Honorário zero não tem o que descontar duas vezes, salvo se houver parcelas com valor: em todas as telas, elas prevalecem.
+ */
+function mayBePaidApart(process) {
+  const list = field => (Array.isArray(process?.[field]) ? process[field] : []);
+  if (!expectedFees(process)) return list('feeInstallments').some(installment => Number(installment?.amount) > 0);
+  const monthly = Number(process?.feeMonthly);
+  const countsMonthly = monthly > 0 && expectedFees({ ...process, feeMonthly: monthly + 1 }) !== expectedFees(process);
+  return !isUnsettledFee(process?.feeStatus)
+    || (process?.feeStatus === 'em_dia' && countsMonthly)
+    || list('feeInstallments').length > 0
+    || list('receipts').some(receipt => receipt?.status !== 'estornado' && Number(receipt?.amount) > 0);
+}
+
+/** Onde fica o valor em reais dos tipos que dependem dele. Um percentual de 0% não o informa. */
+const VALUE_FIELDS = Object.freeze({ fixo: ['feeAmount'], mensal: ['feeMonthly'], misto: ['feeAmount', 'feeMonthly'], horas: ['feeAmount', 'feeMonthly'] });
+
+/**
+ * Valores da prestação de contas, pela mesma conta dos honorários previstos. O cliente assina o recibo: valor que ninguém
+ * informou fica como lacuna, e o valor da causa nunca entra como valor levantado. Honorário em valor que pode já ter sido
+ * pago também fica como lacuna; o percentual sobre a requisição continua preenchido.
+ * O misto mostra as partes que somou: se o êxito ficou no campo da parte fixa, a soma dupla fica à vista, e `notice` pede a
+ * conferência a quem emite.
+ */
+function rpvAccountability(process) {
+  const requisition = { ...process, economicValue: null };
+  const gross = Math.max(0, Number(requisitionGross(requisition)) || 0);
+  const fee = expectedFees(requisition);
+  const rate = isInformed(process?.feePercentage) ? Number(process.feePercentage) : null;
+  const missingValue = !fee && !(rate > 0) && Boolean(VALUE_FIELDS[process?.feeType]?.every(field => !isInformed(process[field])));
+  const label = !missingValue && explainedByPercentage(requisition) ? ` (${percent(rate)})` : '';
+  const known = !missingValue && !hasNoFees(requisition) && !(rate > 0 && !gross && percentageCounts(requisition)) && Boolean((label && fee) || !mayBePaidApart(requisition));
+  const parts = known && !label && process?.feeType === 'misto' && successFees(requisition) ? mixedFeeParts(requisition) : [];
+  const detail = parts.length ? ` (${[...parts.slice(0, -1), percent(rate)].join(' + ')})` : label;
+  return {
+    label,
+    gross: gross > 0 ? reais(gross) : 'R$ [VALOR BRUTO]',
+    fee: known ? `${reais(fee)}${detail}` : label && rate ? `[${percent(rate)} de Honorários]` : 'R$ [VALOR DOS HONORÁRIOS]',
+    net: known && gross > fee ? reais(gross - fee) : 'R$ [VALOR LÍQUIDO]',
+    notice: parts.length && Number(process.feeAmount) > 0 ? doubleCountNotice(process, `${reais(fee)} são ${parts.join(' + ')}`) : ''
+  };
+}
+
+/** Documentos que somam a parte fixa e o êxito do misto, e o aviso de cada um. */
+const DOCUMENT_NOTICES = Object.freeze({
+  contrato_honorarios: process => contractFees(process).notice,
+  prestacao_contas_rpv: process => rpvAccountability(process).notice
+});
+
 export const DOCUMENT_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const DOCUMENT_DEFAULT_PAGE_SIZE = 25;
 
@@ -67,6 +162,7 @@ export function createDocumentsFeature({
   normalizeText = value => String(value ?? '').trim().toLowerCase(),
   showToast = () => {},
   getCurrentUser = () => null,
+  formatDate = value => String(value ?? ''),
   getIsoDate = () => new Date().toISOString().slice(0, 10),
   onOpenGenerator = null,
   onOpenAssistant = null,
@@ -86,6 +182,14 @@ export function createDocumentsFeature({
   let intelligenceObjectUrl = null;
   const byId = id => documentRef.getElementById(id);
   const isV2 = () => documentRef?.documentElement?.dataset?.ui === 'v2';
+
+  /** O que quem emite precisa conferir antes de entregar o documento. Fica fora do texto, que o cliente assina. */
+  function showNotice(text) {
+    const notice = byId('docGenNotice');
+    const shown = keepAmountsTogether(text);
+    // Vazio, o aviso continua na página porque há leitores de tela que não anunciam região que estava oculta. Texto igual não é escrito de novo.
+    if (notice && notice.textContent !== shown) notice.textContent = shown;
+  }
 
   function getOfficeIdentity() {
     const s = store?.state?.settings || {};
@@ -142,17 +246,6 @@ CPF: ${doc}`;
     const name = contact?.name || '[NOME DO CLIENTE/CONTRATANTE]';
     const doc = contact?.document || '[CPF/CNPJ]';
     const address = [contact?.address, contact?.district, contact?.city, contact?.state].filter(Boolean).join(', ') || '[ENDEREÇO DO CONTRATANTE]';
-    const feeAliases = { 'quota litis': 'exito', êxito: 'exito', exito: 'exito', fixo: 'fixo', misto: 'misto' };
-    const rawFeeType = String(process?.feeType || 'exito').trim().toLowerCase();
-    const feeType = feeAliases[rawFeeType] || rawFeeType;
-    const feePct = process?.feePercentage ?? '30';
-    const hasFeeFixed = process?.feeAmount !== '' && process?.feeAmount !== null && process?.feeAmount !== undefined;
-    const feeFixed = hasFeeFixed ? `R$ ${process.feeAmount}` : 'a combinar';
-    const feeDetails = feeType === 'exito'
-      ? `Honorários contratuais de ${feePct}% (quota litis) incidentes sobre o proveito econômico auferido pelo CONTRATANTE ao final da demanda.`
-      : feeType === 'fixo'
-      ? `Honorários fixos no valor de ${feeFixed}, a serem adimplidos conforme cronograma acordado.`
-      : `Honorários mistos no valor fixo de ${feeFixed} acrescidos de ${feePct}% sobre o êxito econômico auferido.`;
 
     return `CONTRATO DE PRESTAÇÃO DE SERVIÇOS ADVOCATÍCIOS E HONORÁRIOS
 
@@ -169,7 +262,7 @@ O CONTRATADO prestará assistência jurídica e patrocínio dos interesses do CO
 
 CLÁUSULA SEGUNDA - DOS HONORÁRIOS
 Pelos serviços profissionais prestados, o CONTRATANTE pagará ao CONTRATADO:
-${feeDetails}
+${contractFees(process).clause}
 
 Parágrafo Único: Os honorários de sucumbência eventualmente arbitrados por juízo pertencem integralmente e com exclusividade ao CONTRATADO, sem qualquer compensação com os honorários contratuais, na forma do Art. 23 da Lei nº 8.906/94 (Estatuto da Advocacia).
 
@@ -343,14 +436,7 @@ ${id.lawyerOab} - ${id.officeName}`;
     const procNumber = process?.number || '[NÚMERO DO PROCESSO]';
     const nb = process?.nb ? ` (NB nº ${process.nb})` : '';
 
-    const grossAmount = Number(process?.requisitionAmount ?? 0);
-    const feePct = Number(process?.feePercentage ?? 30);
-    const contractualFee = grossAmount > 0 ? (grossAmount * (feePct / 100)) : 0;
-    const netAmount = grossAmount > 0 ? (grossAmount - contractualFee) : 0;
-
-    const formattedGross = grossAmount > 0 ? `R$ ${grossAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'R$ [VALOR BRUTO]';
-    const formattedFee = contractualFee > 0 ? `R$ ${contractualFee.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${feePct}%)` : `[${feePct}% de Honorários]`;
-    const formattedNet = netAmount > 0 ? `R$ ${netAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'R$ [VALOR LÍQUIDO]';
+    const values = rpvAccountability(process);
 
     return `TERMO DE PRESTAÇÃO DE CONTAS E RECIBO DE REPASSE (RPV / ALVARÁ JUDICIAL)
 
@@ -362,12 +448,12 @@ Processo nº: ${procNumber}${nb}
 Juízo / Tribunal: ${process?.court || 'Justiça Federal / Estadual'}
 
 DISCRIMINAÇÃO DOS VALORES RECEBIDOS E REPASSADOS:
-1. VALOR BRUTO LEVANTADO (RPV / Alvará): ................... ${formattedGross}
-2. (-) HONORÁRIOS ADVOCATÍCIOS CONTRATUAIS (${feePct}%): .. ${formattedFee}
-3. (=) VALOR LÍQUIDO REPASSADO AO CLIENTE: ................ ${formattedNet}
+1. VALOR BRUTO LEVANTADO (RPV / Alvará): ................... ${values.gross}
+2. (-) HONORÁRIOS ADVOCATÍCIOS CONTRATUAIS${values.label}: .. ${values.fee}
+3. (=) VALOR LÍQUIDO REPASSADO AO CLIENTE: ................ ${values.net}
 
 DECLARAÇÃO DE QUITAÇÃO:
-Pelo presente instrumento, o(a) CLIENTE declara que recebeu do escritório ${id.officeName}, por intermédio de seu(sua) procurador(a) ${id.lawyerName} (${id.lawyerOab}), a exata quantia líquida de ${formattedNet}, referente ao pagamento integral do crédito judicial oriundo do processo supramencionado.
+Pelo presente instrumento, o(a) CLIENTE declara que recebeu do escritório ${id.officeName}, por intermédio de seu(sua) procurador(a) ${id.lawyerName} (${id.lawyerOab}), a exata quantia líquida de ${values.net}, referente ao pagamento integral do crédito judicial oriundo do processo supramencionado.
 
 Com o recebimento do referido valor, o(a) CLIENTE confere a mais ampla, geral, rasa e irrevogável QUITAÇÃO quanto aos valores decorrentes da presente ação judicial, nada mais tendo a reclamar a qualquer título, no presente ou no futuro.
 
@@ -727,7 +813,7 @@ ${id.lawyerOab} - ${id.officeName}`;
             <strong>${escapeHtml(document.name)}</strong>
           </div>
           <span>${escapeHtml(documentOwnerName(document))}</span>
-          <small>${escapeHtml(document.documentType || 'Documento')} · ${escapeHtml(document.documentDate || '')} · ${escapeHtml(formatDocumentSize(document.size))}</small>
+          <small>${[document.documentType || 'Documento', document.documentDate ? formatDate(document.documentDate) : '', formatDocumentSize(document.size)].filter(Boolean).map(escapeHtml).join(' · ')}</small>
           ${document.metadata?.origin ? `<small>Origem: ${escapeHtml(document.metadata.origin)}</small>` : ''}
           ${document.metadata?.tags?.length ? `<div class="document-metadata-tags" aria-label="Tags">${document.metadata.tags.map(tag => `<span>${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
           ${document.metadata?.summary ? `<p class="document-metadata-summary">${escapeHtml(document.metadata.summary)}</p>` : ''}
@@ -740,7 +826,7 @@ ${id.lawyerOab} - ${id.officeName}`;
             ? (allowDelete
               ? `<button class="button ghost" type="button" data-document-action="restore">Restaurar</button><button class="button danger" type="button" data-document-action="purge">Excluir definitivamente</button>`
               : '')
-            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button>${hasContent ? '<button class="button ghost" type="button" data-document-action="preview">Preview</button>' : ''}${hasContent || document.intelligence?.ocr ? `<button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>` : ''}${hasContent && canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}${hasContent ? '<button class="button ghost" type="button" data-document-action="download">Baixar</button>' : ''}${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
+            : `${document.ownerId ? `<button class="button ghost" type="button" data-document-action="owner">Abrir ${document.ownerType === 'process' ? 'processo' : 'contato'}</button>` : ''}<button class="button ghost" type="button" data-document-action="assistant">Usar no Assistente</button><button class="button ghost" type="button" data-document-action="metadata">Organizar</button>${hasContent ? '<button class="button ghost" type="button" data-document-action="preview">Visualizar</button>' : ''}${hasContent || document.intelligence?.ocr ? `<button class="button ghost" type="button" data-document-action="${document.intelligence?.ocr ? 'read-ocr' : 'ocr'}">${document.intelligence?.ocr ? 'Ver extração' : 'Extrair texto'}</button>` : ''}${hasContent && canConvertDocumentToPdf(document) ? '<button class="button ghost" type="button" data-document-action="pdf">Gerar PDF</button>' : ''}${hasContent ? '<button class="button ghost" type="button" data-document-action="download">Baixar</button>' : ''}${allowDelete ? '<button class="button ghost" type="button" data-document-action="delete">Mover para lixeira</button>' : ''}`}
         </div>
       </article>`;
     }).join('')
@@ -1095,11 +1181,11 @@ ${id.lawyerOab} - ${id.officeName}`;
     },
 
     async showDocumentPreview(document) {
-      const body = openIntelligencePanel(document, 'Preview seguro', `${document.name} · conteúdo derivado apenas para leitura`);
+      const body = openIntelligencePanel(document, 'Visualização segura', `${document.name} · conteúdo derivado apenas para leitura`);
       if (!body) return false;
       try {
         const response = await secureFetch(`/api/documents/${encodeURIComponent(document.id)}/preview`, { headers: { Accept: 'text/plain,image/png,image/jpeg,image/webp' } });
-        if (!response.ok) throw await responseError(response, 'Não foi possível gerar preview seguro deste arquivo.');
+        if (!response.ok) throw await responseError(response, 'Não foi possível gerar a visualização segura deste arquivo.');
         body.replaceChildren();
         const contentType = String(response.headers.get('content-type') || '').toLowerCase();
         if (contentType.startsWith('image/')) {
@@ -1112,7 +1198,7 @@ ${id.lawyerOab} - ${id.officeName}`;
           }
           const image = documentRef.createElement('img');
           image.src = `data:${contentType.split(';')[0] || 'image/png'};base64,${windowRef.btoa(binary)}`;
-          image.alt = `Preview seguro de ${document.name}`;
+          image.alt = `Visualização segura de ${document.name}`;
           image.style.maxWidth = '100%';
           image.style.height = 'auto';
           image.style.display = 'block';
@@ -1317,6 +1403,7 @@ ${id.lawyerOab} - ${id.officeName}`;
       if (!type) {
         const previewArea = byId('docGenPreviewText');
         if (previewArea) previewArea.value = '';
+        showNotice('');
         showToast('Tipo de documento não reconhecido. Selecione um modelo válido.', 'error');
         return false;
       }
@@ -1326,11 +1413,10 @@ ${id.lawyerOab} - ${id.officeName}`;
       const process = store.state.processes.find(item => item.id === processId);
 
       if (type === 'contrato_honorarios' && process?.feeType) {
-        const normalizedFeeType = normalizeText(String(process.feeType)).replace(/\s+/g, ' ');
-        const knownFeeTypes = new Set(['exito', 'êxito', 'quota litis', 'fixo', 'misto']);
-        if (!knownFeeTypes.has(normalizedFeeType)) {
+        if (!CONTRACT_FEE_TYPES.includes(contractFeeType(process))) {
           const previewArea = byId('docGenPreviewText');
           if (previewArea) previewArea.value = '';
+          showNotice('');
           showToast('O tipo de honorários do processo não é válido. Revise os dados antes de gerar o contrato.', 'error');
           return false;
         }
@@ -1339,6 +1425,7 @@ ${id.lawyerOab} - ${id.officeName}`;
       const text = DOCUMENT_GENERATORS[type](contact, process);
       const previewArea = byId('docGenPreviewText');
       if (previewArea) previewArea.value = text;
+      showNotice(DOCUMENT_NOTICES[type]?.(process) ?? '');
       const typeContext = byId('docGenContextType');
       const contactContext = byId('docGenContextContact');
       const processContext = byId('docGenContextProcess');
@@ -1387,4 +1474,6 @@ ${id.lawyerOab} - ${id.officeName}`;
 }
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
+import { expectedFees, explainedByPercentage, hasNoFees, isUnsettledFee, percentageCounts, requisitionGross, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
+import { doubleCountAdvice, keepAmountsTogether, mixedFeeParts, percent, reais } from '../core/mixed-fees.js?v=3.6.1-r42j.6';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;

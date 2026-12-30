@@ -1,4 +1,5 @@
 import { collectionKey, findLinkedProcess } from './office-scope.js?v=3.6.1-r40i.3';
+import { hasProcessFinance, processFinanceWasRefused } from './plan-access.js?v=3.6.1-r42c.1';
 
 const UNKNOWN_CLIENT = /^(?:cliente\s+)?(?:n[aã]o\s+(?:informado|identificado|vinculado)|ainda\s+n[aã]o\s+vinculado|n\/?i|sem\s+cliente)$/i;
 const MINIMUM_CONFIDENCE = 0.9;
@@ -51,7 +52,28 @@ export function linkOwnPublication(record, processes) {
 
 export const REFUSED_CLIENT_MESSAGE = 'Registro salvo sem o cliente ou o processo particular, que não pode entrar em um registro do escritório. Se o escritório também atende esse cliente, informe-o no processo do escritório.';
 
+export const REFUSED_FINANCE_MESSAGE = 'Processo salvo sem os honorários e a requisição: o servidor não aceitou esses dados. Eles não foram gravados.';
+
+/** O processo já tinha honorários ou requisição, e a alteração ou a exclusão deles foi recusada. */
+export const KEPT_FINANCE_MESSAGE = 'Processo salvo, mas os honorários e a requisição continuam como estavam: o servidor não aceitou a alteração desses dados.';
+
 export const DISCARDED_RECORD_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Escolha um processo da lista ou fale com quem administra o escritório.';
+
+/** Parte de uma série recorrente: a recusa também acontece quando um colega dividiu ou excluiu a série antes. Não diz qual foi o motivo. */
+export const DISCARDED_SERIES_MESSAGE = 'Alteração não salva: a série mudou ou não aceita estes dados. Atualize a página e confira a série e o processo informado.';
+
+/** No cadastro do próprio processo ou contato não há lista de processos para escolher. */
+export const DISCARDED_CADASTRO_MESSAGE = 'Registro não salvo: seu acesso não permite gravar com os dados informados. Confira os dados ou fale com quem administra o escritório.';
+
+/** Edição devolvida inteira: não diz qual vínculo foi recusado, porque ele pode ser particular de outra pessoa. */
+export const RESTORED_RECORD_MESSAGE = 'Alteração não salva: seu acesso não permite gravar com os dados informados, e o registro continua como estava. Confira o número do processo ou fale com quem administra o escritório.';
+
+/** Quem recebe só o resumo financeiro do processo tentou mudar também outros dados. */
+export const PARTIAL_PROCESS_MESSAGE = 'Honorários e requisição salvos. Os demais dados do processo continuam como estavam, porque seu perfil não os altera.';
+
+export const RELEASED_RECORD_MESSAGE = 'Registro salvo. Ele não aparece mais para você, porque o acesso depende do responsável ou do processo.';
+
+const listsRecord = (records, collection, sent) => (Array.isArray(records) ? records : []).some(item => item?.collection === collection && String(item.id) === String(sent?.id));
 
 /** O registro que esta tela enviou não está mais nela? `records` já é a versão gravada. */
 export function recordWasDiscarded(records, sent) {
@@ -71,15 +93,28 @@ export function clientWasRefused(records, sent) {
     || ['process', 'processNumber'].some(field => Boolean(normalizeProcessNumber(sent[field])) && normalizeProcessNumber(saved[field]) !== normalizeProcessNumber(sent[field])));
 }
 
+function discardedMessage(collection, sent) {
+  if (['processes', 'contacts'].includes(collection)) return DISCARDED_CADASTRO_MESSAGE;
+  return sent.recurrence?.splitFrom || sent.recurrence?.exceptionOf ? DISCARDED_SERIES_MESSAGE : DISCARDED_RECORD_MESSAGE;
+}
+
 /**
  * O que o formulário avisa depois de gravar `sent`; `null` quando o servidor manteve o que esta tela enviou. Com `saved`
- * falso, o registro não existe em nenhum outro lugar: o formulário precisa continuar aberto.
+ * falso, o que a pessoa digitou não existe em nenhum outro lugar: o formulário precisa continuar aberto. `before` é o
+ * registro como estava quando a edição começou.
  */
-export function refusalNotice(store, collection, sent) {
-  if (!collection || !store.lastFlush?.discardedCollections?.includes?.(collection)) return null;
+export function refusalNotice(store, collection, sent, before = null) {
+  if (!collection || !sent?.id) return null;
+  const last = store.lastFlush;
   const records = store.state[collection];
-  if (recordWasDiscarded(records, sent)) return { saved: false, message: DISCARDED_RECORD_MESSAGE };
-  return clientWasRefused(records, sent) ? { saved: true, message: REFUSED_CLIENT_MESSAGE } : null;
+  if (listsRecord(last?.restoredRecords, collection, sent)) return { saved: false, message: RESTORED_RECORD_MESSAGE };
+  if (listsRecord(last?.partialRecords, collection, sent)) return { saved: true, message: PARTIAL_PROCESS_MESSAGE };
+  if (listsRecord(last?.releasedRecords, collection, sent) && recordWasDiscarded(records, sent)) return { saved: true, released: true, message: RELEASED_RECORD_MESSAGE };
+  if (!last?.discardedCollections?.includes?.(collection)) return null;
+  if (recordWasDiscarded(records, sent)) return { saved: false, message: discardedMessage(collection, sent) };
+  const saved = collection === 'processes' ? records.find(item => item?.id === sent.id && collectionKey(item) === collectionKey(sent)) : null;
+  const refused = [clientWasRefused(records, sent) ? REFUSED_CLIENT_MESSAGE : '', processFinanceWasRefused(saved, sent, before) ? (hasProcessFinance(saved) ? KEPT_FINANCE_MESSAGE : REFUSED_FINANCE_MESSAGE) : ''].filter(Boolean);
+  return refused.length ? { saved: true, message: refused.join(' ') } : null;
 }
 
 /**

@@ -96,6 +96,13 @@ responsivo complementar.
   reais de carregamento continuam visíveis. Build iOS, interação autenticada e
   conferência visual em aparelho físico permanecem pendentes.
 
+## Avisos e controles escondidos
+
+- **Tempo do aviso** (`js/components/toast.js`): 60 milésimos de segundo por letra, no mínimo 4,3 segundos (7 com botão de ação) e no máximo 30. O aviso de até 71 letras fica o tempo de sempre. Ele não recebe cliques, então não impede o uso do que está embaixo.
+- **Cor do aviso.** Nos dois temas, a borda esquerda diz se é sucesso, atenção ou erro.
+- **Atributo `hidden`.** Em `.button`, `.icon-button` e `.office-plan-badge`, `css/portal.css` garante que o atributo esconda: o `display` da classe venceria. Quem testa um controle escondido confere a tela, não a propriedade.
+- Testes: `tests/hardening_r41n_revisao41m.test.mjs` e `tests/hardening_r41n_telas.test.mjs`.
+
 ## Cadastro público progressivo
 
 - `#authRegisterForm` apresenta Conta → Escritório; o seletor de plano é opcional, aberto por **Ver planos**, e sem ele vale o Pro. Tudo fica na mesma árvore de formulário. Continuar/Voltar preservam valores somente no DOM/memória, sem request ou persistência intermediária; reload não recupera o cadastro.

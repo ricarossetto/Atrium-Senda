@@ -142,7 +142,7 @@ html[data-ui="v2"] #view-reports .reports-table {
   border-collapse: collapse;
 }
 html[data-ui="v2"] #view-reports .reports-table th {
-  padding: 0 0 6px;
+  padding: 0 6px 6px;
   border-bottom: 1px solid var(--v2-color-border);
   text-align: left;
   vertical-align: bottom;
@@ -159,8 +159,13 @@ html[data-ui="v2"] #view-reports .reports-number {
   font-variant-numeric: tabular-nums;
 }
 html[data-ui="v2"] #view-reports .reports-table th.reports-number { text-align: right; }
+/* O título ordenável termina na mesma linha vertical dos números. */
+html[data-ui="v2"] #view-reports .reports-table .reports-sort { min-height: 0; padding: 0; }
+/* A área de toque continua com 40px, sem empurrar o título para cima dos vizinhos. */
+html[data-ui="v2"] #view-reports .reports-table .reports-sort::after { content: ""; position: absolute; inset: -12px 0; }
 
 html[data-ui="v2"] #view-reports .reports-sort {
+  position: relative;
   min-height: 40px;
   display: inline-flex;
   align-items: center;

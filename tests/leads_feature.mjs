@@ -193,6 +193,15 @@ try {
   await page.evaluate(() => window.Atrium.App.switchView('leads'));
   await page.locator('#view-leads.active').waitFor();
   assert.equal(await page.locator('#leadCount').textContent(), '5 atendimentos');
+  // Recarregar os dados e voltar à tela mantêm a busca.
+  await page.locator('#leadSearch').fill('atendimento que não existe');
+  assert.equal(await page.locator('#leadCount').textContent(), '0 atendimentos');
+  for (const redraw of [() => window.portalApp.renderAll(), () => { window.portalApp.switchView('dashboard'); window.portalApp.switchView('leads'); }]) {
+    await page.evaluate(redraw);
+    assert.equal(await page.locator('#leadCount').textContent(), '0 atendimentos');
+  }
+  await page.locator('#leadSearch').fill('');
+  assert.equal(await page.locator('#leadCount').textContent(), '5 atendimentos');
   await page.click('#themeToggleButton');
   await page.waitForTimeout(350);
   await page.screenshot({ path: path.join(visualArtifactsDir, 'leads-desktop-dark.png'), fullPage: true });
@@ -354,8 +363,11 @@ try {
   await page.fill('#field-client', 'Lead Recusado Sintético');
   await page.fill('#field-serviceType', 'Serviço Recusado Sintético');
   await page.click('#modalForm button[type="submit"]');
-  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.locator('#modalFormNotice', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
   await page.unroute('**/api/state', refuseLeads);
+  const correctedWrites = [];
+  const countWrites = request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/state') correctedWrites.push(request.url()); };
+  page.on('request', countWrites);
   assert.equal(refusedWrites, 1, 'A recusa deve responder a uma única gravação.');
   assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Atendimento recusado deve manter o formulário aberto.');
   assert.equal(await page.locator('#field-client').inputValue(), 'Lead Recusado Sintético', 'O que foi digitado deve continuar no formulário.');
@@ -364,6 +376,8 @@ try {
   await page.fill('#field-client', 'Lead Corrigido Sintético');
   await page.click('#modalForm button[type="submit"]');
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  page.off('request', countWrites);
+  assert.equal(correctedWrites.length, 1, 'O formulário corrigido deve ser enviado uma única vez.');
 
   await page.evaluate(() => window.Atrium.Store.flush());
   await page.reload({ waitUntil: 'networkidle' });

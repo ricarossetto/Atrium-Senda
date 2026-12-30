@@ -40,10 +40,19 @@ export function blockedStateScreen(status) {
   return SCREENS[status] || null;
 }
 
-export function renderBlockedStateScreen(status) {
+/** `recovery`: o que quem administra pode abrir com o acervo bloqueado (`recoverySections`). */
+export function renderBlockedStateScreen(status, { recovery = [], inConfiguration = false } = {}) {
   const screen = blockedStateScreen(status);
   if (!screen) return '';
-  return `<div><strong>${escapeHtml(screen.title)}</strong> <span>${escapeHtml(screen.detail)}</span></div><button type="button" class="button gold" data-retry-state-load>${escapeHtml(screen.retryLabel)}</button>`;
+  const canRestore = recovery.includes('backups');
+  const place = canRestore ? 'Cópias de segurança' : 'Diagnóstico e Saúde';
+  const detail = status === 'RECOVERY_REQUIRED' && canRestore
+    ? 'A gravação está bloqueada para proteger seu acervo. Restaure uma cópia de segurança para continuar.'
+    : screen.detail;
+  const link = recovery.length && !inConfiguration
+    ? `<button type="button" class="button ghost" data-view-link="configuration">Abrir ${place}</button>`
+    : '';
+  return `<div><strong>${escapeHtml(screen.title)}</strong> <span>${escapeHtml(detail)}</span></div>${link}<button type="button" class="button gold" data-retry-state-load>${escapeHtml(screen.retryLabel)}</button>`;
 }
 
 /**

@@ -17,7 +17,8 @@ assert.match(moduleSource, /export function createJudicialIntegrationsFeature/);
 assert.doesNotMatch(moduleSource, /^\s*import\s/m);
 assert.doesNotMatch(moduleSource, /\bfetch\s*\(/);
 assert.doesNotMatch(moduleSource, /\bStore\b|localStorage|sessionStorage/);
-assert.match(portalSource, /refreshJudicialStatus\(showError = false\) \{ return getJudicialIntegrationsFeature\(\)\.refreshStatus\(showError\); \}/);
+// Quem não pode ver as integrações recebe só o aviso, sem consulta ao servidor; os demais consultam.
+assert.match(portalSource, /refreshJudicialStatus\(showError = false\) \{\s*if \(this\.isJudicialIntegrationRestricted\(\)\) \{\s*const chip = [^}]*'Acesso restrito'[^}]*\}\s*return Promise\.resolve\(null\);\s*\}\s*return getJudicialIntegrationsFeature\(\)\.refreshStatus\(showError\);\s*\}/);
 assert.match(portalSource, /saveCertificate\(event\) \{ return getJudicialIntegrationsFeature\(\)\.saveCertificate\(event\); \}/);
 assert.doesNotMatch(portalSource, /byId\('certificateGuideButton'\)|getElementById\('certificateGuideButton'\)/);
 assert.match(portalHtml, /id="savePortalCoverageButton"/);

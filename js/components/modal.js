@@ -112,6 +112,33 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     else syncPanelSizeControl(modalPanel());
   }
 
+  /** Aviso fixo do formulário, entre os campos e os botões. A região já existe vazia para o leitor de tela anunciar o texto. */
+  function noticeRegion() {
+    const footer = document.querySelector('#modalForm footer');
+    let region = document.getElementById('modalFormNotice');
+    if (!region && footer) {
+      region = document.createElement('p');
+      region.id = 'modalFormNotice';
+      region.className = 'modal-form-notice';
+      region.setAttribute('role', 'alert');
+      footer.before(region);
+    }
+    return region;
+  }
+
+  function showNotice(message) {
+    const region = noticeRegion();
+    if (!region) return false;
+    region.textContent = String(message || '');
+    region.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  }
+
+  function clearNotice() {
+    const region = document.getElementById('modalFormNotice');
+    if (region) region.textContent = '';
+  }
+
   function open(mode, title, eyebrow, fields, defaults = {}, topHtml = '', trailHtml = '') {
     lastFocusedElement = document.activeElement;
     previousBodyOverflow = document.body.style.overflow;
@@ -122,6 +149,9 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
       const rawValue = defaults[field.name] ?? field.value ?? '';
       const value = field.type === 'date' ? dateInputValue(rawValue) : rawValue;
       const inputType = ['text', 'password', 'email', 'tel', 'number', 'date', 'time', 'url', 'search'].includes(field.type) ? field.type : 'text';
+      // Explicação no lugar de campos que não podem ser preenchidos; não faz parte do envio.
+      if (field.type === 'notice') return `<p class="field field-notice ${field.full ? 'full' : ''}" id="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</p>`;
+      const disabled = field.disabled ? 'disabled' : '';
       if (field.type === 'combobox') {
         const identityName = field.identityName || `${field.name}Id`;
         const identityValue = defaults[identityName] ?? '';
@@ -147,11 +177,11 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
         const createAction = field.createAction ? `<button type="button" role="option" id="${listId}-create" class="modal-combobox-create hidden" data-combobox-create data-combobox-action="${escapeHtml(field.createAction.id || 'create')}"><strong>${escapeHtml(field.createAction.label || 'Criar')} «<span data-combobox-create-term></span>»</strong></button>` : '';
         return `<div class="field ${field.full ? 'full' : ''}" data-modal-combobox-field data-model-combobox-field><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><div class="modal-combobox"><input id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" type="text" value="${escapeHtml(value)}" ${field.required ? 'required' : ''} ${field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : ''} role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${listId}" data-modal-combobox><div class="modal-combobox-listbox hidden" id="${listId}" role="listbox" aria-label="${escapeHtml(field.label)}">${groupsHtml || emptyHtml}${createAction}</div></div>${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}${field.inlineCreate ? '<div class="task-model-create hidden" data-task-model-create></div>' : ''}</div>`;
       }
-      if (field.type === 'textarea') return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><textarea id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" ${field.required ? 'required' : ''} ${field.maxlength ? `maxlength="${escapeHtml(field.maxlength)}"` : ''}>${escapeHtml(value)}</textarea>${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
-      if (field.type === 'select') return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><select id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" ${field.required ? 'required' : ''}>${field.options.map(option => `<option value="${escapeHtml(option.value)}" ${String(value) === String(option.value) ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></div>`;
+      if (field.type === 'textarea') return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><textarea id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" ${disabled} ${field.required ? 'required' : ''} ${field.maxlength ? `maxlength="${escapeHtml(field.maxlength)}"` : ''}>${escapeHtml(value)}</textarea>${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
+      if (field.type === 'select') return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><select id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" ${disabled} ${field.required ? 'required' : ''}>${field.options.map(option => `<option value="${escapeHtml(option.value)}" ${String(value) === String(option.value) ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select></div>`;
       const suggestions = '';
       const list = '';
-      return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><input id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" type="${inputType}" value="${escapeHtml(value)}" ${field.step ? `step="${escapeHtml(field.step)}"` : ''} ${field.inputmode ? `inputmode="${escapeHtml(field.inputmode)}"` : ''} ${field.autocomplete ? `autocomplete="${escapeHtml(field.autocomplete)}"` : ''} ${field.required ? 'required' : ''} ${field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : ''} ${list}>${suggestions}${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
+      return `<div class="field ${field.full ? 'full' : ''}"><label for="field-${escapeHtml(field.name)}">${escapeHtml(field.label)}</label><input id="field-${escapeHtml(field.name)}" name="${escapeHtml(field.name)}" type="${inputType}" value="${escapeHtml(value)}" ${disabled} ${field.step ? `step="${escapeHtml(field.step)}"` : ''} ${field.inputmode ? `inputmode="${escapeHtml(field.inputmode)}"` : ''} ${field.autocomplete ? `autocomplete="${escapeHtml(field.autocomplete)}"` : ''} ${field.required ? 'required' : ''} ${field.placeholder ? `placeholder="${escapeHtml(field.placeholder)}"` : ''} ${list}>${suggestions}${field.note ? `<small class="field-note">${escapeHtml(field.note)}</small>` : ''}</div>`;
     };
     const isV2 = document.documentElement.dataset.ui === 'v2';
     const fieldsHtml = mode === 'process' && isV2
@@ -170,13 +200,15 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
           ? renderMonitoringSections(mode, fields, renderField)
       : `<div class="form-grid">${fields.map(renderField).join('')}</div>`;
     document.getElementById('modalFields').innerHTML = `${topHtml}${fieldsHtml}${trailHtml}`;
+    noticeRegion();
+    clearNotice();
     installModalComboboxes(document.getElementById('modalFields'));
     onFieldContextOpen?.();
     installFieldContext(document.getElementById('modalFields'), fields, getFieldOptions);
     const footerSubmit = document.querySelector('#modalForm footer .button.gold');
     if (footerSubmit) {
       footerSubmit.hidden = false;
-      footerSubmit.textContent = /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
+      footerSubmit.textContent = mode === 'reauth' ? 'Confirmar' : /^(Editar|Detalhes)/.test(title) ? 'Salvar alterações' : 'Salvar';
     }
     document.getElementById('modalBackdrop').dataset.modalMode = mode;
     document.getElementById('modalBackdrop').classList.remove('hidden');
@@ -263,6 +295,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     document.getElementById('appShell')?.removeAttribute('inert');
     onModeChange?.(null);
     document.getElementById('modalForm').reset();
+    clearNotice();
     const footerSubmit = document.querySelector('#modalForm footer .button.gold');
     if (footerSubmit) footerSubmit.hidden = false;
     initialFormSnapshot = '';
@@ -272,7 +305,7 @@ export function createModal({ escapeHtml, onModeChange, getFieldOptions, onField
     }
   }
 
-  return Object.freeze({ init, open, close, requestClose, hasUnsavedChanges });
+  return Object.freeze({ init, open, close, requestClose, hasUnsavedChanges, showNotice, clearNotice });
 }
 
 export function installModalComboboxes(root) {
@@ -495,7 +528,7 @@ const PROCESS_FIELD_SECTIONS = Object.freeze({
   actionGroup: 'Classificação', actionType: 'Essencial', actionClass: 'Classificação', subject: 'Classificação', judicialPhase: 'Classificação', risk: 'Classificação', stage: 'Classificação',
   court: 'Órgão e responsabilidade', county: 'Órgão e responsabilidade', courtUnit: 'Órgão e responsabilidade', competence: 'Órgão e responsabilidade', judge: 'Órgão e responsabilidade', responsible: 'Órgão e responsabilidade',
   registeredAt: 'Movimentação', lastMovementAt: 'Movimentação', lastMovement: 'Movimentação',
-  feeType: 'Honorários', feePercentage: 'Honorários', feeAmount: 'Honorários', feeMonthly: 'Honorários', caseValue: 'Honorários', feeStatus: 'Honorários', feeNotes: 'Honorários',
+  financeNotice: 'Honorários', feeType: 'Honorários', feePercentage: 'Honorários', feeAmount: 'Honorários', feeMonthly: 'Honorários', caseValue: 'Honorários', feeStatus: 'Honorários', feeNotes: 'Honorários',
   requisitionType: 'Requisições', requisitionAmount: 'Requisições', requisitionBank: 'Requisições', requisitionStatus: 'Requisições',
   secrecy: 'Privacidade e acompanhamento', scope: 'Privacidade e acompanhamento', monitoring: 'Privacidade e acompanhamento', notes: 'Privacidade e acompanhamento'
 });

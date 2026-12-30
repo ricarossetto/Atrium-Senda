@@ -257,6 +257,18 @@ export function configurationAccess(user) {
   return { canEdit, canAdd: section => canEdit(section) || (!isSecretary && section === 'taskDefinitions') };
 }
 
+/**
+ * Seções que continuam abertas com o acervo bloqueado: sem elas, quem administra não chega ao
+ * diagnóstico nem à restauração. Seguem as mesmas permissões que o servidor confere.
+ */
+export function recoverySections(stateStatus, user) {
+  if (!user || !['RECOVERY_REQUIRED', 'FUTURE_SCHEMA_ERROR'].includes(stateStatus)) return [];
+  return [
+    configurationAccess(user).canEdit('diagnostic') ? 'diagnostic' : '',
+    String(user.role || '').trim().toLowerCase() === 'master_admin' ? 'backups' : ''
+  ].filter(Boolean);
+}
+
 export function createConfigurationFeature({
   store,
   documentRef = globalThis.document,
@@ -656,7 +668,7 @@ export function createConfigurationFeature({
       const portfolioRows = Array.isArray(officePortfolio?.rows) ? officePortfolio.rows : [];
       const portfolioCard = officePortfolio
         ? `<article class="card office-card office-card-wide" data-office-portfolio><header class="office-card-header"><div><p class="eyebrow">Financeiro</p><h3>Carteira por responsável</h3></div><span class="status-chip">${Number(officePortfolio.totals?.processes) === 1 ? '1 processo' : `${Number(officePortfolio.totals?.processes) || 0} processos`}</span></header>${portfolioRows.length
-          ? `<div class="office-portfolio-scroll"><table class="office-portfolio"><thead><tr><th scope="col">Responsável</th><th scope="col">Processos</th><th scope="col">Honorários</th><th scope="col">Requisições</th></tr></thead><tbody>${portfolioRows.map(row => `<tr><th scope="row">${escapeHtml(row.responsible)}</th><td>${Number(row.processes) || 0}</td><td>${moneyBr(row.fees)}</td><td>${moneyBr(row.requisitions)}</td></tr>`).join('')}</tbody><tfoot><tr><th scope="row">Total</th><td>${Number(officePortfolio.totals?.processes) || 0}</td><td>${moneyBr(officePortfolio.totals?.fees)}</td><td>${moneyBr(officePortfolio.totals?.requisitions)}</td></tr></tfoot></table></div><p class="office-note">Soma só o que está cadastrado em cada processo. Não é previsão de recebimento.</p>`
+          ? `<div class="office-portfolio-scroll"><table class="office-portfolio"><thead><tr><th scope="col">Responsável</th><th scope="col">Processos</th><th scope="col">Honorários</th><th scope="col">Requisições</th></tr></thead><tbody>${portfolioRows.map(row => `<tr><th scope="row">${escapeHtml(row.responsible)}</th><td>${Number(row.processes) || 0}</td><td>${moneyBr(row.fees)}</td><td>${moneyBr(row.requisitions)}</td></tr>`).join('')}</tbody><tfoot><tr><th scope="row">Total</th><td>${Number(officePortfolio.totals?.processes) || 0}</td><td>${moneyBr(officePortfolio.totals?.fees)}</td><td>${moneyBr(officePortfolio.totals?.requisitions)}</td></tr></tfoot></table></div><p class="office-note">Soma só os valores em reais cadastrados em cada processo, sem o percentual de êxito. Por isso, pode ser diferente dos honorários previstos no Financeiro. Não é previsão de recebimento.</p>`
           : '<div class="empty-detail"><h3>Nenhum valor cadastrado</h3><p>Informe honorários ou requisição em "Editar processo" para a carteira aparecer aqui.</p></div>'}</article>`
         : '';
       const unassignedProcesses = processes.filter(process => !(Array.isArray(process.responsibleUserIds) && process.responsibleUserIds.length) && !(Array.isArray(process.assignedTeamIds) && process.assignedTeamIds.length)).length;
@@ -692,7 +704,7 @@ export function createConfigurationFeature({
         <div class="office-grid">
           <article class="card office-card"><header class="office-card-header"><div><p class="eyebrow">Membros</p><h3>Quem está no escritório</h3></div><span class="status-chip connected">${authUsers.length} pessoas</span></header><div class="office-list">${members || '<div class="empty-detail"><h3>Nenhum membro</h3><p>Adicione a primeira pessoa pelo formulário ao lado.</p></div>'}</div><h4 class="office-subtitle">Novo membro</h4>${newMemberForm}<div id="officeNewMemberFeedback" class="office-feedback" role="status" aria-live="polite">${officeNewMemberFeedback}</div></article>
           <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Equipes</p><h3>Equipes por área</h3></div><span class="status-chip">${officeTeams.length} equipes</span></header>${teamForm}<div class="office-list">${teams}</div></article>
-          <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Papéis</p><h3>Catálogo do escritório</h3></div><span class="status-chip">${officeProfile.accessMode === 'enforced' ? 'Acesso aplicado' : 'Modo preparação'}</span></header><div class="office-role-list">${roleCards}${roleForm}</div><p id="officeRoleFeedback" class="office-feedback" role="status" aria-live="polite"></p>${accessModeControl}${privateMonitoringControl}<p class="office-note">O catálogo orienta ficha e filtro por processo. O escopo privado de OAB é aplicado no monitoramento; desativá-lo impede novas capturas, sem apagar dados existentes.</p></article>
+          <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Papéis</p><h3>Catálogo do escritório</h3></div><span class="status-chip">${officeProfile.accessMode === 'enforced' ? 'Acesso aplicado' : 'Modo preparação'}</span></header><div class="office-role-list">${roleCards}${roleForm}</div><p id="officeRoleFeedback" class="office-feedback" role="alert"></p>${accessModeControl}${privateMonitoringControl}<p class="office-note">O catálogo orienta ficha e filtro por processo. O escopo privado de OAB é aplicado no monitoramento; desativá-lo impede novas capturas, sem apagar dados existentes.</p></article>
           ${portfolioCard}
           ${hygieneCard}
           ${auditCard}
@@ -839,9 +851,11 @@ export function createConfigurationFeature({
       const criticalSelected = permissions => permissions.some(id => officeRoleCatalog.permissions.find(permission => permission.id === id)?.risk === 'critico');
       const confirmCritical = permissions => !criticalSelected(permissions)
         || windowRef.confirm('Este papel dá controle administrativo do escritório. Conceda apenas a quem responde pela operação. Continuar?');
-      const showRoleError = message => {
+      const showRoleError = (message, type) => {
         const feedback = byId('officeRoleFeedback');
         if (!feedback) return;
+        // Desistir da confirmação não é erro: só a recusa e a falha usam a cor de erro.
+        feedback.classList?.toggle('is-error', type === 'error');
         feedback.textContent = message;
         // Com vários papéis na lista, a mensagem nasce abaixo da dobra.
         feedback.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
@@ -986,13 +1000,17 @@ export function createConfigurationFeature({
 
     render(query = '') {
       const config = store.state.configuration || {};
+      const allowed = recoverySections(store.stateStatus, getCurrentUser());
+      const recovery = allowed.length > 0;
+      if (recovery && !allowed.includes(configurationSection)) configurationSection = allowed.at(-1);
+      const sections = recovery ? CONFIGURATION_SECTIONS.filter(([key]) => allowed.includes(key)) : CONFIGURATION_SECTIONS;
       const tabs = byId('configurationTabs');
       if (tabs) {
         const existingButtons = tabs.querySelectorAll?.('button[data-config-section]');
-        if (existingButtons && existingButtons.length === CONFIGURATION_SECTIONS.length) {
+        if (existingButtons && existingButtons.length === sections.length) {
           for (const btn of existingButtons) btn.classList.toggle('active', btn.dataset.configSection === configurationSection);
         } else {
-          tabs.innerHTML = CONFIGURATION_SECTIONS.map(([key, label]) => `<button type="button" class="${configurationSection === key ? 'active' : ''}" data-config-section="${key}">${label}</button>`).join('');
+          tabs.innerHTML = sections.map(([key, label]) => `<button type="button" class="${configurationSection === key ? 'active' : ''}" data-config-section="${key}">${label}</button>`).join('');
         }
       }
       const metrics = byId('configurationMetrics');
@@ -1052,16 +1070,16 @@ export function createConfigurationFeature({
 
       if (configurationSection === 'diagnostic') {
         if (byId('configurationHeading')) byId('configurationHeading').textContent = 'Diagnóstico e Saúde do Sistema';
-        if (byId('configurationCount')) byId('configurationCount').textContent = 'Atrium v2.0';
+        if (byId('configurationCount')) byId('configurationCount').textContent = store.serverMeta?.appVersion ? `ATRIUM v${store.serverMeta.appVersion}` : 'ATRIUM';
         onRenderDiagnostic();
-        presentation?.sync?.({ section: configurationSection, special: true });
+        presentation?.sync?.({ section: configurationSection, special: true, recovery });
         return;
       }
       if (configurationSection === 'backups') {
         if (byId('configurationHeading')) byId('configurationHeading').textContent = 'Cópias de Segurança e Restauração';
         if (byId('configurationCount')) byId('configurationCount').textContent = 'Protegidas';
         onRenderBackups();
-        presentation?.sync?.({ section: configurationSection, special: true });
+        presentation?.sync?.({ section: configurationSection, special: true, recovery });
         return;
       }
       if (configurationSection === 'registry') {
@@ -1516,7 +1534,7 @@ export function createConfigurationFeature({
           meta = '<small>Meta não definida</small>';
         } else {
           const closings = item.monthlyClosings != null ? `${escapeHtml(item.monthlyClosings)} fechamentos` : '';
-          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR'))}` : '';
+          const fin = item.financialGoal ? ` · R$ ${escapeHtml(Number(item.financialGoal).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}` : '';
           meta = `<span class="config-points">${closings}${fin}</span>`;
         }
       } else if (effectiveSection === 'actionTypes') {
@@ -1528,7 +1546,7 @@ export function createConfigurationFeature({
         secondary = `${item.phase || 'Judicial'} · ${item.classification || 'Geral'}`;
         meta = `<small>${item.slaMaxDays ? `Alerta: ${escapeHtml(item.slaMaxDays)}d` : escapeHtml(item.registeredAt || item.status || 'Ativo')}</small>`;
       } else if (effectiveSection === 'origins') {
-        const commission = item.partnerCommission ? ` · ${item.partnerCommission}%` : '';
+        const commission = item.partnerCommission ? ` · ${String(item.partnerCommission).replace('.', ',')}%` : '';
         secondary = `${item.channelType || 'Geral'}${commission}`;
         meta = `<small>${escapeHtml(item.defaultAttendant ? 'Resp: ' + item.defaultAttendant : item.registeredAt || 'Ativo')}</small>`;
       } else if (effectiveSection === 'actionGroups') {

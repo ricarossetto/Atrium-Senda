@@ -1,12 +1,13 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41l.1';
 import { reachableChoices } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import {
   RECURRENCE_FREQUENCIES,
   applyRecurrenceEdit,
   describeRecurrence,
   materializeCollection,
+  moveSeriesStart,
   parseOccurrenceId
-} from '../core/recurrence.js?v=3.6.1-r33b.1';
+} from '../core/recurrence.js?v=3.6.1-r41d.1';
 import { createAgendaPresenter } from '../views/ui-v2/agenda-presenter.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
@@ -94,7 +95,7 @@ export function collectAgendaActivities({
       time: isFatal ? 'Prazo fatal' : (shortTime || deadlineKicker(task)),
       timeHint: isFatal ? 'Prazo fatal definido por pessoa nesta tarefa' : deadlineKickerHint(task),
       title: task.title,
-      subtitle: `${task.process ? `${task.process} · ` : ''}${task.client || 'Tarefa interna'}${task.points ? ` · ${task.points} pts` : ''}`,
+      subtitle: `${task.process ? `${task.process} · ` : ''}${task.client || 'Tarefa interna'}${task.points ? ` · ${(Number(task.points) || 0).toLocaleString('pt-BR')} pts` : ''}`,
       isFatal,
       status: task.status,
       timeMins,
@@ -153,6 +154,7 @@ export function createAgendaFeature({
   let calendarMonthOffset = 0;
   let typeFilter = 'all';
   let lastMaterializedAgenda = [];
+  let lastRefusal = '';
   const boundAgendaLists = new WeakSet();
   const boundCalendars = new WeakSet();
   const presenter = createAgendaPresenter({ escapeHtml, formatMinutes });
@@ -245,7 +247,15 @@ export function createAgendaFeature({
       });
     },
 
+    /** Por que `saveRecord` devolveu `null`: o formulário mostra o motivo e continua aberto. */
+    refusalMessage() {
+      return lastRefusal === 'following-before-start'
+        ? 'Alteração não salva: esta é a primeira ocorrência. Para alterar desde o início, escolha “Toda a série”.'
+        : 'Alteração não salva: esta ocorrência não está mais na agenda. Feche o formulário e abra o compromisso de novo.';
+    },
+
     saveRecord(data, defaults = {}) {
+      lastRefusal = '';
       const editing = Boolean(defaults.id);
       const occurrence = parseOccurrenceId(defaults.id || '');
       const { recurrenceFrequency = '', recurrenceScope = 'series', ...fields } = data;
@@ -259,7 +269,10 @@ export function createAgendaFeature({
           patch: fields,
           createId: prefix => uid(prefix)
         });
-        if (!result.ok) return null;
+        if (!result.ok) {
+          lastRefusal = result.reason || 'invalid-edit';
+          return null;
+        }
         for (const id of result.changedIds || []) {
           const record = result.items.find(item => item.id === id);
           if (record) store.upsert('agenda', record);
@@ -286,8 +299,15 @@ export function createAgendaFeature({
           seriesId: defaults.recurrence?.seriesId || record.id,
           startDate: defaults.recurrence?.startDate || record.date
         };
+        // A data digitada no compromisso original passa a ser o início da série, e as exceções acompanham.
+        if (editing && defaults.recurrence?.startDate && record.date && record.date !== defaults.date) {
+          const moved = moveSeriesStart({ items: store.state.agenda || [], master: { ...record, date: defaults.date }, date: record.date });
+          record.recurrence = moved.master.recurrence;
+          for (const exception of moved.exceptions) store.upsert('agenda', exception);
+        }
       } else if (defaults.recurrence && !defaults.recurrence.exceptionOf) {
-        delete record.recurrence;
+        // `undefined`, e não `delete`: o Store junta o registro ao gravado, e a repetição antiga continuaria.
+        record.recurrence = undefined;
       }
       store.upsert('agenda', record);
       store.audit(

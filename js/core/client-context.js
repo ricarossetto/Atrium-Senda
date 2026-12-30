@@ -1,5 +1,6 @@
-import { buildLegalTimeline } from './legal-timeline.js?v=3.5.0';
-import { normalizeProcessNumber } from './client-reconciliation.js?v=3.6.1-r40j.2';
+import { buildLegalTimeline } from './legal-timeline.js?v=3.6.1-r42c.1';
+import { expectedFees } from './plan-access.js?v=3.6.1-r42c.1';
+import { normalizeProcessNumber } from './client-reconciliation.js?v=3.6.1-r42c.1';
 import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const TERMINAL_TASK_STATUSES = new Set(['concluida', 'concluido', 'arquivada', 'arquivado', 'finalizada', 'cancelada']);
@@ -121,7 +122,7 @@ function summarizeFinancialProcesses(processes) {
     const receipts = (Array.isArray(process.receipts) ? process.receipts : []).filter(record => record.status !== 'estornado');
     const expenses = Array.isArray(process.expenses) ? process.expenses : [];
     const received = receipts.reduce((total, record) => total + financialNumber(record.amount), 0);
-    const contracted = contractedFee(process);
+    const contracted = expectedFees(process);
     summary.contracted += installments.length
       ? installments.reduce((total, record) => total + financialNumber(record.amount), 0)
       : contracted;
@@ -135,13 +136,6 @@ function summarizeFinancialProcesses(processes) {
     summary.receipts += receipts.length;
     return summary;
   }, { contracted: 0, received: 0, pending: 0, expenses: 0, pendingExpenses: 0, installments: 0, receipts: 0 });
-}
-
-function contractedFee(process) {
-  if (process.feeType === 'misto') return financialNumber(process.feeAmount) + financialNumber(process.feeMonthly);
-  if (process.feeAmount !== '' && process.feeAmount !== null && process.feeAmount !== undefined) return financialNumber(process.feeAmount);
-  if (process.feeMonthly !== '' && process.feeMonthly !== null && process.feeMonthly !== undefined) return financialNumber(process.feeMonthly);
-  return financialNumber(process.requisitionAmount ?? process.rpvAmount ?? process.economicValue) * financialNumber(process.feePercentage) / 100;
 }
 
 function financialNumber(value) {

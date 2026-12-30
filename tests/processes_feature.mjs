@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
 import { generateTotp } from '../lib/security.mjs';
-import { DISCARDED_RECORD_MESSAGE } from '../js/core/client-reconciliation.js';
+import { DISCARDED_CADASTRO_MESSAGE } from '../js/core/client-reconciliation.js';
 import { createProcessesFeature } from '../js/features/processes.js';
 import { postJson, startTestServer } from './helpers.mjs';
 
@@ -594,6 +594,13 @@ try {
     await page.locator(`#processTableBody [data-process-id="${expectedId}"]`).waitFor();
     assert.equal(await page.locator('#processTableBody [data-process-id]').count(), 1, `Busca deve localizar apenas ${expectedId} por ${query}.`);
   }
+  // Redesenhar a tela inteira, como depois de recarregar os dados, não devolve a lista completa a quem está buscando.
+  await page.evaluate(() => window.Atrium.App.renderAll());
+  assert.deepEqual(
+    [await page.locator('#processSearch').inputValue(), await page.locator('#processTableBody [data-process-id]').evaluateAll(rows => rows.map(row => row.dataset.processId))],
+    ['2026-08-28', ['process-federal']],
+    'Redesenhar a tela deve manter a busca digitada.'
+  );
   await page.locator('#processSearch').fill('registro inexistente fase 9');
   assert.match(await page.locator('#processTableBody').textContent(), /Nenhum processo encontrado/);
   await page.locator('#processSearch').fill('');
@@ -796,7 +803,7 @@ try {
   await page.selectOption('#finTypeSelect', 'rpv');
   await page.selectOption('#finStatusSelect', 'aguardando_deposito');
   await page.fill('#finGrossInput', '50000');
-  await page.fill('#finFeePctInput', '20');
+  assert.deepEqual([await page.locator('#finFeePctInput').isDisabled(), await page.locator('#finFeePctInput').inputValue()], [true, '35'], 'O lançamento mostra o percentual do contrato e não aceita outro.');
   await page.click('#financialEntryForm button[type="submit"]');
   await page.locator('#financialEntryBackdrop').waitFor({ state: 'hidden' });
   const financeMutation = await page.evaluate(id => window.Atrium.Store.state.processes.find(item => item.id === id), created.id);
@@ -835,7 +842,7 @@ try {
   refuseWrites = true;
   await page.fill('#field-number', '5000316-62.2026.4.04.0001');
   await page.click('#modalForm button[type="submit"]');
-  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.locator('#modalFormNotice', { hasText: DISCARDED_CADASTRO_MESSAGE }).waitFor();
   refuseWrites = false;
   assert.equal(stateWrites, 1, 'A recusa deve responder a uma única gravação.');
   assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Processo recusado deve manter o formulário aberto.');
@@ -844,6 +851,7 @@ try {
   await page.fill('#field-client', 'Processo Corrigido Sintético');
   await page.click('#modalForm button[type="submit"]');
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  assert.equal(stateWrites, 2, 'O formulário corrigido deve ser enviado uma única vez.');
   await page.unroute('**/api/state', watchState);
 
   await page.evaluate(() => window.Atrium.Store.flush());

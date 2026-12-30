@@ -32,7 +32,7 @@ assert.equal(portalSource.includes("Store.upsert('contacts', record)"), false, '
 assert.equal(portalSource.includes("const roleMap = { cliente: 'Cliente'"), false, 'Render oficial de Contatos não pode permanecer no portal.');
 assert.match(portalSource, /renderContacts\(query = ''\) \{\s*return getContactsFeature\(\)\.render\(query\);\s*\}/);
 assert.match(portalSource, /openContactModal\(defaults = \{\}\) \{\s*return getContactsFeature\(\)\.openContactModal\(defaults\);\s*\}/);
-assert.match(portalSource, /modalMode\.mode === 'contact'\) \{\s*getContactsFeature\(\)\.saveContact\(data, this\.modalMode\.defaults\);/);
+assert.match(portalSource, /modalMode\.mode === 'contact'\) \{\s*savedRecord = getContactsFeature\(\)\.saveContact\(data, this\.modalMode\.defaults\);\s*\}/);
 
 const listenerMap = { newContactButton: [], contactSearch: [] };
 const fakeElements = {
@@ -374,6 +374,9 @@ try {
   await page.locator('#view-contacts.active').waitFor();
   assert.equal(await page.locator('#contactSearch').inputValue(), 'Contato CRUD Fase 10');
   assert.equal(await page.locator(`#contactTableBody [data-contact-id="${created.id}"]`).count(), 1);
+  const searchedContacts = await page.locator('#contactTableBody [data-contact-id]').allTextContents();
+  await page.evaluate(() => window.portalApp.renderAll());
+  assert.deepEqual(await page.locator('#contactTableBody [data-contact-id]').allTextContents(), searchedContacts, 'recarregar os dados mantém a busca');
 
   const reauthenticatedOpenCount = await page.evaluate(() => {
     const app = window.portalApp;

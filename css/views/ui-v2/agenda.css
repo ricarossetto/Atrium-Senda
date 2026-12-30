@@ -415,9 +415,12 @@ html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] {
 }
 html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal {
   width: min(640px, 100vw);
-  max-height: 100vh;
-  height: 100vh;
+  max-height: 100dvh;
+  height: 100dvh;
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border: 0;
   border-left: 1px solid var(--v2-color-border);
   border-radius: 0;
@@ -425,12 +428,16 @@ html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal {
   animation: v2-sheet-in var(--v2-duration-slow) var(--v2-ease-standard) both;
 }
 html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal > header,
-html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal > footer {
+html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalForm > footer {
+  flex: 0 0 auto;
+  margin: 0;
   padding: var(--v2-space-4) var(--v2-space-5);
   background: var(--v2-color-surface-elevated);
   border-color: var(--v2-color-border);
 }
-html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalFields { padding: var(--v2-space-5); }
+/* Só os campos rolam: "Salvar" fica sempre à vista. */
+html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalForm { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalFields { flex: 1; min-height: 0; padding: var(--v2-space-5); overflow-y: auto; }
 html[data-ui="v2"] .agenda-form-sections {
   display: grid;
   gap: var(--v2-space-4);
@@ -585,7 +592,7 @@ html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] [data-combobox-optio
     border-left: 0;
   }
   html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal > header,
-  html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] .modal > footer,
+  html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalForm > footer,
   html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] #modalFields { padding-inline: var(--v2-space-4); }
   html[data-ui="v2"] .agenda-form-section .form-grid { grid-template-columns: 1fr; }
   html[data-ui="v2"] #modalBackdrop[data-modal-mode="agenda"] :where(input, select, textarea, button) { min-height: 44px; }

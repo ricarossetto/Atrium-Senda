@@ -149,6 +149,7 @@ export function createErrorReportFeature({
       if (sending || !current) return false;
       sending = true;
       const sendButton = byId('errorReportSend');
+      const hadFocus = documentRef.activeElement === sendButton;
       if (sendButton) sendButton.disabled = true;
       setStatus('Enviando o relato ao suporte da plataforma…');
       try {
@@ -171,6 +172,9 @@ export function createErrorReportFeature({
       } finally {
         sending = false;
         if (sendButton) sendButton.disabled = false;
+        // O botão desabilitado perde o cursor; ele volta, a menos que a pessoa já esteja em outro controle.
+        const focused = documentRef.activeElement;
+        if (hadFocus && feature.isOpen && (!focused || focused === documentRef.body)) sendButton?.focus?.();
       }
     },
 

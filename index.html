@@ -17,39 +17,39 @@
   <script src="js/app/boot-guard.js?v=3.5.0"></script>
   <script src="js/views/ui-v2/preference-init.js?v=3.5.0"></script>
   <script type="module" src="js/core/browser-autofill-guard.js?v=3.5.0"></script>
-  <link rel="stylesheet" href="css/portal.css?v=3.5.0">
+  <link rel="stylesheet" href="css/portal.css?v=3.6.1-r42j.2">
   <link rel="stylesheet" href="css/views/ui-v2/tokens.css?v=3.5.1-ui.1">
-  <link rel="stylesheet" href="css/views/ui-v2/primitives.css?v=3.6.1-r24b.1">
-  <link rel="stylesheet" href="css/views/ui-v2/field-suggest.css?v=3.5.0">
+  <link rel="stylesheet" href="css/views/ui-v2/primitives.css?v=3.6.1-r41j.1">
+  <link rel="stylesheet" href="css/views/ui-v2/field-suggest.css?v=3.6.1-r41j.1">
   <link rel="stylesheet" href="css/views/ui-v2/motion.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/shell.css?v=3.6.1-r22a.1">
+  <link rel="stylesheet" href="css/views/ui-v2/shell.css?v=3.6.1-r41j.1">
   <link rel="stylesheet" href="css/views/ui-v2/panel-size.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/dashboard.css?v=3.6.1-r22a.1">
-  <link rel="stylesheet" href="css/views/ui-v2/reports.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/processes.css?v=3.5.1-ui.1">
+  <link rel="stylesheet" href="css/views/ui-v2/reports.css?v=3.6.1-r41j.1">
+  <link rel="stylesheet" href="css/views/ui-v2/processes.css?v=3.6.1-r42j.6">
   <link rel="stylesheet" href="css/views/ui-v2/process-access.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/publications.css?v=3.6.1-r24b.1">
+  <link rel="stylesheet" href="css/views/ui-v2/publications.css?v=3.6.1-r41b.1">
   <link rel="stylesheet" href="css/views/ui-v2/product-tour.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/totp-guide.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/tasks.css?v=3.6.1-r38b10.3">
-  <link rel="stylesheet" href="css/views/ui-v2/agenda.css?v=3.5.0">
+  <link rel="stylesheet" href="css/views/ui-v2/tasks.css?v=3.6.1-r41j.1">
+  <link rel="stylesheet" href="css/views/ui-v2/agenda.css?v=3.6.1-r41j.1">
   <link rel="stylesheet" href="css/views/ui-v2/contacts.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/financial.css?v=3.6.1-r24b.1">
+  <link rel="stylesheet" href="css/views/ui-v2/financial.css?v=3.6.1-r42j.2">
   <link rel="stylesheet" href="css/views/ui-v2/calculations.css?v=3.6.1-r38b6.1">
-  <link rel="stylesheet" href="css/views/ui-v2/documents.css?v=3.5.0-r39b.12">
-  <link rel="stylesheet" href="css/views/ui-v2/leads.css?v=3.5.1-ui.1">
+  <link rel="stylesheet" href="css/views/ui-v2/documents.css?v=3.6.1-r42j.2">
+  <link rel="stylesheet" href="css/views/ui-v2/leads.css?v=3.6.1-r41j.1">
   <link rel="stylesheet" href="css/views/ui-v2/assistant.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/prompts.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/monitoring.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/integrations.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/configuration.css?v=3.6.1-r39b.12">
-  <link rel="stylesheet" href="css/views/ui-v2/importer.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/audit.css?v=3.5.0">
+  <link rel="stylesheet" href="css/views/ui-v2/configuration.css?v=3.6.1-r41n.1">
+  <link rel="stylesheet" href="css/views/ui-v2/importer.css?v=3.6.1-r41j.1">
+  <link rel="stylesheet" href="css/views/ui-v2/audit.css?v=3.6.1-r41b.1">
   <link rel="stylesheet" href="css/views/ui-v2/links.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/auth.css?v=3.5.1-ui.1">
   <link rel="stylesheet" href="css/views/ui-v2/onboarding.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/landing.css?v=3.5.0">
-  <link rel="stylesheet" href="css/views/ui-v2/action-system.css?v=3.5.1-ui.1">
+  <link rel="stylesheet" href="css/views/ui-v2/action-system.css?v=3.6.1-r41b.1">
   <link rel="stylesheet" href="css/views/ui-v2/setup-wizard.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/icons.css?v=3.5.0">
   <link rel="stylesheet" href="css/views/ui-v2/environment-badge.css?v=3.5.0">
@@ -3038,6 +3038,7 @@
             </div>
           </div>
           <div class="importer-badges" id="importerBadges"></div>
+          <div class="v2-inline-alert is-warning importer-notices hidden" id="importerNotices" role="status"></div>
           <div class="importer-file-list hidden" id="importerFileList" aria-label="Arquivos analisados"></div>
           <div class="importer-confirmation-copy v2-only">
             <strong>Como a importação trata registros existentes</strong>
@@ -3096,7 +3097,7 @@
         <header class="audit-v2-header v2-only">
           <p class="eyebrow">Rastreabilidade</p>
           <h2>Auditoria</h2>
-          <p>Consulte as atividades recentes do sistema e exporte o histórico completo.</p>
+          <p>Consulte as atividades recentes do sistema<span class="audit-export-hint"> e exporte o histórico completo</span>.</p>
         </header>
 
         <div class="section-toolbar audit-toolbar">
@@ -4296,6 +4297,7 @@
               <button class="button gold" id="docGenDownloadButton" type="button">Baixar .md / .txt</button>
             </div>
           </div>
+          <p class="v2-inline-alert is-warning doc-preview-notice" id="docGenNotice" role="status"></p>
           <label class="doc-preview-label v2-only" for="docGenPreviewText">Texto integral da minuta</label>
           <textarea id="docGenPreviewText" class="doc-preview-textarea" rows="15" spellcheck="false"></textarea>
         </div>
@@ -5099,16 +5101,22 @@
             <input id="finDateInput" name="entryDate" type="date">
           </label>
           <label style="display:flex; flex-direction:column; gap:4px;">
-            <span style="font-size:12px; font-weight:600; color:var(--muted);">Valor Bruto / Base (R$)</span>
+            <span id="finGrossLabel" style="font-size:12px; font-weight:600; color:var(--muted);">Valor Bruto / Base (R$)</span>
             <input id="finGrossInput" name="grossAmount" type="number" step="0.01" min="0" placeholder="Ex: 45000.00" required style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel-soft); color:var(--ivory);">
+          </label>
+          <label id="finGrossConfirmField" class="financial-gross-confirm" hidden>
+            <input id="finGrossConfirmInput" name="grossConfirmed" type="checkbox" value="true">
+            <span>O valor acima veio de um cadastro antigo e pode ser o da causa. Marque se ele é mesmo o da requisição.</span>
           </label>
           <label style="display:flex; flex-direction:column; gap:4px;">
             <span style="font-size:12px; font-weight:600; color:var(--muted);">Percentual de Honorários (%)</span>
-            <input id="finFeePctInput" name="feePercentage" type="number" step="0.5" min="0" max="100" placeholder="Ex: 30" value="30" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel-soft); color:var(--ivory);">
+            <input id="finFeePctInput" name="feePercentage" type="number" step="any" min="0" max="100" placeholder="Ex: 30" aria-describedby="finFeePctHint" style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel-soft); color:var(--ivory);">
+            <small id="finFeePctHint"></small>
           </label>
           </div>
             <div class="financial-entry-section is-preview" role="group" aria-labelledby="finSectionPreview" style="display:contents;">
           <h4 id="finSectionPreview" aria-level="3" class="v2-only">Prévia <span>Ainda não salva</span></h4>
+          <p class="v2-inline-alert is-warning financial-entry-notice" id="finEntryNotice" role="status"></p>
           <div class="financial-entry-summary" aria-live="polite">
             <div><small style="color:var(--muted); font-size:10px; text-transform:uppercase;">Valor Bruto</small><strong id="finSumGross" style="display:block; color:var(--ivory); font-size:15px; margin-top:2px;">R$ 0,00</strong></div>
             <div><small style="color:var(--muted); font-size:10px; text-transform:uppercase;">Honorários</small><strong id="finSumFee" style="display:block; color:var(--gold); font-size:15px; margin-top:2px;">R$ 0,00</strong></div>
@@ -5303,7 +5311,7 @@
         </div>
         <footer class="modal-footer" style="display:flex; justify-content:flex-end; gap:10px; padding:14px 20px; border-top:1px solid var(--border);">
           <button class="button ghost" id="discardPublicationCancel" type="button">Cancelar</button>
-          <button class="button danger" id="discardPublicationSubmitBtn" type="submit" style="background:#dc2626; color:#ffffff; border-color:#dc2626;">Descartar publicação</button>
+          <button class="button danger" id="discardPublicationSubmitBtn" type="submit">Descartar publicação</button>
         </footer>
       </form>
     </section>
@@ -5634,8 +5642,8 @@
   <script src="js/skills-data.js?v=3.5.0" defer></script>
   <script src="js/office-data.js?v=3.5.0" defer></script>
   <script src="js/runtime-config.js?v=3.5.0" defer></script>
-  <script src="js/auth.js?v=3.6.1-r38b5.2" defer></script>
+  <script src="js/auth.js?v=3.6.1-r41j.1" defer></script>
   <script src="js/components/landing.js?v=3.5.0" defer></script>
-    <script type="module" src="js/app/bootstrap.js?v=3.6.1-r40j.4"></script>
+    <script type="module" src="js/app/bootstrap.js?v=3.6.1-r42j.6"></script>
 </body>
 </html>

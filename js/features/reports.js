@@ -1,6 +1,6 @@
-import { Store } from '../core/store.js?v=3.6.1-r40j.1';
+import { Store } from '../core/store.js?v=3.6.1-r41l.1';
 import { computeProductivityReport, buildProductivityCsv } from '../core/task-performance.js?v=3.6.1-r40b.5';
-import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.6.1-r40b.5';
+import { renderReportsWorkspace } from '../views/ui-v2/reports-presenter.js?v=3.6.1-r41j.1';
 import { officeScopeItems } from '../core/office-scope.js?v=3.6.1-r40i.3';
 
 const todayIsoSaoPaulo = (now = new Date()) => {
@@ -85,7 +85,13 @@ export function createReportsFeature({
       const container = byId('reportsWorkspace');
       if (!container) return null;
       const report = this.compute();
+      // A tela é refeita a cada filtro ou ordenação; o cursor volta para o mesmo controle.
+      const focused = container.contains?.(documentRef.activeElement) ? documentRef.activeElement.dataset || {} : {};
+      const control = focused.reportSort ? `[data-report-sort="${focused.reportSort}"]`
+        : focused.reportFilter ? `[data-report-filter="${focused.reportFilter}"]`
+          : 'reportExport' in focused ? '[data-report-export]' : '';
       container.innerHTML = renderWorkspace({ report, sort, escapeHtml, formatDate, formatMinutes });
+      if (control) container.querySelector(control)?.focus?.({ preventScroll: true });
       return report;
     },
 

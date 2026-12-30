@@ -17,6 +17,21 @@
     return base ? `${base}${url}` : url;
   };
 
+  // Mesmo texto de `js/core/api.js`: este arquivo é um script comum e não importa módulos.
+  const CONNECTION_FAILURE_MESSAGE = 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.';
+
+  /**
+   * Sem alcançar o servidor, o navegador recusa o pedido com um texto em inglês, que as telas repetiam. A falha
+   * continua sendo `TypeError`, para quem separa falha de rede dos demais erros.
+   */
+  async function reach(url, options) {
+    try {
+      return await fetch(resolveApiUrl(url), options);
+    } catch (cause) {
+      throw cause instanceof TypeError ? new TypeError(CONNECTION_FAILURE_MESSAGE, { cause }) : cause;
+    }
+  }
+
   const AUTH_SYNC_STORAGE_KEY = 'atrium:auth-event';
   const AUTH_SYNC_CHANNEL = 'atrium-auth';
   const authTabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -1310,7 +1325,7 @@
       const method = String(options.method || 'GET').toUpperCase();
       const headers = new Headers(options.headers || {});
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && state.csrfToken) headers.set('X-CSRF-Token', state.csrfToken);
-      const send = () => fetch(resolveApiUrl(url), { ...options, headers, credentials: 'include' });
+      const send = () => reach(url, { ...options, headers, credentials: 'include' });
       let response = await send();
       // Um deploy reinicia o servidor e pode invalidar o token em memória desta aba.
       // Em vez de exigir recarregar a página, renova o token e repete a mutação uma vez.
@@ -1426,7 +1441,7 @@
   }
 
   async function request(url, { method = 'GET', body } = {}) {
-    const response = await fetch(resolveApiUrl(url), { method, credentials: 'include', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+    const response = await reach(url, { method, credentials: 'include', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw Object.assign(new Error(payload.message || 'Operação não concluída.'), { statusCode: response.status });
     return payload;

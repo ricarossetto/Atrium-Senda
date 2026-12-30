@@ -42,7 +42,7 @@ for (const [wrapper, target] of wrapperContracts) {
     `App.${wrapper} deve ser somente um wrapper fino.`
   );
 }
-assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*savedRecord = getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda e guardar o registro devolvido.');
+assert.match(portalSource, /modalMode\.mode === ['"]agenda['"]\)\s*\{\s*savedRecord = getAgendaFeature\(\)\.saveRecord\(data, this\.modalMode\.defaults\);\s*if \(!savedRecord\) \{\s*this\.showFormNotice\(getAgendaFeature\(\)\.refusalMessage\(\)\);\s*return;\s*\}\s*\}/, 'Dispatcher genérico deve delegar somente o branch Agenda, guardar o registro devolvido e parar quando nada foi gravado.');
 assert.equal((portalSource.match(/createAgendaFeature\(/g) || []).length, 1, 'Deve existir uma única instância oficial da Agenda.');
 assert.equal((featureSource.match(/render\(\)\s*\{/g) || []).length, 1, 'A implementação concreta de render deve existir uma única vez.');
 assert.match(portalSource, /get agendaSelectedDate\(\) \{ return getAgendaFeature\(\)\.selectedDate; \}/);
@@ -363,8 +363,11 @@ try {
   await page.locator('#modalForm [name="title"]').fill('Compromisso Recusado Sintético');
   await page.locator('#modalForm [name="date"]').fill(fixture.today);
   await page.click('#modalForm button[type="submit"]');
-  await page.locator('#toastRegion .toast.warning', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
+  await page.locator('#modalFormNotice', { hasText: DISCARDED_RECORD_MESSAGE }).waitFor();
   await page.unroute('**/api/state', refuseAgenda);
+  const correctedWrites = [];
+  const countWrites = request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/state') correctedWrites.push(request.url()); };
+  page.on('request', countWrites);
   assert.equal(refusedWrites, 1, 'A recusa deve responder a uma única gravação.');
   assert.equal(await page.locator('#modalBackdrop').isVisible(), true, 'Compromisso recusado deve manter o formulário aberto.');
   assert.equal(await page.locator('#modalForm [name="title"]').inputValue(), 'Compromisso Recusado Sintético', 'O que foi digitado deve continuar no formulário.');
@@ -373,6 +376,8 @@ try {
   await page.locator('#modalForm [name="title"]').fill('Compromisso Corrigido Sintético');
   await page.click('#modalForm button[type="submit"]');
   await page.locator('#modalBackdrop').waitFor({ state: 'hidden' });
+  page.off('request', countWrites);
+  assert.equal(correctedWrites.length, 1, 'O formulário corrigido deve ser enviado uma única vez.');
 
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('#appShell:not(.hidden)').waitFor();

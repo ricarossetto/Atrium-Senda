@@ -15,8 +15,8 @@ export const task = (id, more = {}) => ({ id, title: `Tarefa ${id}`, status: 'tr
 export const publication = (id, more = {}) => ({ id, externalId: `djen:${id}`, source: 'djen', title: 'Intimação', text: 'Texto sintético', treatmentStatus: 'untreated', client: '', scope: 'office', ...more });
 
 /** Escritório com `read` e `write` no arquivo gravado e `inBothModes`, que repete o caso em cada modo de acesso. */
-export async function scenario(run, roles = ['associada', 'gestor']) {
-  const { context, people } = await officeWithMembers(roles);
+export async function scenario(run, roles = ['associada', 'gestor'], options = {}) {
+  const { context, people } = await officeWithMembers(roles, options);
   try {
     const cipher = await context.crypto();
     const read = async () => JSON.parse(cipher.decrypt(JSON.parse(await readFile(context.stateFile, 'utf8')).encrypted));

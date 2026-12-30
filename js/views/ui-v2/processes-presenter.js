@@ -1,9 +1,10 @@
 import { installPanelSizeToggle, resetPanelSize, syncPanelSizeControl } from '../../components/panel-size.js?v=3.5.0';
-import { compactSourceLabel } from '../../core/legal-timeline.js?v=3.5.0';
+import { compactSourceLabel } from '../../core/legal-timeline.js?v=3.6.1-r42c.1';
 import { describeCnj } from '../../core/cnj.js?v=3.5.0';
 import { safeImageSource } from '../../core/link-safety.js?v=3.5.0';
 import { sanitizeRichHtml } from '../../core/html-safety.js?v=3.6.1-r35b.1';
 import { memberAvatarHtml } from '../../core/member-avatar.js?v=3.5.0';
+import { expectedFees, requisitionStatusOf } from '../../core/plan-access.js?v=3.6.1-r42c.1';
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -765,7 +766,7 @@ export function renderInspector({ item, summary, escapeHtml, formatDate, formatM
   const number = item.number || item.protocol || 'Processo sem número';
   const secrecy = item.secrecy
     ? '<span class="process-secrecy"><span aria-hidden="true">●</span> Segredo de justiça</span>'
-    : '<span class="process-visibility">Consulta pública</span>';
+    : `<span class="process-visibility">${item.financeSummary ? 'Resumo financeiro' : 'Consulta pública'}</span>`;
   const needsEnrichment = isProcessEnrichmentCandidate(item, hasA1Certificate);
   const enrichmentFlag = needsEnrichment
     ? '<span class="process-enrichment-flag" title="Processo necessita de enriquecimento eproc (Segredo ou Cliente ausente)"><span aria-hidden="true">●</span> Enriquecimento eproc</span>'
@@ -798,7 +799,7 @@ export function renderInspector({ item, summary, escapeHtml, formatDate, formatM
     <div class="process-inspector-metrics">
       <button type="button" class="process-inspector-metric-link" data-process-tasks>${metric(summary.openTasks, 'Tarefas abertas', escapeHtml)}</button>
       ${metric(summary.linkedIntimations, 'Intimações vinculadas', escapeHtml)}
-      ${metric(formatMinutes(summary.timeMinutes), 'Tempo apontado', escapeHtml)}
+      ${metric(formatMinutes(summary.timeMinutes) || '0m', 'Tempo apontado', escapeHtml)}
       ${metric(summary.nextDeadline ? formatDate(summary.nextDeadline) : '—', 'Próximo prazo existente', escapeHtml)}
     </div>
     <div class="process-last-movement"><span>Último andamento</span><strong>${escapeHtml(item.lastMovement || 'Ainda não informado.')}</strong><small>${escapeHtml(formatDate(item.lastMovementAt))}</small></div>
@@ -911,7 +912,7 @@ function renderProcessFinance(item, escapeHtml, formatDate) {
   const received = receipts.reduce((total, record) => total + financialNumber(record.amount), 0);
   const pending = installments.length
     ? installments.filter(record => !isFinancialSettled(record.status)).reduce((total, record) => total + financialNumber(record.amount), 0)
-    : Math.max(0, contractedFee(item) - received);
+    : Math.max(0, expectedFees(item) - received);
   const expenseTotal = expenses.reduce((total, record) => total + financialNumber(record.amount), 0);
   const records = [
     ...installments.map(record => ({ label: record.description || 'Parcela de honorários', value: record.amount, status: isFinancialSettled(record.status) ? 'Paga' : 'Pendente', date: record.dueDate })),
@@ -922,7 +923,7 @@ function renderProcessFinance(item, escapeHtml, formatDate) {
   return `<section class="process-inspector-section" aria-labelledby="processFinancialHeading">
     <div class="process-inspector-section-heading"><h3 id="processFinancialHeading">Visão financeira do processo</h3><button type="button" class="button ghost" data-process-financial>Abrir Financeiro</button></div>
     <div class="process-inspector-metrics process-financial-metrics">
-      ${metric(formatFinancialValue(installments.length ? scheduled : contractedFee(item)), installments.length ? 'Honorários parcelados' : 'Honorários contratados', escapeHtml)}
+      ${metric(formatFinancialValue(installments.length ? scheduled : expectedFees(item)), installments.length ? 'Honorários parcelados' : 'Honorários contratados', escapeHtml)}
       ${metric(formatFinancialValue(received), 'Recebido', escapeHtml)}
       ${metric(formatFinancialValue(pending), 'Pendente', escapeHtml)}
       ${metric(formatFinancialValue(expenseTotal), 'Despesas do processo', escapeHtml)}
@@ -930,15 +931,6 @@ function renderProcessFinance(item, escapeHtml, formatDate) {
     ${records.length ? `<div class="process-financial-records">${records.map(record => `<div><span><strong>${escapeHtml(record.label)}</strong><small>${escapeHtml(record.status)}${record.date ? ` · ${escapeHtml(formatDate(record.date))}` : ''}</small></span><b>${escapeHtml(formatFinancialValue(record.value))}</b></div>`).join('')}</div>` : ''}
     <p class="process-inspector-note">Valores jurídicos informativos, vinculados a este processo. Não substituem conciliação bancária ou escrituração fiscal.</p>
   </section>`;
-}
-
-function contractedFee(item) {
-  if (item.feeType === 'misto') return financialNumber(item.feeAmount) + financialNumber(item.feeMonthly);
-  if (item.feeAmount !== '' && item.feeAmount !== null && item.feeAmount !== undefined) return financialNumber(item.feeAmount);
-  if (item.feeMonthly !== '' && item.feeMonthly !== null && item.feeMonthly !== undefined) return financialNumber(item.feeMonthly);
-  const base = financialNumber(item.requisitionAmount ?? item.rpvAmount ?? item.economicValue);
-  const percentage = financialNumber(item.feePercentage);
-  return base * percentage / 100;
 }
 
 function financialNumber(value) {
@@ -1254,14 +1246,14 @@ function feePresentation(item) {
   const values = [];
   if (item.feeType && item.feeType !== 'none') values.push(String(item.feeType));
   if (Number(item.feePercentage) > 0) values.push(`${Number(item.feePercentage).toLocaleString('pt-BR')}%`);
-  if (Number(item.feeAmount) > 0) values.push(`R$ ${Number(item.feeAmount).toLocaleString('pt-BR')}`);
-  if (Number(item.feeMonthly) > 0) values.push(`Mensal R$ ${Number(item.feeMonthly).toLocaleString('pt-BR')}`);
+  if (Number(item.feeAmount) > 0) values.push(formatFinancialValue(item.feeAmount));
+  if (Number(item.feeMonthly) > 0) values.push(`Mensal ${formatFinancialValue(item.feeMonthly)}`);
   if (item.feeStatus) values.push(String(item.feeStatus).replaceAll('_', ' '));
   return values.join(' · ');
 }
 
 function requisitionPresentation(item) {
-  return unique([item.requisitionType, item.requisitionStatus]).join(' · ');
+  return unique([item.requisitionType, requisitionStatusOf(item)]).join(' · ');
 }
 
 function unique(values) {

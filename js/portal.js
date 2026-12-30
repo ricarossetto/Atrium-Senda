@@ -8,19 +8,20 @@ import {
   Store,
   isoDate,
   uid
-} from './core/store.js?v=3.6.1-r40j.1';
-import { applyClientReconciliation, linkOwnPublication, markNewClient, markTypedClient, refusalNotice } from './core/client-reconciliation.js?v=3.6.1-r40j.2';
+} from './core/store.js?v=3.6.1-r41l.1';
+import { applyClientReconciliation, linkOwnPublication, markNewClient, markTypedClient, refusalNotice } from './core/client-reconciliation.js?v=3.6.1-r42c.1';
 import { pathForView, publicationIdFromLocation, viewFromHash, viewFromPathname } from './core/routes.js?v=3.5.0';
 import { acknowledgeActivity } from './core/activity-inbox.js?v=3.6.1-r40i.3';
 import { clearCompletionNotifications, getCompletionNotifications, markCompletionNotificationsRead, refreshCompletionNotifications } from './core/notification-inbox.js?v=3.5.0';
 import { resetOfficeDirectoryCache } from './core/office-directory.js?v=3.5.0';
 import { resetTaskTriageForTests } from './core/task-triage.js?v=3.6.1-r28b.1';
 import { resetProcessTriageForTests } from './core/process-triage.js?v=3.6.1-r28b.1';
-import { searchContent } from './core/api.js?v=3.5.0-r39b.1';
+import { CONNECTION_FAILURE_MESSAGE, reachServer, searchContent } from './core/api.js?v=3.6.1-r41b.1';
 import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
-import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r40i.3';
+import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r42c.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r38b10.5';
+import { financeBlockReason, importedFinanceWasRefused, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r42c.1';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -32,15 +33,15 @@ import { computeFirstSteps } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { showSkeleton, revealInto } from './views/ui-v2/skeleton.js?v=3.5.0';
 import { createSetupWizardFeature } from './features/setup-wizard.js?v=3.5.0';
 import { createTheme } from './components/theme.js?v=3.5.0';
-import { Toast } from './components/toast.js?v=3.6.1-r38b2.1';
+import { Toast } from './components/toast.js?v=3.6.1-r41n.1';
 import { createUiMode } from './views/ui-v2/mode.js?v=3.5.0';
 import { resolveDensityFromPlan } from './views/ui-v2/plan-density.js?v=3.5.0';
 import { hasMonitoredOab } from './views/ui-v2/first-steps.js?v=3.5.0';
 import { transitionPageContent } from './views/ui-v2/page-transition.js?v=3.5.0';
 import { createUiV2Shell } from './views/ui-v2/shell.js?v=3.5.0';
 import { haptic, hapticError, hapticSuccess, installHapticsRuntime } from './core/haptics.js?v=3.5.0';
-import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.1-r22a.1';
-import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.5.1-ui.2';
+import { createSystemStatusBar } from './views/ui-v2/system-status.js?v=3.6.1-r41b.1';
+import { blockedStateScreen, isStateReadyForRender, renderBlockedStateScreen, retryStateLoad } from './views/ui-v2/state-screens.js?v=3.6.1-r41b.1';
 import {
   createConflictResolutionController,
   resolveStoreConflictKeepLocal,
@@ -59,15 +60,15 @@ import { renderPromptsV2Presentation } from './views/ui-v2/prompts-presenter.js?
 import { renderMonitoringV2Presentation, renderDjenCaptureErrorsV2Presentation } from './views/ui-v2/monitoring-presenter.js?v=3.5.0';
 import { createJudicialIntegrationsPresenter } from './views/ui-v2/judicial-integrations-presenter.js?v=3.5.0';
 import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-presenter.js?v=3.5.0';
-import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.5.1-ui.1';
+import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.6.1-r41b.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40d.1';
-import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r40j.1';
-import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r24b.1';
-import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r40j.1';
-import { configurationChangeRefused, createConfigurationFeature } from './features/configuration.js?v=3.6.1-r39b.2';
-import { createContactsFeature } from './features/contacts.js?v=3.6.1-r40j.2';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r40j.1';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r41l.1';
+import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r42c.1';
+import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r41l.1';
+import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r42i.4';
+import { createContactsFeature } from './features/contacts.js?v=3.6.1-r42c.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r42c.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,
@@ -79,30 +80,31 @@ import {
   writeUiDensityPreference,
   dashboardWorkspaceMode
 } from './core/dashboard-widgets.js?v=3.5.0';
-import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r39b.3';
+import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42j.6';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r40j.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42j.5';
 import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
-import { createImporterFeature } from './features/importer.js?v=3.5.0';
-import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r40j.4';
+import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
+import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
+import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
 import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
-import { createLeadsFeature } from './features/leads.js?v=3.6.1-r40j.1';
-import { createLinksFeature } from './features/links.js?v=3.6.1-r40j.1';
+import { createLeadsFeature } from './features/leads.js?v=3.6.1-r41l.1';
+import { createLinksFeature } from './features/links.js?v=3.6.1-r41l.1';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1';
-import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r40j.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r40j.1';
+import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r40j.1';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42j.6';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
-import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r39b.12.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r40b.3';
-import { createTasksFeature } from './features/tasks.js?v=3.6.1-r40j.1';
-import { createReportsFeature } from './features/reports.js?v=3.6.1-r40j.1';
-/** Formulários que gravam cliente e a coleção de cada um. */
-const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes' });
+import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
+import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42i.7';
+import { createReportsFeature } from './features/reports.js?v=3.6.1-r41l.1';
+/** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
+const MODAL_CLIENT_COLLECTIONS = Object.freeze({ task: 'tasks', intimation: 'intimations', agenda: 'agenda', lead: 'leads', process: 'processes', contact: 'contacts' });
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
 
 (() => {
@@ -597,7 +599,9 @@ function getAssistantContextSearchComponent() {
   }
 
   function getSystemStatusComponent() {
-    systemStatusComponent ||= createSystemStatusBar();
+    systemStatusComponent ||= createSystemStatusBar({
+      hasUnsavedChanges: () => Store.hasUnsavedChanges()
+    });
     return systemStatusComponent;
   }
 
@@ -734,6 +738,11 @@ function getAssistantContextSearchComponent() {
     return linksFeature;
   }
 
+  function clearSearchField(id) {
+    const input = document.getElementById(id);
+    if (input) input.value = '';
+  }
+
   function getPublicationsFeature() {
     publicationsFeature ||= createPublicationsFeature({
       store: Store,
@@ -747,6 +756,8 @@ function getAssistantContextSearchComponent() {
       onOpenProcess: process => {
         if (!process?.id) return;
         getPublicationsFeature().closeDetail({ restoreFocus: false });
+        // A lista abre inteira. O texto de uma busca anterior sai do campo: o próximo redesenho o aplicaria e tiraria o processo dela.
+        clearSearchField('processSearch');
         App.switchView('processes');
         App.renderProcesses('');
         [...document.querySelectorAll('#processTableBody [data-process-id]')].find(row => row.dataset.processId === String(process.id))?.click();
@@ -754,6 +765,7 @@ function getAssistantContextSearchComponent() {
       onOpenContact: contact => {
         if (!contact?.id) return;
         getPublicationsFeature().closeDetail({ restoreFocus: false });
+        clearSearchField('contactSearch');
         App.switchView('contacts');
         getContactsFeature().setRoleFilter('all');
         App.renderContacts('');
@@ -930,6 +942,7 @@ function getAssistantContextSearchComponent() {
       getCurrentUser: () => window.AtriumAuth?.currentUser,
       getIsoDate: () => isoDate(),
       onOpenGenerator: options => App.openDocumentGenerator(options),
+      formatDate,
       onOpenAssistant: documentRecord => openAssistantContext('document', documentRecord?.id),
       onOpenOwner: (ownerType, ownerId) => App.handleGlobalSearchSelection({ target: ownerType === 'process' ? 'process' : 'contact', id: ownerId }),
       renderV2Catalog: renderDocumentsV2Catalog,
@@ -1188,8 +1201,14 @@ function getAssistantContextSearchComponent() {
       escapeHtml,
       showToast: (message, type) => App.toast(message, type),
       upsertProcess: record => getProcessesFeature().upsertExternalProcess(record),
-      upsertContact: record => getContactsFeature().upsertExternalContact(record),
+      upsertContact: (record, options) => getContactsFeature().upsertExternalContact(record, options),
       upsertTask: record => getTasksFeature().upsertExternalTask(record),
+      financeNotice: count => {
+        const reason = financeBlockReason();
+        return reason && `${plural(count, 'processo da planilha tem', 'processos da planilha têm')} honorários que não serão gravados. ${reason}`;
+      },
+      contactDocumentNotice: contacts => getContactsFeature().importDocumentNotice(contacts),
+      contactAmbiguousNames: contacts => getContactsFeature().importAmbiguousNames(contacts),
       onRenderAll: () => App.renderAll(),
       onSwitchView: view => App.switchView(view),
       presentation: importerPresenter
@@ -1271,6 +1290,8 @@ function getAssistantContextSearchComponent() {
       withReauth: exec => getReauth().withReauth(exec),
       setTheme: theme => App.setTheme(theme),
       switchView: view => App.switchView(view),
+      getCurrentUser: () => window.AtriumAuth?.currentUser || null,
+      reachServer,
       createBackupFilesPanel
     });
     return systemAdminFeature;
@@ -1394,13 +1415,13 @@ function getAssistantContextSearchComponent() {
       try { preference = localStorage.getItem('atrium_ui_density'); } catch {}
       document.documentElement.dataset.uiDensity = resolveDensityFromPlan(window.AtriumAuth?.currentWorkspace?.plan, preference, window.location.hostname);
     },
-    isSecretaryRestricted(user = window.AtriumAuth?.currentUser) {
-      if (!user || user.isPrincipal === true) return false;
-      const role = String(user.role || '').trim().toLowerCase();
-      if (role === 'admin' || role === 'master_admin') return false;
+    isSecretaryRestricted(user = window.AtriumAuth?.currentUser) { return isSecretaryRestricted(user); },
+    /** Quem o servidor deixa baixar a auditoria completa (`canReadAuditTrail`, sem a secretaria). */
+    canExportAudit(user = window.AtriumAuth?.currentUser) {
+      if (!user || this.isSecretaryRestricted(user)) return false;
+      if (user.isPrincipal === true || ['admin', 'master_admin'].includes(String(user.role || '').trim().toLowerCase())) return true;
       const perms = Array.isArray(user.permissions) ? user.permissions : [];
-      if (perms.includes('office.manage')) return false;
-      return String(user.officeRoleId || '').trim().toLowerCase() === 'secretary';
+      return perms.includes('audit.read') || perms.includes('office.manage');
     },
     isJudicialIntegrationRestricted(user = window.AtriumAuth?.currentUser) {
       if (!user) return true;
@@ -1428,6 +1449,8 @@ function getAssistantContextSearchComponent() {
         el.classList.toggle('hidden', restrictIntegrations);
         el.hidden = restrictIntegrations;
       });
+      const exportsAudit = this.canExportAudit(user);
+      document.querySelectorAll('#btnExportAuditLog, #view-audit :is(.audit-export-note, .audit-export-hint)').forEach(el => el.classList.toggle('hidden', !exportsAudit));
     },
     async init() {
       installStaticFieldContext();
@@ -1713,8 +1736,8 @@ function getAssistantContextSearchComponent() {
       if (view === 'kanban') this.renderKanban();
       if (view === 'processes') this.renderProcesses(document.getElementById('processSearch')?.value || '');
       if (view === 'contacts') this.renderContacts(document.getElementById('contactSearch')?.value || '');
-      if (view === 'leads') this.renderLeads();
-      if (view === 'financial') this.renderFinancial();
+      if (view === 'leads') this.renderLeads(document.getElementById('leadSearch')?.value || '');
+      if (view === 'financial') this.renderFinancial(document.getElementById('financialSearch')?.value || '');
       if (view === 'reports') this.renderReports();
       if (view === 'calculations') this.renderCalculations();
       if (view === 'documents') this.renderDocuments();
@@ -1761,8 +1784,11 @@ function getAssistantContextSearchComponent() {
       };
       const methods = ['renderOfficeIdentity', this.currentView === 'dashboard' ? 'renderDashboard' : 'renderDashboardMetrics'];
       if (viewRenderers[this.currentView]) methods.push(viewRenderers[this.currentView]);
+      const searchFields = { renderProcesses: 'processSearch', renderContacts: 'contactSearch', renderLeads: 'leadSearch', renderFinancial: 'financialSearch' };
       methods.forEach(method => {
-        try { this[method]?.(); } catch (error) { console.error(`Falha em ${method}:`, error); }
+        // Estas listas voltam com o texto que está no campo de busca, como em `switchView`.
+        const query = searchFields[method] ? document.getElementById(searchFields[method])?.value || '' : undefined;
+        try { this[method]?.(query); } catch (error) { console.error(`Falha em ${method}:`, error); }
       });
     },
     isStateReadyForRender(status = Store.stateStatus) {
@@ -1809,6 +1835,7 @@ function getAssistantContextSearchComponent() {
         existingShell?.remove();
         section.removeAttribute('aria-busy');
         section.removeAttribute('data-state-pending');
+        section.removeAttribute('data-recovery-access');
         section.querySelectorAll(':scope > [data-loading-hidden="1"]').forEach(child => {
           child.hidden = false;
           child.removeAttribute('data-loading-hidden');
@@ -1832,10 +1859,19 @@ function getAssistantContextSearchComponent() {
         }
       });
       this.syncShellActionLock(true);
+      // Acervo bloqueado: quem administra ainda abre o diagnóstico e a restauração em Configurações.
+      const recovery = recoverySections(Store.stateStatus, window.AtriumAuth?.currentUser);
+      const recoveryAccess = view === 'configuration' && recovery.length > 0;
+      section.toggleAttribute('data-recovery-access', recoveryAccess);
       const keepWhileLoading = child => child.matches?.('.section-toolbar, [data-loading-keep]');
       Array.from(section.children).forEach(child => {
         if (child.classList?.contains('v2-view-loading-shell')) return;
         if (keepWhileLoading(child)) return;
+        if (recoveryAccess && child.matches?.('.config-catalog')) {
+          child.hidden = false;
+          child.removeAttribute('data-loading-hidden');
+          return;
+        }
         if (!child.hidden) {
           child.hidden = true;
           child.setAttribute('data-loading-hidden', '1');
@@ -1849,7 +1885,7 @@ function getAssistantContextSearchComponent() {
         shell.classList.toggle('is-warning', blockedScreen.tone === 'warning');
         shell.dataset.stateStatus = Store.stateStatus;
         shell.setAttribute('role', 'alert');
-        shell.innerHTML = renderBlockedStateScreen(Store.stateStatus);
+        shell.innerHTML = renderBlockedStateScreen(Store.stateStatus, { recovery, inConfiguration: recoveryAccess });
         section.removeAttribute('aria-busy');
       } else {
         shell.classList.remove('is-error', 'is-warning');
@@ -1863,6 +1899,7 @@ function getAssistantContextSearchComponent() {
         if (kept) kept.after(shell);
         else section.prepend(shell);
       }
+      if (recoveryAccess) this.renderConfiguration();
     },
     renderReports() { return getReportsFeature().render(); },
     renderOfficeIdentity() { return getOfficeIdentityFeature().render(); },
@@ -2566,6 +2603,10 @@ function getAssistantContextSearchComponent() {
     closeModal() {
       getModalComponent().close();
     },
+    /** O que não foi salvo só existe no formulário: o aviso fica nele até a próxima tentativa, e não em um toast. */
+    showFormNotice(message) {
+      if (!getModalComponent().showNotice(message)) this.toast(message, 'warning');
+    },
     openTaskModal(defaults = {}) {
       return getTasksFeature().openTaskModal(defaults);
     },
@@ -2728,11 +2769,12 @@ function getAssistantContextSearchComponent() {
       if (this.modalMode.mode === 'guide') { this.closeModal(); return; }
       if (this.modalSubmitInFlight) return;
       this.modalSubmitInFlight = true;
+      getModalComponent().clearNotice();
       const modalSubmitButton = event.currentTarget.querySelector('button[type="submit"]');
       const modalSubmitLabel = modalSubmitButton?.textContent;
       if (modalSubmitButton) {
         modalSubmitButton.disabled = true;
-        modalSubmitButton.textContent = 'Salvando…';
+        modalSubmitButton.textContent = this.modalMode.mode === 'reauth' ? 'Confirmando…' : 'Salvando…';
       }
       const submittedMode = this.modalMode.mode;
       const modalStateBeforeSubmit = JSON.parse(JSON.stringify(Store.state));
@@ -2806,9 +2848,13 @@ function getAssistantContextSearchComponent() {
         savedRecord = savedProcess;
         if (!await getProcessesFeature().persistAccessKey(savedProcess)) return;
       } else if (this.modalMode.mode === 'contact') {
-        getContactsFeature().saveContact(data, this.modalMode.defaults);
+        savedRecord = getContactsFeature().saveContact(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'agenda') {
         savedRecord = getAgendaFeature().saveRecord(data, this.modalMode.defaults);
+        if (!savedRecord) {
+          this.showFormNotice(getAgendaFeature().refusalMessage());
+          return;
+        }
       } else if (this.modalMode.mode === 'configuration') {
         getConfigurationFeature().saveRecord(data, this.modalMode.defaults);
       } else if (this.modalMode.mode === 'term') {
@@ -2835,6 +2881,7 @@ function getAssistantContextSearchComponent() {
       }
       // Cópia: a gravação pode trocar o registro pela versão do servidor.
       const sentRecord = savedRecord ? { ...savedRecord } : null;
+      const recordBefore = { ...this.modalMode.defaults };
       Store.save();
       this.renderAll();
       if (!await Store.flush()) {
@@ -2850,7 +2897,7 @@ function getAssistantContextSearchComponent() {
         throw persistenceError;
       }
       const submittedSection = this.modalMode?.defaults?._section;
-      const notice = refusalNotice(Store, clientCollection, sentRecord);
+      const notice = refusalNotice(Store, clientCollection, sentRecord, recordBefore);
       // Registro descartado: o formulário continua aberto, porque só nele está o que a pessoa digitou.
       if (notice?.saved !== false) this.closeModal();
       if (submittedMode === 'configuration' && configurationChangeRefused(Store)) {
@@ -2858,9 +2905,13 @@ function getAssistantContextSearchComponent() {
         this.toast(getConfigurationFeature().refusedMessage(submittedSection), 'warning');
         return;
       }
-      if (Store.lastFlush?.discardedCollections?.length) this.renderAll();
+      if (Store.lastFlush?.discardedCollections?.length || Store.lastFlush?.releasedRecords?.length) this.renderAll();
+      if (notice?.saved === false) {
+        this.showFormNotice(notice.message);
+        return;
+      }
       if (notice) {
-        this.toast(notice.message, 'warning');
+        this.toast(notice.message, notice.released ? 'success' : 'warning');
         return;
       }
       this.toast('Registro salvo com sucesso.', 'success');
@@ -2872,6 +2923,9 @@ function getAssistantContextSearchComponent() {
         if (modalSubmitButton?.isConnected) {
           modalSubmitButton.disabled = false;
           modalSubmitButton.textContent = modalSubmitLabel;
+          // O botão desativado perde o foco; se o formulário continuou aberto, ele volta para onde a pessoa estava.
+          const stillOpen = this.modalMode && !document.getElementById('modalBackdrop')?.classList.contains('hidden');
+          if (stillOpen && (!document.activeElement || document.activeElement === document.body)) modalSubmitButton.focus();
         }
       }
     },
@@ -3152,9 +3206,9 @@ function getAssistantContextSearchComponent() {
         return true;
       } catch (error) {
         const rawMsg = error?.message || '';
-        const isNetworkError = /failed to fetch|networkerror|load failed|econnrefused/i.test(rawMsg);
+        const isNetworkError = rawMsg === CONNECTION_FAILURE_MESSAGE || /failed to fetch|networkerror|load failed|econnrefused/i.test(rawMsg);
         const message = isNetworkError
-          ? 'Sem conexão com o ATRIUM. Confira sua internet e tente de novo.'
+          ? CONNECTION_FAILURE_MESSAGE
           : (rawMsg || 'Não foi possível sincronizar.');
         const isConflict = Store.lastFlush?.reason === 'conflict' || Boolean(Store.canonicalRefreshPending);
         if (/sessão|autent/i.test(message)) {
@@ -3191,48 +3245,42 @@ function getAssistantContextSearchComponent() {
       }
       const snapshot = JSON.parse(JSON.stringify(Store.state));
       try {
-        let imported = 0;
-        const defaultTerm = Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular';
-        if (Array.isArray(payload)) {
-          payload.forEach(record => {
-            if (!record?.title && !record?.text) return;
-            Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString() });
-            imported++;
+        // Dados financeiros que o servidor não gravaria ficam fora do envio, e o aviso diz quais processos os perderam.
+        const financeReason = financeBlockReason();
+        const hasCollections = !Array.isArray(payload) && ['intimations', 'tasks', 'processes', 'agenda'].some(key => Array.isArray(payload?.[key]));
+        if (hasCollections && Store.state.settings.demoMode) {
+          ['agenda', 'intimations', 'processes'].forEach(collection => {
+            Store.state[collection] = Store.state[collection].filter(item => !String(item.id || '').includes('demo'));
           });
-        } else if (payload && typeof payload === 'object') {
-          const hasCollections = ['intimations', 'tasks', 'processes', 'agenda'].some(key => Array.isArray(payload[key]));
-          if (hasCollections) {
-            if (Store.state.settings.demoMode) {
-              ['agenda', 'intimations', 'processes'].forEach(collection => {
-                Store.state[collection] = Store.state[collection].filter(item => !String(item.id || '').includes('demo'));
-              });
-              getTasksFeature().removeTasksWhere(item => String(item.id || '').includes('demo'));
-            }
-            (payload.intimations || []).forEach(record => {
-              Store.upsert('intimations', { id: record.id || uid('int'), source: record.source || 'Arquivo JSON', status: record.status || 'nova', unread: true, title: record.title || 'Intimação importada', process: record.process || '', client: record.client || '', court: record.court || '', publishedAt: record.publishedAt || isoDate(), text: record.text || record.description || '', term: record.term || defaultTerm, createdAt: new Date().toISOString(), ...record });
-              imported++;
-            });
-            (payload.tasks || []).forEach(record => {
-              getTasksFeature().upsertExternalTask({ id: record.id || uid('task'), title: record.title || 'Tarefa importada', status: record.status || 'triagem', source: record.source || 'Arquivo JSON', priority: record.priority || 'normal', responsible: record.responsible || 'Advogado', createdAt: new Date().toISOString(), ...record });
-              imported++;
-            });
-            (payload.processes || []).forEach(record => {
-              Store.upsert('processes', { id: record.id || uid('proc'), number: record.number || '', client: record.client || 'Cliente não informado', secrecy: Boolean(record.secrecy), monitoring: record.monitoring || 'active', source: record.source || 'Arquivo JSON', lastMovement: record.lastMovement || 'Importado via JSON', lastMovementAt: record.lastMovementAt || isoDate(), createdAt: new Date().toISOString(), ...record }, 'number');
-              imported++;
-            });
-            (payload.agenda || []).forEach(record => {
-              Store.upsert('agenda', { id: record.id || uid('agenda'), title: record.title || 'Compromisso importado', date: record.date || isoDate(), source: record.source || 'Arquivo JSON', createdAt: new Date().toISOString(), ...record });
-              imported++;
-            });
-            if (imported > 0) Store.state.settings.demoMode = false;
-          } else if (payload.title || payload.text) {
-            Store.upsert('intimations', { id: payload.id || uid('int'), source: payload.source || 'Arquivo JSON', status: payload.status || 'nova', unread: true, title: payload.title || 'Intimação importada', process: payload.process || '', client: payload.client || '', court: payload.court || '', publishedAt: payload.publishedAt || isoDate(), text: payload.text || payload.description || '', term: payload.term || defaultTerm, createdAt: new Date().toISOString(), ...payload });
-            imported++;
-          }
+          getTasksFeature().removeTasksWhere(item => String(item.id || '').includes('demo'));
         }
-        Store.audit('Arquivo importado', `${plural(imported, 'registro adicionado', 'registros adicionados')}.`);
-        if (!await Store.flush()) throw new Error('Os registros foram lidos, mas não puderam ser persistidos. Tente novamente.');
-        this.renderAll(); this.toast(`${plural(imported, 'registro importado', 'registros importados')}.`, 'success');
+        const { requested, finance, keptTasks } = applyJsonImport(Store, payload, {
+          upsertTask: (record, existing) => getTasksFeature().upsertExternalTask(record, 'id', existing),
+          financeBlocked: Boolean(financeReason),
+          defaultTerm: Store.state.terms[0] ? `${Store.state.terms[0].name} · ${Store.state.terms[0].registration}` : 'Advogado(a) Titular'
+        });
+        if (hasCollections && requested.length > 0) Store.state.settings.demoMode = false;
+        if (!await Store.flush()) throw new Error('Os registros foram lidos, mas não puderam ser salvos. Tente novamente.');
+        // Um registro repetido no arquivo conta uma vez, e o que o servidor recusou não conta.
+        const records = [...new Map(requested.map(record => [`${record.collection}|${record.id}`, record])).values()];
+        const { saved, refused } = savedAndRefused(Store, records);
+        const refusedText = refused.length ? ` ${plural(refused.length, 'registro não foi gravado', 'registros não foram gravados')}, porque seu acesso não permite.` : '';
+        const savedProcess = id => Store.state.processes.find(item => String(item.id) === id);
+        const withoutFees = saved.filter(({ collection, id }) => collection === 'processes'
+          && importedFinanceWasRefused(savedProcess(id), finance.get(id)?.sent, finance.get(id)?.before)).length;
+        const financeText = withoutFees ? ` ${plural(withoutFees, 'processo do arquivo tem', 'processos do arquivo têm')} honorários que não foram gravados. ${financeReason || 'O servidor não aceitou esses dados.'}` : '';
+        // Perfil Financeiro com acesso só ao resumo do processo: o servidor grava os honorários e devolve o resto.
+        const partial = (Store.lastFlush?.partialRecords || []).filter(({ collection, id }) => records.some(record => record.collection === collection && record.id === String(id))).length;
+        const partialText = partial ? ` ${plural(partial, 'processo já cadastrado recebeu', 'processos já cadastrados receberam')} só os dados financeiros, porque seu perfil não altera os demais.` : '';
+        const kept = saved.filter(({ collection, id }) => collection === 'tasks' && keptTasks.includes(id)).length;
+        const keptText = kept ? ` ${plural(kept, 'tarefa já cadastrada mantém', 'tarefas já cadastradas mantêm')} a situação, o prazo, a prioridade, o responsável e as anotações que tinha${kept === 1 ? '' : 'm'}: o arquivo não altera esses dados.` : '';
+        const notes = `${refusedText}${financeText}${partialText}${keptText}`;
+        if (saved.length) {
+          Store.audit('Arquivo importado', `${plural(saved.length, 'registro adicionado', 'registros adicionados')}.${notes}`);
+          await Store.flush();
+        }
+        this.renderAll();
+        this.toast(saved.length ? `${plural(saved.length, 'registro importado', 'registros importados')}.${notes}` : `Nenhum registro importado.${refusedText}`, saved.length && !notes ? 'success' : 'warning');
       } catch (error) {
         Store.state = snapshot;
         this.renderAll();

@@ -1,3 +1,4 @@
+import { requisitionStatusOf } from './plan-access.js?v=3.6.1-r42c.1';
 import { activeIntimations } from './publication-scope.js?v=3.5.0';
 
 const EVENT_ORDER = Object.freeze({
@@ -321,7 +322,7 @@ function hasFinancialData(process) {
 }
 
 function financialSummary(process) {
-  return [process.feeStatus, process.requisitionType, process.requisitionStatus].map(value => String(value || '').replaceAll('_', ' ').trim()).filter(Boolean).join(' · ');
+  return [process.feeStatus, process.requisitionType, requisitionStatusOf(process)].map(value => String(value || '').replaceAll('_', ' ').trim()).filter(Boolean).join(' · ');
 }
 
 function financialAmount(value) {

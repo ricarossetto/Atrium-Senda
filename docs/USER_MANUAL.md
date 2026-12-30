@@ -124,7 +124,7 @@ Pesquise por título, tag ou texto. Abra um prompt para ler seu conteúdo e esco
 
 ## Importação e exportação
 
-O Importador aceita planilhas nos formatos suportados e mostra uma prévia antes da aplicação. Revise mapeamento, erros, conflitos e entidades que serão criadas. Importar exige confirmação; não corrija fixtures ou dados para ocultar inconsistências.
+O Importador aceita planilhas nos formatos suportados e mostra uma prévia antes da aplicação. Revise mapeamento, erros, conflitos e entidades que serão criadas. Importar exige confirmação. A revisão avisa quando faltam colunas ou quando há contatos com o mesmo nome sem CPF ou CNPJ, e o resultado informa o que foi gravado; não corrija fixtures ou dados para ocultar inconsistências.
 
 Exportações administrativas geram arquivos locais. Revise o conteúdo antes de compartilhá-lo, pois pode conter dados pessoais ou processuais.
 
@@ -179,6 +179,8 @@ A cópia só restaura na mesma instalação. Se o computador se perder, ela sozi
 Depois de restaurar, o ATRIUM informa os documentos que voltaram sem o arquivo e os arquivos que ficaram sem registro. Também volta a buscar no DJEN as publicações desde a data da cópia, em até 60 dias.
 
 As cópias também ficam guardadas na pasta de dados. Em **Configurações → Sistema → Cópias de segurança**, o administrador principal vê a lista, exclui as que não precisa mais e pode definir um prazo de guarda. Sem prazo definido, nada é excluído. Com prazo, as três cópias mais recentes sempre ficam. Dados excluídos do acervo continuam nas cópias antigas até que elas saiam.
+
+Se o acervo não abrir, a tela oferece ao administrador o diagnóstico e, ao administrador principal, também as cópias de segurança e a restauração. O arquivo que não abriu é guardado antes da troca.
 
 Não restaure backup desconhecido. Faça uma cópia da pasta de dados antes de atualização ou recuperação.
 

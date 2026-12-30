@@ -5,7 +5,8 @@ import path from 'node:path';
 import { generateTotp } from '../lib/security.mjs';
 import { freshTotp, startTestServer } from './helpers.mjs';
 
-const server = await startTestServer();
+// O roteiro cobre Financeiro, honorários e Assistente: roda com o plano que os inclui.
+const server = await startTestServer({ env: { ATRIUM_SENDA_UNLOCK_PRO_DEV: '1' } });
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ locale: 'pt-BR', viewport: { width: 1440, height: 900 } });
 await page.addInitScript(() => localStorage.setItem('atrium:ui:mode', 'classic'));
@@ -77,10 +78,9 @@ try {
     if (backdrop) backdrop.classList.add('hidden');
     window.Atrium.App.renderAll();
   });
-  try {
-    const tourSkip = page.locator('#tourSkipButton');
-    if (await tourSkip.isVisible()) await tourSkip.click();
-  } catch {}
+  // O tour abre depois da carga, em instante que varia: é fechado sempre que aparecer sobre a tela.
+  const tourSkip = page.locator('#productTour [data-tour-skip]');
+  await page.addLocatorHandler(tourSkip, () => tourSkip.click());
 
   const brandBox = await page.locator('.brand').boundingBox();
   assert(brandBox, 'Identidade visual do JurisFlow ausente.');

@@ -1,42 +1,93 @@
-import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r40j.1';
+import { Store, isoDate, uid } from '../core/store.js?v=3.6.1-r41l.1';
 import { requestAuthUsers } from '../core/auth-users-request.js?v=3.5.0';
 import { resolveMemberIdList, matchMemberByName } from '../core/task-assignees.js?v=3.5.0';
 import { userInvolvedInProcess } from '../core/office-involvement.js?v=3.6.1-r40i.3';
 import { isAvatarDataUrl } from '../core/member-avatar.js?v=3.5.0';
 import { cleanCnj, formatCnj, isValidCnj, suggestCnjCorrection, describeCnj } from '../core/cnj.js?v=3.5.0';
-import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r35b.1';
+import { createProcessesV2Presenter, isEprocProcess } from '../views/ui-v2/processes-presenter.js?v=3.6.1-r42i.4';
 import { transitionPageContent, focusPageControl } from '../views/ui-v2/page-transition.js?v=3.5.0';
 import { iconSvg } from '../views/ui-v2/icons.js?v=3.5.0';
-import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.5.0';
+import { buildLegalTimeline } from '../core/legal-timeline.js?v=3.6.1-r42c.1';
 import { refreshProcessTriage, processTriageBadge } from '../core/process-triage.js?v=3.6.1-r28b.1';
 import { getOfficeDirectory, officeDirectoryLoaded, refreshOfficeDirectory } from '../core/office-directory.js?v=3.5.0';
 import { collectionKey, findLinkedProcess, isOfficeScopeItem, officeScopeItems, reachableFrom } from '../core/office-scope.js?v=3.6.1-r40i.3';
 import { activeIntimations } from '../core/publication-scope.js?v=3.5.0';
+import { PROCESS_FINANCE_FORM_FIELDS, chargesFeesAgain, expectedFees, financeBlockReason, financeWriteBlock, hasOwnRequisition, hasProcessFinance, hasRequisition, requisitionStatusOf, requisitionToSave, requisitionValueUnconfirmed, successFees } from '../core/plan-access.js?v=3.6.1-r42c.1';
+import { doubleCountAdvice, keepAmountsTogether, mixedFeeParts, percent, reais, requisitionPrevailsNotice } from '../core/mixed-fees.js?v=3.6.1-r42j.6';
 const plural = (count, singular, pluralForm) => `${count} ${Number(count) === 1 ? singular : pluralForm}`;
+
+const FINANCE_SUMMARY_MESSAGE = 'Seu perfil vê o resumo financeiro deste processo. Os demais dados só podem ser alterados por quem acompanha o caso.';
 
 export const PROCESS_PAGE_SIZES = Object.freeze([25, 100, 500, 1000]);
 export const PROCESS_DEFAULT_PAGE_SIZE = 25;
+
+const INVALID_AMOUNTS_MESSAGE = 'Informe valores financeiros válidos, não negativos e percentual entre 0 e 100.';
+
+/** Vazio vira `null`; valor inválido, `undefined`. */
+function parseOptionalNumber(value, { percentage = false } = {}) {
+  if (value === '' || value === null || value === undefined) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || (percentage && number > 100)) return undefined;
+  return number;
+}
+
+const FINANCE_AMOUNTS = Object.freeze(['feePercentage', 'feeAmount', 'feeMonthly', 'requisitionAmount']);
+
+/** Os valores de honorários e requisição do formulário, ou `null` se algum for inválido. */
+function parseFinanceAmounts(data) {
+  const amounts = {
+    feePercentage: parseOptionalNumber(data.feePercentage, { percentage: true }),
+    feeAmount: parseOptionalNumber(data.feeAmount),
+    feeMonthly: parseOptionalNumber(data.feeMonthly),
+    requisitionAmount: parseOptionalNumber(data.requisitionAmount)
+  };
+  return Object.values(amounts).includes(undefined) ? null : amounts;
+}
 
 function processTotalPages(total, size) {
   const safeSize = PROCESS_PAGE_SIZES.includes(size) ? size : PROCESS_DEFAULT_PAGE_SIZE;
   return Math.max(1, Math.ceil((Number(total) || 0) / safeSize));
 }
 
-function ensureCnjHint(documentRef, field) {
+/** Aviso ao lado do campo, anunciado pelo leitor de tela. `key` é o nome em `dataset`. */
+function ensureFieldHint(documentRef, field, key) {
   if (!documentRef || !field) return null;
 
   const container = field.closest?.('.field') || field.parentElement;
   if (!container) return null;
-  let hint = container.querySelector('[data-cnj-hint]');
+  const attribute = `data-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
+  let hint = container.querySelector(`[${attribute}]`);
   if (!hint) {
     hint = documentRef.createElement('small');
     hint.className = 'field-note';
-    hint.dataset.cnjHint = '';
+    hint.dataset[key] = '';
     hint.setAttribute('role', 'status');
     hint.setAttribute('aria-live', 'polite');
     container.appendChild(hint);
   }
   return hint;
+}
+
+/** Espera do aviso de honorários enquanto a pessoa digita, a mesma do lançamento no Financeiro. */
+export const FEE_HINT_PAUSE = 600;
+
+/**
+ * Escreve um aviso que cita o que está sendo digitado. Durante a digitação, espera a pausa, para que o texto não mude a cada
+ * tecla nem se repita no leitor de tela. Uma escolha (tipo, situação) o atualiza na hora, e texto igual não é escrito de novo.
+ */
+function hintWriter(hint, later) {
+  let timer = null;
+  return ([text, attention = false], typing) => {
+    clearTimeout(timer);
+    const [content, state] = [keepAmountsTogether(text), attention ? 'attention' : ''];
+    if (hint.textContent === content && (hint.dataset.state || '') === state) return;
+    const write = () => {
+      hint.textContent = content;
+      hint.dataset.state = state;
+    };
+    if (typing) timer = later(write, FEE_HINT_PAUSE);
+    else write();
+  };
 }
 
 const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
@@ -76,6 +127,7 @@ export function propagateProcessClient(state, process, previousClient = '') {
 export function createProcessesFeature({
   store = Store,
   documentRef = globalThis.document,
+  windowRef = globalThis.window,
   normalizeText,
   escapeHtml,
   formatDate,
@@ -100,6 +152,7 @@ export function createProcessesFeature({
   exportJson,
   onSyncEproc,
   confirmProcessDeletion = number => globalThis.prompt?.(`Para excluir o processo ${number}, digite o número completo:`) || '',
+  later = (write, pause) => setTimeout(write, pause),
   requestProcessReenable = () => globalThis.prompt?.('Digite o número CNJ cuja descoberta automática deve ser reativada:') || ''
 } = {}) {
   let initialized = false;
@@ -113,6 +166,28 @@ export function createProcessesFeature({
   const processAccessKeys = new Map();
   // Chaves legadas já migradas ao cofre nesta sessão; evita POST repetido.
   const migratedAccessKeyProcesses = new Set();
+  /** Perfil que recebe só o resumo financeiro do processo (`financeSummary`, posto pelo servidor): o resto não seria gravado. */
+  const summaryRefused = item => {
+    const current = item?.financeSummary ? item : (store.state?.processes || []).find(entry => entry?.id === item?.id && entry.financeSummary);
+    if (current) showToast?.(FINANCE_SUMMARY_MESSAGE, 'warning');
+    return Boolean(current);
+  };
+  /**
+   * Honorários e requisições que o servidor não gravaria não são pedidos: o motivo ocupa o lugar deles. Valor já
+   * cadastrado continua à vista, só para consulta.
+   */
+  const withFinanceAccess = (fields, defaults) => {
+    const reason = financeBlockReason(windowRef);
+    if (!reason) return fields;
+    const readable = hasProcessFinance(defaults);
+    const isFinance = field => PROCESS_FINANCE_FORM_FIELDS.includes(field.name);
+    const first = fields.findIndex(isFinance);
+    const notice = { name: 'financeNotice', type: 'notice', full: true, label: readable ? `${reason} Os valores já cadastrados aparecem só para consulta.` : reason };
+    return fields.flatMap((field, index) => [
+      ...(index === first ? [notice] : []),
+      ...(isFinance(field) ? (readable ? [{ ...field, disabled: true }] : []) : [field])
+    ]);
+  };
   let currentPage = 1;
   let pageSize = PROCESS_DEFAULT_PAGE_SIZE;
   let lastFilteredTotal = 0;
@@ -457,7 +532,10 @@ export function createProcessesFeature({
       if (resetPage) currentPage = 1;
       // Avatar do responsável: a lista pré-carrega o diretório; o clique no processo aguarda o cache.
       if (!teamDirectoryAt) void refreshTeamDirectory();
-      if (!officeDirectoryLoaded()) void refreshOfficeDirectory().then(() => this.render());
+      // Só redesenha se o diretório trouxe alguém: sem sessão ele nunca carrega, e a lista se redesenharia sem parar.
+      if (!officeDirectoryLoaded()) {
+        void refreshOfficeDirectory().then(directory => { if (directory.users.length || directory.teams.length) this.render(query); });
+      }
       const needle = normalizeText(query);
       const allProcesses = Array.isArray(store.state.processes) ? store.state.processes : [];
       const suppressions = processSuppressions(store.state);
@@ -502,10 +580,10 @@ export function createProcessesFeature({
         const registeredDate = item.registeredAt || item.createdAt;
         let feeBadge = '';
         if (item.feeAmount && Number(item.feeAmount) > 0) {
-          feeBadge = `<span class="fee-chip fixo">Valor: R$ ${Number(item.feeAmount).toLocaleString('pt-BR')}</span>`;
+          feeBadge = `<span class="fee-chip fixo">Valor: ${reais(item.feeAmount)}</span>`;
         } else if (item.feePercentage && Number(item.feePercentage) > 0) {
           const feeStatusClass = ['quitado', 'repassado', 'em_dia'].includes(item.feeStatus) ? 'fee-status-paid' : item.feeStatus === 'pendente' ? 'fee-status-pending' : 'fee-status-waiting';
-          feeBadge = `<span class="fee-chip ${escapeHtml(item.feeType || 'exito')}">${escapeHtml(item.feePercentage)}% êxito<span class="fee-status-badge ${feeStatusClass}">${escapeHtml(item.feeStatus || 'regular')}</span></span>`;
+          feeBadge = `<span class="fee-chip ${escapeHtml(item.feeType || 'exito')}">${escapeHtml(percent(item.feePercentage))} êxito<span class="fee-status-badge ${feeStatusClass}">${escapeHtml(item.feeStatus || 'regular')}</span></span>`;
         } else if (item.feeType && item.feeType !== 'exito' && item.feeType !== 'none') {
           const feeStatusClass = ['quitado', 'repassado', 'em_dia'].includes(item.feeStatus) ? 'fee-status-paid' : item.feeStatus === 'pendente' ? 'fee-status-pending' : 'fee-status-waiting';
           feeBadge = `<span class="fee-chip ${escapeHtml(item.feeType)}">${escapeHtml(item.feeType.toUpperCase())}<span class="fee-status-badge ${feeStatusClass}">${escapeHtml(item.feeStatus || 'regular')}</span></span>`;
@@ -522,7 +600,7 @@ export function createProcessesFeature({
         <tr data-process-id="${escapeHtml(item.id)}" tabindex="0">
           <td>
             <strong>${escapeHtml(item.number || item.protocol || 'Sem número')}</strong>
-            <small>${item.secrecy ? 'Segredo de justiça' : 'Consulta pública'}${item.caseFolder ? ` · ${escapeHtml(item.caseFolder)}` : ''}</small>
+            <small>${item.secrecy ? 'Segredo de justiça' : item.financeSummary ? 'Resumo financeiro' : 'Consulta pública'}${item.caseFolder ? ` · ${escapeHtml(item.caseFolder)}` : ''}</small>
             ${nbChip}
           </td>
           <td>
@@ -803,7 +881,7 @@ export function createProcessesFeature({
 
     async deleteProcess(item) {
       const number = String(item?.number || item?.protocol || '').trim();
-      if (!item?.id || !number) return false;
+      if (!item?.id || !number || summaryRefused(item)) return false;
       const confirmation = String(await confirmProcessDeletion(number) || '').trim();
       if (confirmation !== number) {
         showToast?.('Exclusão cancelada: o número informado não confere.', 'error');
@@ -1570,7 +1648,7 @@ export function createProcessesFeature({
         store.adoptServerRevision(payload.revision);
         showToast?.('Equipe e acesso do processo atualizados.', 'success');
         getPresenter().close?.();
-        this.render();
+        this.render(byId('processSearch')?.value || '');
         return true;
       } catch (error) {
         console.warn('[processes] Atribuição processual:', error.message);
@@ -1595,19 +1673,24 @@ export function createProcessesFeature({
       const actionTypes = (store.state.configuration?.actionTypes || []).map(item => ({ value: item.name, label: item.name }));
       const actionGroups = (store.state.configuration?.actionGroups || []).map(item => ({ value: item.name, label: item.name }));
       const summary = getProcessSummary(defaults);
-      const summaryHtml = defaults.id ? `<section class="process-summary-card" data-process-summary>
+      // Resumo financeiro: vara, etapa e andamentos não chegam a este perfil, e mostrá-los vazios pareceria falta de cadastro.
+      const financeOnly = Boolean(defaults.id && defaults.financeSummary);
+      const summaryHtml = financeOnly ? `<section class="process-summary-card" data-process-summary>
+        <div class="process-summary-heading"><div><span>Resumo financeiro do processo</span><strong>${escapeHtml(defaults.number || 'Processo sem número')}</strong></div><small>${escapeHtml(defaults.client || 'Cliente não informado')}</small></div>
+        <p>${escapeHtml(FINANCE_SUMMARY_MESSAGE)}</p>
+      </section>` : defaults.id ? `<section class="process-summary-card" data-process-summary>
         <div class="process-summary-heading"><div><span>Resumo rápido do processo</span><strong>${escapeHtml(summary.processNumber || 'Processo sem número')}</strong></div><small>${escapeHtml(defaults.client || 'Cliente não informado')} · ${escapeHtml(defaults.court || 'Órgão não informado')}</small></div>
         <div class="process-summary-metrics">
           <div><strong>${summary.openTasks}</strong><span>Tarefas abertas</span></div>
           <div><strong>${summary.linkedIntimations}</strong><span>Intimações</span></div>
-          <div><strong>${escapeHtml(formatMinutes(summary.timeMinutes))}</strong><span>Tempo apontado</span></div>
+          <div><strong>${escapeHtml(formatMinutes(summary.timeMinutes) || '0m')}</strong><span>Tempo apontado</span></div>
           <div><strong>${summary.nextDeadline ? escapeHtml(formatDate(summary.nextDeadline)) : '—'}</strong><span>Próximo prazo</span></div>
         </div>
         <p><b>Último andamento:</b> ${escapeHtml(defaults.lastMovement || 'Ainda não informado.')} ${defaults.lastMovementAt ? `· ${escapeHtml(formatDate(defaults.lastMovementAt))}` : ''}</p>
       </section>` : '';
 
       // A consulta assistida só existe no TJRS: em processo de outro tribunal ela só atrapalha.
-      const showTjrsAssist = !defaults.id || /^\d{13}821\d{4}$/.test(String(defaults.number || '').replace(/\D/g, ''));
+      const showTjrsAssist = !financeOnly && (!defaults.id || /^\d{13}821\d{4}$/.test(String(defaults.number || '').replace(/\D/g, '')));
       const tjrsAssistHtml = !showTjrsAssist ? '' : `<section class="process-tjrs-assist" aria-labelledby="processTjrsAssistHeading">
         <div><span>Processo do TJRS</span><strong id="processTjrsAssistHeading">Dados pela varredura do eproc com A1</strong><p>A chave abaixo só é necessária em processo com segredo de justiça.</p></div>
         <div class="process-tjrs-assist-key">
@@ -1617,7 +1700,7 @@ export function createProcessesFeature({
         </div>
       </section>`;
 
-      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', [
+      const fields = [
         { name: 'number', label: 'Número CNJ', full: true, placeholder: '0000000-00.0000.8.21.0000' },
         { name: 'oldNumber', label: 'Número antigo / físico', placeholder: 'Ex: 029/1.12.0001234-5' },
         { name: 'originNumbers', label: 'Números anteriores / origem', full: true, placeholder: 'CNJ anterior separado por ponto e vírgula' },
@@ -1645,19 +1728,20 @@ export function createProcessesFeature({
         { name: 'lastMovement', label: 'Último andamento', type: 'textarea', full: true },
         { name: 'feeType', label: 'Tipo de honorários', type: 'select', options: [{value:'',label:'Não definido'},{value:'exito',label:'Êxito (Quota Litis %)'},{value:'fixo',label:'Fixo (Pró-labore)'},{value:'misto',label:'Misto (Fixo + Êxito)'},{value:'mensal',label:'Mensalidade (Partido)'},{value:'horas',label:'Cobrança por Hora'}] },
         { name: 'feePercentage', label: 'Percentual de êxito (%)', type: 'number', placeholder: 'Ex: 30' },
-        { name: 'feeAmount', label: 'Valor fixo / causa (R$)', type: 'number', placeholder: 'Ex: 5000' },
-        { name: 'feeMonthly', label: 'Valor mensal (R$)', type: 'number', placeholder: 'Ex: 1500' },
+        { name: 'feeAmount', label: 'Valor fixo / causa (R$)', type: 'number', placeholder: 'Ex: 5000', note: 'No Misto, só a parte fixa: o êxito vem do percentual.' },
+        { name: 'feeMonthly', label: 'Valor mensal (R$)', type: 'number', placeholder: 'Ex: 1500', note: 'No Misto, soma à parte fixa e ao êxito.' },
         { name: 'caseValue', label: 'Valor da causa (R$)', type: 'number', step: '0.01', placeholder: 'Ex: 45000.00' },
         { name: 'feeStatus', label: 'Situação dos honorários', type: 'select', options: [{value:'em_dia',label:'Em dia / Regular'},{value:'aguardando_exito',label:'Aguardando êxito processual'},{value:'pendente',label:'Pendente / Cobrança'},{value:'quitado',label:'Quitado'},{value:'repassado',label:'Quitado (compatibilidade legada)'}] },
         { name: 'requisitionType', label: 'Requisição judicial (RPV / Alvará)', type: 'select', options: [{value:'',label:'Nenhuma requisição ativa'},{value:'rpv_federal',label:'RPV Federal (TRF4)'},{value:'precatorio_federal',label:'Precatório Federal (TRF4)'},{value:'alvara_estadual',label:'Alvará Judicial Estadual (TJRS)'},{value:'alvara_trabalhista',label:'Alvará Trabalhista (TRT4)'}] },
         { name: 'requisitionAmount', label: 'Valor bruto requisitado (R$)', type: 'number', placeholder: 'Ex: 45000' },
         { name: 'requisitionBank', label: 'Banco depositário', type: 'select', options: [{value:'',label:'Não definido'},{value:'bb',label:'Banco do Brasil'},{value:'cef',label:'Caixa Econômica Federal'},{value:'banrisul',label:'Banrisul'},{value:'outro',label:'Outro banco'}] },
-        { name: 'requisitionStatus', label: 'Status da requisição', type: 'select', options: [{value:'requisitado',label:'Requisitado / Expedido'},{value:'aguardando_deposito',label:'Aguardando Depósito Bancário'},{value:'disponivel_saque',label:'Disponível para Saque / Levantamento'},{value:'repassado',label:'Pago e Repassado ao Cliente'}] },
+        { name: 'requisitionStatus', label: 'Status da requisição', type: 'select', options: [{value:'',label:'Não definido'},{value:'requisitado',label:'Requisitado / Expedido'},{value:'aguardando_deposito',label:'Aguardando Depósito Bancário'},{value:'disponivel_saque',label:'Disponível para Saque / Levantamento'},{value:'repassado',label:'Pago e Repassado ao Cliente'}] },
         { name: 'feeNotes', label: 'Condições de pagamento e faturamento', type: 'textarea', full: true },
         { name: 'secrecy', label: 'Visibilidade', type: 'select', options: [{value:'false',label:'Consulta pública'},{value:'true',label:'Segredo de justiça'}] },
         { name: 'monitoring', label: 'Monitoramento', type: 'select', options: [{value:'active',label:'Monitorando'},{value:'attention',label:'Precisa de atenção'}] },
         { name: 'notes', label: 'Anotações gerais', type: 'textarea', full: true }
-      ], {
+      ];
+      openModal?.('process', defaults.id ? 'Editar processo' : 'Cadastrar processo', 'Carteira processual', withFinanceAccess(financeOnly ? fields.filter(({ name }) => PROCESS_FINANCE_FORM_FIELDS.includes(name)) : fields, defaults), {
         secrecy: false,
         monitoring: 'active',
         feeStatus: 'em_dia',
@@ -1666,8 +1750,17 @@ export function createProcessesFeature({
         risk: 'provavel',
         registeredAt: defaults.registeredAt || (defaults.createdAt ? defaults.createdAt.slice(0, 10) : isoDate()),
         ...defaults,
+        requisitionStatus: requisitionStatusOf(defaults),
         secrecy: String(Boolean(defaults.secrecy))
       }, `${summaryHtml}${tjrsAssistHtml}`);
+      if (!financeWriteBlock(windowRef)) {
+        this.bindRequisitionStatus(defaults);
+        this.bindMixedFees(defaults);
+        this.bindRequisitionPrevails(defaults);
+      }
+      // Sem nenhum campo que este perfil possa gravar, o formulário é só consulta.
+      const submit = financeOnly && financeWriteBlock(windowRef) ? documentRef?.querySelector?.('#modalForm footer .button.gold') : null;
+      if (submit) submit.hidden = true;
       byId('processTjrsPreview')?.addEventListener('click', event => this.previewTjrsDraft(event.currentTarget));
       const numberField = byId('field-number');
       if (numberField) {
@@ -1692,9 +1785,151 @@ export function createProcessesFeature({
       });
     },
 
+    /**
+     * A situação só pode ser escolhida com requisição (tipo ou valor). Ao informar uma, começa em "Requisitado"; ao retirar,
+     * fica vazia. A que já estava gravada sem tipo nem valor (registro antigo) pode ser mantida ou retirada.
+     */
+    bindRequisitionStatus(defaults) {
+      const field = name => byId(`field-${name}`);
+      const [type, amount, status] = ['requisitionType', 'requisitionAmount', 'requisitionStatus'].map(field);
+      if (!type || !amount || !status) return;
+      const informed = () => hasOwnRequisition({ requisitionType: type.value, requisitionAmount: amount.value });
+      const recorded = informed() ? '' : status.value;
+      const oldRequisition = !informed() && hasRequisition(defaults);
+      let present = informed();
+      let withRequisition = null;
+      let withoutRequisition = recorded;
+      let reviewCharge = () => {};
+      const apply = () => {
+        status.disabled = !present && !recorded && !oldRequisition;
+        for (const option of status.options || []) option.disabled = !present && !oldRequisition && !['', recorded].includes(option.value);
+      };
+      const sync = () => {
+        if (present === informed()) return;
+        if (present) withRequisition = status.value;
+        else withoutRequisition = status.value;
+        present = !present;
+        status.value = present ? withRequisition ?? (status.value || 'requisitado') : withoutRequisition;
+        apply();
+        reviewCharge();
+      };
+      apply();
+      type.addEventListener('change', sync);
+      amount.addEventListener('input', sync);
+
+      const feeStatus = field('feeStatus');
+      if (recorded !== 'repassado' || oldRequisition || !feeStatus) return;
+      // Aqui "Pago e Repassado" só quita os honorários. Cobrar de novo retira a quitação, à vista de quem edita; desfazer a devolve.
+      const fees = ['feeAmount', 'feeMonthly', 'feePercentage'];
+      const shown = () => Object.fromEntries(['feeStatus', ...fees].map(name => [name, field(name)?.value]));
+      const initial = shown();
+      let chosenByHand = false;
+      reviewCharge = () => {
+        if (present || chosenByHand) return;
+        status.value = chargesFeesAgain(initial, shown()) ? '' : recorded;
+      };
+      status.addEventListener('change', () => { chosenByHand ||= !present; });
+      feeStatus.addEventListener('change', reviewCharge);
+      for (const fee of fees) field(fee)?.addEventListener('input', reviewCharge);
+    },
+
+    /** O processo como ficaria ao salvar agora: a conta dos avisos do formulário é a que as telas vão mostrar. */
+    plannedProcess(defaults) {
+      const shown = Object.fromEntries(['feeType', 'requisitionType', 'requisitionStatus', ...FINANCE_AMOUNTS].map(name => [name, byId(`field-${name}`)])
+        .filter(([, element]) => element && !element.disabled).map(([name, element]) => [name, element.value]));
+      const process = { ...defaults, ...shown, ...parseFinanceAmounts(shown) };
+      return { ...process, ...requisitionToSave(process, defaults) };
+    },
+
+    /**
+     * Informar a requisição de um processo que já tem êxito em valor muda o previsto: passa a valer o percentual sobre ela.
+     * O aviso ao lado do valor da requisição é o mesmo do Financeiro. Trocar o tipo dos honorários é outra decisão, já à vista.
+     */
+    bindRequisitionPrevails(defaults) {
+      const field = name => byId(`field-${name}`);
+      const [type, requisition] = ['feeType', 'requisitionAmount'].map(field);
+      const hint = type && ensureFieldHint(documentRef, requisition, 'requisitionPrevails');
+      if (!hint) return;
+      const initialType = type.value;
+      const show = hintWriter(hint, later);
+      const review = event => {
+        const text = type.value === initialType ? requisitionPrevailsNotice(defaults, this.plannedProcess(defaults)) : '';
+        show([text, Boolean(text)], event?.type === 'input');
+      };
+      for (const element of [type, field('requisitionType'), field('requisitionStatus')]) element?.addEventListener('change', review);
+      for (const element of [requisition, field('feePercentage'), field('feeAmount'), field('feeMonthly')]) element?.addEventListener('input', review);
+    },
+
+    /**
+     * O lançamento de êxito guarda em "Valor fixo" o valor calculado pelo percentual. No misto, que soma os dois, ele contaria
+     * duas vezes. Com o valor da requisição informado, só sai do campo o que é o percentual sobre ela. Sem ele, não há como
+     * saber: o valor sai, e o aviso diz qual era. Volta se a pessoa desistir ou apagar o percentual, e o que ela digitar fica.
+     * Todo misto que soma parte fixa e êxito mostra a conta ao lado do campo, também ao reabrir o processo.
+     */
+    bindMixedFees(defaults) {
+      const field = name => byId(`field-${name}`);
+      const [type, amount, percentage, requisition] = ['feeType', 'feeAmount', 'feePercentage', 'requisitionAmount'].map(field);
+      if (!type || !amount || !percentage) return;
+      const recorded = amount.value;
+      const value = reais(recorded);
+      const hint = ensureFieldHint(documentRef, amount, 'mixedFees');
+      const oldRequisition = String(defaults.requisitionAmount ?? '').trim() ? 0 : Number(defaults.rpvAmount) || 0;
+      const isShare = (gross, rate) => gross > 0 && rate > 0 && Math.abs(gross * rate / 100 - Number(recorded)) < 0.006;
+      let removed = false;
+      // Só o valor que veio de um processo de êxito pode ser o êxito calculado.
+      let touched = defaults.feeType !== 'exito' || !(Number(recorded) > 0);
+      let changing = false;
+      const change = next => {
+        changing = true;
+        amount.value = next;
+        amount.dispatchEvent?.(new Event('input', { bubbles: true }));
+        changing = false;
+      };
+      const showHint = hint && hintWriter(hint, later);
+      const planned = () => this.plannedProcess(defaults);
+      /** O valor que alguém informou na requisição, como ficaria ao salvar: retirá-la também tira o do campo antigo. */
+      const informedRequisition = () => Number(String(requisition?.value ?? '').trim() || planned().rpvAmount) || 0;
+      const describe = ({ calculated, remove, rate }) => {
+        const process = planned();
+        const success = successFees(process);
+        const parcels = Array.isArray(process.feeInstallments) && process.feeInstallments.length > 0;
+        const parts = mixedFeeParts(process).join(' + ');
+        const becomes = defaults.feeType === 'misto' ? 'é' : 'passa a';
+        const total = parcels ? 'O previsto continua sendo a soma das parcelas.'
+          : !success ? `Sem o valor da requisição, o percentual ainda não entra no previsto, que ${becomes} ${reais(expectedFees(process))}.`
+          : requisitionValueUnconfirmed(process) ? `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}, que pode ser o valor da causa. Confirme o valor da requisição.`
+          : `O previsto ${becomes} ${reais(expectedFees(process))}: ${parts}.`;
+        if (touched) return !parcels && success && Number(amount.value) > 0 ? [total] : [''];
+        // Sem êxito na conta, nada está somado duas vezes. O conselho é o mesmo do contrato e do recibo.
+        if (!remove) return !success && !parcels ? [''] : [`Mantivemos ${value} como parte fixa, porque não é ${percent(rate)} da requisição. ${total} Se ${value} for o êxito, ${parcels ? '' : 'ele está somado duas vezes: '}${doubleCountAdvice(process)}.`, true];
+        if (!calculated) return [`Retiramos ${value} deste campo, porque pode ser o êxito calculado. ${total} Se for a parte fixa, digite o valor de novo.`, true];
+        return success && !parcels ? [`Retiramos ${value} deste campo: é o êxito calculado, que o percentual já soma.`] : [`Retiramos ${value} deste campo: é o êxito calculado. ${total}`, true];
+      };
+      const review = event => {
+        const rate = Number(percentage.value);
+        const gross = informedRequisition();
+        const sums = type.value === 'misto' && rate > 0;
+        const calculated = isShare(gross, rate) || isShare(Number(defaults.requisitionAmount) || oldRequisition, Number(defaults.feePercentage));
+        const remove = sums && (calculated || !(gross > 0));
+        if (!touched && remove !== removed) {
+          removed = remove;
+          change(remove ? '' : recorded);
+        }
+        showHint?.(sums ? describe({ calculated, remove, rate }) : [''], event?.type === 'input');
+      };
+      amount.addEventListener('input', event => {
+        if (changing) return;
+        touched = true;
+        review(event);
+      });
+      for (const element of [type, field('requisitionType'), field('requisitionStatus')]) element?.addEventListener('change', review);
+      for (const element of [percentage, requisition, field('feeMonthly')]) element?.addEventListener('input', review);
+      review();
+    },
+
     updateCnjAssist() {
       const numberField = byId('field-number');
-      const hint = ensureCnjHint(documentRef, numberField);
+      const hint = ensureFieldHint(documentRef, numberField, 'cnjHint');
       if (!numberField || !hint) return;
       hint.querySelector('[data-cnj-fix]')?.remove();
       const digits = cleanCnj(numberField.value);
@@ -1801,8 +2036,33 @@ export function createProcessesFeature({
       }
     },
 
+    /** Edição do resumo financeiro: parte do que está na tela e leva só honorários e requisição. */
+    saveProcessFinance(data, defaults) {
+      if (financeWriteBlock(windowRef)) {
+        showToast?.(financeBlockReason(windowRef), 'warning');
+        return null;
+      }
+      const amounts = parseFinanceAmounts(data);
+      if (!amounts) {
+        showToast?.(INVALID_AMOUNTS_MESSAGE, 'error');
+        return null;
+      }
+      const stored = (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) || defaults;
+      const informed = { ...data, ...amounts };
+      const record = {
+        ...stored,
+        ...Object.fromEntries(PROCESS_FINANCE_FORM_FIELDS.filter(field => Object.hasOwn(informed, field)).map(field => [field, informed[field]])),
+        updatedAt: new Date().toISOString()
+      };
+      Object.assign(record, requisitionToSave(record, stored));
+      store.upsert('processes', record);
+      store.audit('Processo atualizado', `${record.number || 'sem número'} · honorários e requisição`, { type: 'process', id: record.id });
+      return record;
+    },
+
     saveProcess(data, defaults = {}) {
       const editing = Boolean(defaults.id);
+      if (editing && defaults.financeSummary) return this.saveProcessFinance(data, defaults);
       const accessKey = cleanAccessKey(data.accessKey || data.chaveAcesso || byId('field-accessKey')?.value);
       // Número CNJ de 20 dígitos: DV conferido, duplicidade bloqueada e formato
       // oficial garantido. Números antigos/provisórios (menos de 20 dígitos)
@@ -1856,19 +2116,10 @@ export function createProcessesFeature({
       const assistedDraft = !editing && pendingTjrsDraft && normalizeCnj(pendingTjrsDraft.number) === normalizeCnj(data.number)
         ? structuredClone(pendingTjrsDraft)
         : {};
-      const parseOptionalNumber = (value, { percentage = false } = {}) => {
-        if (value === '' || value === null || value === undefined) return null;
-        const number = Number(value);
-        if (!Number.isFinite(number) || number < 0 || (percentage && number > 100)) return undefined;
-        return number;
-      };
-      const feePercentage = parseOptionalNumber(data.feePercentage, { percentage: true });
-      const feeAmount = parseOptionalNumber(data.feeAmount);
-      const feeMonthly = parseOptionalNumber(data.feeMonthly);
-      const requisitionAmount = parseOptionalNumber(data.requisitionAmount);
+      const amounts = parseFinanceAmounts(data);
       const caseValue = parseOptionalNumber(data.caseValue);
-      if ([feePercentage, feeAmount, feeMonthly, requisitionAmount, caseValue].includes(undefined)) {
-        showToast?.('Informe valores financeiros válidos, não negativos e percentual entre 0 e 100.', 'error');
+      if (!amounts || caseValue === undefined) {
+        showToast?.(INVALID_AMOUNTS_MESSAGE, 'error');
         return null;
       }
       const preservedEprocDetails = safeDefaults.eprocDetails && typeof safeDefaults.eprocDetails === 'object'
@@ -1894,10 +2145,7 @@ export function createProcessesFeature({
         ...assistedDraft,
         ...safeDefaults,
         ...safeData,
-        feePercentage,
-        feeAmount,
-        feeMonthly,
-        requisitionAmount,
+        ...amounts,
         caseValue,
         ...(preservedEprocDetails ? { eprocDetails: preservedEprocDetails } : {}),
         ...(preservedStructuredParties ? { structuredParties: preservedStructuredParties } : {}),
@@ -1908,6 +2156,16 @@ export function createProcessesFeature({
         responsibleUserIds,
         updatedAt: new Date().toISOString()
       };
+      // Campo que o formulário não pediu continua como está no acervo, sem virar uma alteração que o servidor recusaria.
+      if (financeWriteBlock(windowRef)) {
+        const stored = editing ? (store.state?.processes || []).find(item => item?.id === defaults.id && collectionKey(item) === collectionKey(defaults)) : null;
+        for (const field of PROCESS_FINANCE_FORM_FIELDS) {
+          if (stored?.[field] === undefined) delete record[field];
+          else record[field] = stored[field];
+        }
+      } else {
+        Object.assign(record, requisitionToSave(record, defaults));
+      }
       store.upsert('processes', record);
 
       propagateProcessClient(store.state, record, defaults.client);
@@ -1927,7 +2185,7 @@ export function createProcessesFeature({
      * origem interna explícita, sem criar coleção, rota, prazo ou ciência judicial.
      */
     openMovementModal(item) {
-      if (!item?.id || typeof openModal !== 'function') return false;
+      if (!item?.id || typeof openModal !== 'function' || summaryRefused(item)) return false;
       const currentUser = globalThis.KellerAuth?.currentUser || {};
       openModal('processMovement', 'Novo andamento', 'Registro manual do escritório', [
         { name: 'date', label: 'Data do andamento', type: 'date', required: true },
@@ -2282,7 +2540,7 @@ function mergeExternalProcess(existing, incoming) {
   const officialFields = new Set(['court', 'actionType', 'subject', 'datajudAlias', 'collectedAt']);
   const authoritativeExternal = /DataJud|CNJ/i.test(String(external.source || ''));
   for (const [field, value] of Object.entries(external)) {
-    if (!meaningful(value) || ['lastMovement', 'lastMovementAt', 'movements', 'monitoredTermIds', 'source'].includes(field)) continue;
+    if (!meaningful(value) || ['lastMovement', 'lastMovementAt', 'movements', 'monitoredTermIds', 'source', 'economicValueIsCaseValue'].includes(field)) continue;
     if (['id', 'externalId', 'number'].includes(field)) {
       if (!meaningful(merged[field])) merged[field] = value;
     } else if (field === 'datajudUpdatedAt') {
@@ -2293,6 +2551,9 @@ function mergeExternalProcess(existing, incoming) {
       merged[field] = value;
     }
   }
+  // Valor que chega sem requisição junto é o da causa: não pode virar requisição em processo que só tem a situação.
+  if (meaningful(external.economicValue) && !meaningful(current.economicValue)
+    && (external.economicValueIsCaseValue === true || !meaningful(external.requisitionStatus))) merged.economicValueIsCaseValue = true;
   merged.number = formatProcessNumber(external.number || current.number) || String(external.number || current.number || '').trim();
   const source = mergeSources(current.source, external.source);
   if (source) merged.source = source;

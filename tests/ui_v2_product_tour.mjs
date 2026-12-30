@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { freshTotp, postJson, startTestServer } from './helpers.mjs';
-import { generateTotp } from '../lib/security.mjs';
 import { buildTourSteps, shouldStartTour } from '../js/core/product-tour-steps.js';
 import { placeTourCard } from '../js/components/product-tour.js';
 import { HOW_TO, TOTP_SLIDES } from '../js/core/setup-how-to.js';
@@ -43,14 +42,14 @@ const server = await startTestServer({ env: { BETA_DISABLE_AUTOMATIONS: 'true', 
 const browser = await chromium.launch({ headless: true });
 try {
   const setup = await (await postJson(`${server.baseUrl}/api/auth/setup`, { username: 'titular_tour', displayName: 'Titular Teste', password: PASSWORD })).json();
-  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: generateTotp(setup.manualSecret) });
+  const verified = await postJson(`${server.baseUrl}/api/auth/setup/verify`, { setupToken: setup.setupToken, code: await freshTotp(setup.manualSecret) });
   const adminCookie = verified.headers.get('set-cookie').split(';')[0];
   const adminCsrf = (await verified.json()).csrfToken;
   const registered = await (await postJson(`${server.baseUrl}/api/auth/register`, { username: 'membro_tour', displayName: 'Membro Teste', email: 'membro.tour@example.test', password: PASSWORD, officeRoleId: 'associate' }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf })).json();
   await postJson(`${server.baseUrl}/api/auth/register/verify`, { setupToken: registered.setupToken, code: await freshTotp(registered.manualSecret) });
   const listedUsers = await (await (await fetch(`${server.baseUrl}/api/auth/users`, { headers: { Cookie: adminCookie } })).json());
   const memberUser = listedUsers.users.find(user => user.username === 'membro_tour');
-  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PASSWORD, code: generateTotp(setup.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
+  await postJson(`${server.baseUrl}/api/auth/users/manage`, { userId: memberUser.id, status: 'active', password: PASSWORD, code: await freshTotp(setup.manualSecret) }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
   const login = await postJson(`${server.baseUrl}/api/auth/login`, { username: 'membro_tour', password: PASSWORD, code: await freshTotp(registered.manualSecret) });
   assert.equal(login.status, 200);
   const memberCookie = login.headers.get('set-cookie').split(';')[0];

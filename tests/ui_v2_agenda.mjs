@@ -132,8 +132,11 @@ try {
   assert.deepEqual(await page.locator('#field-recurrenceFrequency option').evaluateAll(options => options.map(option => option.value)),
     ['', 'daily', 'weekly', 'monthly', 'yearly'], 'Repetição oferece diária, semanal, mensal e anual, com padrão sem repetição.');
   assert.equal(await page.locator('#field-recurrenceFrequency').inputValue(), '', 'Novo compromisso começa sem repetição.');
-  const locationBox = await page.locator('#field-location').boundingBox();
-  const sourceBox = await page.locator('#field-source').boundingBox();
+  // O painel ainda desliza ao abrir: os dois campos são medidos no mesmo instante.
+  const [locationBox, sourceBox] = await page.evaluate(() => ['field-location', 'field-source'].map(id => {
+    const { x, y, width } = document.getElementById(id).getBoundingClientRect();
+    return { x, y, width };
+  }));
   assert.ok(Math.abs(locationBox.y - sourceBox.y) <= 1, 'Local e origem ficam na mesma linha');
   assert.ok(locationBox.x + locationBox.width <= sourceBox.x, 'Campos sem sobreposição');
   await page.locator('#modalCancel').click();

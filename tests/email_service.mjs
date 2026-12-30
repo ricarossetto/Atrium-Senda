@@ -490,15 +490,6 @@ const server = await startTestServer({
 });
 const adminPassword = 'Senha-Segura-2026!';
 const collaboratorPassword = 'Colaborador-2026!';
-// users/manage exige step-up (F-19). Cada consumo precisa de um passo TOTP
-// estritamente crescente; o helper reserva dentro da janela ±1.
-let adminStepUsed = 0;
-function adminStepUpCode(secret) {
-  const current = Math.floor(Date.now() / 30000);
-  const step = Math.max(current - 1, adminStepUsed + 1);
-  adminStepUsed = step;
-  return generateTotp(secret, step);
-}
 
 try {
   // Testes sem autenticação (deve retornar 401)
@@ -593,7 +584,8 @@ try {
     userId: collabUser.id,
     status: 'active',
     password: adminPassword,
-    code: adminStepUpCode(setupData.manualSecret)
+    // O servidor recusa código de período já usado, e o cadastro do titular já usou o atual.
+    code: await freshTotp(setupData.manualSecret)
   }, { Cookie: adminCookie, 'X-CSRF-Token': adminCsrf });
   assert.equal(res.status, 200, 'Aprovação de colaborador falhou.');
 

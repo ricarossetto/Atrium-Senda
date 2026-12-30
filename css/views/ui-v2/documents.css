@@ -193,7 +193,8 @@ html[data-ui="v2"] .document-record-copy strong { color: var(--v2-color-foregrou
 html[data-ui="v2"] .document-record-copy span { margin-top: 3px; color: var(--v2-color-foreground-secondary); font-size: 12px; }
 html[data-ui="v2"] .document-record-copy small { margin-top: 2px; color: var(--v2-color-foreground-muted); font-size: 12px; }
 html[data-ui="v2"] .document-record-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--v2-space-2); max-width: 390px; }
-html[data-ui="v2"] .document-record-actions .button { min-height: 40px; padding-inline: 10px; font-size: 12px; }
+/* A ação passa para a linha de baixo em vez de encolher e cortar o rótulo. */
+html[data-ui="v2"] .document-record-actions .button { flex: 0 0 auto; max-width: 100%; min-height: 40px; padding-inline: 10px; font-size: 12px; }
 /* Sem espaço para o nome e as ações lado a lado, as ações descem para baixo do texto. */
 @container document-archive (max-width: 1100px) {
   html[data-ui="v2"] .document-record { grid-template-columns: 38px minmax(0, 1fr); }
@@ -403,6 +404,18 @@ html[data-ui="v2"] .doc-export-menu .doc-export-item .atrium-icon {
   height: 18px;
   color: var(--v2-color-muted-foreground);
 }
+html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice {
+  flex: 0 0 auto;
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: var(--v2-space-3) var(--v2-space-4);
+  box-sizing: border-box;
+  color: var(--v2-color-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* Vazio, o aviso não ocupa espaço, mas continua na página para o leitor de tela. */
+html[data-ui="v2"] #docGeneratorBackdrop .doc-preview-notice:empty { position: absolute; padding: 0; border: 0; }
 html[data-ui="v2"] .doc-preview-label {
   position: absolute;
   width: 1px;
@@ -541,7 +554,7 @@ html[data-ui="v2"] #docGeneratorBackdrop .doc-generator-modal > footer .button {
   html[data-ui="v2"] .document-upload-panel .button { min-height: 44px; }
   html[data-ui="v2"] .document-record { grid-template-columns: 36px minmax(0, 1fr); }
   html[data-ui="v2"] .document-record-actions { grid-column: 1 / -1; }
-  html[data-ui="v2"] .document-record-actions .button { flex: 1; min-height: 44px; }
+  html[data-ui="v2"] .document-record-actions .button { flex: 1 0 auto; min-height: 44px; }
   html[data-ui="v2"] .document-intelligence-panel > header { padding: var(--v2-space-3); }
   html[data-ui="v2"] .document-intelligence-panel > header .icon-button { min-width: 44px; min-height: 44px; }
   html[data-ui="v2"] .document-intelligence-body { max-height: 520px; padding: var(--v2-space-3); }

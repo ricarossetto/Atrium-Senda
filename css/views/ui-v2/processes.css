@@ -1029,6 +1029,21 @@ html[data-ui="v2"] .process-form-section .form-grid {
   gap: var(--v2-space-3);
 }
 
+/* Notas de tamanhos diferentes lado a lado não esticam os campos. Aviso ainda vazio não ocupa espaço, mas continua na
+   página para o leitor de tela anunciar o texto. */
+html[data-ui="v2"] .process-form-section .field:has(> .field-note) { align-self: start; }
+/* O aviso ao lado do valor da requisição também não estica o tipo dela, que não tem nota. */
+html[data-ui="v2"] .process-form-section .field:has(+ .field > [data-requisition-prevails]) { align-self: start; }
+html[data-ui="v2"] .process-form-section .field-note:empty { position: absolute; }
+/* Aviso que pede uma decisão antes de salvar: sai do cinza das notas ao lado. */
+html[data-ui="v2"] .process-form-section .field-note[data-state="attention"] {
+  padding: var(--v2-space-2) var(--v2-space-3);
+  color: var(--v2-color-foreground);
+  background: color-mix(in srgb, var(--v2-color-warning) 7%, var(--v2-color-surface));
+  border: 1px solid color-mix(in srgb, var(--v2-color-warning) 38%, var(--v2-color-border));
+  border-radius: var(--v2-radius-sm);
+}
+
 @media (max-width: 1180px) and (min-width: 1024px) {
   html[data-ui="v2"] #processTable th:nth-child(4),
   html[data-ui="v2"] #processTable td:nth-child(4) {
@@ -1142,6 +1157,12 @@ html[data-ui="v2"] .process-form-section .form-grid {
     padding-top: var(--v2-space-3) !important;
     padding-bottom: var(--v2-space-3) !important;
   }
+
+  /* "Monitoramento" é mais largo que a coluna dos rótulos: a coluna desta linha acompanha o texto. */
+  html[data-ui="v2"] #processTable tbody tr:not(.process-empty-row) .process-cell-monitoring {
+    grid-template-columns: minmax(max(76px, 26%), max-content) minmax(0, 1fr);
+  }
+  html[data-ui="v2"] #processTable tbody tr:not(.process-empty-row) .process-cell-monitoring::before { text-align: left; }
 
   html[data-ui="v2"] #processTable .process-cell-monitoring {
     padding-bottom: var(--v2-space-3) !important;

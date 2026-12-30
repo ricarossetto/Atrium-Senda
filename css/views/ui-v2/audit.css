@@ -351,8 +351,9 @@ html[data-ui="v2"] #view-audit :where(button, input):focus-visible {
     grid-template-columns: 1fr;
   }
 
+  /* Com o menu lateral aberto e pouca largura, quem cede é a busca: os botões ficam dentro do cartão. */
   html[data-ui="v2"] #view-audit .audit-actions {
-    grid-template-columns: minmax(220px, 1fr) auto auto;
+    grid-template-columns: minmax(140px, 1fr) auto auto;
   }
 }
 
