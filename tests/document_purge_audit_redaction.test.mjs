@@ -29,7 +29,11 @@ async function createConversation(server) {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     dataVersion: CURRENT_SCHEMA_VERSION,
     contacts: [{ id: 'c-r75c', name: 'Cliente Teste R75C' }],
-    processes: [{ id: 'p-r75c', number: '5000000-00.2026.8.21.0001', client: 'Cliente Teste R75C', contactId: 'c-r75c' }],
+    processes: [
+      { id: 'p-r75c', number: '5000000-00.2026.8.21.0001', client: 'Cliente Teste R75C', contactId: 'c-r75c' },
+      { id: 'p-r75c-2', number: '5000000-00.2026.8.21.0002', client: 'Cliente Teste R75C', contactId: 'c-r75c' },
+      { id: 'p-r75c-3', number: '5000000-00.2026.8.21.0003', client: 'Cliente Teste R75C', contactId: 'c-r75c' }
+    ],
     audit: [{
       id: 'aud-unrelated-r75c',
       at: '2026-12-20T10:00:00.000Z',
@@ -42,15 +46,15 @@ async function createConversation(server) {
   assert.equal(res.status, 200);
   let revision = (await res.json()).revision;
 
-  const upload = async originalName => {
+  const upload = async (originalName, ownerId = 'p-r75c') => {
     res = await postJson(`${server.baseUrl}/api/documents`, {
       revision,
       ownerType: 'process',
-      ownerId: 'p-r75c',
+      ownerId,
       originalName,
       mime: 'text/plain',
       documentDate: '2026-12-20',
-      contentBase64: Buffer.from('Conteúdo sintético R75C para derivar PDF.', 'utf8').toString('base64')
+      contentBase64: Buffer.from(`Conteúdo sintético R75C para derivar PDF (${ownerId}/${originalName}).`, 'utf8').toString('base64')
     }, auth.headers);
     assert.equal(res.status, 201, await res.clone().text());
     const body = await res.json();
@@ -169,6 +173,66 @@ test('R75B-AUD-01: purgar derivado e depois origem redige o nome da origem na en
     derivedEntry = findEntry(state.audit, 'PDF documental derivado', derived.id);
     assert.equal(derivedEntry.detail, `[documento removido:${derived.id}] · origem [documento removido:${source.id}]`);
     assert.deepEqual(state.documents, []);
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  });
+});
+
+function findEntryByDetail(audit, action, detail) {
+  return (audit || []).find(entry => entry.action === action && entry.detail === detail);
+}
+
+test('R75D-AUD-01: purgar nome idêntico em p1 redige p1 e preserva p2 ativo com e sem derivado', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const name = 'igual-r75d.txt';
+    const sourceP1 = await ctx.upload(name, 'p-r75c');
+    const derivedP1 = await ctx.derive(sourceP1.id);
+    const sourceP2 = await ctx.upload(name, 'p-r75c-2');
+    const derivedP2 = await ctx.derive(sourceP2.id);
+    const sourceP3 = await ctx.upload(name, 'p-r75c-3');
+
+    await ctx.purge(sourceP1.id);
+    const state = await ctx.state();
+    const purgedEntries = (state.audit || []).filter(entry => entry.documentId === sourceP1.id);
+    assert.ok(purgedEntries.length > 0);
+    for (const entry of purgedEntries) {
+      assert.equal(entry.detail.includes(name), false, 'Nome do documento purgado deve sair de suas entradas de auditoria.');
+    }
+    assert.equal(findEntry(state.audit, 'Documento adicionado', sourceP1.id).detail, `[documento removido:${sourceP1.id}] · process:p-r75c`);
+    assert.ok(findEntry(state.audit, 'Documento excluído permanentemente', sourceP1.id));
+    assert.equal(findEntry(state.audit, 'PDF documental derivado', derivedP1.id).detail, `${derivedP1.name} · origem [documento removido:${sourceP1.id}]`);
+    assert.ok(state.documents.some(doc => doc.id === derivedP1.id));
+
+    assert.equal(findEntry(state.audit, 'Documento adicionado', sourceP2.id).detail, `${name} · process:p-r75c-2`);
+    assert.equal(findEntry(state.audit, 'PDF documental derivado', derivedP2.id).detail, `${derivedP2.name} · origem ${name}`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', sourceP3.id).detail, `${name} · process:p-r75c-3`);
+    assert.ok(state.documents.some(doc => doc.id === sourceP2.id));
+    assert.ok(state.documents.some(doc => doc.id === derivedP2.id));
+    assert.ok(state.documents.some(doc => doc.id === sourceP3.id));
+    assert.ok(findEntry(state.audit, 'Login realizado'));
+  });
+});
+
+test('R75D-AUD-01: purgar ato.txt em p1 não redige contrato-ato.txt nem contrato.txt ativos em p2', async () => {
+  await withServer(async server => {
+    const ctx = await createConversation(server);
+    const source = await ctx.upload('ato.txt', 'p-r75c');
+    const derived = await ctx.derive(source.id);
+    const activeSource = await ctx.upload('contrato-ato.txt', 'p-r75c-2');
+    const activeDerived = await ctx.derive(activeSource.id);
+    const plainActive = await ctx.upload('contrato.txt', 'p-r75c-2');
+
+    await ctx.purge(source.id);
+    const state = await ctx.state();
+    for (const entry of (state.audit || []).filter(item => item.documentId === source.id)) {
+      assert.equal(entry.detail.includes('ato.txt'), false, 'Nome da origem purgada deve sair de suas entradas de auditoria.');
+    }
+    assert.equal(findEntry(state.audit, 'Documento adicionado', source.id).detail, `[documento removido:${source.id}] · process:p-r75c`);
+    assert.equal(JSON.stringify(state.audit).includes(activeDerived.name), true, 'Nome do derivado ativo não pode ser mutilado.');
+    assert.equal(findEntry(state.audit, 'PDF documental derivado', derived.id).detail, `${derived.name} · origem [documento removido:${source.id}]`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', activeSource.id).detail, 'contrato-ato.txt · process:p-r75c-2');
+    assert.equal(findEntry(state.audit, 'PDF documental derivado', activeDerived.id).detail, `${activeDerived.name} · origem contrato-ato.txt`);
+    assert.equal(findEntry(state.audit, 'Documento adicionado', plainActive.id).detail, 'contrato.txt · process:p-r75c-2');
     assert.ok(findEntry(state.audit, 'Login realizado'));
   });
 });

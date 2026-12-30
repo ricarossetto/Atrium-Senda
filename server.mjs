@@ -5501,7 +5501,7 @@ function assertDocumentRevision(envelope, revision) {
   }
 }
 
-function appendDocumentAudit(state, action, detail, session, target = null) {
+function appendDocumentAudit(state, action, detail, session, target = null, extra = null) {
   if (!Array.isArray(state.audit)) state.audit = [];
   let privateScope = {};
   if (target && typeof target === 'object') {
@@ -5526,6 +5526,7 @@ function appendDocumentAudit(state, action, detail, session, target = null) {
     detail: String(detail || '').slice(0, 500),
     actor: documentActor(session),
     ...(target?.id ? { documentId: String(target.id), ...auditRecords(['document', target.id]) } : {}),
+    ...(extra && typeof extra === 'object' ? extra : {}),
     ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
@@ -7815,7 +7816,7 @@ const server = http.createServer(async (req, res) => {
             }
           };
           state.documents.unshift(document);
-          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document);
+          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document, { sourceDocumentId: currentSource.id });
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           return { document, state, saved };
         });
@@ -7901,15 +7902,34 @@ const server = http.createServer(async (req, res) => {
         const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))]
           .sort((a, b) => b.length - a.length);
         if (Array.isArray(state.audit) && namesToRedact.length) {
+          const derivedAction = /^PDF documental derivado\b/i;
           const documentAuditAction = /^(Documento\b|PDF documental derivado\b)/i;
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
-            const sameDoc = entry.documentId === document.id
-              || (documentAuditAction.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
-            if (!sameDoc) continue;
+            const ownEntry = entry.documentId === document.id;
+            const derivedFromPurged = !ownEntry
+              && derivedAction.test(String(entry.action || ''))
+              && (entry.sourceDocumentId === document.id
+                || (!entry.sourceDocumentId && state.documents.some(item => item?.id === entry.documentId
+                  && (item.sourceDocumentId === document.id || item.derivation?.sourceDocumentId === document.id))));
+            const legacyUnlinked = !entry.documentId && !entry.entityId && !entry.entityType
+              && documentAuditAction.test(String(entry.action || ''));
+            if (!ownEntry && !derivedFromPurged && !legacyUnlinked) continue;
             let detail = String(entry.detail || '');
-            for (const name of namesToRedact) {
-              if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+            if (ownEntry) {
+              for (const name of namesToRedact) {
+                if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+              }
+            } else if (derivedFromPurged || (legacyUnlinked && derivedAction.test(String(entry.action || '')))) {
+              for (const name of namesToRedact) {
+                const suffix = ` · origem ${name}`;
+                if (detail.endsWith(suffix)) detail = detail.slice(0, -suffix.length) + ` · origem ${redactedLabel}`;
+              }
+            } else if (legacyUnlinked) {
+              for (const name of namesToRedact) {
+                const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                detail = detail.replace(new RegExp(`(?<![\\w.-])${escaped}(?![\\w-]|\\.[\\w-])`, 'g'), redactedLabel);
+              }
             }
             entry.detail = detail.slice(0, 500);
           }
