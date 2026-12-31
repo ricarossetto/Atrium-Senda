@@ -5,7 +5,7 @@ Empacotamento **Tauri 2** (Rust + WebView nativa) do ATRIUM Senda para **Windows
 ## Como funciona
 
 ```text
-ATRIUM_3.6.1_x64-setup.exe / ATRIUM_3.6.1_amd64.deb / ATRIUM_3.6.1_aarch64.dmg
+ATRIUM_3.6.2_x64-setup.exe / ATRIUM_3.6.2_amd64.deb / ATRIUM_3.6.2_aarch64.dmg
   └─ ATRIUM                (shell Rust: janela, aviso de atualização, ciclo de vida)
       └─ node              (Node.js 24 da plataforma, empacotado em resources/node)
           └─ server.mjs    (o servidor local do ATRIUM Senda, em resources/app)
@@ -69,5 +69,5 @@ O workflow `.github/workflows/desktop-release.yml` roda em tags `v*` (ou via `wo
 
 ## Escopo e limites
 
-- Versão `3.6.1` com pacotes desktop para Windows (`x64` NSIS/MSI e `ARM64` NSIS), Linux (`x64` `.deb`, `.rpm` e `AppImage`, além de `PKGBUILD` Arch) e macOS (Apple Silicon `aarch64` e Intel `x64` `.dmg`).
+- Versão `3.6.2` com pacotes desktop para Windows (`x64` NSIS/MSI e `ARM64` NSIS), Linux (`x64` `.deb`, `.rpm` e `AppImage`, além de `PKGBUILD` Arch) e macOS (Apple Silicon `aarch64` e Intel `x64` `.dmg`).
 - Playwright/Chromium (para sessões assistidas eproc/A1) **não** são empacotados; quem usa coleta judicial instala pelo próprio aplicativo (tela de Integrações) ou via `pnpm exec playwright install chromium` na instalação manual.

@@ -10,17 +10,17 @@ const server = await read('server.mjs');
 const dockerfile = await read('Dockerfile');
 const compose = await read('docker-compose.yml');
 
-assert.equal(pkg.version, '3.6.1');
+assert.equal(pkg.version, '3.6.2');
 // Cadeia de entrada com a versão do pacote (ou sufixo de cache-busting registrado no manifesto):
 // sem isso, navegador com cache antigo segue executando os módulos antigos.
 const bootstrap = await read('js/app/bootstrap.js');
 const manifest = JSON.parse(await read('asset-version-manifest.json'));
-const majorMinor = pkg.version.split('.').slice(0, 2).join('\\.');
-const bootstrapMatch = index.match(new RegExp(`js/app/bootstrap\\.js\\?v=(${majorMinor}\\.\\d+(?:-[a-z0-9.]+)?)`));
-assert.ok(bootstrapMatch, 'index.html aponta o bootstrap na linha de versão publicada');
+const releaseVersion = pkg.version.replaceAll('.', '\\.');
+const bootstrapMatch = index.match(new RegExp(`js/app/bootstrap\\.js\\?v=(${releaseVersion}(?:-[a-z0-9.]+)?)(?=["'])`));
+assert.ok(bootstrapMatch, 'index.html aponta o bootstrap na versão publicada');
 assert.ok(manifest.assets?.[`js/app/bootstrap.js|${bootstrapMatch[1]}`], 'versão do bootstrap registrada em asset-version-manifest.json');
-const portalMatch = bootstrap.match(new RegExp(`portal\\.js\\?v=(${majorMinor}\\.\\d+(?:-[a-z0-9.]+)?)`));
-assert.ok(portalMatch, 'bootstrap aponta o portal na linha de versão publicada');
+const portalMatch = bootstrap.match(new RegExp(`portal\\.js\\?v=(${releaseVersion}(?:-[a-z0-9.]+)?)(?=["'])`));
+assert.ok(portalMatch, 'bootstrap aponta o portal na versão publicada');
 assert.ok(manifest.assets?.[`js/portal.js|${portalMatch[1]}`], 'versão do portal registrada em asset-version-manifest.json');
 
 // Desktop multiplataforma: a versão do bundle acompanha o pacote e os alvos

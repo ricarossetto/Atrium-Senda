@@ -12,6 +12,8 @@ Definir o contrato do gerador de minutas e do acervo documental vinculado a clie
 
 ## Invariants
 
+- Ao preparar o nome de arquivo, `sanitizeDocumentFilename` substitui também U+200B, U+200C, U+200D, U+2060 e U+FEFF por hífen. Cobertura em `tests/hardening_r78b_document_filename.test.mjs`.
+
 - Existe uma única `createDocumentsFeature`, com 9 tipos, 4 aliases e 5 cards de catálogo.
 - Textos jurídicos permanecem byte a byte protegidos por hashes; preview continua temporário.
 - Metadata oficial vive em `state.documents`; bytes nunca são duplicados dentro do estado.

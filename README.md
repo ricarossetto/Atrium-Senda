@@ -6,7 +6,7 @@
 [![Página Oficial Senda](https://img.shields.io/badge/Página_Oficial-senda.atrium.adv.br%2Fdiscover-2f7d5b?style=for-the-badge&labelColor=0B0D0E)](https://senda.atrium.adv.br/discover/)
 
 [![Licença](https://img.shields.io/badge/licença-FSL--1.1_(Uso_Local_Não--Concorrente)-blue)](LICENSE)
-[![Versão](https://img.shields.io/badge/versão-3.6.1_(Escopo_Basic)-9b7a3c)](docs/RELEASE_NOTES_3.6.1.md)
+[![Versão](https://img.shields.io/badge/versão-3.6.2_(Escopo_Basic)-9b7a3c)](docs/RELEASE_NOTES_3.6.2.md)
 [![Node.js](https://img.shields.io/badge/Node.js-24+-3c873a)](#instalação)
 
 ---
@@ -84,14 +84,14 @@ Baixe o pacote da sua plataforma na [página oficial do Senda](https://senda.atr
 
 | Sistema | Arquivo |
 | --- | --- |
-| Windows 10 e 11 x64 | `ATRIUM_3.6.1_x64-setup.exe` (NSIS) ou `ATRIUM_3.6.1_x64_pt-BR.msi` |
-| Windows 11 ARM64 | `ATRIUM_3.6.1_arm64-setup.exe` (NSIS) |
-| Debian, Ubuntu, Mint, Pop!_OS, Zorin | `ATRIUM_3.6.1_amd64.deb` |
-| Fedora, RHEL, Rocky, Alma, openSUSE | `ATRIUM-3.6.1-1.x86_64.rpm` |
+| Windows 10 e 11 x64 | `ATRIUM_3.6.2_x64-setup.exe` (NSIS) ou `ATRIUM_3.6.2_x64_pt-BR.msi` |
+| Windows 11 ARM64 | `ATRIUM_3.6.2_arm64-setup.exe` (NSIS) |
+| Debian, Ubuntu, Mint, Pop!_OS, Zorin | `ATRIUM_3.6.2_amd64.deb` |
+| Fedora, RHEL, Rocky, Alma, openSUSE | `ATRIUM-3.6.2-1.x86_64.rpm` |
 | Arch, Manjaro, EndeavourOS | AppImage ou `PKGBUILD` anexado à release |
-| Qualquer Linux x64 | `ATRIUM_3.6.1_amd64.AppImage` |
-| macOS Apple Silicon | `ATRIUM_3.6.1_aarch64.dmg` |
-| macOS Intel | `ATRIUM_3.6.1_x64.dmg` |
+| Qualquer Linux x64 | `ATRIUM_3.6.2_amd64.AppImage` |
+| macOS Apple Silicon | `ATRIUM_3.6.2_aarch64.dmg` |
+| macOS Intel | `ATRIUM_3.6.2_x64.dmg` |
 
 O aplicativo avisa no título da janela quando há versão nova, mas não baixa nem instala sozinho. Para atualizar, feche o ATRIUM e instale o pacote novo por cima; seus dados são mantidos.
 
@@ -128,6 +128,8 @@ A cópia `.atrium-backup` é cifrada com a chave da sua instalação e fica vinc
 ---
 
 ## Dados, backups e segurança
+
+- Em escritórios com papéis personalizados, quem tem apenas permissão de leitura pode consultar processos, tarefas e contatos. O servidor recusa a criação, a edição e a exclusão desses registros ao salvar o estado.
 
 - Os dados locais ficam em `data/` dentro da instalação, ou em `%APPDATA%\ATRIUM\data` no app desktop.
 - Backups `.atrium-backup` são arquivos JSON cifrados com AES-256-GCM e checksum SHA-256, exportáveis pela tela de administração.
