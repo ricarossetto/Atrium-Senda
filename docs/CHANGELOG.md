@@ -7,6 +7,7 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 ### Corrigido
 
 - O servidor preserva processos, tarefas e contatos quando um papel personalizado somente de leitura tenta alterá-los ao salvar o estado.
+- A limpeza de nomes de documentos substitui caracteres invisíveis de largura zero por hífen.
 
 ## 3.6.1 — 2026-12-31
 
