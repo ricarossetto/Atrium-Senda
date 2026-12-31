@@ -2,6 +2,12 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
+## Ainda não publicado
+
+### Corrigido
+
+- O servidor preserva processos, tarefas e contatos quando um papel personalizado somente de leitura tenta alterá-los ao salvar o estado.
+
 ## 3.6.1 — 2026-12-31
 
 ### Corrigido

@@ -129,6 +129,8 @@ A cópia `.atrium-backup` é cifrada com a chave da sua instalação e fica vinc
 
 ## Dados, backups e segurança
 
+- Em escritórios com papéis personalizados, quem tem apenas permissão de leitura pode consultar processos, tarefas e contatos. O servidor recusa a criação, a edição e a exclusão desses registros ao salvar o estado.
+
 - Os dados locais ficam em `data/` dentro da instalação, ou em `%APPDATA%\ATRIUM\data` no app desktop.
 - Backups `.atrium-backup` são arquivos JSON cifrados com AES-256-GCM e checksum SHA-256, exportáveis pela tela de administração.
 - A cópia `.atrium-backup` serve para voltar no tempo **na mesma instalação**. Ela não restaura em uma instalação nova, mesmo com a chave correta, porque depende do identificador do escritório guardado na pasta de dados.
