@@ -155,9 +155,10 @@ test('R29B-P2-01 & P2-05: install.ps1 habilita TLS 1.2, protege -SourceRef, limp
 
 test('R29B-P3-01 (README) & P3-02 (ci*.yml): desktop/README.md atualizado e ci*.yml com permissions read sem setup-node duplicado', async () => {
   const readme = await readRepoFile('desktop', 'README.md');
+  const { version } = JSON.parse(await readRepoFile('package.json'));
   assert.equal(readme.includes('Windows-only'), false, 'desktop/README.md não deve mais dizer Windows-only');
   assert.equal(readme.includes('3.0.2'), false, 'desktop/README.md não deve mais referenciar 3.0.2');
-  assert.match(readme, /3\.6\.0/);
+  assert.ok(readme.includes(version), `desktop/README.md deve acompanhar a versão ${version} do pacote`);
   assert.match(readme, /Linux/);
   assert.match(readme, /macOS/);
 

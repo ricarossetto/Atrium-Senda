@@ -10,7 +10,7 @@ const server = await read('server.mjs');
 const dockerfile = await read('Dockerfile');
 const compose = await read('docker-compose.yml');
 
-assert.equal(pkg.version, '3.6.0');
+assert.equal(pkg.version, '3.6.1');
 // Cadeia de entrada com a versão do pacote (ou sufixo de cache-busting registrado no manifesto):
 // sem isso, navegador com cache antigo segue executando os módulos antigos.
 const bootstrap = await read('js/app/bootstrap.js');

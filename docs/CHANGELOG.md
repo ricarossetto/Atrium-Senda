@@ -2,7 +2,7 @@
 
 As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o projeto usa versionamento semântico.
 
-## Não publicado
+## 3.6.1 — 2026-12-31
 
 ### Corrigido
 
@@ -76,6 +76,14 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Datas inválidas no dia civil de Brasília**: o cálculo de data usado no cadastro e na importação devolve vazio para valor inválido, nulo, indefinido explícito, texto vazio, texto fora do formato ISO ou data de calendário impossível (como 31/02), em vez de usar o relógio atual, a época ou virar o mês seguinte; sem argumento, continua usando a data de hoje. Texto só-data é meia-noite UTC e pode cair no dia civil anterior em São Paulo; os chamadores atuais usam `Date` ou data e hora completas.
 - **Sincronização e tarefas legadas**: replay idêntico de contato ou processo legado não grava mais o acervo nem altera a revisão só para acrescentar campos padrão; mudança real continua gravando. O casamento por alias de tarefa e o upsert externo usam a mesma regra de prazo da fonte (`sourceReportedDeadlineAt`), preservando tarefas legadas que só têm `sourceDeadline`.
 - **Gate de sincronização e aviso de prazo**: em gravação mista, a coleção cujo gate não viu novidade preserva exatamente o estado atual, sem ganhar campos padrão; entrada vazia não roda merge nem consolidação lateral. A uniformização do número do processo para o formato CNJ continua sendo persistida quando o estado oficial guarda o valor fora desse formato, e o `deadlineConflict` tem a mesma regra de `null`/vazio no casamento por alias e no upsert externo.
+- **Domicílio Eletrônico e coletores**: a ingestão do Domicílio só avança a janela de captura depois de guardar o que foi coletado; repetição idêntica da coleta não muda a revisão nem os horários do registro. Sem monitoramento aceito, o primeiro acesso não dispara DJEN nem INPI; a varredura INPI pulada aparece como aviso, não como sucesso.
+- **Prazos e recorrência**: a conferência trata suspensões longas por intervalo, sem corte silencioso em 400 dias, e recusa explicitamente bloqueio acima de 365 dias; séries antigas de compromissos voltam a aparecer; datas ISO com horário inválido são recusadas; a derivação de dia útil não entra em laço em `9999-12-31`.
+- **Cálculos e LC 142**: as premissas da LC 142 exibem o erro da consulta de índices e a falta de `FC_API_KEY` responde 409; o fluxo de Tempo não reaproveita resultado residual de RMI nem gera o memorial da modalidade errada; texto do CNIS acima de 800 mil caracteres é recusado com o limite real; dias, prazos em meses, carência e periodicidade aceitam apenas inteiros válidos.
+- **Equipes e backups**: cópias guardadas no servidor e documentos sem registro ficam restritos ao escritório autenticado; desligar ou excluir um membro transfere processos atribuídos por equipe (exceto os particulares) e limpa concessões individuais e vínculos; o membro suspenso aparece como "Suspenso" e sem controles de membro ativo; as equipes validam os tipos dos campos na criação e na edição.
+- **Financeiro**: o gráfico deixa de somar recebimentos estornados e despesas reembolsadas; status de lançamentos aninhados e duplicidade de identificadores são validados; a carteira por responsável passa a considerar `responsibleUserIds`, e não só o nome legado.
+- **Documentos e auditoria**: ao purgar um documento, a auditoria deixa de mostrar o nome da origem, inclusive em eventos antigos e em derivados, sem apagar o nome de outro documento com nome parecido.
+- **Relatórios e PDFs**: o XLSX do PJe neutraliza fórmulas com formas largas e caracteres invisíveis; o memorial PDF recusa resultado vazio ou fora da estrutura mínima e informa o SHA-256 dos bytes finais.
+- **Importação e backup**: planilhas importam Estado e Profissão, CNJ sem dígitos antes do hífen recebe aviso, e backup v2 com data legítima em `DD/MM/AAAA` volta a restaurar.
 
 ### Segurança
 
@@ -106,6 +114,12 @@ As mudanças relevantes do ATRIUM Senda são registradas neste arquivo. O format
 - **Leitura do CNIS e demais textos**: acentos repetidos aos milhares, colados ou dentro de um PDF, não param mais o servidor. O mesmo limite vale para contatos, documentos, publicações e textos de tribunal.
 - **Planilhas**: um arquivo pequeno que declara uma área enorme, aplica links a faixas inteiras ou traz conteúdo interno malformado é recusado sem paralisar o servidor. A leitura da importação e do CNIS roda em um processo separado, com limite de tempo e de memória, e a resposta tem teto de 64 MB e prazo de entrega. Cada pessoa tem uma leitura por vez, cancelar o envio libera a vaga, e os escritórios se alternam: nem as contas de um impedem os outros de importar, nem o contrário. São recusadas planilhas com mais de 10.000 comentários.
 - **Convites**: o link volta a funcionar quando o cadastro não é concluído no prazo.
+- **Sigilo em notificações, boletins e caixa de entrada**: registro restrito por nível ou rótulo de sigilo, inclusive quando o sigilo vem só do processo vinculado, é redigido em notificações, boletins e fila de envio; a caixa de entrada HTTP também redige título, número e cliente de tarefa restrita; flags de sigilo numéricas e textuais (`"true"`, `1`, `"sim"`, `"on"`) são reconhecidas pelo mesmo critério.
+- **Varredura INPI e dados de versões anteriores**: as rotas do INPI respeitam o papel de cada membro, aceitam somente o domínio oficial e bloqueiam conteúdo ativo no scanner; o servidor devolve `currentRevision` no 409 de revisão; o estado e o backup aceitam data legítima em `DD/MM/AAAA` de versões antigas.
+
+### Alterado
+
+- **Versão 3.6.1 e cache do frontend**: pacote, aplicativo desktop (Tauri e Cargo), instaladores e `PKGBUILD` alinhados para `3.6.1`; a entrada `index.html` → `bootstrap.js` → `portal.js` e o manifesto de versões de ativos seguem na linha `3.6.1` (sufixos de cache-busting preservados).
 
 ## 3.6.0 — 2026-12-22
 
