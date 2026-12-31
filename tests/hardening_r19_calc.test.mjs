@@ -439,6 +439,11 @@ test('R19A Bloco 3 (unitário): CNIS, tempo especial, HTM, CSV SFH, latência, p
 
   // R19A-P1-05 & REV19C-BLK-02 (unit): todos os 11 gatilhos de PDF malformado lançam CalcPdfError (400)
   const pdfTriggers = [
+    { aba: 'civel', resultado: {} },
+    { aba: 'civel', resultado: { resumo: { total: '100.00' }, itens: [{ descricao: 1 }] } },
+    { aba: 'civel', resultado: { itens: [{ descricao: 1 }] } },
+    { aba: 'trabalhista', resultado: {} },
+    { aba: 'previdenciario', resultado: {} },
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [null] } },
     { aba: 'trabalhista', resultado: { resumo: { liquido: '100.00' }, verbas: [null] } },
     { aba: 'previdenciario', tempoResultado: { tempo: { vinculos: [] } } },
@@ -644,6 +649,11 @@ test('R19A HTTP Integrado (Pro): PDF 400 + CSP, latência Cível/CNIS, RBAC curr
 
   // R19A-P1-05 & REV19C-BLK-02 (HTTP): 11 gatilhos malformados -> 400 (zero 500)
   const malformedPayloads = [
+    { aba: 'civel', resultado: {} },
+    { aba: 'civel', resultado: { resumo: { total: '100.00' }, itens: [{ descricao: 1 }] } },
+    { aba: 'civel', resultado: { itens: [{ descricao: 1 }] } },
+    { aba: 'trabalhista', resultado: {} },
+    { aba: 'previdenciario', resultado: {} },
     { aba: 'civel', resultado: { atualizacaoAte: '2026-01-01', resumo: { total: '100.00' }, itens: [null] } },
     { aba: 'trabalhista', resultado: { resumo: { liquido: '100.00' }, verbas: [null] } },
     { aba: 'previdenciario', tempoResultado: { tempo: { vinculos: [] } } },

@@ -43,10 +43,12 @@ A lista é parte do estado oficial cifrado do workspace; a validação no servid
 
 Registro inválido é rejeitado na interface com mensagem; estado persistido inválido falha a validação do servidor (recovery oficial), sem silenciar o problema.
 
+Faixas longas, inclusive de vários anos, são aceitas e avaliadas por intervalo, sem expansão dia a dia e sem corte silencioso. Na conferência de prazo, quando a suspensão bloqueia o próximo dia útil por mais de 365 dias, a resposta é recusa explícita (`suspension-overflow`, HTTP 400), nunca uma data apresentada como válida dentro do período suspenso.
+
 ## Persistence semantics
 
 Salvamento pelo contrato oficial (`store.save()` + `flush()`), com `revision`; auditoria registra inclusão/remoção sem PII.
 
 ## Relevant tests
 
-`tests/suspension_calendar.mjs`, `tests/ui_v2_publications.mjs`, `tests/office_identity_feature.mjs`, `tests/state_migrations.mjs`.
+`tests/suspension_calendar.mjs`, `tests/ui_v2_publications.mjs`, `tests/office_identity_feature.mjs`, `tests/state_migrations.mjs`, `tests/hardening_r57b_calc_boundaries.test.mjs`.

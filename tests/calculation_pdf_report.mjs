@@ -6,6 +6,7 @@
 // validação de texto real via Poppler pdftotext/pdfinfo quando disponível.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,6 +68,7 @@ function assertValidPdf(pdf, expectedTerms = []) {
   assert.ok(pdf.pageCount >= 1 && pdf.pageCount === pdf.totalPages);
   assert.match(pdf.filename, /^atrium-memorial-[a-z0-9_-]+-\d{4}-\d{2}-\d{2}\.pdf$/);
   assert.match(pdf.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(pdf.sha256, createHash('sha256').update(pdf.bytes).digest('hex'), 'sha256 deve ser o checksum dos bytes do PDF.');
   assert.ok(latin.includes(`Página 1 de ${pdf.totalPages}`) || latin.includes('P\\341gina 1 de ') || latin.includes('Página '), 'Rodapé paginado presente.');
   for (const term of expectedTerms) {
     assert.ok(latin.includes(term), `Stream PDF deve conter "${term}".`);
@@ -264,12 +266,17 @@ const resBin = await callRoute({ aba: 'civel', resultado: judicial, processo: PR
 assert.equal(resBin.statusCode, 200);
 assert.equal(resBin.headers['Content-Type'], 'application/pdf');
 assert.match(resBin.rawBody.subarray(0, 8).toString('latin1'), /^%PDF-1\.7/);
+assert.equal(resBin.headers['X-Atrium-Pdf-Sha256'], createHash('sha256').update(resBin.rawBody).digest('hex'), 'Header X-Atrium-Pdf-Sha256 deve ser o checksum dos bytes do PDF.');
 
 const resJson = await callRoute({ aba: 'civel', resultado: tvm }, { accept: 'application/json' });
 assert.equal(resJson.statusCode, 200);
 assert.equal(resJson.body.ok, true);
-assert.ok(Buffer.from(resJson.body.bytesBase64, 'base64').toString('latin1').startsWith('%PDF-1.7'));
+const jsonPdfBytes = Buffer.from(resJson.body.bytesBase64, 'base64');
+assert.ok(jsonPdfBytes.toString('latin1').startsWith('%PDF-1.7'));
+assert.equal(resJson.body.sha256, createHash('sha256').update(jsonPdfBytes).digest('hex'), 'sha256 no JSON deve ser o checksum dos bytes do PDF.');
 
 await assert.rejects(() => callRoute({ aba: 'civel', resultado: null }), err => err.statusCode === 400);
+await assert.rejects(() => callRoute({ aba: 'civel', resultado: {} }), err => err.statusCode === 400);
+await assert.rejects(() => callRoute({ aba: 'civel', resultado: { resumo: { total: '1.00' }, itens: [{ descricao: 1 }] } }), err => err.statusCode === 400);
 
 console.log('Memoriais PDF ATRIUM aprovados: 9 modalidades, multipágina SFH, Poppler UTF-8 e rota HTTP /api/calc/relatorio-pdf PASS.');

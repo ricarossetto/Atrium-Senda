@@ -5025,6 +5025,7 @@
           <label for="emailTargetAddress">E-mail de Destino:</label>
           <input type="email" id="emailTargetAddress" placeholder="destinatario@exemplo.test">
           <p class="field-note">O boletim consolida as publicações do período ativo usando exclusivamente os dados persistidos no servidor.</p>
+          <p id="publicationsEmailPolicyNotice" class="field-note" role="note" style="margin:8px 0 0;">O envio manual inclui o conteúdo oficial completo das publicações selecionadas, sem a redação do boletim automático, inclusive o teor integral de publicações restritas ou privadas acessíveis ao seu perfil. Confira o destinatário antes de enviar.</p>
         </div>
 
         <div style="display:flex; gap:10px; margin-bottom:18px; flex-wrap:wrap;">
@@ -5271,6 +5272,9 @@
             <p style="margin:0 0 4px; font-weight:600; color:var(--ivory);">Publicação:</p>
             <p style="margin:0; font-family:monospace; color:var(--gold); font-size:13px;" id="publicationEmailRef">5000000-00.2026.4.04.0000</p>
           </div>
+          <p id="publicationEmailPolicyNotice" class="field-note" role="note" style="margin:0;">
+            O envio manual inclui o conteúdo oficial completo, sem a redação do boletim automático, inclusive o teor integral de publicações restritas ou privadas acessíveis ao seu perfil. Confira o destinatário antes de enviar.
+          </p>
           <label style="display:flex; flex-direction:column; gap:4px;">
             <span style="font-size:12px; font-weight:600; color:var(--muted);">Destinatário *</span>
             <input id="publicationEmailRecipientInput" name="recipient" type="email" placeholder="ex: cliente@dominio.com.br ou colega@escritorio.adv.br" required style="padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--panel-soft); color:var(--ivory);">
@@ -5642,8 +5646,8 @@
   <script src="js/skills-data.js?v=3.5.0" defer></script>
   <script src="js/office-data.js?v=3.5.0" defer></script>
   <script src="js/runtime-config.js?v=3.5.0" defer></script>
-  <script src="js/auth.js?v=3.6.1-r41j.1" defer></script>
+  <script src="js/auth.js?v=3.6.1-r61b.1" defer></script>
   <script src="js/components/landing.js?v=3.5.0" defer></script>
-    <script type="module" src="js/app/bootstrap.js?v=3.6.1-r42j.6"></script>
+    <script type="module" src="js/app/bootstrap.js?v=3.6.1-r76f.1"></script>
 </body>
 </html>

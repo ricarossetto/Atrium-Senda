@@ -2063,6 +2063,7 @@ function renderLc142Premissas(state, escapeHtml) {
     <div class="lc142-actions">
       <button type="button" class="button ${snapshot ? 'ghost' : 'gold'} lc142-btn" data-lc142-action="buscar-snapshot"${buscando ? ' disabled aria-busy="true"' : ''}>${icon('refresh')}<span>${buscando ? 'Consultando índices...' : snapshot ? 'Atualizar índices oficiais' : 'Consultar índices oficiais'}</span></button>
     </div>
+    ${state.erro ? `<p class="lc142-alerta is-danger" role="alert">${escapeHtml(state.erro)}</p>` : ''}
     ${indices.length > 0 ? `<div class="lc142-indices">
       <h4>Índices aplicados</h4>
       <ul class="lc142-lista">${indices.map(item => `<li><span class="lc142-indice-serie">${lc142Texto(item?.serie, escapeHtml)}</span> <span class="lc142-indice-valor">${lc142Texto(item?.valor, escapeHtml)}</span> <span class="lc142-indice-fonte">${lc142Texto(item?.fonte, escapeHtml, 'fonte não declarada')}</span></li>`).join('')}</ul>

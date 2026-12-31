@@ -1,6 +1,6 @@
 # Escritório, equipes e acesso por processo
 
-Status: **CURRENT com itens FUTURE** — em 3.0.0 o núcleo do modelo está implementado: catálogo de nove papéis e permissões em `lib/office/role-catalog.mjs`; `memberKind` e `permissionOverrides` persistidos por `lib/security.mjs`; resolução de acesso por processo em `lib/office/access-control.mjs`, aplicada em `/api/state`, `POST /api/state`, busca, `/api/documents`, contexto do assistente e eventos; modo `shadow`/`enforced` por workspace; atribuição de equipe e responsáveis com revisão otimista; concessões individuais; offboarding com transferência de carteira e auditoria; escopo privado de OAB com precedência do escritório. Seguem **FUTURE**, com o lote que os entrega: rota `/api/office/roles` e UI de permissões `C` (**Lote B**); contratos `REVISION_CONFLICT`/`PROCESS_UNASSIGNED` e contadores filtrados no servidor (**Lote C**); teste do offboarding, `GET /api/office/access-audit`, `GET/PATCH /api/office/monitoring` e `GET/PATCH /api/me/private-monitoring` (**Lote D**); relatório consolidado e carteira do sócio na UI (**Lote E**). O núcleo do acesso do financeiro segregado está **CURRENT**: `canAccessFinancialEntry` aplica o mesmo predicado em `filterOfficeState` e `mergeVisibleClientState`, e `canWriteFinancial` (E-1c) exige `finance.write` ou `office.manage` para gravar — sem esse direito, a versão oficial de `officeExpenses`/`financialEntries` prevalece por inteiro no flush. Fora de qualquer lote: `captureOwner`/`lastCaptureAt` não serão persistidos — a auditoria de quem capturou fica no log de auditoria. Não use esta spec para anunciar como pronto o que está marcado FUTURE.
+Status: **CURRENT com itens FUTURE** — em 3.0.0 o núcleo do modelo está implementado: catálogo de nove papéis e permissões em `lib/office/role-catalog.mjs`; `memberKind` e `permissionOverrides` persistidos por `lib/security.mjs`; resolução de acesso por processo em `lib/office/access-control.mjs`, aplicada em `/api/state`, `POST /api/state`, busca, `/api/documents`, contexto do assistente e eventos; modo `shadow`/`enforced` por workspace; atribuição de equipe e responsáveis com revisão otimista; concessões individuais; offboarding com transferência de carteira e auditoria; escopo privado de OAB com precedência do escritório. Também estão **CURRENT**: as rotas `/api/office/roles`, `GET/PATCH /api/office/monitoring`, `GET/PATCH /api/me/private-monitoring` e `GET /api/office/access-audit` (`lib/http/office-routes.mjs`), a tela de papéis em Configurações > Escritório e a cobertura de teste do offboarding (`tests/office_offboard.test.mjs`, `tests/hardening_r63c_admin_multitenant.test.mjs`). Seguem **FUTURE**: `409 PROCESS_UNASSIGNED` e contadores filtrados no servidor (**Lote C**); relatório consolidado e carteira do sócio na UI (**Lote E**). O núcleo do acesso do financeiro segregado está **CURRENT**: `canAccessFinancialEntry` aplica o mesmo predicado em `filterOfficeState` e `mergeVisibleClientState`, e `canWriteFinancial` (E-1c) exige `finance.write` ou `office.manage` para gravar — sem esse direito, a versão oficial de `officeExpenses`/`financialEntries` prevalece por inteiro no flush. Fora de qualquer lote: `captureOwner`/`lastCaptureAt` não serão persistidos — a auditoria de quem capturou fica no log de auditoria. Não use esta spec para anunciar como pronto o que está marcado FUTURE.
 
 ## Atualização 6.53.0 (22/10/2026)
 
@@ -105,7 +105,7 @@ A seção abaixo registra a entrega original e permanece válida; o estado conso
 - `lib/office/role-catalog.mjs` define nove papéis, `memberKind` compatível e o catálogo de permissões; `security.json` carrega os dados de `officeRoleId`, `memberKind`, `permissionOverrides` e `isPrincipal` sem quebrar usuários legados.
 - O painel Escritório permite editar tipo e papel do membro, convidar com tipo/papel/equipe inicial e ativar/desativar o modo `enforced`.
 - `PATCH /api/office/members/:id` exige `members.manage`; só o principal nomeia gestores e o último gestor ativo não pode ser rebaixado. O titular (`office_principal`) não pode ser desativado, removido nem rebaixado: qualquer `status` diferente de `active` e qualquer papel diferente de `office_principal` são recusados com **409**. A transferência de titularidade ainda não existe no produto.
-- `PATCH /api/processes/:id/assignment` exige `processes.assign`/`office.manage`, valida equipes e membros ativos, atualiza `assignedTeamIds`, `responsibleUserIds`, `assignmentStatus` e auditoria com revisão otimista.
+- `PATCH /api/processes/:id/assignment` exige `processes.assign`/`office.manage`, valida equipes e membros ativos, atualiza `assignedTeamIds`, `responsibleUserIds`, `responsible` (sincronizado com os nomes da lista oficial), `assignmentStatus` e auditoria com revisão otimista. No flush ordinário (`POST /api/state`), a lista oficial de responsáveis — inclusive vazia, quando há vínculo de atribuição — prevalece sobre o texto legado; processo legado sem vínculo oficial mantém `responsible` como fallback na carteira quando o nome não é reconhecido; `responsible` vazio sem vínculo oficial materializa `responsibleUserIds: []`.
 - O inspetor do processo ganhou o cartão **Equipe e acesso** com equipes, advogados responsáveis e explicação do escopo.
 - `GET /api/state` filtra processos, tarefas, publicações/comunicações, contatos, agenda, documentos, leads e financeiro quando o modo é `enforced`; `POST /api/state` preserva registros ocultos e campos de atribuição. Busca e `/api/documents` também filtram.
 - O padrão de migração é `shadow`: nada é escondido até o gestor confirmar o relatório de cobertura. A ativação é explícita e reversível.
@@ -346,16 +346,16 @@ Implementação 6.45.3:
 ### Ciclo de vida
 
 - Desativar membro: bloqueia login, preserva autoria histórica, retira de equipes ativas e mantém registros.
-- Remover membro: exige `members.manage`, step-up/CSRF e plano de transferência de processos/tarefas; nunca apaga autoria.
+- Remover membro: exige `members.manage`, step-up/CSRF e plano de transferência de processos/tarefas; nunca apaga autoria. A exclusão legada `POST /api/auth/users/delete` (administrador principal + step-up) limpa os vínculos de processos, tarefas, equipes, concessões individuais (`process.accessGrants`) e termos privados do usuário removido, sem substituto, para não deixar IDs órfãos.
 - Último gestor ativo não pode ser removido, rebaixado ou desativado. O titular não pode ser desativado, removido nem rebaixado por nenhum caminho — diretório (`PATCH /api/office/members/:id`), desligamento (`/offboard`), gestão de usuários (`POST /api/admin/users/role`, `/api/auth/users/manage`) ou auto-exclusão (`POST /api/auth/profile/delete`). A recusa é **409** com a mensagem de proteção do titular (`lib/office/role-catalog.mjs`, `PRINCIPAL_PROTECTION_MESSAGE`), aplicada pelo predicado `assertPrincipalMutationAllowed`. A transferência de titularidade é escopo separado e **ainda não está disponível**. Quem virou administrador só pelo papel de gestão (cadastro, convite ou carga da conta) não herda a titularidade quando o titular tenta excluir a própria conta: a tentativa continua recebendo 409.
-- Offboarding: lista processos/tarefas do membro; gestor escolhe novos responsáveis/equipes; a transferência é auditada e o membro perde acesso ao concluir. **CURRENT** (`lib/http/office-routes.mjs:110-156`): protege o titular (`:120`) e o último gestor (`:121-122`), transfere `responsibleUserIds`/`assigneeUserId`/`followerUserIds` (`:125-152`), desativa preservando autoria (`:153`) e grava auditoria (`:154`). A UI fica em `js/features/configuration.js:426,587-591`.
-- Toda mudança de papel, equipe, concessão ou status entra na auditoria com ator, alvo e antes/depois, sem PII desnecessária. **CURRENT:** os eventos são gravados em `lib/http/office-routes.mjs:56,67,89,99,106,154,177,185,212` e `lib/http/process-access-routes.mjs:95-99,128`; a consulta paginada (`GET /api/office/access-audit`) está no Lote D.
+- Offboarding: lista processos/tarefas do membro; gestor escolhe novos responsáveis/equipes; a transferência é auditada e o membro perde acesso ao concluir. **CURRENT** (`lib/http/office-routes.mjs` e `lib/office/member-offboarding.mjs`): protege o titular e o último gestor, transfere `responsibleUserIds`/`assigneeUserId`/`followerUserIds`, remove concessões individuais (`process.accessGrants`) do alvo e também transfere processos cujo acesso vem de equipe(s) do alvo (atribuindo o substituto e liberando equipes que ficariam vazias, sem tocar em equipes compartilhadas nem em processos privados), desativa preservando autoria e grava auditoria. A UI fica em `js/features/configuration.js`.
+- Toda mudança de papel, equipe, concessão ou status entra na auditoria com ator, alvo e antes/depois, sem PII desnecessária. **CURRENT:** os eventos são gravados em `lib/http/office-routes.mjs:138,152,182,193,219,236,248,310,401,409,437` e `lib/http/process-access-routes.mjs:97-102,131`; a consulta paginada (`GET /api/office/access-audit`) é **CURRENT** em `lib/http/office-routes.mjs:72-81`.
 
 ## Monitoramento por OAB e escopo privado
 
 ### Escopo do escritório
 
-- O escritório tem uma lista `officeOabs`; uma OAB é primária e as demais são adicionais, se o escritório optar por mais de uma. **Estado real em 3.0.0:** `officeOabs` **não existe**; a OAB do escritório continua sendo editada como termo em `appState.terms`. A lista explícita e as rotas `GET/PATCH /api/office/monitoring` entram no Lote D.
+- O escritório tem uma lista `officeOabs`; uma OAB é primária e as demais são adicionais, se o escritório optar por mais de uma. **Estado real em 3.0.0:** `officeOabs` **não existe**; a OAB do escritório continua sendo editada como termo em `appState.terms`. As rotas `GET/PATCH /api/office/monitoring` e `GET/PATCH /api/me/private-monitoring` já existem (`lib/http/office-routes.mjs:107-140`) e operam sobre `appState.terms`; a lista explícita `officeOabs` segue fora do código.
 - A captura do escritório usa **somente** as OABs configuradas em `officeOabs`. Não adiciona automaticamente a OAB de cada membro. No caso de um escritório com uma única OAB principal, todas as varreduras do escritório usam essa inscrição; o sistema não deve varrer também a OAB pessoal de cada advogado.
 - A OAB do principal é apenas o valor inicial sugerido; o gestor confirma a lista. A OAB de um membro nunca vira OAB do escritório por inferência.
 - Processos e publicações capturados por OAB do escritório pertencem ao escopo `office`.
@@ -465,27 +465,34 @@ Rotas novas usam sessão autenticada, CSRF em mutação e verificação de permi
 
 | Rota | Situação | Uso |
 |---|---|---|
-| `GET /api/office` | **existente** (`lib/http/office-routes.mjs:20-29`) | perfil do escritório, membros, equipes, papel atual e permissões da sessão |
-| `PATCH /api/office` | **existente** (`lib/http/office-routes.mjs:30-43`) | modo de acesso (`shadow`/`enforced`) e política `privateMonitoring` |
+| `GET /api/office` | **existente** (`lib/http/office-routes.mjs:155-164`) | perfil do escritório, diretório completo de membros (`publicUser`), equipes, papel atual e permissões da sessão |
+| `PATCH /api/office` | **existente** (`lib/http/office-routes.mjs:165-184`) | modo de acesso (`shadow`/`enforced`) e política `privateMonitoring` |
 | `GET /api/office/members` | **futura** (Lote B) | diretório com papel, equipes, status e carga; hoje os membros vêm em `GET /api/office` |
-| `PATCH /api/office/members/:id` | **existente** (`lib/http/office-routes.mjs:157-179`) | papel, tipo, equipes e status; recusa **409** para o titular |
-| `POST /api/office/members/:id/offboard` | **existente** (`lib/http/office-routes.mjs:110-156`) | plano de transferência e desligamento; recusa **409** para o titular |
-| `GET/POST/PATCH/DELETE /api/office/roles` | **futura** (Lote B) | papéis e catálogo de permissões; hoje o catálogo é fixo em `lib/office/role-catalog.mjs` |
-| `GET/POST /api/office/teams` e `PATCH/DELETE /api/office/teams/:id` | **existente** (`lib/http/office-routes.mjs:44-54,116-130`) | equipes, líder e membros |
-| `GET/POST/DELETE /api/auth/invitations` | **existente** (`lib/http/invitation-routes.mjs:6-11`) | convites e status de entrega. A rota vive em `/api/auth/invitations`; `/api/office/invitations` não existe |
-| `POST /api/auth/invitations/resend` | **existente** | novo token e novo envio |
-| `PATCH /api/processes/:id/assignment` | **existente** (`server.mjs:5701`, `lib/http/process-access-routes.mjs:49-130`) | equipe(s), responsáveis e status de atribuição, com revisão otimista. O método é `PATCH`; a versão anterior desta spec grafava `POST` |
-| `POST /api/processes/:id/access-grants` | **existente** (`server.mjs:5702`) | concessão individual com motivo/validade |
-| `DELETE /api/processes/:id/access-grants/:userId` | **existente** (`handleProcessAccessRevoke`) | revogação |
-| `GET/PATCH /api/office/monitoring` | **futura** (Lote D) | OABs do escritório; hoje a OAB é editada como termo em `appState.terms` e não existe `officeOabs` |
-| `GET/PATCH /api/me/private-monitoring` | **futura** (Lote D) | OABs privadas do próprio membro. Nenhuma rota `/api/me/*` existe hoje |
-| `GET /api/office/access-audit` | **futura** (Lote D) | auditoria de acesso paginada. Os eventos já são gravados; falta só a consulta |
+| `PATCH /api/office/members/:id` | **existente** (`lib/http/office-routes.mjs:313-402`) | papel, tipo, equipes e status; recusa **409** para o titular |
+| `POST /api/office/members/:id/offboard` | **existente** (`lib/http/office-routes.mjs:252-311`) | plano de transferência e desligamento; recusa **409** para o titular |
+| `GET/POST/PATCH/DELETE /api/office/roles` | **existente** (`lib/http/office-routes.mjs:196-251`) | papéis e catálogo de permissões; papéis de fábrica em `lib/office/role-catalog.mjs` e papéis próprios persistidos por workspace; a tela de papéis fica em Configurações > Escritório (`js/features/configuration.js`) |
+| `GET/POST /api/office/teams` e `PATCH/DELETE /api/office/teams/:id` | **existente** (`lib/http/office-routes.mjs:185-195,404-439`) | equipes, líder e membros |
+| `POST /api/auth/register` + `POST /api/auth/register/verify` | **existente** (`server.mjs`) | cadastro direto de membro pelo administrador e ativação com TOTP; `skipMfa` é aceito nos fluxos de instalação e cadastro/registro quando o operador decide manter a MFA opcional (exceto convite legado, que exige TOTP), conforme `lib/security.mjs` (`finishSetup`, `finishWorkspaceRegistration`, `verifyRegisteredUser`). Substitui os antigos convites por e-mail/link; não existe `/api/auth/invitations` (404/405) nem `lib/http/invitation-routes.mjs` |
+| Métodos internos de convite (`createTeamInvitation`, `validateTeamInvitation`, `acceptTeamInvitation`, `revokeTeamInvitation`, `resendTeamInvitation`) | **legado interno sem rota HTTP** (`lib/security.mjs`) | mantidos para compatibilidade e testes unitários; não há superfície HTTP nem envio de convite nesta edição |
+| `PATCH /api/processes/:id/assignment` | **existente** (`server.mjs:6783`, `lib/http/process-access-routes.mjs:51-104`) | equipe(s), responsáveis e status de atribuição, com revisão otimista. O método é `PATCH`; a versão anterior desta spec grafava `POST` |
+| `POST /api/processes/:id/access-grants` | **existente** (`server.mjs:6784`, `lib/http/process-access-routes.mjs:80-92`) | concessão individual com motivo/validade |
+| `DELETE /api/processes/:id/access-grants/:userId` | **existente** (`server.mjs:6785`, `handleProcessAccessRevoke` em `lib/http/process-access-routes.mjs:106-133`) | revogação |
+| `GET/PATCH /api/office/monitoring` | **existente** (`lib/http/office-routes.mjs:107-140`) | OABs do escritório em `appState.terms` (escopo `office`); `office.manage` no GET/PATCH e revisão otimista no PATCH; `officeOabs` não existe |
+| `GET/PATCH /api/me/private-monitoring` | **existente** (`lib/http/office-routes.mjs:107-140`) | OABs privadas do próprio membro em `appState.terms` (`scope: private`); dono vem da sessão; exige `private_monitoring.self` e respeita a política `privateMonitoring` |
+| `GET /api/office/access-audit` | **existente** (`lib/http/office-routes.mjs:72-81`) | auditoria de acesso paginada (`audit.read`) sobre o estado visível filtrado |
+
+### Diretório de membros em `GET /api/office` e `GET /api/auth/users` (CURRENT — decisão R51B-P4-03)
+
+- `GET /api/office` devolve `profile`, `members`, `teams`, `currentRole` e `permissions`. `members` é o diretório completo de `security.publicUser` do workspace — `id`, `username`, `displayName`, `email`, `phone`, `avatar`, `oab`, `oabUf`, `judicialMonitoringEnabled` (booleano), `role`, `officeRoleId`, `memberKind`, `permissions`, `permissionOverrides`, `teamIds`, `isPrincipal`, `status`, `mfaEnabled` e `createdAt` — para qualquer membro autenticado do mesmo workspace. `GET /api/auth/users` expõe o mesmo diretório (`users` e `currentRole`) e é a fonte usada pela UI de atribuição, envolvidos, tarefas e Configurações.
+- O contrato atual não é escalada de privilégio: os campos são somente leitura e mutações do escritório continuam exigindo `office.manage`/`members.manage`/`roles.manage`/`teams.manage` e CSRF quando aplicável; `publicUser` nunca inclui hash de senha, salt, segredo TOTP, códigos de recuperação ou token de sessão.
+- A UI precisa desse diretório para exibir nome, avatar, OAB e equipe dos envolvidos, filtrar membros ativos na atribuição de processos/tarefas/publicações e mostrar o painel do escritório em modo consulta; o cartão de integrante em Configurações também usa o diretório de `/api/auth/users` (`specs/multi-workspace-cloud.md`).
+- **Decisão de produto pendente (Ricardo)**: se perfis sem `members.manage` devem receber apenas identificação/atribuição (por exemplo, sem `email`, `phone`, `status` ou `mfaEnabled`), a mudança exige recorte coordenado de `GET /api/office` e `GET /api/auth/users` e ajuste dos consumidores da UI (que usam `status`, `email`, `role`, `avatar`, `oab`/`oabUf` e `teamIds`). Enquanto não houver decisão, o contrato atual permanece documentado e não deve ser quebrado por mudança isolada em uma das rotas. Cobertura do contrato atual: `tests/office_directory_contract.test.mjs`.
 
 Contratos de erro:
 
 - `403 FORBIDDEN`: membro do mesmo escritório sem permissão; não retorna conteúdo.
 - `404 NOT_FOUND`: recurso inexistente ou de outro escritório; não revela existência.
-- `409 LAST_MANAGER`: tentativa de remover/rebaixar o último gestor. **CURRENT** (`lib/http/office-routes.mjs:121-122`, resposta `409`).
+- `409 LAST_MANAGER`: tentativa de remover/rebaixar o último gestor. **CURRENT** (`lib/http/office-routes.mjs:265`, resposta `409` com `code: 'LAST_MANAGER'`).
 - `409` de proteção do titular: tentativa de desativar, remover ou rebaixar o titular (`office_principal`) por qualquer caminho — `PATCH /api/office/members/:id`, `/offboard`, `POST /api/admin/users/role`, `POST /api/auth/users/manage` e `POST /api/auth/profile/delete`. **CURRENT** — predicado `assertPrincipalMutationAllowed` (`lib/office/role-catalog.mjs`), resposta `409` com `PRINCIPAL_PROTECTION_MESSAGE` e sem campo `code` próprio. A transferência de titularidade não existe nesta versão.
 - `409 ROLE_ESCALATION`: tentativa de conceder papel/permissão acima do convidante. **FUTURE — Lote B.**
 - `409 TEAM_IN_USE`: exclusão de equipe ainda atribuída a processo. **CURRENT** — `teamInUseInState` (`lib/office/access-control.mjs`) varre todos os processos do workspace, inclusive `scope: private`, e o predicado é injetado em `deleteTeam`; sem predicado a exclusão é recusada (`lib/security.mjs`).
@@ -496,15 +503,15 @@ Contratos de erro:
 
 | Item | Estado | Lote |
 |---|---|---|
-| `GET/POST/PATCH/DELETE /api/office/roles` e UI de permissões `C` | FUTURE | B |
+| Rotas `/api/office/roles` e tela de papéis (permissões por risco) | CURRENT | B |
 | `409 ROLE_ESCALATION` no convite e na edição de papel | FUTURE | B |
 | `captureOwner` e `lastCaptureAt` persistidos | NÃO SERÁ — auditoria de captura vai para o log de auditoria; acesso usa `privateOwnerUserId` | — |
 | `409 REVISION_CONFLICT`, `409 PROCESS_UNASSIGNED` | FUTURE | C |
 | Contadores do dashboard filtrados no servidor (hoje o filtro é no cliente: `js/features/dashboard.js:277-281,466,508,597-602`, `js/features/reports.js:65`, `js/portal.js:859-862`, via `js/core/office-scope.js`) | FUTURE | C |
 | `deleteTeam` conferir equipe atribuída antes de excluir (`409 TEAM_IN_USE`) | CURRENT | C |
-| Cobertura de teste do offboarding (hoje nenhum arquivo em `tests/` exercita `offboard`) | FUTURE | D |
-| `GET /api/office/access-audit` | FUTURE | D |
-| `GET/PATCH /api/office/monitoring` e `GET/PATCH /api/me/private-monitoring` | FUTURE | D |
+| Cobertura de teste do offboarding (`tests/office_offboard.test.mjs`, `tests/hardening_r63c_admin_multitenant.test.mjs`) | CURRENT | D |
+| `GET /api/office/access-audit` | CURRENT | D |
+| `GET/PATCH /api/office/monitoring` e `GET/PATCH /api/me/private-monitoring` | CURRENT | D |
 | Financeiro segregado por responsável do processo — **núcleo do acesso** | CURRENT (E-1a) | E |
 | Financeiro segregado — exigir `finance.write` para gravar (`canWriteFinancial`) | CURRENT (E-1c) | E |
 | Financeiro segregado — relatório consolidado e carteira do sócio na UI | FUTURE | E |
@@ -557,7 +564,7 @@ A gestão precisa sair do control plane e ficar encontrável. **Estado atual (3.
 
 ## Critérios de aceite
 
-1. Gestor consegue convidar por e-mail e por link, com papel e equipe iniciais; o convite aceito cria o membro com o papel/equipe corretos.
+1. Gestor consegue cadastrar o membro por `POST /api/auth/register` e ativar em `/register/verify`, com papel e equipe iniciais; o cadastro direto substitui os antigos convites por e-mail/link.
 2. Associado vê apenas processos, tarefas, publicações, contatos e agenda dos processos atribuídos. No financeiro, vê os lançamentos dos processos que pode acessar e os próprios lançamentos sem vínculo; os demais não aparecem, e o merge do cliente não os reintroduz. Gravar lançamento exige `finance.write` ou `office.manage` (`canWriteFinancial`); quem não grava mantém a versão oficial no flush.
 3. Gestor vê o escritório inteiro e consegue atribuir equipe, responsáveis e concessões.
 4. Atribuir uma equipe concede acesso aos membros ativos; remover a equipe revoga na próxima requisição.
@@ -582,7 +589,7 @@ Existentes que cobrem o domínio (nomes reais em 3.0.0):
 
 - `tests/office_access_resolver.test.mjs` — matriz do resolvedor de acesso.
 - `tests/office_teams_http.test.mjs` — CRUD de equipes, vínculo de membros e `409 TEAM_IN_USE` na exclusão de equipe atribuída.
-- `tests/office_invite_email.test.mjs` — convite por e-mail e link manual (substitui o nome original `office_invitations_email`).
+- `tests/hardening_r30_websec_migrations_scripts.test.mjs` e `tests/hardening_r36_collectors_docs_dav_mcp.test.mjs` — métodos internos legados de convite (criação, aceite, reserva, revogação e bloqueio em escritório suspenso), sem rota HTTP.
 - `tests/office_access_http.test.mjs` — atribuição HTTP e revisão otimista (substitui o nome original `process_assignment_http`).
 - `tests/office_monitoring_scope.test.mjs` — deduplicação do escopo privado (cobre o que a lista original chamava de `private_monitoring_dedup`).
 - `tests/private_scope_write_isolation.test.mjs` — isolamento de escrita do escopo privado.
@@ -595,7 +602,7 @@ Também relevantes, já existentes: `tests/multi_workspace.mjs`, `tests/security
 
 A criar, com o lote responsável:
 
-- `tests/office_roles_http.test.mjs` — rotas `/api/office/roles`, matriz de permissões e `409 ROLE_ESCALATION` (**Lote B**).
+- `tests/office_roles_http.test.mjs` — rotas `/api/office/roles`, matriz de permissões e `409 ROLE_ESCALATION`.
 - `tests/office_access_migration.test.mjs` — migração aditiva de atribuição e escopo, com backup/restauração (**Lote C**).
 
 Nenhum arquivo de teste existente deve ser renomeado: os registros em `tests/run-all.mjs:533-540,885-892,911-912,179-180,814,819` apontam para os nomes atuais.

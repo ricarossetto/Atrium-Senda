@@ -1,6 +1,6 @@
 import { Store } from '../core/store.js?v=3.6.1-r41l.1';
 import { activeIntimations, findIntimationRecord, publicationsInRecentScope } from '../core/publication-scope.js?v=3.5.0';
-import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r41d.1';
+import { materializeCollection } from '../core/recurrence.js?v=3.6.1-r66e.1';
 import { buildActivityInbox } from '../core/activity-inbox.js?v=3.6.1-r40i.3';
 import { computeTaskPerformance } from '../core/task-performance.js?v=3.6.1-r40b.5';
 import { renderDashboardV2Summary } from '../views/ui-v2/dashboard.js?v=3.5.0';

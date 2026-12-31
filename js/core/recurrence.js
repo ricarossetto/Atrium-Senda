@@ -52,25 +52,69 @@ export function describeRecurrence(rule) {
   return normalized.until ? `${base} até ${normalized.until}` : normalized.count ? `${base} por ${normalized.count} ${normalized.count === 1 ? 'ocorrência' : 'ocorrências'}` : base;
 }
 
+function validDateOnly(date) {
+  if (!Number.isFinite(date.getTime())) return null;
+  const year = date.getUTCFullYear();
+  if (year < 1 || year > 9999) return null;
+  return date.toISOString().slice(0, 10);
+}
+
 function addDays(dateOnly, days) {
   const date = new Date(`${dateOnly}T12:00:00Z`);
+  if (!Number.isFinite(date.getTime())) return null;
   date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
+  return validDateOnly(date);
 }
 
 function addMonths(dateOnly, months) {
   const [year, month, day] = dateOnly.split('-').map(Number);
-  const target = new Date(Date.UTC(year, month - 1 + months, 1, 12));
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0, 12)).getUTCDate();
-  target.setUTCDate(Math.min(day, lastDay));
-  return target.toISOString().slice(0, 10);
+  // setUTCFullYear evita o mapeamento 0–99 → 1900–1999 de Date.UTC.
+  const target = new Date(Date.UTC(2000, 0, 1, 12));
+  target.setUTCFullYear(year, month - 1 + months, 1);
+  if (!Number.isFinite(target.getTime())) return null;
+  const targetYear = target.getUTCFullYear();
+  if (targetYear < 1 || targetYear > 9999) return null;
+  const lastDay = new Date(target.getTime());
+  lastDay.setUTCMonth(target.getUTCMonth() + 1, 0);
+  target.setUTCDate(Math.min(day, lastDay.getUTCDate()));
+  return validDateOnly(target);
 }
 
+/** Data da ocorrência ou null quando a aritmética ultrapassa o calendário suportado (ano 9999). */
 function occurrenceAt(startDate, rule, index) {
   if (rule.frequency === 'daily') return addDays(startDate, index * rule.interval);
   if (rule.frequency === 'weekly') return addDays(startDate, index * 7 * rule.interval);
   if (rule.frequency === 'monthly') return addMonths(startDate, index * rule.interval);
   return addMonths(startDate, index * 12 * rule.interval);
+}
+
+function daysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
+}
+
+/** Primeiro índice cuja ocorrência alcança `target`, por aritmética de data (sem varrer o histórico). */
+function firstOccurrenceIndex(start, rule, target) {
+  if (!target || target <= start) return 0;
+  if (rule.frequency === 'daily' || rule.frequency === 'weekly') {
+    const stepDays = (rule.frequency === 'weekly' ? 7 : 1) * rule.interval;
+    return Math.max(0, Math.ceil(daysBetween(start, target) / stepDays));
+  }
+  const stepMonths = (rule.frequency === 'yearly' ? 12 : 1) * rule.interval;
+  const [startYear, startMonth] = start.split('-').map(Number);
+  const [targetYear, targetMonth] = target.split('-').map(Number);
+  const monthDiff = (targetYear - startYear) * 12 + (targetMonth - startMonth);
+  let index = Math.max(0, Math.floor(monthDiff / stepMonths));
+  let cursor = occurrenceAt(start, rule, index);
+  while (cursor && cursor < target) {
+    index += 1;
+    cursor = occurrenceAt(start, rule, index);
+  }
+  while (index > 0) {
+    const previous = occurrenceAt(start, rule, index - 1);
+    if (!previous || previous < target) break;
+    index -= 1;
+  }
+  return index;
 }
 
 /**
@@ -85,14 +129,16 @@ export function expandOccurrences(rule, { startDate, from = null, to = null, lim
   const max = Math.max(1, Math.min(RECURRENCE_MAX_OCCURRENCES, Number(limit) || RECURRENCE_MAX_OCCURRENCES));
   const normalizedFrom = normalizeDateOnly(from);
   const windowEnd = normalizeDateOnly(to) || normalized.until || null;
-  const maxIterations = 5000;
   const dates = [];
-  for (let index = 0; index < maxIterations && dates.length < max; index += 1) {
-    const cursor = occurrenceAt(start, normalized, index);
-    if (normalized.until && cursor > normalized.until) break;
+  let index = normalizedFrom ? firstOccurrenceIndex(start, normalized, normalizedFrom) : 0;
+  while (dates.length < max) {
     if (normalized.count && index >= normalized.count) break;
+    const cursor = occurrenceAt(start, normalized, index);
+    if (!cursor) break;
+    if (normalized.until && cursor > normalized.until) break;
     if (windowEnd && cursor > windowEnd) break;
     if (!normalizedFrom || cursor >= normalizedFrom) dates.push(cursor);
+    index += 1;
   }
   return dates;
 }
@@ -161,18 +207,23 @@ export function materializeSeries(master, { exceptions = [], from = null, to = n
 /** De quem é o compromisso e quem o vê: a exceção é parte da série e nunca fica mais visível do que ela. */
 const INHERITED_ACCESS_FIELDS = ['scope', 'privateOwnerUserId', 'ownerUserId', 'createdByUserId', 'createdBy', 'createdAt'];
 
-function daysBetween(from, to) {
-  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
-}
-
 /** Posição da data na série (0 é a primeira), ou -1 quando ela não é uma ocorrência. */
 function occurrenceIndex(rule, startDate, date) {
-  for (let index = 0; index < 5000; index += 1) {
-    const cursor = occurrenceAt(startDate, rule, index);
-    if (cursor === date) return index;
-    if (cursor > date) return -1;
+  if (date < startDate) return -1;
+  if (rule.frequency === 'daily' || rule.frequency === 'weekly') {
+    const stepDays = (rule.frequency === 'weekly' ? 7 : 1) * rule.interval;
+    const diffDays = daysBetween(startDate, date);
+    if (diffDays % stepDays !== 0) return -1;
+    const index = diffDays / stepDays;
+    return occurrenceAt(startDate, rule, index) === date ? index : -1;
   }
-  return -1;
+  const stepMonths = (rule.frequency === 'yearly' ? 12 : 1) * rule.interval;
+  const [startYear, startMonth] = startDate.split('-').map(Number);
+  const [targetYear, targetMonth] = date.split('-').map(Number);
+  const monthDiff = (targetYear - startYear) * 12 + (targetMonth - startMonth);
+  if (monthDiff < 0 || monthDiff % stepMonths !== 0) return -1;
+  const index = monthDiff / stepMonths;
+  return occurrenceAt(startDate, rule, index) === date ? index : -1;
 }
 
 const isExceptionOf = (item, masterId) => item?.recurrence?.exceptionOf === masterId;
@@ -192,7 +243,7 @@ function moveExceptions(list, { masterId, from, to, seriesId = masterId, onlyFro
     const occurrence = normalizeDateOnly(entry.recurrence.occurrenceDate);
     if (!occurrence || (onlyFrom && occurrence < onlyFrom)) return;
     const index = sameRhythm && offset >= 0 ? occurrenceIndex(oldRule, from.startDate, occurrence) : -1;
-    const target = index >= offset && index >= 0 ? occurrenceAt(to.startDate, newRule, index - offset) : occurrence;
+    const target = (index >= offset && index >= 0 ? occurrenceAt(to.startDate, newRule, index - offset) : null) || occurrence;
     if (seriesId === masterId && target === occurrence) return;
     const followsSeries = normalizeDateOnly(entry.date) === occurrence;
     list[position] = {
@@ -218,9 +269,10 @@ function writeOpenOccurrence(list, exceptionIndex, { fields, date }) {
 /** Desloca o início da série para a data nova. O fim por data acompanha, para nenhuma ocorrência se perder. */
 function shiftSeries(recurrence, startDate, newStart) {
   const until = normalizeDateOnly(recurrence.rule?.until);
+  const shiftedUntil = until ? addDays(until, daysBetween(startDate, newStart)) : null;
   return {
     ...recurrence,
-    rule: until ? { ...recurrence.rule, until: addDays(until, daysBetween(startDate, newStart)) } : { ...recurrence.rule },
+    rule: until && shiftedUntil ? { ...recurrence.rule, until: shiftedUntil } : { ...recurrence.rule },
     startDate: newStart
   };
 }
@@ -285,7 +337,7 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
   const masterStart = normalizeDateOnly(master.recurrence.startDate) || normalizeDateOnly(master.date) || normalizeDateOnly(master.deadline) || date;
   if (scope === 'following') {
     const previousUntil = addDays(date, -1);
-    if (previousUntil < masterStart) {
+    if (!previousUntil || previousUntil < masterStart) {
       return { ok: false, reason: 'following-before-start', items: list };
     }
     const masterIndex = list.findIndex(item => item.id === master.id);
@@ -293,11 +345,12 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
       ...master,
       recurrence: { ...master.recurrence, rule: { ...master.recurrence.rule, until: previousUntil, count: undefined } }
     };
-    const splitStart = addDays(date, shift);
+    const splitStart = addDays(date, shift) || date;
     let splitRule = normalizeRecurrence(newRule);
     if (!splitRule) {
       const until = normalizeDateOnly(master.recurrence.rule?.until);
-      splitRule = { ...master.recurrence.rule, until: until ? addDays(until, shift) : undefined };
+      const shiftedUntil = until ? addDays(until, shift) : null;
+      splitRule = { ...master.recurrence.rule, until: shiftedUntil || undefined };
       if (master.recurrence.rule?.count) {
         const priorOccurrences = expandOccurrences(master.recurrence.rule, {
           startDate: masterStart,
@@ -334,7 +387,7 @@ export function applyRecurrenceEdit({ items = [], masterId, occurrenceDate, scop
   }
   const masterIndex = list.findIndex(item => item.id === master.id);
   const rule = normalizeRecurrence(newRule) || master.recurrence.rule;
-  const newStart = addDays(masterStart, shift);
+  const newStart = addDays(masterStart, shift) || masterStart;
   const recurrence = shift ? shiftSeries({ ...master.recurrence, rule }, masterStart, newStart) : { ...master.recurrence, rule };
   list[masterIndex] = {
     ...master,

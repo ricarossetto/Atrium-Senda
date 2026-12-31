@@ -27,9 +27,9 @@ const people = ({ contacts }) => contacts.map(({ name, document, mobile }) => [n
 
 test('R39F-F-06 e R41A-P3-01: planilha só de contatos não cria processo nem tarefa', async () => {
   const official = await read('Nome;CPF/CNPJ;Telefone / WhatsApp;E-mail;Cidade;Estado;Profissão', 'Ana Teste;000.000.001-91;(51) 90000-0001;ana@example.test;Porto Alegre;RS;Dentista', 'Bia Teste;000.000.002-72;(51) 90000-0002;bia@example.test;Canoas;RS;Aposentada');
-  assert.deepEqual([official.processes, official.tasks, official.notices], [[], [], []]);
-  assert.deepEqual(official.contacts.map(item => [item.name, item.document, item.mobile, item.email, item.city]), [
-    ['Ana Teste', '000.000.001-91', '(51) 90000-0001', 'ana@example.test', 'Porto Alegre'], ['Bia Teste', '000.000.002-72', '(51) 90000-0002', 'bia@example.test', 'Canoas']
+  assert.deepEqual([official.processes, official.tasks, official.notices, official.unusedColumns], [[], [], [], []]);
+  assert.deepEqual(official.contacts.map(item => [item.name, item.document, item.mobile, item.email, item.city, item.state, item.profession]), [
+    ['Ana Teste', '000.000.001-91', '(51) 90000-0001', 'ana@example.test', 'Porto Alegre', 'RS', 'Dentista'], ['Bia Teste', '000.000.002-72', '(51) 90000-0002', 'bia@example.test', 'Canoas', 'RS', 'Aposentada']
   ]);
   for (const column of ['Cidade', 'Etapa', 'Fase', 'Assunto', 'Número', 'Protocolo', 'Título de eleitor', 'Título', 'Atividade', 'Prazo', 'Vencimento', 'Classe']) {
     for (const value of ['123', 'Valor Teste', '10/01/2099']) {
@@ -927,7 +927,7 @@ const REVIEW_41G = [
   ['Cliente;Telefone;RG;CPF;Órgão;Celular;E-mail', `Ana Teste;5190003;x;${ANA_CPF};SSP;5190001;ana@example.test`, { ...ALL, city: 'SSP' }, ['Telefone', 'RG']],
   // Com telefone ou nome entre os dois, ou com o RG depois de outra coluna, o órgão tem os próprios dados.
   ...['RG;WhatsApp;Órgão', 'RG;Esposa;Órgão', 'Órgão;Profissão;RG'].map(middle => [
-    `Cliente;Telefone;${middle};Celular;E-mail`, `Ana Teste;5190001;${middle.split(';').map(title => ({ Órgão: 'INSS', WhatsApp: '5190003' })[title] || 'x').join(';')};5190002;bia@example.test`, { mobile: '5190001', city: 'INSS' }, [...middle.split(';').filter(title => title !== 'Órgão'), 'Celular', 'E-mail'], { fora: [['E-mail', 'Órgão']] }
+    `Cliente;Telefone;${middle};Celular;E-mail`, `Ana Teste;5190001;${middle.split(';').map(title => ({ Órgão: 'INSS', WhatsApp: '5190003' })[title] || 'x').join(';')};5190002;bia@example.test`, { mobile: '5190001', city: 'INSS' }, [...middle.split(';').filter(title => title !== 'Órgão'), 'Celular', 'E-mail'], { fora: middle === 'Órgão;Profissão;RG' ? [['E-mail', 'Órgão'], ['Profissão', 'Órgão']] : [['E-mail', 'Órgão']] }
   ]),
   ['Órgão;RG;Telefone;E-mail;Cliente;Celular', 'INSS;x;5190002;bia@example.test;Ana Teste;5190001', { mobile: '5190001', city: 'INSS' }, ['RG', 'Telefone', 'E-mail'], { fora: [['E-mail', 'Órgão']] }],
   ['Órgão;RG;Telefone;Cliente;Celular;E-mail', 'INSS;x;5190002;Ana Teste;5190001;ana@example.test', { mobile: '5190001', email: 'ana@example.test', city: 'INSS' }, ['RG', 'Telefone']],

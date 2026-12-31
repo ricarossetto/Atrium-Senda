@@ -224,7 +224,14 @@ test('R27A-P2-02: buildPjeInventoryWorkbook neutraliza Spreadsheet Formula Injec
     expedientes: {
       situations: [
         { label: "=CMD|' /C calc'!A0", count: 5 },
-        { label: '-123.45', count: 1 }
+        { label: '-123.45', count: 1 },
+        { label: '＝1+1', count: 1 },
+        { label: '＋1+1', count: 1 },
+        { label: '－1+1', count: 1 },
+        { label: '＠SUM(A1)', count: 1 },
+        { label: '\u200B=1+1', count: 1 },
+        { label: '\uFEFF+1+1', count: 1 },
+        { label: '\u0000＠SUM(A1)', count: 1 }
       ],
       processes: [
         { processNumber: '5000001-00.2026.8.21.0001', summary: '=HYPERLINK("http://evil.test","click")', lastDate: '2026-12-22' }
@@ -241,6 +248,13 @@ test('R27A-P2-02: buildPjeInventoryWorkbook neutraliza Spreadsheet Formula Injec
   assert.equal(expSheet.A2.v, "'=CMD|' /C calc'!A0");
   assert.equal(expSheet.B2.v, 5);
   assert.equal(expSheet.A3.v, '-123.45');
+  assert.equal(expSheet.A4.v, "'＝1+1");
+  assert.equal(expSheet.A5.v, "'＋1+1");
+  assert.equal(expSheet.A6.v, "'－1+1");
+  assert.equal(expSheet.A7.v, "'＠SUM(A1)");
+  assert.equal(expSheet.A8.v, "'\u200B=1+1");
+  assert.equal(expSheet.A9.v, "'\uFEFF+1+1");
+  assert.equal(expSheet.A10.v, "'＠SUM(A1)");
 
   const procSheet = wb.Sheets['Expedientes Processos'];
   assert.equal(procSheet.B2.v, '\'=HYPERLINK("http://evil.test","click")');

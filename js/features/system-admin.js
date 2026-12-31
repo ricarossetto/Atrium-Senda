@@ -460,6 +460,7 @@ export function createSystemAdminFeature({
           body: JSON.stringify({ backupData, ...(legacyBackup ? { allowLegacyBackup: true } : {}), ...stepUp })
         })));
         if (response.reauthCancelled) {
+          if (input) input.value = '';
           showToast('Restauração cancelada. Nenhuma mudança foi aplicada.', 'warning');
           return false;
         }
@@ -472,6 +473,7 @@ export function createSystemAdminFeature({
         windowRef.setTimeout(() => windowRef.location.reload(), 1200);
         return true;
       } catch (error) {
+        if (input) input.value = '';
         showToast(`Erro na restauração: ${error.message}`, 'error');
         return false;
       }

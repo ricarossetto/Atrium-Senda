@@ -64,6 +64,8 @@ export function processForm(tab, read, { pause = false } = {}) {
     hintText: name => fields[name].hint?.textContent ?? '',
     /** A região do aviso, para contar o que o leitor de tela receberia. */
     region: name => fields[name].hint,
+    /** O fechamento do formulário descarta os avisos que estavam aguardando a pausa. */
+    cancelHints() { feature.cancelProcessFormHints(); return form; },
     /** O aviso ao lado do campo está em destaque? */
     highlighted: name => fields[name].hint?.dataset.state === 'attention',
     async save() {

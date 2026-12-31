@@ -335,6 +335,16 @@ export function createCalculationsFeature({
     return form;
   }
 
+  /* RMI e Tempo são fluxos separados no hub, mas compartilham a aba. Ao abrir
+   * um deles, o resultado do outro deixa de valer para o memorial em PDF. */
+  function abrirFluxoPrevidenciarioInterno(fluxo) {
+    prevSub = ['rmi', 'tempo', 'avancadas', 'oficial'].includes(fluxo) ? fluxo : 'hub';
+    if (prevSub === 'tempo' && resultAba === 'previdenciario') result = null;
+    if (prevSub === 'rmi') tempo.resultado = null;
+    error = '';
+    etapa = 'formulario';
+  }
+
   /**
    * Chaves de estado que o presenter lê.
    *
@@ -891,11 +901,7 @@ export function createCalculationsFeature({
       }
       /* Hub da aba Previdenciário: abrir um fluxo e voltar para o hub. */
       if (action === 'prev-abrir') {
-        prevSub = ['rmi', 'tempo', 'avancadas', 'oficial'].includes(button.dataset.prevSub)
-          ? button.dataset.prevSub
-          : 'hub';
-        etapa = 'formulario';
-        error = '';
+        abrirFluxoPrevidenciarioInterno(button.dataset.prevSub);
         render();
         return;
       }
@@ -1889,8 +1895,9 @@ export function createCalculationsFeature({
     if (abaAtual === 'previdenciario') {
       const rmiInput = buildPrevidenciarioInput();
       const tempoInput = buildTempoInput();
-      const temRmi = rmiInput.competencias.length > 0;
-      const temTempo = tempoInput.vinculos.length > 0 || Boolean(tempoInput.ultimaContribuicao);
+      const fluxoAtivo = prevSub === 'rmi' || prevSub === 'tempo' ? prevSub : '';
+      const temRmi = fluxoAtivo !== 'tempo' && rmiInput.competencias.length > 0;
+      const temTempo = fluxoAtivo !== 'rmi' && (tempoInput.vinculos.length > 0 || Boolean(tempoInput.ultimaContribuicao));
       if (!temRmi && !temTempo) {
         error = 'Informe as competências com salários ou os vínculos para calcular.';
         render();
@@ -3785,9 +3792,7 @@ export function createCalculationsFeature({
     },
     /* Navegação do hub previdenciário: um fluxo por vez, com retorno explícito. */
     abrirFluxoPrevidenciario(fluxo) {
-      prevSub = ['rmi', 'tempo', 'avancadas', 'oficial'].includes(fluxo) ? fluxo : 'hub';
-      error = '';
-      etapa = 'formulario';
+      abrirFluxoPrevidenciarioInterno(fluxo);
       render();
       return prevSub;
     },

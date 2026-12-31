@@ -21,7 +21,7 @@ import { createReauthRunner } from './core/reauth.js?v=3.6.1-r38b5.3';
 import { createGlobalSearch } from './components/global-search.js?v=3.6.1-r42c.1';
 import { createQuickAdd } from './components/quick-add.js?v=3.5.0';
 import { financeBlockReason, importedFinanceWasRefused, isSecretaryRestricted } from './core/plan-access.js?v=3.6.1-r42c.1';
-import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r41j.1';
+import { createModal, installModalComboboxes } from './components/modal.js?v=3.6.1-r67b.1';
 import { attachFieldSuggest } from './components/field-suggest.js?v=3.5.0';
 import { fieldContextOptions, teamEmailOptions, teamNameOptions } from './core/field-context.js?v=3.5.0';
 import { installPanelSizeToggle, resetPanelSize } from './components/panel-size.js?v=3.5.0';
@@ -52,7 +52,7 @@ import { renderFinancialV2Workspace } from './views/ui-v2/financial-presenter.js
 /* `calculations-presenter.js` é versionado porque passou a carregar a superfície
  * LC 142: sem o `?v=`, a borda do Cloudflare (max-age=14400) continuaria
  * servindo a cópia sem o cenário previdenciário por até 4 h após o deploy. */
-import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r40b.5';
+import { renderCalculationsV2Workspace } from './views/ui-v2/calculations-presenter.js?v=3.6.1-r73b.2';
 import { renderDocumentsV2Catalog } from './views/ui-v2/documents-presenter.js?v=3.5.0';
 import { renderLeadsV2Workspace } from './views/ui-v2/leads-presenter.js?v=3.5.0';
 import { renderAssistantV2Presentation } from './views/ui-v2/assistant-presenter.js?v=3.5.0';
@@ -63,12 +63,12 @@ import { createEmailCalendarPresenter } from './views/ui-v2/email-calendar-prese
 import { createConfigurationAdminPresenter } from './views/ui-v2/configuration-presenter.js?v=3.6.1-r41b.1';
 import { createImporterPresenter } from './views/ui-v2/importer-presenter.js?v=3.5.0';
 import { createAuditPresenter } from './views/ui-v2/audit-presenter.js?v=3.6.1-r40d.1';
-import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r41l.1';
+import { createAgendaFeature } from './features/agenda.js?v=3.6.1-r66e.1';
 import { createAssistantFeature } from './features/assistant.js?v=3.6.1-r42c.1';
 import { createAuditFeature, createLedgerLoader } from './features/audit.js?v=3.6.1-r41l.1';
-import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r42i.4';
+import { configurationChangeRefused, createConfigurationFeature, recoverySections } from './features/configuration.js?v=3.6.1-r64b.1';
 import { createContactsFeature } from './features/contacts.js?v=3.6.1-r42c.1';
-import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r42c.1';
+import { createDashboardFeature } from './features/dashboard.js?v=3.6.1-r66e.1';
 import { treatPublicationForCompletedTask } from './features/publication-task-completion.js?v=3.6.1-r40c.1';
 import {
   DASHBOARD_WIDGETS,
@@ -84,23 +84,23 @@ import { createDocumentsFeature } from './features/documents.js?v=3.6.1-r42j.6';
 import { createEmailIntegrationFeature } from './features/email-integration.js?v=3.5.0';
 import { createExternalCalendarFeature } from './features/external-calendar.js?v=3.5.0';
 import { createGoogleCalendarFeature } from './features/google-calendar.js?v=3.6.1-r38b.2';
-import { createFinancialFeature } from './features/financial.js?v=3.6.1-r42j.5';
-import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r40c.1';
-import { applyJsonImport } from './core/json-import.js?v=3.6.1-r42c.1';
+import { createFinancialFeature } from './features/financial.js?v=3.6.1-r76d.1';
+import { createCalculationsFeature } from './features/calculations.js?v=3.6.1-r73b.1';
+import { applyJsonImport } from './core/json-import.js?v=3.6.1-r76f.1';
 import { createImporterFeature, savedAndRefused } from './features/importer.js?v=3.6.1-r41j.1';
 import { createErrorReportFeature } from './features/error-report.js?v=3.6.1-r41b.1';
 import { createJudicialIntegrationsFeature } from './features/judicial-integrations.js?v=3.6.1-r28b.1';
-import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.5.1-ui.1';
+import { createInpiIntegrationFeature } from './features/inpi-integration.js?v=3.6.1-r62d.1';
 import { createLeadsFeature } from './features/leads.js?v=3.6.1-r41l.1';
 import { createLinksFeature } from './features/links.js?v=3.6.1-r41l.1';
 import { createMonitoringFeature } from './features/monitoring.js?v=3.6.1-r40b.1';
 import { createOfficeIdentityFeature } from './features/office-identity.js?v=3.6.1-r41l.1';
-import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r42c.1';
+import { classifyIntimationAct, createPublicationsFeature } from './features/publications.js?v=3.6.1-r67b.1';
 import { activeIntimations, publicationsInRecentScope, resolveIntimationId } from './core/publication-scope.js?v=3.5.0';
-import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42j.6';
+import { createProcessesFeature } from './features/processes.js?v=3.6.1-r42l.1';
 import { createPromptsFeature } from './features/prompts.js?v=3.6.1-r22a.1';
 import { createBackupFilesPanel } from './features/backup-files.js?v=3.6.1-r41b.1';
-import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r41b.1';
+import { createSystemAdminFeature } from './features/system-admin.js?v=3.6.1-r73b.1';
 import { createTasksFeature } from './features/tasks.js?v=3.6.1-r42i.7';
 import { createReportsFeature } from './features/reports.js?v=3.6.1-r41l.1';
 /** Formulários que gravam registro com regra de acesso e a coleção de cada um. */
@@ -479,7 +479,9 @@ function getAssistantContextSearchComponent() {
       getFieldOptions: name => fieldContextOptions(name, { state: Store.state, teamMembers: fieldTeamMembers }),
       onFieldContextOpen: () => { refreshFieldTeamMembers(); },
       onModeChange: modalMode => {
+        const previousMode = App.modalMode?.mode;
         App.modalMode = modalMode;
+        if (previousMode === 'process' && modalMode?.mode !== 'process') getProcessesFeature().cancelProcessFormHints();
         if (modalMode?.mode !== 'reauth') {
           reauthRunner?.cancelPrompt();
         }
@@ -1486,12 +1488,12 @@ function getAssistantContextSearchComponent() {
       this.checkA1Onboarding();
       this.checkSetupWizard();
       installGlobalErrorReporting();
-      // Sincronização automática: apenas no primeiro acesso (conta recém-criada).
+      // Sincronização automática: apenas no primeiro acesso com monitoramento aceito.
       // Os ciclos seguintes são silenciosos no servidor (07h/19h BRT) ou por ação
       // explícita no botão Sincronizar. Recarregar a página nunca sincroniza.
       if (stateReady && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
         window.sessionStorage.removeItem('atrium_initial_sync_pending');
-        void this.runFirstSync();
+        if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled === true) void this.runFirstSync();
       }
 
       const initialFromPath = viewFromPathname(window.location.pathname);
@@ -2402,6 +2404,8 @@ function getAssistantContextSearchComponent() {
         : (Store.state.processes || []).find(p => String(p.id) === String(processOrId))
           || findLinkedProcess(Store.state.processes, { process: processOrId }, { anyCollection: true });
       if (!process) return false;
+      // A lista abre inteira. O texto de uma busca anterior sai do campo: o próximo redesenho o aplicaria e tiraria o processo dela.
+      clearSearchField('processSearch');
       this.switchView('processes');
       return getProcessesFeature().openDetails(process);
     },
@@ -3078,10 +3082,11 @@ function getAssistantContextSearchComponent() {
     // andamento e o resultado real (publicações encontradas, nenhuma ou falha); vale só
     // nesta sessão e não muda a regra de quando a coleta roda.
     async runFirstSync() {
+      if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled !== true) return;
       this.firstSync = { status: 'running' };
       this.renderDashboard?.();
       let ok = false;
-      try { ok = await this.syncAll({ silent: false, trigger: 'manual' }); } catch { ok = false; }
+      try { ok = await this.syncAll({ silent: false, trigger: 'first-access' }); } catch { ok = false; }
       this.firstSync = ok === false ? { status: 'failed', message: '' } : { status: 'done' };
       this.renderDashboard?.();
     },
@@ -3600,7 +3605,7 @@ function getAssistantContextSearchComponent() {
           App.syncViewUrl(App.currentView);
           if (App.isStateReadyForRender() && window.sessionStorage.getItem('atrium_initial_sync_pending') === 'true') {
             window.sessionStorage.removeItem('atrium_initial_sync_pending');
-            void App.runFirstSync();
+            if (window.AtriumAuth?.currentUser?.judicialMonitoringEnabled === true) void App.runFirstSync();
           }
           return;
         }

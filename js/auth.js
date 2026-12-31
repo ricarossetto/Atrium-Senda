@@ -143,6 +143,20 @@
     }
   }
 
+  /** A escolha do onboarding é a autoridade: sem monitoramento automático, não há busca de primeiro acesso. */
+  function initialSyncAllowedFor(user) {
+    return user?.judicialMonitoringEnabled === true;
+  }
+
+  function queueInitialSyncFor(user) {
+    if (!initialSyncAllowedFor(user)) {
+      sessionStorage.removeItem('atrium_initial_sync_pending');
+      return false;
+    }
+    sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+    return true;
+  }
+
   const Auth = {
     get authenticated() { return state.authenticated; },
     get csrfToken() { return state.csrfToken; },
@@ -361,7 +375,7 @@
           if (state.workspaceSetupToken) {
             const result = await request('/api/auth/workspaces/register/verify', { method: 'POST', body: { setupToken: state.workspaceSetupToken, skipMfa: true } });
             state.workspaceSetupToken = null;
-            sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+            queueInitialSyncFor(result.user);
             sessionStorage.setItem('atrium_pending_product_tour', 'true');
             completeWorkspaceSession(result);
             return;
@@ -369,7 +383,7 @@
           if (state.setupToken) {
             const result = await request('/api/auth/setup/verify', { method: 'POST', body: { setupToken: state.setupToken, skipMfa: true } });
             state.setupToken = null;
-            sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+            queueInitialSyncFor(result.user);
             await completeSetupSession(result);
             return;
           }
@@ -854,7 +868,7 @@
         formElement.elements.confirmPassword.setCustomValidity('');
         this.registrationBusy(false);
         this.showRegistrationStep(0, false);
-        sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+        queueInitialSyncFor(created.user);
         sessionStorage.setItem('atrium_pending_product_tour', 'true');
         completeWorkspaceSession(created);
       } catch (error) {
@@ -902,7 +916,7 @@
         if (state.workspaceSetupToken) {
           const result = await request('/api/auth/workspaces/register/verify', { method: 'POST', body: { setupToken: state.workspaceSetupToken, code: form.get('code') } });
           state.workspaceSetupToken = null;
-          sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+          queueInitialSyncFor(result.user);
           localStorage.setItem('atrium_tour_seen', 'true');
           if (!result.recoveryCodes?.length) sessionStorage.setItem('atrium_pending_a1_onboarding', 'true');
           completeWorkspaceSession(result);
@@ -910,7 +924,7 @@
         }
         const result = await request('/api/auth/setup/verify', { method: 'POST', body: { setupToken: state.setupToken, code: form.get('code') } });
         state.setupToken = null;
-        sessionStorage.setItem('atrium_initial_sync_pending', 'true');
+        queueInitialSyncFor(result.user);
         sessionStorage.setItem('atrium_pending_product_tour', 'true');
         await completeSetupSession(result);
       } catch (error) { clearSessionIdentity(); this.feedback(error.message, 'error'); }

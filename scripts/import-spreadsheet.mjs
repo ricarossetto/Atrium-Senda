@@ -20,6 +20,7 @@ import ExcelJS from 'exceljs';
 import { normalizeContactDocument, normalizeContactName } from '../js/core/contact-identity.js';
 import { prepareCliEnvironment, readSecurityDocument } from '../lib/core/cli-environment.mjs';
 import { assertInstanceNotRunning } from '../lib/core/instance-lock.mjs';
+import { todayIsoInSaoPaulo } from '../lib/core/strict-date.mjs';
 import { summarizeNormalization } from '../lib/legacy-state-normalizer.mjs';
 import { contar } from '../lib/plural.mjs';
 import { SecurityManager } from '../lib/security.mjs';
@@ -123,7 +124,7 @@ function importContacts(rows, counters) {
       email: asText(row['E-mail'] || row.Email || row.email),
       city: asText(row.Cidade || row.cidade),
       state: asText(row.Estado || row.UF || row.uf),
-      origin: 'Planilha', source: 'Planilha', registeredAt: today()
+      origin: 'Planilha', source: 'Planilha', registeredAt: todayIsoInSaoPaulo()
     };
     addOrComplete(state.contacts, incoming, 'contact', normalizeContactDocument(incoming.document) || name, matchContact(incoming), counters);
     counters.contacts += 1;
@@ -167,7 +168,7 @@ function importProcesses(rows, counters) {
       court: asText(row.Tribunal || row['Órgão'] || row.comarca || 'TJ'),
       stage: asText(row.Fase || row.Etapa || 'Em andamento'),
       lastMovement: asText(row['Último andamento'] || row.ultimo_andamento || 'Importado via planilha'),
-      lastMovementAt: today(), registeredAt: today(),
+      lastMovementAt: todayIsoInSaoPaulo(), registeredAt: todayIsoInSaoPaulo(),
       monitoring: 'active', source: 'Planilha'
     }, 'proc', number || client, match, counters);
     counters.processes += 1;
@@ -179,7 +180,7 @@ function importActivities(rows, counters) {
     const title = asText(row.Compromisso || row.Tarefa || row.title || row.titulo);
     if (!title) continue;
     const process = asText(row['Processo (CNJ)'] || row.Processo || row.processo);
-    const date = asText(row.Data || row.data || today());
+    const date = asText(row.Data || row.data || todayIsoInSaoPaulo());
     const time = asText(row.Hora || row.hora || '09:00');
     const client = asText(row.Cliente || '');
     const sameEntry = dateField => item => asText(item.title) === title && asText(item[dateField]) === date
@@ -255,7 +256,6 @@ function isRecord(value) { return Boolean(value) && typeof value === 'object' &&
 function listOfRecords(value) { return (Array.isArray(value) ? value : []).filter(isRecord); }
 function isBlank(value) { return value === undefined || value === null || value === ''; }
 function asText(value) { return typeof value === 'string' ? value.trim() : value != null ? String(value).trim() : ''; }
-function today() { return new Date().toISOString().slice(0, 10); }
 function processKey(value) { const text = asText(value); return text.replace(/\D/g, '') || text; }
 function makeId(prefix, seed) { return `${prefix}-${createHash('sha256').update(String(seed || randomBytes(8).toString('hex'))).digest('hex').slice(0, 12)}`; }
 function audit(action, detail, actor = 'Sistema') { return { id: randomBytes(8).toString('hex'), at: new Date().toISOString(), action, detail, actor }; }

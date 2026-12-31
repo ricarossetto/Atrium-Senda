@@ -17,6 +17,8 @@ import { authStateRequiresHumanAction, classifyJudicialAuthState, findAuthentica
 import { resolveAgentWorkspace } from '../lib/collectors/collector-context.mjs';
 import { looksLikeSecrecySignal } from '../lib/judicial/secrecy-signal.mjs';
 import { normalizeBounded } from '../lib/bounded-normalize.mjs';
+import { saoPauloDateOnly } from '../lib/publications/publication-funnel-weekly.mjs';
+import { parseStrictDateOnly } from '../lib/core/strict-date.mjs';
 
 let cachedChromium = null;
 async function loadChromium() {
@@ -622,6 +624,7 @@ async function collectEprocProcessPages(page, portal) {
       delete row.secrecyTitle;
       delete row.rowText;
       row.lastMovementAt = parseBrazilianDate(row.lastMovementAt);
+      row.filedAt = parseStrictDateOnly(row.filedAt);
     }
     collected.push(...rows);
     if (pageIndex + 1 >= totalPages) break;
@@ -657,19 +660,30 @@ function appendEprocNotifications(rows, portal, target, pending) {
   const now = new Date().toISOString();
   const term = configuredTermLabel();
   for (const row of rows) {
-    const publishedAt = parseBrazilianDate(row.sentAt) || now.slice(0, 10);
+    const sourcePublishedAt = parseBrazilianDate(row.sentAt);
+    const publishedAt = sourcePublishedAt || saoPauloDateOnly(now);
     const startsAt = parseBrazilianDate(row.startsAt);
     const deadline = parseBrazilianDate(row.deadlineAt);
     const parties = sanitizeEprocParties(row.processDetails, row.process);
     const externalId = `${portal.id}:${pending ? 'pending' : 'deadline'}:${row.process}:${hash(`${row.event}:${publishedAt}:${deadline}`)}`;
+    // R43B-OBS-03: linha sem data de fonte coletada entre 21h e 23h59 BRT tinha o hash
+    // calculado com o dia UTC de coleta no fallback antigo. O ID legado fica como alias
+    // para o merge reconhecer o registro já persistido sem duplicar; data de fonte real
+    // mantém exatamente o ID e o formato anteriores.
+    const legacyPublishedAt = sourcePublishedAt || now.slice(0, 10);
+    const legacyExternalId = legacyPublishedAt === publishedAt
+      ? ''
+      : `${portal.id}:${pending ? 'pending' : 'deadline'}:${row.process}:${hash(`${row.event}:${legacyPublishedAt}:${deadline}`)}`;
     const description = normalizeLine([row.className, row.subject, parties, pending ? row.startsAt : `Prazo de ${startsAt || '—'} a ${deadline || '—'}`].filter(Boolean).join(' · '));
     target.intimations.push({
       id: `int:${externalId}`, externalId: `int:${externalId}`, source: portal.name, status: 'nova', unread: true,
+      ...(legacyExternalId ? { sourceAliases: [`int:${legacyExternalId}`] } : {}),
       title: row.event, process: row.process, client: parties, court: portal.court || portal.name,
       publishedAt, text: description, term, createdAt: now, sourceDeadline: deadline || '', publicationStatus: pending ? row.startsAt : ''
     });
     target.tasks.push({
       id: `task:${externalId}`, externalId: `task:${externalId}`,
+      ...(legacyExternalId ? { sourceAliases: [`task:${legacyExternalId}`] } : {}),
       title: pending ? 'Acompanhar publicação no DJEN' : row.event, description,
       status: pending ? 'aguardando' : 'triagem', source: portal.name, client: parties, process: row.process,
       deadline: '', sourceDeadline: deadline || '', priority: 'normal',
@@ -736,7 +750,7 @@ function collectProcesses(lines, portal, target) {
       id: `${portal.id}:process:${number}`, externalId: `${portal.id}:process:${number}`, number,
       client: inferClient(text, number), court: portal.name,
       secrecy: looksLikeSecrecySignal(text),
-      lastMovement: text.slice(0, 500), lastMovementAt: parseBrazilianDate(text) || now.slice(0, 10), monitoring: 'active'
+      lastMovement: text.slice(0, 500), lastMovementAt: parseBrazilianDate(text) || saoPauloDateOnly(now), monitoring: 'active'
     });
   }
 }
@@ -751,7 +765,7 @@ function collectIntimations(lines, portal, target) {
     target.intimations.push({
       id: externalId, externalId, source: portal.name, status: 'nova', unread: true,
       title: text.slice(0, 180), process, client: '', court: portal.name,
-      publishedAt: parseBrazilianDate(text) || now.slice(0, 10), text, term, createdAt: now
+      publishedAt: parseBrazilianDate(text) || saoPauloDateOnly(now), text, term, createdAt: now
     });
   }
 }

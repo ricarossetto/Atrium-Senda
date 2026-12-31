@@ -31,21 +31,49 @@ try {
     const style = getComputedStyle(element);
     return { hidden: element.classList.contains('hidden'), display: style.display, animation: style.animationName, pointer: style.pointerEvents };
   }, selector);
+  // O estado de saída dura o fade (150 ms) e some no timer de fechamento. Sob carga, a ida e volta
+  // de um page.evaluate pode passar disso; a captura síncrona na mutação da classe evita o flake
+  // sem deixar de conferir o estado real durante a saída.
+  const captureOnHide = selector => page.evaluate(sel => {
+    const element = document.querySelector(sel);
+    window.__layerExitCapture = null;
+    const capture = () => {
+      const style = getComputedStyle(element);
+      const rect = element.querySelector('.modal')?.getBoundingClientRect();
+      window.__layerExitCapture = {
+        hidden: element.classList.contains('hidden'),
+        display: style.display,
+        animation: style.animationName,
+        pointer: style.pointerEvents,
+        mode: element.getAttribute('data-modal-mode'),
+        box: rect && rect.width > 0 ? { x: rect.x, width: rect.width } : null
+      };
+    };
+    if (element.classList.contains('hidden')) { capture(); return; }
+    const observer = new MutationObserver(() => {
+      if (!element.classList.contains('hidden')) return;
+      observer.disconnect();
+      capture();
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ['class'] });
+  }, selector);
+  const exitCapture = () => page.waitForFunction(() => window.__layerExitCapture !== null, null, { timeout: 3000 }).then(() => page.evaluate(() => window.__layerExitCapture));
 
   // Gaveta do Financeiro: fecha com Escape.
   await switchUiV2View(page, 'financial');
   await page.locator('#newFinancialEntryButton').click();
   await page.locator('#financialEntryBackdrop:not(.hidden)').waitFor();
   await page.locator('#financialEntryBackdrop .financial-entry-modal').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+  await captureOnHide('#financialEntryBackdrop');
   await page.keyboard.press('Escape');
-  const exiting = await layer('#financialEntryBackdrop');
+  const exiting = await exitCapture();
   assert.equal(exiting.hidden, true, 'A classe .hidden entra na hora.');
   assert.notEqual(exiting.display, 'none', 'Durante a saída a camada ainda aparece.');
   assert.equal(exiting.animation, 'v2-layer-exit');
   assert.equal(exiting.pointer, 'none', 'A camada que sai não recebe clique.');
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'newFinancialEntryButton', 'O foco volta ao botão na hora, sem esperar a saída.');
   assert.equal(await page.evaluate(() => document.getElementById('appShell').hasAttribute('inert')), false, 'A página volta a responder na hora.');
-  await page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 1000 });
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 3000 });
 
   // Clique que atravessa a camada saindo: reabre no meio da saída e a entrada recomeça.
   await page.locator('#newFinancialEntryButton').click();
@@ -58,7 +86,7 @@ try {
   await page.waitForTimeout(250);
   assert.notEqual((await layer('#financialEntryBackdrop')).display, 'none', 'Reaberta, a camada não some ao fim da saída anterior.');
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 1000 });
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 3000 });
 
   // Modal genérico (Contatos): o formato de gaveta só sai depois do fade.
   await page.evaluate(() => {
@@ -70,32 +98,31 @@ try {
   await page.locator('#modalBackdrop[data-modal-mode="contact"]:not(.hidden)').waitFor();
   await page.locator('#modalBackdrop .modal').evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
   const sheetBox = await page.locator('#modalBackdrop .modal').boundingBox();
+  await captureOnHide('#modalBackdrop');
   await page.keyboard.press('Escape');
   const discard = page.locator('[data-discard-changes]');
   if (await discard.count()) await discard.click();
-  const fading = await page.evaluate(() => {
-    const backdrop = document.getElementById('modalBackdrop');
-    const modal = backdrop?.querySelector('.modal');
-    const rect = modal?.getBoundingClientRect();
-    return {
-      mode: backdrop?.getAttribute('data-modal-mode'),
-      box: rect && rect.width > 0 ? { x: rect.x, width: rect.width } : null
-    };
-  });
+  const fading = await exitCapture();
+  assert.equal(fading.hidden, true, 'A classe .hidden entra na hora.');
   assert.equal(fading.mode, 'contact', 'O modo continua durante a saída.');
+  assert.equal(fading.animation, 'v2-layer-exit');
+  assert.equal(fading.pointer, 'none', 'A camada que sai não recebe clique.');
   assert.ok(fading.box && Math.abs(fading.box.x - sheetBox.x) <= 2 && Math.abs(fading.box.width - sheetBox.width) <= 2, 'A gaveta não troca de formato enquanto some.');
-  await page.waitForFunction(() => getComputedStyle(document.getElementById('modalBackdrop')).display === 'none', null, { timeout: 1000 });
+  await page.waitForFunction(() => document.getElementById('modalBackdrop')?.hasAttribute('data-modal-mode') === false, null, { timeout: 3000 });
+  assert.equal(await page.locator('#modalBackdrop').getAttribute('data-modal-mode'), null, 'O modo sai ao fim da saída.');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('modalBackdrop')).display === 'none', null, { timeout: 3000 });
   assert.equal(await page.locator('#modalBackdrop').evaluate(element => getComputedStyle(element).display), 'none');
 
   // Menu "Novo" (quick-add): some com a saída de menu.
   await switchUiV2View(page, 'dashboard');
   await page.locator('#quickAddButton').click();
   await page.locator('#quickAddMenu:not(.hidden)').waitFor();
+  await captureOnHide('#quickAddMenu');
   await page.keyboard.press('Escape');
-  const menu = await layer('#quickAddMenu');
+  const menu = await exitCapture();
   assert.equal(menu.hidden, true);
   assert.equal(menu.animation, 'v2-popover-exit');
-  await page.waitForFunction(() => getComputedStyle(document.getElementById('quickAddMenu')).display === 'none', null, { timeout: 1000 });
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('quickAddMenu')).display === 'none', null, { timeout: 3000 });
 
   // Aviso: recebe .is-leaving antes de sair, e sai do DOM no mesmo tempo de antes.
   await page.evaluate(() => window.Atrium.App.toast('Aviso sintético de saída', 'success'));
@@ -131,7 +158,7 @@ try {
     return { animation: segundos(style.animationDuration), transition: segundos(style.transitionDuration) };
   });
   assert.ok(saidaReduzida.animation <= 0.001 && saidaReduzida.transition <= 0.001, `com movimento reduzido a saída não anima (${JSON.stringify(saidaReduzida)})`);
-  await reduced.page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 1000 });
+  await reduced.page.waitForFunction(() => getComputedStyle(document.getElementById('financialEntryBackdrop')).display === 'none', null, { timeout: 3000 });
   assert.deepEqual(reduced.pageErrors, []);
   await reducedContext.close();
 } finally {

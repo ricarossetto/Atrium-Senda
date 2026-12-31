@@ -286,7 +286,9 @@ export function renderFinancialChart({
   const list = (Array.isArray(records) ? records : []).filter(record => {
     const kind = String(record?.kind || '');
     const status = String(record?.status || '').toLowerCase();
-    return !(kind === 'recebimento' && status === 'estornado') && !(kind === 'despesa' && status === 'reembolsado');
+    const receiptVoided = kind === 'recebimento' && (status === 'estornado' || status === 'estorno');
+    const expenseReimbursed = kind === 'despesa' && (status === 'reembolsado' || status === 'reembolsada');
+    return !receiptVoided && !expenseReimbursed;
   });
 
   const categories = [...list.reduce((map, record) => {

@@ -32,7 +32,7 @@ import { preserveCanonicalTreatment } from './lib/publications/treatment-authori
 import { collectDjen } from './collector/adapters/djen.mjs';
 import { collectDatajud, mergeExternalContacts, mergeExternalProcesses } from './collector/adapters/datajud.mjs';
 import { JudicialOrchestrator } from './lib/judicial/orchestrator.mjs';
-import { EmailService, maskEmail } from './lib/email/email-service.mjs';
+import { EmailService, MANUAL_EMAIL_CONTENT_POLICY, maskEmail, publicationHasRestrictedOrPrivateContent } from './lib/email/email-service.mjs';
 import {
   assertDocumentOwner,
   decodeDocumentPayload,
@@ -76,6 +76,8 @@ import { handleNotificationInboxRoute, isNotificationInboxRoute, NOTIFICATION_IN
 import { handleAuditExportRoute, isAuditExportRoute } from './lib/http/audit-export-route.mjs';
 import { handleOfficeRoute, isOfficeRoute, OFFICE_ROUTE_MISS } from './lib/http/office-routes.mjs';
 import { assertCanGrantOfficeRole, assertMemberKindMatchesRole, defaultMemberKind, isOfficePrincipalMember, principalProtectionError } from './lib/office/role-catalog.mjs';
+import { transferMemberWork } from './lib/office/member-offboarding.mjs';
+import { linkedRegistrations } from './lib/office/process-registrations.mjs';
 import { applyAuditScopes, auditRecords, auditTarget, groupIdsByAuditScope } from './lib/office/audit-scope.mjs';
 import { buildContactIndex, buildProcessIndex, canAccessAgenda, canAccessContact, canAccessDocument, canAccessProcess, canAccessPublication, canAccessTask, canReadAuditTrail, canTreatPublications, canWriteFinancial, TREAT_PUBLICATIONS_FORBIDDEN_MESSAGE, createSearchAccessFilter, filterOfficeState, filterPrivateScopeState, privateScopeAllowed, restoreRecordsUnseenByClient, isSuppressedRecord, mergePrivateScopeState, mergeVisibleClientState, filterSecretaryRestrictedState, isInternWorkspaceRestricted, isSecretaryWorkspaceRestricted, preserveSecretaryRestrictedCollections, suppressionAccess } from './lib/office/access-control.mjs';
 import { describesRefusedConfiguration, protectConfiguration } from './lib/office/configuration-guard.mjs';
@@ -152,8 +154,14 @@ import { parseKnownIssuesStats } from './lib/admin/known-issues-stats.mjs';
 import { AI_PROVIDER_IDS, DEFAULT_PROVIDER_ID, providerDefinition, providerSummary, callCompatibleProvider } from './lib/ai/providers.mjs';
 import { classifyAiUsageError, normalizeAiUsageHistory, recordAiUsageEntry, summarizeAiUsage } from './lib/ai/ai-usage-ledger.mjs';
 import { wrapUntrustedDocument, redactSensitive, detectPromptInjection } from './lib/legal-intelligence/source-policy.mjs';
-import { applyPublicationWorkAction, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
-import { mergeExternalIntimations } from './lib/publications/intimation-merge.mjs';
+import { applyPublicationWorkAction, isPublicationRestricted, isPublicationRestrictedIn } from './lib/publications/publication-workflow.mjs';
+import { mergeExternalIntimations, mergeRecordsByIdentity } from './lib/publications/intimation-merge.mjs';
+import {
+  normalizeExternalContactsForGate,
+  normalizeExternalIntimationsForGate,
+  normalizeExternalProcessesForGate,
+  resolveExternalCollection
+} from './lib/publications/external-collection-gate.mjs';
 import { normalizeDomicilioBatch } from './lib/judicial/domicilio/domicilio-normalizer.mjs';
 import { computeDomicilioWindow, markDomicilioCaptured, readDomicilioSyncState } from './lib/judicial/domicilio/domicilio-sync-state.mjs';
 import { createDomicilioRunner } from './lib/judicial/domicilio/domicilio-runner.mjs';
@@ -453,7 +461,7 @@ function workspaceDataDirectory(workspaceId = currentWorkspaceId()) {
 function appStateFile() { return path.join(workspaceDataDirectory(), 'app-state.json'); }
 function runtimeFile() { return path.join(workspaceDataDirectory(), 'runtime.json'); }
 function migrationsDirectory() { return path.join(workspaceDataDirectory(), 'migrations', 'pre-migration'); }
-function recoveryDirectory() { return path.join(workspaceDataDirectory(), 'recovery'); }
+function recoveryDirectory(workspaceId = currentWorkspaceId()) { return path.join(workspaceDataDirectory(workspaceId), 'recovery'); }
 function aiSecretsFile() { return path.join(workspaceDataDirectory(), 'ai-secrets.json'); }
 function jevSecretsFile() { return path.join(workspaceDataDirectory(), 'jev-secrets.json'); }
 function readJevApiKeyFromEnv() { return String(process.env.JEV_API_KEY || process.env.CMD_API_KEY || '').trim(); }
@@ -1186,7 +1194,14 @@ const handleInpiRequest = createInpiHttpHandler({
     if (envelope?.state) await saveAppStateDirect(envelope.state, envelope.revision || null);
   },
   readJson,
-  json
+  json,
+  getMonitoringPreference: session => {
+    const wsId = session?.workspaceId || currentWorkspaceId();
+    const workspaceMonitoringPreference = typeof security.workspaceJudicialMonitoringEnabled === 'function'
+      ? security.workspaceJudicialMonitoringEnabled(wsId)
+      : undefined;
+    return workspaceMonitoringPreference ?? session?.judicialMonitoringEnabled;
+  }
 });
 async function syncActiveInpiToState(state, { scan = false } = {}) {
   if (!state || !inpiService.isSourceActive(state)) {
@@ -2261,7 +2276,7 @@ async function saveAppStateDirectUnlocked(value, expectedRevision = null, option
 
   const current = options.currentEnvelope ?? await readAppStateEnvelope();
   if (current.revision && expectedRevision !== current.revision) {
-    throw Object.assign(new Error('Os dados foram atualizados em outra aba ou pelo importador. Recarregue a Central antes de salvar.'), { statusCode: 409 });
+    throw Object.assign(new Error('Os dados foram atualizados em outra aba ou pelo importador. Recarregue a Central antes de salvar.'), { statusCode: 409, code: 'REVISION_CONFLICT', currentRevision: current.revision });
   }
   if (current.state !== value && current.state?.audit && Array.isArray(current.state.audit)) {
     const mergedAudit = [...(value.audit || [])];
@@ -2545,12 +2560,12 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
         if (Array.isArray(value.processes)) {
           for (const proc of value.processes) {
             if (!proc || typeof proc !== 'object') continue;
+            const previous = previousProcessOf(proc);
             if (!canAssignProcesses) {
-              const previous = previousProcessOf(proc);
               if (previous) {
-                proc.responsibleUserIds = Array.isArray(previous.responsibleUserIds)
-                  ? structuredClone(previous.responsibleUserIds)
-                  : [];
+                if (Array.isArray(previous.responsibleUserIds)) proc.responsibleUserIds = structuredClone(previous.responsibleUserIds);
+                else delete proc.responsibleUserIds;
+                if (previous.assignmentStatus === undefined) delete proc.assignmentStatus;
               } else {
                 proc.responsibleUserIds = Array.isArray(proc.responsibleUserIds)
                   ? proc.responsibleUserIds.filter(id => String(id || '').trim())
@@ -2558,11 +2573,38 @@ async function saveClientAppStateUnlocked(value, expectedRevision, session, opti
               }
               continue;
             }
-            const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
-            const textBlank = typeof proc.responsible === 'string' && !String(proc.responsible).trim();
-            proc.responsibleUserIds = resolved.length
-              ? resolved
-              : (textBlank ? [] : (Array.isArray(proc.responsibleUserIds) ? proc.responsibleUserIds.filter(id => String(id || '').trim()) : []));
+            const previousIds = Array.isArray(previous?.responsibleUserIds)
+              ? previous.responsibleUserIds.map(id => String(id || '').trim()).filter(Boolean)
+              : null;
+            const hasAssignmentLink = record => Boolean(record?.assignmentStatus)
+              || (Array.isArray(record?.assignedTeamIds) && record.assignedTeamIds.length > 0)
+              || (Array.isArray(record?.accessGrants) && record.accessGrants.length > 0);
+            const previousHasAssignmentLink = hasAssignmentLink(previous);
+            // Lista oficial (preenchida ou vazia com vínculo de atribuição) prevalece sobre o texto legado.
+            const previousOfficial = Boolean(previousIds?.length)
+              || (Array.isArray(previous?.responsibleUserIds) && previousHasAssignmentLink);
+            const incomingIds = Array.isArray(proc.responsibleUserIds)
+              ? proc.responsibleUserIds.map(id => String(id || '').trim()).filter(Boolean)
+              : [];
+            const responsibleBlank = typeof proc.responsible === 'string' && !String(proc.responsible).trim();
+            const incomingHasAssignmentLink = hasAssignmentLink(proc);
+            // Processo novo pode trazer vínculo oficial no próprio corpo; legado existente sem vínculo mantém o fallback.
+            const newOfficialLink = !previous && incomingHasAssignmentLink;
+            if (previousOfficial || incomingIds.length || newOfficialLink) {
+              // Texto em branco sem vínculo oficial limpa a lista; com vínculo, a lista oficial prevalece.
+              proc.responsibleUserIds = responsibleBlank && !previousHasAssignmentLink && !incomingHasAssignmentLink ? [] : incomingIds;
+            } else {
+              const resolved = resolveMemberIdList(proc.responsible, delegationMembers);
+              if (resolved.length) {
+                proc.responsibleUserIds = resolved;
+              } else if (responsibleBlank) {
+                proc.responsibleUserIds = [];
+              } else {
+                // Texto legado não reconhecido: lista ausente para o fallback legado continuar valendo na carteira.
+                delete proc.responsibleUserIds;
+                if (!previous?.assignmentStatus) delete proc.assignmentStatus;
+              }
+            }
           }
         }
       }
@@ -4655,18 +4697,6 @@ async function buildDigestContext(workspaceId) {
   return { agendaToday: agendaFor(today), agendaTomorrow: agendaFor(tomorrow), deadlines };
 }
 
-function externalCollectionHasChanges(currentList = [], incomingList = []) {
-  if (!incomingList.length) return false;
-  const byIdentity = new Map(currentList.map(item => [item?.externalId ?? item?.id, item]));
-  for (const incoming of incomingList) {
-    const identity = incoming?.externalId ?? incoming?.id;
-    const currentItem = byIdentity.get(identity);
-    if (!currentItem) return true;
-    if (JSON.stringify(currentItem) !== JSON.stringify(incoming)) return true;
-  }
-  return false;
-}
-
 /**
  * Fonte de verdade: grava as coleções externas coletadas (publicações, processos e
  * contatos) no estado oficial do workspace dentro da fila de mutações do app-state.
@@ -4686,17 +4716,40 @@ async function persistExternalCollectionsToCanonical(collections = {}, { trigger
     const currentIntimations = sanitizeArray(current.state.intimations, 100_000);
     const currentProcesses = sanitizeArray(current.state.processes, 100_000);
     const currentContacts = sanitizeArray(current.state.contacts, 100_000);
-    const changed = externalCollectionHasChanges(currentIntimations, incomingIntimations)
-      || externalCollectionHasChanges(currentProcesses, incomingProcesses)
-      || externalCollectionHasChanges(currentContacts, incomingContacts);
+    const intimationsResult = resolveExternalCollection(
+      currentIntimations,
+      incomingIntimations,
+      mergeExternalIntimations,
+      normalizeExternalIntimationsForGate
+    );
+    const processesResult = resolveExternalCollection(
+      currentProcesses,
+      incomingProcesses,
+      mergeExternalProcesses,
+      normalizeExternalProcessesForGate
+    );
+    const contactsResult = resolveExternalCollection(
+      currentContacts,
+      incomingContacts,
+      mergeExternalContacts,
+      normalizeExternalContactsForGate
+    );
+    const changed = intimationsResult.changed || processesResult.changed || contactsResult.changed;
     const next = {
       ...current.state,
-      intimations: mergeExternalIntimations(currentIntimations, incomingIntimations),
-      processes: mergeExternalProcesses(currentProcesses, incomingProcesses),
-      contacts: mergeExternalContacts(currentContacts, incomingContacts)
+      intimations: intimationsResult.next,
+      processes: processesResult.next,
+      contacts: contactsResult.next
     };
-    // Gate de custo: sem novidade coletada não há par novo a fundir (o estado oficial já
-    // é mantido sem duplicatas vivas). Evita varredura de identidade em sync sem novidade.
+    // Gate de novidade e custo: coleção sem entrada não roda merge nem normalização e
+    // preserva exatamente o estado atual; coleção cujo gate não viu novidade também é
+    // preservada exatamente, mesmo em gravação mista provocada por outra coleção. Com
+    // entrada, o merge roda uma vez e o resultado é comparado ao estado atual após a mesma
+    // normalização: replay idêntico de registro legado não grava só para normalizar, e
+    // mudança real (inclusive uniformização de formato do número do processo) continua
+    // gravando. A consolidação lateral de contatos duplicados e de captureSuppressed só
+    // ocorre quando a coleção tem entrada; com entrada vazia o estado é mantido como está
+    // (mudança documentada em specs/publication-treatment.md).
     if (!changed) return { persisted: false, reason: 'NO_CHANGES', ...(listStored ? { stored: [] } : {}) };
     const mergeOutcome = mergeDuplicateIntimationsIntoState(next, {
       actor: 'Sincronização',
@@ -4984,12 +5037,7 @@ function extractOabAndUf(term, fallbackReg = '') {
 }
 
 function mergeBy(left = [], right = [], key = 'externalId') {
-  const result = [...left];
-  for (const record of right) {
-    const value = record?.[key] ?? record?.id; const index = result.findIndex(item => (item?.[key] ?? item?.id) === value);
-    if (index >= 0) result[index] = { ...result[index], ...record }; else result.unshift(record);
-  }
-  return result;
+  return mergeRecordsByIdentity(left, right, key);
 }
 
 function withoutMergedIntimationAliases(state) {
@@ -5211,6 +5259,11 @@ function isPublicationAllowedForSession(session, state, publication) {
   );
 }
 
+function publicationEmailIncludesRestrictedContent(state, publication) {
+  return publicationHasRestrictedOrPrivateContent(publication)
+    || isPublicationRestrictedIn(state?.processes, publication);
+}
+
 function isTaskAllowedForSession(session, state, task) {
   return isRecordAllowedForSession(
     session,
@@ -5232,7 +5285,7 @@ function isProcessAllowedForSession(session, state, process) {
 function isPrivilegedRole(role) {
   return role === 'master_admin' || role === 'admin';
 }
-function assertAdmin(req, requireCsrf = false, customMessage = 'Você não possui permissão para administrar a integração de e-mail.') {
+function assertAdmin(req, requireCsrf = false, customMessage = 'Apenas administradores podem executar esta ação.') {
   const session = assertAuthenticated(req, requireCsrf);
   if (!isPrivilegedRole(session.role)) {
     throw Object.assign(new Error(customMessage), { statusCode: 403 });
@@ -5475,7 +5528,7 @@ function assertDocumentRevision(envelope, revision) {
   }
 }
 
-function appendDocumentAudit(state, action, detail, session, target = null) {
+function appendDocumentAudit(state, action, detail, session, target = null, extra = null) {
   if (!Array.isArray(state.audit)) state.audit = [];
   let privateScope = {};
   if (target && typeof target === 'object') {
@@ -5500,6 +5553,7 @@ function appendDocumentAudit(state, action, detail, session, target = null) {
     detail: String(detail || '').slice(0, 500),
     actor: documentActor(session),
     ...(target?.id ? { documentId: String(target.id), ...auditRecords(['document', target.id]) } : {}),
+    ...(extra && typeof extra === 'object' ? extra : {}),
     ...privateScope
   });
   state.audit = state.audit.slice(0, 1000);
@@ -5680,6 +5734,27 @@ function decryptAndValidateBackup(backup, targetWorkspaceId = null, { allowLegac
       isolatedRecords = migration.isolatedRecords;
     } catch (error) {
       throw invalidBackup(`O estado contido no backup não pôde ser migrado: ${error.message}`);
+    }
+  } else {
+    try {
+      validateAppState(restoredState, CURRENT_SCHEMA_VERSION);
+    } catch (error) {
+      if (error instanceof FutureSchemaError) throw error;
+      // Schema corrente com registro que a abertura tolera (ex.: data de processo em
+      // DD/MM/AAAA convertida para ISO com legacy<Campo>): aplica a mesma normalização
+      // tolerante do boot/import-legacy. Registro sem conserto possível continua
+      // recusando o backup inteiro, sem restauração parcial de acervo corrompido.
+      let migration = null;
+      try {
+        migration = runStateMigrations(restoredState, APP_VERSION);
+      } catch {
+        migration = null;
+      }
+      if (!migration || (migration.isolatedRecords || []).length > 0) {
+        throw invalidBackup(`O estado contido no backup é inválido: ${error.message}`);
+      }
+      restoredState = migration.state;
+      isolatedRecords = migration.isolatedRecords;
     }
   }
 
@@ -6765,6 +6840,7 @@ const server = http.createServer(async (req, res) => {
         const termsById = monitoringTermsById(rawState.terms);
         const scopeIndices = { termsById, processIndex, contactIndex };
         const tasksById = new Map((Array.isArray(rawState.tasks) ? rawState.tasks : []).filter(t => t && t.id).map(t => [String(t.id), t]));
+        const linkedProcessesOf = linkedRegistrations(rawState.processes);
         return items.filter(item => {
           const isPublicationOrigin = Boolean(
             item?.fromPublication
@@ -6783,9 +6859,21 @@ const server = http.createServer(async (req, res) => {
           if (!privateScopeAllowed(session, task, scopeIndices)) return false;
           if (secretaryRestricted && (task.intimationId || task.sourceIntimationId || task.publicationId)) return false;
           return accessMode !== 'enforced' || canAccessTask(session, task, processIndex, teams);
-        }).map(item => {
-          // Título, processo e cliente vêm da tarefa como está hoje, não da cópia antiga.
+        }).map(({ restricted: eventRestricted, ...item }) => {
           const task = tasksById.get(String(item.taskId));
+          const restricted = eventRestricted === true
+            || isPublicationRestricted(task)
+            || linkedProcessesOf(task).processes.some(process => process && process.scope !== 'private' && !process.privateOwnerUserId && isPublicationRestricted(task, process))
+            || (eventRestricted === undefined && item.title === 'Tarefa com acesso restrito' && !item.process);
+          if (restricted) {
+            return {
+              ...item,
+              title: 'Tarefa com acesso restrito',
+              process: '',
+              detail: item.actor ? `Concluída por ${item.actor}` : ''
+            };
+          }
+          // Título, processo e cliente vêm da tarefa como está hoje, não da cópia antiga.
           const process = String(task.process || '');
           return {
             ...item,
@@ -6812,7 +6900,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/api/auth/register') {
       // Sem step-up por body.password: aqui a senha do body pertence ao NOVO usuario.
-      const session = assertAdmin(req, true);
+      const session = assertAdmin(req, true, 'Apenas administradores podem cadastrar integrantes.');
       if (!['master_admin', 'admin'].includes(session.role)) throw Object.assign(new Error('Apenas administradores podem cadastrar integrantes.'), { statusCode: 403 });
       const body = await readJson(req);
       // Ordem do contrato: 400 (papel/tipo/permissão inválidos) antes de 409 (escalonamento).
@@ -6853,7 +6941,28 @@ const server = http.createServer(async (req, res) => {
       if (session.role !== 'master_admin') throw Object.assign(new Error('Apenas o administrador principal pode excluir usuários.'), { statusCode: 403 });
       const body = await readJson(req);
       await assertReauthentication(req, body, session);
-      const result = await security.deleteUser(body.userId, session.workspaceId);
+      const target = security.listUsers(session.workspaceId)
+        .find(member => member.id === String(body.userId || '') || member.username === String(body.userId || ''));
+      if (!target) throw Object.assign(new Error('Usuário não localizado.'), { statusCode: 404 });
+      if (isOfficePrincipalMember(target)) throw principalProtectionError();
+      const teams = security.listTeams(session.workspaceId);
+      const result = await enqueueAppStateMutation(async () => {
+        const envelope = await readAppStateEnvelope();
+        if (envelope.state) {
+          // A rota não recebe substituto: limpa os vínculos como o desligamento sem
+          // transferência, para nenhum processo, tarefa ou equipe guardar ID removido.
+          transferMemberWork(envelope.state, {
+            target,
+            replacement: null,
+            teams,
+            actorId: session.id || session.username || '',
+            now: new Date()
+          });
+          envelope.state.updatedAt = new Date().toISOString();
+          await saveAppStateDirectUnlocked(envelope.state, envelope.revision || null);
+        }
+        return security.deleteUser(target.id, session.workspaceId);
+      });
       await appendServerAudit('Usuário excluído', `ID: ${body.userId}`, session.username);
       return json(res, 200, result);
     }
@@ -7734,7 +7843,7 @@ const server = http.createServer(async (req, res) => {
             }
           };
           state.documents.unshift(document);
-          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document);
+          appendDocumentAudit(state, 'PDF documental derivado', `${name} · origem ${currentSource.name}`, session, document, { sourceDocumentId: currentSource.id });
           const saved = await saveAppStateDirectUnlocked(state, envelope.revision || null);
           return { document, state, saved };
         });
@@ -7820,14 +7929,49 @@ const server = http.createServer(async (req, res) => {
         const namesToRedact = [...new Set([document.name, document.originalName].map(v => String(v || '').trim()).filter(Boolean))]
           .sort((a, b) => b.length - a.length);
         if (Array.isArray(state.audit) && namesToRedact.length) {
+          const derivedAction = /^PDF documental derivado\b/i;
+          const documentAuditAction = /^(Documento\b|PDF documental derivado\b)/i;
+          const derivedSourceId = document.sourceDocumentId || document.derivation?.sourceDocumentId || null;
+          // Homônimo restante (ativo ou na lixeira) pode ser a origem real de entrada legada sem vínculo por ID.
+          const homonymRemaining = state.documents.some(item => item && namesToRedact.includes(String(item.name || '').trim()));
           for (const entry of state.audit) {
             if (!entry || typeof entry !== 'object') continue;
-            const sameDoc = entry.documentId === document.id
-              || (/^Documento\b/i.test(String(entry.action || '')) && namesToRedact.some(n => String(entry.detail || '').includes(n)));
-            if (!sameDoc) continue;
+            const entryIsDerived = derivedAction.test(String(entry.action || ''));
+            if (entryIsDerived && !entry.sourceDocumentId && derivedSourceId
+              && (entry.documentId === document.id || (entry.entityType === 'document' && entry.entityId === document.id))) {
+              entry.sourceDocumentId = derivedSourceId;
+            }
+            const ownEntry = entry.documentId === document.id
+              || (entry.entityType === 'document' && entry.entityId === document.id);
+            const derivedFromPurged = !ownEntry
+              && entryIsDerived
+              && (entry.sourceDocumentId === document.id
+                || (!entry.sourceDocumentId && (
+                  state.documents.some(item => item?.id === entry.documentId
+                    && (item.sourceDocumentId === document.id || item.derivation?.sourceDocumentId === document.id))
+                  // Entrada legada (sem sourceDocumentId) de derivado já purgado: só redige sem homônimo restante.
+                  || (!homonymRemaining && !state.documents.some(item => item?.id === entry.documentId))
+                )));
+            const legacyUnlinked = !entry.documentId && !entry.entityId && !entry.entityType
+              && documentAuditAction.test(String(entry.action || ''));
+            if (!ownEntry && !derivedFromPurged && !legacyUnlinked) continue;
             let detail = String(entry.detail || '');
-            for (const name of namesToRedact) {
-              if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+            if (ownEntry) {
+              for (const name of namesToRedact) {
+                if (detail.includes(name)) detail = detail.split(name).join(redactedLabel);
+              }
+            } else if (derivedFromPurged || (legacyUnlinked && entryIsDerived)) {
+              if (derivedFromPurged || !homonymRemaining) {
+                for (const name of namesToRedact) {
+                  const suffix = ` · origem ${name}`;
+                  if (detail.endsWith(suffix)) detail = detail.slice(0, -suffix.length) + ` · origem ${redactedLabel}`;
+                }
+              }
+            } else if (legacyUnlinked) {
+              for (const name of namesToRedact) {
+                const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                detail = detail.replace(new RegExp(`(?<![\\w.-])${escaped}(?![\\w-]|\\.[\\w-])`, 'g'), redactedLabel);
+              }
             }
             entry.detail = detail.slice(0, 500);
           }
@@ -7961,34 +8105,42 @@ const server = http.createServer(async (req, res) => {
       const envelope = await readAppStateEnvelope();
       const state = envelope.state || {};
       const intimations = Array.isArray(state.intimations) ? state.intimations : [];
-      const canonicalPublication = resolveIntimationAlias(intimations, publicationId);
+      const officialPublication = resolveIntimationAlias(intimations, publicationId);
 
-      if (!canonicalPublication) {
+      if (!officialPublication) {
         throw Object.assign(new Error('Publicação não localizada no acervo do escritório.'), { statusCode: 404 });
       }
 
-            if (!canSessionAccessPublication(session, state, canonicalPublication)) {
+            if (!canSessionAccessPublication(session, state, officialPublication)) {
         throw Object.assign(new Error('Publicação não localizada no acervo do escritório.'), { statusCode: 404 });
       }
 
       const maskedRecipient = maskEmail(recipient);
-      const procRef = canonicalPublication.process || canonicalPublication.number || canonicalPublication.id;
+      const procRef = officialPublication.process || officialPublication.number || officialPublication.id;
+      const includesRestrictedContent = publicationEmailIncludesRestrictedContent(state, officialPublication);
 
       try {
         const { value: result, replayed } = await publicationEmailRequests({
           scope: session.workspaceId,
           key: readIdempotencyKey(req),
-          fingerprint: `publicacao:${canonicalPublication.id}:${recipient}`,
-          operation: () => emailService.sendPublicationEmail({
-            recipient,
-            publication: canonicalPublication
-          })
+          fingerprint: `publicacao:${officialPublication.id}:${recipient}`,
+          operation: async () => {
+            const sent = await emailService.sendPublicationEmail({
+              recipient,
+              publication: officialPublication
+            });
+            return {
+              ...sent,
+              contentPolicy: MANUAL_EMAIL_CONTENT_POLICY,
+              includesRestrictedContent: includesRestrictedContent || sent.includesRestrictedContent === true
+            };
+          }
         });
         if (replayed) return json(res, 200, result);
-        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
+        await appendServerAudit('Publicação enviada por e-mail', `Publicação ${procRef} enviada para ${maskedRecipient}`, session.displayName || session.username, [['publication', officialPublication.id || officialPublication.externalId]]);
         return json(res, 200, result);
       } catch (err) {
-        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username, [['publication', canonicalPublication.id || canonicalPublication.externalId]]);
+        await appendServerAudit('Falha ao enviar publicação por e-mail', `Publicação ${procRef} para ${maskedRecipient} — falha no transporte`, session.displayName || session.username, [['publication', officialPublication.id || officialPublication.externalId]]);
         throw err;
       }
     }
@@ -8001,7 +8153,7 @@ const server = http.createServer(async (req, res) => {
       const rawPublicationIds = body.publicationIds;
       const maskedRecipient = maskEmail(recipient);
       let publicationIds = [];
-      let canonicalPublications = [];
+      let officialPublications = [];
       let state = {};
 
       try {
@@ -8033,28 +8185,36 @@ const server = http.createServer(async (req, res) => {
           throw Object.assign(new Error('Uma ou mais publicações não estão acessíveis.'), { statusCode: 404 });
         }
         const seenPublications = new Set();
-        canonicalPublications = resolvedPublications.filter(publication => {
+        officialPublications = resolvedPublications.filter(publication => {
           const key = String(publication.id || publication.externalId || '');
           if (!key || seenPublications.has(key)) return false;
           seenPublications.add(key);
           return true;
         });
+        const includesRestrictedContent = officialPublications.some(publication => publicationEmailIncludesRestrictedContent(state, publication));
 
         const { value: result, replayed } = await publicationEmailRequests({
           scope: session.workspaceId,
           key: readIdempotencyKey(req),
           fingerprint: `boletim:${publicationIds.join(',')}:${recipient}`,
-          operation: () => emailService.sendPublicationsDigestEmail({
-            recipient,
-            publications: canonicalPublications
-          })
+          operation: async () => {
+            const sent = await emailService.sendPublicationsDigestEmail({
+              recipient,
+              publications: officialPublications
+            });
+            return {
+              ...sent,
+              contentPolicy: MANUAL_EMAIL_CONTENT_POLICY,
+              includesRestrictedContent: includesRestrictedContent || sent.includesRestrictedContent === true
+            };
+          }
         });
         if (replayed) return json(res, 200, result);
-        await auditPublicationBatch('Boletim de publicações enviado por e-mail', canonicalPublications, `para ${maskedRecipient}`, session, state);
+        await auditPublicationBatch('Boletim de publicações enviado por e-mail', officialPublications, `para ${maskedRecipient}`, session, state);
         return json(res, 200, result);
       } catch (err) {
         const attemptedCount = publicationIds.length || (Array.isArray(rawPublicationIds) ? rawPublicationIds.length : 0);
-        const resolved = canonicalPublications.filter(Boolean);
+        const resolved = officialPublications.filter(Boolean);
         if (resolved.length) await auditPublicationBatch('Falha ao enviar boletim de publicações', resolved, `para ${maskedRecipient} — solicitação recusada`, session, state);
         else await appendServerAudit('Falha ao enviar boletim de publicações', `${attemptedCount} publicações para ${maskedRecipient} — solicitação recusada`, session.displayName || session.username, [['office', 'boletim']]);
         throw err;
@@ -9522,6 +9682,29 @@ Diretrizes essenciais:
       // silenciosos no servidor (07h/12h/19h BRT) e não passam por esta rota.
       const syncTrigger = 'manual';
       const wsId = currentWorkspaceId();
+      const syncRequestTrigger = String(req.headers['x-atrium-sync-trigger'] || '').trim().toLowerCase();
+      const firstAccessSync = syncRequestTrigger === 'first-access';
+      const workspaceMonitoringPreference = typeof security.workspaceJudicialMonitoringEnabled === 'function'
+        ? security.workspaceJudicialMonitoringEnabled(wsId)
+        : undefined;
+      const monitoringPreference = workspaceMonitoringPreference ?? syncSession.judicialMonitoringEnabled;
+      // O primeiro acesso automático depende da escolha do onboarding persistida
+      // no perfil: sem monitoramento aceito, nenhuma coleta (DJEN/INPI) é iniciada.
+      if (firstAccessSync && monitoringPreference !== true) {
+        return json(res, 200, {
+          ok: true,
+          skipped: true,
+          reason: 'monitoring-disabled',
+          message: 'O monitoramento automático está desativado. Nenhuma busca foi iniciada.',
+          imported: 0,
+          events: [],
+          tasks: [],
+          intimations: [],
+          processes: [],
+          contacts: [],
+          sources: []
+        });
+      }
       const judicialOrch = await judicialOrchestratorForCurrentWorkspace();
       const existingStatus = judicialOrch.getEprocSyncJobStatus(wsId);
 
@@ -9599,7 +9782,13 @@ Diretrizes essenciais:
         const envelope = await readAppStateEnvelope();
         if (envelope?.state) appState = envelope.state;
       } catch { /* sem estado salvo */ }
-      if (appState && inpiService.isSourceActive(appState)) {
+      // Workspace sem monitoramento automático só consulta a RPI quando a fonte
+      // INPI foi habilitada explicitamente no estado; o padrão legado não dispara o scanner.
+      const monitoringOptedOut = monitoringPreference === false;
+      const inpiExplicitlyEnabled = Array.isArray(appState?.sources)
+        && appState.sources.some(item => item?.id === 'inpi-rpi' && item?.active === true);
+      const inpiAllowedForSync = !monitoringOptedOut || inpiExplicitlyEnabled;
+      if (inpiAllowedForSync && appState && inpiService.isSourceActive(appState)) {
         try {
           // A ação manual consulta a RPI ativa; ciclos automáticos apenas
           // reconciliam o dashboard já coletado e preservam a cadência semanal.
@@ -9682,7 +9871,7 @@ Diretrizes essenciais:
           if (index >= 0) sources[index] = { ...sources[index], ...record };
           else sources.push(record);
         };
-        if (appState && inpiService.isSourceActive(appState)) {
+        if (inpiAllowedForSync && appState && inpiService.isSourceActive(appState)) {
           const inpiAdded = Number(inpiSyncResult?.added || inpiSyncResult?.syncedToIntimations || 0);
           setSource(['inpi-rpi'], {
             id: 'inpi-rpi',

@@ -75,19 +75,29 @@ export const FEE_HINT_PAUSE = 600;
  * Escreve um aviso que cita o que está sendo digitado. Durante a digitação, espera a pausa, para que o texto não mude a cada
  * tecla nem se repita no leitor de tela. Uma escolha (tipo, situação) o atualiza na hora, e texto igual não é escrito de novo.
  */
-function hintWriter(hint, later) {
+function hintWriter(hint, later, track) {
   let timer = null;
-  return ([text, attention = false], typing) => {
+  const cancel = () => {
     clearTimeout(timer);
+    timer = null;
+  };
+  const show = ([text, attention = false], typing) => {
+    clearTimeout(timer);
+    timer = null;
     const [content, state] = [keepAmountsTogether(text), attention ? 'attention' : ''];
     if (hint.textContent === content && (hint.dataset.state || '') === state) return;
     const write = () => {
       hint.textContent = content;
       hint.dataset.state = state;
     };
-    if (typing) timer = later(write, FEE_HINT_PAUSE);
-    else write();
+    if (typing) {
+      timer = later(write, FEE_HINT_PAUSE);
+      // Cada espera nova volta a ser rastreada, mesmo depois de um cancelamento com o formulário ainda aberto.
+      track?.(cancel);
+    } else write();
   };
+  show.cancel = cancel;
+  return show;
 }
 
 const GENERIC_CLIENT = /^(?:cliente\s+)?(?:geral|n[aã]o\s+informado|n[aã]o\s+identificado|modelo|do\s+escrit[oó]rio|sigilo|n\/?i|sem\s+cliente)$/i;
@@ -163,6 +173,14 @@ export function createProcessesFeature({
   let pendingTjrsDraft = null;
   let pendingTjrsAppliedFields = new Map();
   let pendingAccessKeyProcess = null;
+  const processFormHintCancels = new Set();
+  const clearProcessFormHints = () => {
+    for (const cancel of processFormHintCancels) cancel();
+    processFormHintCancels.clear();
+  };
+  const trackProcessFormHint = cancel => {
+    processFormHintCancels.add(cancel);
+  };
   const processAccessKeys = new Map();
   // Chaves legadas já migradas ao cofre nesta sessão; evita POST repetido.
   const migratedAccessKeyProcesses = new Set();
@@ -1666,7 +1684,12 @@ export function createProcessesFeature({
       button.addEventListener('click', () => { void this.saveProcessAccess(item); });
     },
 
+    cancelProcessFormHints() {
+      clearProcessFormHints();
+    },
+
     openProcessModal(defaults = {}) {
+      clearProcessFormHints();
       void refreshTeamDirectory();
       pendingTjrsDraft = null;
       pendingTjrsAppliedFields = new Map();
@@ -1851,7 +1874,7 @@ export function createProcessesFeature({
       const hint = type && ensureFieldHint(documentRef, requisition, 'requisitionPrevails');
       if (!hint) return;
       const initialType = type.value;
-      const show = hintWriter(hint, later);
+      const show = hintWriter(hint, later, trackProcessFormHint);
       const review = event => {
         const text = type.value === initialType ? requisitionPrevailsNotice(defaults, this.plannedProcess(defaults)) : '';
         show([text, Boolean(text)], event?.type === 'input');
@@ -1885,7 +1908,7 @@ export function createProcessesFeature({
         amount.dispatchEvent?.(new Event('input', { bubbles: true }));
         changing = false;
       };
-      const showHint = hint && hintWriter(hint, later);
+      const showHint = hint && hintWriter(hint, later, trackProcessFormHint);
       const planned = () => this.plannedProcess(defaults);
       /** O valor que alguém informou na requisição, como ficaria ao salvar: retirá-la também tira o do campo antigo. */
       const informedRequisition = () => Number(String(requisition?.value ?? '').trim() || planned().rpvAmount) || 0;

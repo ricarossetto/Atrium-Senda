@@ -1,4 +1,8 @@
 import { findStrongDuplicateIndexes, pickKeeperIndex } from '../../js/core/contact-identity.js';
+import { todayIsoInSaoPaulo } from '../../lib/core/strict-date.mjs';
+import { isValidCalendarDate } from '../../lib/core/strict-date.mjs';
+import { parseStrictDateOnly } from '../../lib/core/strict-date.mjs';
+import { isValidCalendarIsoDate } from '../../lib/state-record-rules.mjs';
 import {
   readResponseJsonWithLimit,
   readResponseTextWithLimit,
@@ -696,6 +700,12 @@ export function mergeExternalProcessRecord(existing, incoming) {
     }
   }
 
+  // Coletor antigo ou runtime legado podia guardar a Distribuição em DD/MM/AAAA; a
+  // gravação oficial valida ISO, então converte a data legítima sem mexer em ISO válido.
+  if (typeof merged.filedAt === 'string' && merged.filedAt.trim() && !isValidCalendarIsoDate(merged.filedAt)) {
+    const filedAtIso = parseStrictDateOnly(merged.filedAt);
+    if (filedAtIso) merged.filedAt = filedAtIso;
+  }
   const canonicalNumber = formatProcessNumber(external.number || current.number);
   if (canonicalNumber) merged.number = canonicalNumber;
   merged.source = mergeSources(current.source, external.source);
@@ -801,7 +811,7 @@ function partyContact(party, { alias, normalizedNumber, now, portal, contactRole
     relatedProcessNumbers: [normalizedNumber],
     monitoredTermIds: uniqueStrings(monitoredTermIds),
     ...(relationship ? { relationshipProvenance: { ...relationship, source: portal.name || 'DataJud/CNJ', collectedAt: now } } : {}),
-    registeredAt: now.slice(0, 10),
+    registeredAt: todayIsoInSaoPaulo(now),
     collectedAt: now
   };
 }
@@ -835,6 +845,33 @@ function partyIdentityMatchesTerm(party, term) {
   return Boolean(partyName && termName && partyName === termName);
 }
 
+function contactEmails(contact) {
+  return [contact?.email].map(value => normalizeText(value).toLowerCase()).filter(Boolean);
+}
+
+function contactPhones(contact) {
+  return [contact?.mobile, contact?.phone].map(value => digits(value)).filter(Boolean);
+}
+
+function contactIdentityCompatible(record, incoming, { document, externalId }) {
+  const conflictingExternalId = externalId && normalizeText(record.externalId) && normalizeText(record.externalId) !== externalId;
+  if (conflictingExternalId) return false;
+  const recordDocument = normalizeDocument(record.document);
+  if (document && recordDocument && recordDocument !== document) return false;
+  const recordEmails = contactEmails(record);
+  const incomingEmails = contactEmails(incoming);
+  if (recordEmails.length && incomingEmails.length && !recordEmails.some(email => incomingEmails.includes(email))) return false;
+  const recordPhones = contactPhones(record);
+  const incomingPhones = contactPhones(incoming);
+  if (recordPhones.length && incomingPhones.length && !recordPhones.some(phone => incomingPhones.includes(phone))) return false;
+  const sharedEmail = recordEmails.some(email => incomingEmails.includes(email));
+  const sharedPhone = recordPhones.some(phone => incomingPhones.includes(phone));
+  // Nome + documento em um dos lados (sem conflito) é sinal forte; nome isolado
+  // sem documento nem contato compartilhado continua sendo sinal fraco.
+  const documentIdentity = Boolean(recordDocument || document);
+  return sharedEmail || sharedPhone || documentIdentity;
+}
+
 function contactMatchIndex(records, incoming) {
   const document = normalizeDocument(incoming.document);
   let strongerIdentityAmbiguous = false;
@@ -856,13 +893,14 @@ function contactMatchIndex(records, incoming) {
     if (matches.length > 1) return -1;
   }
   if (strongerIdentityAmbiguous) return -1;
+  // Nome isolado é sinal fraco: homônimos sem documento não se fundem. O nome só
+  // desempata quando há contato compartilhado (e-mail ou telefone) sem conflito,
+  // para nunca descartar e-mail/telefone divergente do segundo registro.
   const name = normalizeIdentity(incoming.name);
   if (!name) return -1;
   const matches = records.map((record, index) => {
     if (normalizeIdentity(record.name) !== name) return -1;
-    const conflictingExternalId = externalId && normalizeText(record.externalId) && normalizeText(record.externalId) !== externalId;
-    const conflictingDocument = document && normalizeDocument(record.document) && normalizeDocument(record.document) !== document;
-    return conflictingExternalId || conflictingDocument ? -1 : index;
+    return contactIdentityCompatible(record, incoming, { document, externalId }) ? index : -1;
   }).filter(index => index >= 0);
   return matches.length === 1 ? matches[0] : -1;
 }
@@ -979,8 +1017,11 @@ function newestRecord(records) {
 function datajudFiledAt(value) {
   const raw = String(value || '').replace(/\D/g, '');
   if (raw.length < 8) return '';
-  const iso = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
-  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : '';
+  const year = raw.slice(0, 4);
+  const month = raw.slice(4, 6);
+  const day = raw.slice(6, 8);
+  if (!isValidCalendarDate(year, month, day)) return '';
+  return `${year}-${month}-${day}`;
 }
 
 function processFormat(formato) {

@@ -86,6 +86,10 @@ benefício atual e juros/atrasados.
   servidor** antes de renderizar; nunca aceita RMI do browser; exige sessão e CSRF; corpo
   limitado a 1 MiB. Famílias: `detailed`, `summary`, `periods`, `salaries`, `memory`,
   `transitions`, `indicators`.
+- `POST /api/calc/previdenciario/lc142/snapshot` — adquire os índices oficiais com
+  proveniência atestada; exige sessão e CSRF. Sem `FC_API_KEY` responde `409
+  FABRICA_NOT_CONFIGURED`; falha real da fonte responde `502 FABRICA_UNAVAILABLE` e nunca
+  produz snapshot sintético.
 - Envelope HTTP é distinto do envelope de domínio: `200` com `status: "blocked"` é resposta
   bem-sucedida de cenário bloqueado, com `data: null`, e **não** é sucesso financeiro.
 - Falhas: `400` domínio com mensagem determinística, `409` relatório de cenário bloqueado ou

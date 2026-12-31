@@ -618,6 +618,9 @@ export function createConfigurationFeature({
       const kindOptions = (selected = 'lawyer') => kinds.map(kind => `<option value="${escapeHtml(kind.id)}" ${kind.id === selected ? 'selected' : ''}>${escapeHtml(kind.name)}</option>`).join('');
       const openTasks = (store.state.tasks || []).filter(task => task && task.active !== false && !task.absorbedInto && !['concluida', 'cancelada'].includes(task.status));
       const processes = store.state.processes || [];
+      const memberStatusLabel = user => user.status === 'inactive' ? 'Suspenso' : user.status === 'pending_approval' ? 'Pendente' : 'Ativo';
+      const memberStatusChip = user => `<span class="configuration-user-status status-${escapeHtml(user.status || 'active')}">${escapeHtml(memberStatusLabel(user))}</span>`;
+      const suspendedMembers = authUsers.filter(user => user.status === 'inactive').length;
       const members = authUsers.map(user => {
         const id = String(user.id || user.username || '');
         const tasks = openTasks.filter(task => String(task.assigneeUserId || '') === id).length;
@@ -627,11 +630,12 @@ export function createConfigurationFeature({
           .filter(other => String(other.id || other.username) !== id && other.status === 'active')
           .map(other => `<option value="${escapeHtml(other.id || other.username)}">${escapeHtml(other.displayName || other.username)}</option>`)
           .join('');
-        const controls = canManageMembers
+        // Membro desligado/suspenso permanece no histórico do diretório, mas não recebe controles de membro ativo.
+        const controls = canManageMembers && user.status !== 'inactive'
           ? `<div class="office-member-controls"><label class="office-inline-field">Tipo<select data-office-member-kind="${escapeHtml(id)}">${kindOptions(user.memberKind || 'lawyer')}</select></label><label class="office-inline-field">Papel<select data-office-member-role="${escapeHtml(id)}">${roleOptions(user.officeRoleId || 'associate')}</select></label><button type="button" class="button ghost" data-office-member-save="${escapeHtml(id)}">Salvar</button></div>${!user.isPrincipal && replacementOptions ? `<div class="office-offboard"><label class="office-inline-field">Desligar e transferir para<select data-office-member-transfer="${escapeHtml(id)}">${replacementOptions}</select></label><button type="button" class="button ghost danger-text" data-office-member-offboard="${escapeHtml(id)}">Desligar</button></div>` : ''}`
-          : `<span class="configuration-user-status status-${escapeHtml(user.status || 'active')}">${escapeHtml(user.status === 'inactive' ? 'Suspenso' : user.status === 'pending_approval' ? 'Pendente' : 'Ativo')}</span>`;
-        return `<div class="office-member" data-office-member-id="${escapeHtml(id)}">
-          <div class="config-row-info config-row-info-with-avatar">${memberAvatarHtml(user, escapeHtml)}<div class="config-row-text"><strong>${escapeHtml(user.displayName || user.username)}</strong><span>${escapeHtml(user.email || user.username)}</span><small>${escapeHtml(kindName(user.memberKind))} · ${escapeHtml(roleName(user.officeRoleId))} · ${tasks} ${plural(tasks, 'tarefa', 'tarefas')} ${plural(tasks, 'aberta', 'abertas')} · ${matterCount} ${plural(matterCount, 'processo', 'processos')}${teamNames.length ? ` · ${escapeHtml(teamNames.join(', '))}` : ''}</small></div></div>
+          : '';
+        return `<div class="office-member" data-office-member-id="${escapeHtml(id)}" data-office-member-status="${escapeHtml(user.status || 'active')}">
+          <div class="config-row-info config-row-info-with-avatar">${memberAvatarHtml(user, escapeHtml)}<div class="config-row-text"><strong>${escapeHtml(user.displayName || user.username)}</strong><span>${escapeHtml(user.email || user.username)}</span><small>${escapeHtml(kindName(user.memberKind))} · ${escapeHtml(roleName(user.officeRoleId))} · ${tasks} ${plural(tasks, 'tarefa', 'tarefas')} ${plural(tasks, 'aberta', 'abertas')} · ${matterCount} ${plural(matterCount, 'processo', 'processos')}${teamNames.length ? ` · ${escapeHtml(teamNames.join(', '))}` : ''}</small>${memberStatusChip(user)}</div></div>
           ${controls}
         </div>`;
       }).join('');
@@ -702,7 +706,7 @@ export function createConfigurationFeature({
       return `<div class="office-panel">
         <section class="card office-intro"><p class="eyebrow">Gestão do escritório</p><h3>Pessoas, papéis e equipes em um só lugar</h3><p>O escritório é compartilhado. Defina o tipo e o papel de cada membro e organize as equipes por área. A atribuição de processos e o bloqueio de acesso por processo são aplicados pelo servidor.</p></section>
         <div class="office-grid">
-          <article class="card office-card"><header class="office-card-header"><div><p class="eyebrow">Membros</p><h3>Quem está no escritório</h3></div><span class="status-chip connected">${authUsers.length} pessoas</span></header><div class="office-list">${members || '<div class="empty-detail"><h3>Nenhum membro</h3><p>Adicione a primeira pessoa pelo formulário ao lado.</p></div>'}</div><h4 class="office-subtitle">Novo membro</h4>${newMemberForm}<div id="officeNewMemberFeedback" class="office-feedback" role="status" aria-live="polite">${officeNewMemberFeedback}</div></article>
+          <article class="card office-card"><header class="office-card-header"><div><p class="eyebrow">Membros</p><h3>Quem está no escritório</h3></div><span class="status-chip connected">${authUsers.length} ${plural(authUsers.length, 'pessoa', 'pessoas')}${suspendedMembers ? ` · ${suspendedMembers} ${plural(suspendedMembers, 'suspensa', 'suspensas')}` : ''}</span></header><div class="office-list">${members || '<div class="empty-detail"><h3>Nenhum membro</h3><p>Adicione a primeira pessoa pelo formulário ao lado.</p></div>'}</div><h4 class="office-subtitle">Novo membro</h4>${newMemberForm}<div id="officeNewMemberFeedback" class="office-feedback" role="status" aria-live="polite">${officeNewMemberFeedback}</div></article>
           <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Equipes</p><h3>Equipes por área</h3></div><span class="status-chip">${officeTeams.length} equipes</span></header>${teamForm}<div class="office-list">${teams}</div></article>
           <article class="card office-card office-card-wide"><header class="office-card-header"><div><p class="eyebrow">Papéis</p><h3>Catálogo do escritório</h3></div><span class="status-chip">${officeProfile.accessMode === 'enforced' ? 'Acesso aplicado' : 'Modo preparação'}</span></header><div class="office-role-list">${roleCards}${roleForm}</div><p id="officeRoleFeedback" class="office-feedback" role="alert"></p>${accessModeControl}${privateMonitoringControl}<p class="office-note">O catálogo orienta ficha e filtro por processo. O escopo privado de OAB é aplicado no monitoramento; desativá-lo impede novas capturas, sem apagar dados existentes.</p></article>
           ${portfolioCard}
